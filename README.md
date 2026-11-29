@@ -1604,29 +1604,8 @@ mtproxyl nft smart            # Переприменить правила (smart
 
 ### Zapret2 MTProto fix
 
-В общей схеме Zapret2 v2 порог освобождения окна по умолчанию — 1400 подтверждённых байт.
-Отдельный профиль iOS включён по умолчанию с MSS 92. При его отключении iOS использует общие настройки v2.
-В меню Zapret2 параметры общей схемы находятся в пункте [12], профиль iOS — в пункте [13].
-
-```bash
-mtproxyl nft zapret2-v2 status
-mtproxyl nft zapret2-v2 set 768 256 1400
-mtproxyl nft zapret2-v2 ios on 92
-mtproxyl nft zapret2-v2 ios off
-```
-
-Исключения для клиентских IPv4-адресов и подсетей настраиваются в меню
-Zapret2, пункт [14]. Они действуют для профилей v1 и v2.
-
-```bash
-mtproxyl nft zapret2-exclude add 192.0.2.42
-mtproxyl nft zapret2-exclude add 198.51.100.0/24
-mtproxyl nft zapret2-exclude list
-mtproxyl nft zapret2-exclude remove 192.0.2.42
-```
-
-Первое подключение списка к уже запущенному Zapret2 перезапускает службу.
-Дальнейшие изменения списка nfqws2 подхватывает автоматически.
+В меню Zapret2 доступны настройки v2 [12], профиль iOS [13] и исключения IPv4/CIDR для v1 и v2 [14].
+Команды CLI: `mtproxyl nft zapret2-v2` и `mtproxyl nft zapret2-exclude`.
 
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
