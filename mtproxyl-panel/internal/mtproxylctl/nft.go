@@ -29,10 +29,7 @@ type NftStatus struct {
 	IosFixV2 struct {
 		Enabled bool `json:"enabled"`
 	} `json:"ios_fix_v2"`
-	Zapret2 struct {
-		Applied       bool `json:"applied"`
-		ServiceActive bool `json:"service_active"`
-	} `json:"zapret2"`
+	Zapret2 Zapret2Status `json:"zapret2"`
 	MekoOpt struct {
 		Applied bool `json:"applied"`
 	} `json:"meko_opt"`
@@ -40,6 +37,17 @@ type NftStatus struct {
 	// до 1.7.8.
 	ServerIPs *NftServerIPs `json:"server_ips,omitempty"`
 	Params    []NftParam    `json:"params"`
+}
+
+type Zapret2Status struct {
+	Applied       bool   `json:"applied"`
+	ServiceActive bool   `json:"service_active"`
+	Profile       string `json:"profile,omitempty"`
+	V2Win         string `json:"v2_win,omitempty"`
+	V2Len         string `json:"v2_len,omitempty"`
+	V2Release     string `json:"v2_release_at,omitempty"`
+	V2IOS         *bool  `json:"v2_ios,omitempty"`
+	V2IOSMSS      string `json:"v2_ios_mss,omitempty"`
 }
 
 // NftServerIPs mirrors `mtproxyl ips --json`.

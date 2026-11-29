@@ -1359,6 +1359,40 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: st})
 	}))
 
+	mux.Handle("GET /api/mtproxyl/nft/zapret2/exclusions", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		entries, err := client.Zapret2Exclusions(r.Context())
+		if err != nil {
+			writeCLIError(w, "mtproxyl_error", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: entries})
+	}))
+
+	mux.Handle("POST /api/mtproxyl/nft/zapret2", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		var change mtproxylctl.Zapret2Change
+		if err := json.NewDecoder(r.Body).Decode(&change); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
+			return
+		}
+		if err := change.Validate(); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_zapret2_change", err.Error())
+			return
+		}
+		if !runner.Start("nft:zapret2:"+change.Action, func(ctx context.Context) (string, error) {
+			return client.ChangeZapret2(ctx, change)
+		}) {
+			writeError(w, http.StatusConflict, "operation_busy", "Другая операция MTProxyL уже выполняется")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, jsonResponse{OK: true, Data: runner.Status()})
+	}))
+
 	// Parameters are stored, not applied: the caller runs an action afterwards,
 	// mirroring how MTProxyL's own menu separates the two steps.
 	mux.Handle("POST /api/mtproxyl/nft/params", protected(func(w http.ResponseWriter, r *http.Request) {

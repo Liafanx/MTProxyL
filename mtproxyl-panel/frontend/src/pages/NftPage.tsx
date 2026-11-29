@@ -8,7 +8,8 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { OperationProgress } from '@/components/OperationProgress';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { ServerIpsCard } from '@/components/ServerIpsCard';
-import { mtproxylNetApi, type NftAction, type NftParam, type NftStatus } from '@/lib/api';
+import { Zapret2SettingsCard } from '@/components/Zapret2SettingsCard';
+import { mtproxylNetApi, type NftAction, type NftParam, type NftStatus, type Zapret2Change } from '@/lib/api';
 import { useMtproxylOperation } from '@/hooks/useMtproxyl';
 
 // Параметры сгруппированы, чтобы форма не читалась плоским списком из 25 ключей.
@@ -172,6 +173,21 @@ export function NftPage() {
     }
   };
 
+  const changeZapret2 = async (change: Zapret2Change) => {
+    setSaving(true);
+    try {
+      start(await mtproxylNetApi.changeZapret2(change));
+      setError(null);
+      setNotice(null);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось изменить настройки Zapret2');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const grouped = useMemo(() => {
     const out = new Map<string, NftParam[]>();
     for (const p of status?.params ?? []) {
@@ -290,6 +306,8 @@ export function NftPage() {
                 </>
               }
             />
+
+            <Zapret2SettingsCard status={status.zapret2} busy={loading || running || saving} onChange={changeZapret2} />
 
             <DefenseCard
               title="Smart-режим (By-MEKO)"
