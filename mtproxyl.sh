@@ -543,7 +543,9 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-stop${NC} Остановить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-rm${NC}   Удалить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-wscale${NC} Проверить wscale / win ACK"
-                    echo -e "    ${GREEN}nft zapret2-v2 [status|on|off|set <win> <len>]${NC} Профиль Zapret2 v2"
+                    echo -e "    ${GREEN}nft zapret2-v2 status|on|off${NC} Профиль Zapret2 v2"
+                    echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
+                    echo -e "    ${GREEN}nft zapret2-v2 ios <on|off> [mss]${NC} Профиль iOS и размер сегмента"
                     ;;
             esac
             ;;

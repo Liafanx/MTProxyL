@@ -45,9 +45,11 @@ zapret2_validate_v2 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
 ZAPRET2_PROFILE=v2
 zapret2_write_lua "$tmp/v2.lua"
 grep -qFx 'local win, len, release_at = 768, 256, 1400' "$tmp/v2.lua"
+ZAPRET2_V2_IOS=off ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
+ZAPRET2_V2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
 
 if command -v lua >/dev/null; then
-    lua - "$tmp/v2.lua" <<'LUA'
+    lua - "$tmp/v2.lua" "$tmp/v2-general.lua" "$tmp/v2-ios128.lua" <<'LUA'
 TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 TCP_KIND_SCALE = 3
 VERDICT_PASS, VERDICT_MODIFY, VERDICT_DROP = 0, 1, 2
@@ -119,6 +121,54 @@ for shift = 0, 14 do
     assert(packet(true, TH_ACK, 256) == VERDICT_MODIFY and window.wsize == expected[shift + 1])
     assert(packet(true, TH_ACK, 256, "", nil, 0) == VERDICT_MODIFY and window.wsize == 0)
 end
+
+local ios_options = {}
+for _, kind in ipairs({2, 1, 3, 1, 1, 8, 4, 0}) do
+    ios_options[#ios_options + 1] = {kind = kind}
+end
+local hello = string.char(22, 3, 1, 0, 6, 1) .. "12345"
+state, sent, cutoff = {}, {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 2, hello:sub(3)) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 0, hello:sub(1, 2)) == VERDICT_PASS)
+assert(packet(false, TH_ACK, #hello, "next") == VERDICT_PASS and not cutoff)
+local reply = ("r"):rep(200)
+assert(packet(true, TH_ACK, 1, reply) == VERDICT_DROP)
+assert(#sent == 3 and #sent[1][1] == 92 and sent[2][2] == 92 and #sent[3][1] == 16)
+assert(not sent[1][3] and not sent[2][3] and not sent[3][3])
+assert(sent[1][1] .. sent[2][1] .. sent[3][1] == reply)
+assert(packet(false, TH_ACK, #hello - 1, hello:sub(-1)) == VERDICT_PASS and not cutoff)
+assert(packet(false, TH_ACK, #hello, "next") == VERDICT_PASS and cutoff)
+
+state, sent, cutoff = {}, {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 0, hello) == VERDICT_PASS)
+assert(packet(true, TH_ACK, 8001, ("r"):rep(300)) == VERDICT_DROP)
+assert(#sent == 4 and #sent[3][1] == 8 and sent[4][2] == 192 and #sent[4][1] == 108)
+assert(packet(true, TH_ACK, 8193, reply) == VERDICT_PASS and cutoff)
+
+state, sent, cutoff = {}, {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 0, "GET / HTTP/1.0") == VERDICT_PASS and cutoff)
+assert(packet(true, TH_ACK, 1, reply) == VERDICT_PASS and #sent == 0)
+
+dofile(arg[2])
+state, cutoff = {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_MODIFY)
+assert(packet(true, TH_ACK, 1400) == VERDICT_MODIFY and not cutoff)
+assert(packet(true, TH_ACK, 1750) == VERDICT_PASS and cutoff)
+
+dofile(arg[3])
+state, sent = {}, {}
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 0, hello) == VERDICT_PASS)
+assert(packet(true, TH_ACK, 1, reply) == VERDICT_DROP)
+assert(#sent == 2 and #sent[1][1] == 128 and sent[2][2] == 128)
 LUA
 fi
 
@@ -164,8 +214,17 @@ grep -qxF -- '--in-range=a' "$tmp/mtproto-1.conf"
 grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
 
 ZAPRET2_PROFILE=v2
+printf '%s\n' '-- standalone version' >> "$ZAPRET2_LUA"
+zapret2_set_profile v2 768 256
+cmp -s "$tmp/v2.lua" "$ZAPRET2_LUA"
 zapret2_set_profile v2 420 140
 grep -qxF 'local win, len, release_at = 420, 140, 1400' "$ZAPRET2_LUA"
+check_root() { :; }
+zapret2_v2_command set 420 140 1750
+grep -qxF 'local win, len, release_at = 420, 140, 1750' "$ZAPRET2_LUA"
+zapret2_v2_command ios off 128
+grep -qxF 'local ios_mss, ios_limit = 0, 8192' "$ZAPRET2_LUA"
+if zapret2_v2_command ios on 63 || zapret2_v2_command set 420 140 65536; then exit 1; fi
 zapret2_set_profile v1 420 140
 cmp -s "$tmp/original.lua" "$ZAPRET2_LUA"
 cmp -s "$tmp/original.conf" "$ZAPRET2_CONF"

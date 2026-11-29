@@ -1604,6 +1604,17 @@ mtproxyl nft smart            # Переприменить правила (smart
 
 ### Zapret2 MTProto fix
 
+В общей схеме Zapret2 v2 порог освобождения окна по умолчанию — 1400 подтверждённых байт.
+Отдельный профиль iOS включён по умолчанию с MSS 92. При его отключении iOS использует общие настройки v2.
+В меню Zapret2 параметры общей схемы находятся в пункте [12], профиль iOS — в пункте [13].
+
+```bash
+mtproxyl nft zapret2-v2 status
+mtproxyl nft zapret2-v2 set 768 256 1400
+mtproxyl nft zapret2-v2 ios on 92
+mtproxyl nft zapret2-v2 ios off
+```
+
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
 mtproxyl nft zapret2-refresh  # Обновить установленную сборку

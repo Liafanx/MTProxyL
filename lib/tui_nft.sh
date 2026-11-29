@@ -866,7 +866,8 @@ tui_zapret2_menu() {
         else
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v2"
         fi
-        echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN})"
+        echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
+        echo -e "  ${CYAN}[13]${NC} Профиль iOS в v2 (${ZAPRET2_V2_IOS}, MSS=${ZAPRET2_V2_IOS_MSS})"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -947,6 +948,7 @@ tui_zapret2_menu() {
                     echo -e "    out-range: ${ZAPRET2_DEFAULT_OUT_RANGE}  in-range: ${ZAPRET2_DEFAULT_IN_RANGE}"
                     echo -e "    split len: ${ZAPRET2_DEFAULT_SPLIT_LEN}  win SYN+ACK: ${ZAPRET2_DEFAULT_WIN_SYNACK}  win ACK: ${ZAPRET2_DEFAULT_WIN_ACK}"
                     echo -e "    v2 win: ${ZAPRET2_DEFAULT_V2_WIN}  len: ${ZAPRET2_DEFAULT_V2_LEN}"
+                    echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_V2_IOS}  MSS: ${ZAPRET2_DEFAULT_V2_IOS_MSS}"
                     echo -e "    NFQUEUE: ${ZAPRET2_DEFAULT_QNUM}  fwmark: ${ZAPRET2_DEFAULT_FWMARK}"
                     echo -e "    UID:GID: ${ZAPRET2_DEFAULT_UID}:${ZAPRET2_DEFAULT_GID}"
                     echo ""
@@ -959,6 +961,9 @@ tui_zapret2_menu() {
                         ZAPRET2_WIN_ACK="$ZAPRET2_DEFAULT_WIN_ACK"
                         ZAPRET2_V2_WIN="$ZAPRET2_DEFAULT_V2_WIN"
                         ZAPRET2_V2_LEN="$ZAPRET2_DEFAULT_V2_LEN"
+                        ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
+                        ZAPRET2_V2_IOS="$ZAPRET2_DEFAULT_V2_IOS"
+                        ZAPRET2_V2_IOS_MSS="$ZAPRET2_DEFAULT_V2_IOS_MSS"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
                         ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
@@ -1012,10 +1017,18 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             12)
-                local _win _len
+                local _win _len _release
                 read_line _win "  Окно win, байт [${ZAPRET2_V2_WIN}]: "
                 read_line _len "  Длина len, байт [${ZAPRET2_V2_LEN}]: "
-                zapret2_v2_command set "${_win:-$ZAPRET2_V2_WIN}" "${_len:-$ZAPRET2_V2_LEN}"
+                read_line _release "  Порог освобождения окна, байт [${ZAPRET2_V2_RELEASE}]: "
+                zapret2_v2_command set "${_win:-$ZAPRET2_V2_WIN}" "${_len:-$ZAPRET2_V2_LEN}" "${_release:-$ZAPRET2_V2_RELEASE}"
+                load_nft_settings
+                press_any_key ;;
+            13)
+                local _ios _mss
+                read_line _ios "  Отдельный профиль iOS (on/off) [${ZAPRET2_V2_IOS}]: "
+                read_line _mss "  MSS для iOS, байт [${ZAPRET2_V2_IOS_MSS}]: "
+                zapret2_v2_command ios "${_ios:-$ZAPRET2_V2_IOS}" "${_mss:-$ZAPRET2_V2_IOS_MSS}"
                 load_nft_settings
                 press_any_key ;;
             0|"") return ;;
