@@ -1,0 +1,53 @@
+package mtproxylctl
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+func TestZapret2ChangeArgs(t *testing.T) {
+	for _, tt := range []struct {
+		change Zapret2Change
+		want   []string
+	}{
+		{Zapret2Change{Action: "profile", Profile: "v2"}, []string{"zapret2-v2", "on"}},
+		{Zapret2Change{Action: "profile", Profile: "v1"}, []string{"zapret2-v2", "off"}},
+		{Zapret2Change{Action: "settings", Win: 768, Len: 256, ReleaseAt: 1400}, []string{"zapret2-v2", "set", "768", "256", "1400"}},
+		{Zapret2Change{Action: "ios", IOS: "off", MSS: 92}, []string{"zapret2-v2", "ios", "off", "92"}},
+		{Zapret2Change{Action: "add", Entry: "192.0.2.7/24"}, []string{"zapret2-exclude", "add", "192.0.2.0/24"}},
+		{Zapret2Change{Action: "remove", Entry: "192.0.2.7/32"}, []string{"zapret2-exclude", "remove", "192.0.2.7"}},
+		{Zapret2Change{Action: "status"}, nil},
+		{Zapret2Change{Action: "profile", Profile: "v3"}, nil},
+		{Zapret2Change{Action: "settings", Win: 256, Len: 256, ReleaseAt: 1400}, nil},
+		{Zapret2Change{Action: "settings", Win: 768, Len: 256}, nil},
+		{Zapret2Change{Action: "ios", IOS: "on", MSS: 63}, nil},
+		{Zapret2Change{Action: "add", Entry: "192.0.2.7/33"}, nil},
+		{Zapret2Change{Action: "add", Entry: "2001:db8::/64"}, nil},
+		{Zapret2Change{Action: "remove", Entry: "192.0.2.7 --help"}, nil},
+	} {
+		got, err := tt.change.args()
+		if (tt.want == nil) != (err != nil) || !slices.Equal(got, tt.want) {
+			t.Errorf("%+v: args = %v, error = %v, want %v", tt.change, got, err, tt.want)
+		}
+	}
+}
+
+func TestZapret2StatusOlderMTProxyL(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		want  string
+	}{
+		{`{"applied":true,"service_active":true,"profile":"v2"}`, `{"applied":true,"service_active":true,"profile":"v2"}`},
+		{`{"applied":true,"service_active":true,"profile":"v2","v2_ios":false}`, `{"applied":true,"service_active":true,"profile":"v2","v2_ios":false}`},
+	} {
+		var status Zapret2Status
+		if err := json.Unmarshal([]byte(tt.input), &status); err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(status)
+		if err != nil || string(got) != tt.want {
+			t.Fatalf("status = %s, error = %v, want %s", got, err, tt.want)
+		}
+	}
+}

@@ -986,7 +986,16 @@ export interface NftStatus {
   nft: { enabled: boolean; mode: string; service_active: boolean };
   ios_fix_v1: { enabled: boolean };
   ios_fix_v2: { enabled: boolean };
-  zapret2: { applied: boolean; service_active: boolean };
+  zapret2: {
+    applied: boolean;
+    service_active: boolean;
+    profile?: 'v1' | 'v2';
+    v2_win?: string;
+    v2_len?: string;
+    v2_release_at?: string;
+    v2_ios?: boolean;
+    v2_ios_mss?: string;
+  };
   meko_opt: { applied: boolean };
   /** Нет у MTProxyL до 1.7.8. */
   server_ips?: NftServerIPs;
@@ -1011,6 +1020,12 @@ export type NftAction =
   | 'ios1' | 'ios1-off' | 'ios2' | 'ios2-off'
   | 'zapret2' | 'zapret2-start' | 'zapret2-stop' | 'zapret2-rm' | 'zapret2-wscale'
   | 'drop';
+
+export type Zapret2Change =
+  | { action: 'profile'; profile: 'v1' | 'v2' }
+  | { action: 'settings'; win: number; len: number; release_at: number }
+  | { action: 'ios'; ios: 'on' | 'off'; mss: number }
+  | { action: 'add' | 'remove'; entry: string };
 
 export interface Upstream {
   name: string;
@@ -1116,6 +1131,12 @@ export const mtproxylNetApi = {
     request<MtproxylOperation>(MTPROXYL_BASE, '/nft/preset', {
       method: 'POST',
       body: JSON.stringify({ preset }),
+    }),
+  zapret2Exclusions: () => request<string[]>(MTPROXYL_BASE, '/nft/zapret2/exclusions'),
+  changeZapret2: (change: Zapret2Change) =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/nft/zapret2', {
+      method: 'POST',
+      body: JSON.stringify(change),
     }),
 
   ipblock: () => request<IpBlockStatus>(MTPROXYL_BASE, '/ipblock'),
