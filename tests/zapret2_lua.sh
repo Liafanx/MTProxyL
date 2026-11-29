@@ -7,6 +7,7 @@ INSTALL_DIR=/opt/mtproxyl
 set +u; source "$ROOT/lib/nft.sh"; set -u
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 NFT_CONF="$tmp/nft-rules.conf"
+ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
@@ -230,4 +231,21 @@ cmp -s "$tmp/original.lua" "$ZAPRET2_LUA"
 cmp -s "$tmp/original.conf" "$ZAPRET2_CONF"
 grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
 grep -qxF -- '--in-range=p5' "$tmp/mtproto-1.conf"
+ZAPRET2_PROFILE=v1
+for conf in "$tmp/mtproto.conf" "$tmp/mtproto-1.conf"; do
+    sed -i '/^--lua-desync=/i --ipset-exclude-ip=198.51.100.7' "$conf"
+done
+zapret2_exclude_command add 192.0.2.11/24
+zapret2_exclude_command add 192.0.2.0/24
+zapret2_exclude_command add 203.0.113.2/32
+[ "$(zapret2_exclude_command list)" = $'192.0.2.0/24\n203.0.113.2' ]
+for conf in "$tmp/mtproto.conf" "$tmp/mtproto-1.conf"; do
+    grep -qxF -- "--ipset-exclude=$(zapret2_exclude_file)" "$conf"
+    grep -qxF -- '--ipset-exclude-ip=198.51.100.7' "$conf"
+done
+zapret2_write_instance_conf 0 443
+grep -qxF -- '--ipset-exclude-ip=198.51.100.7' "$ZAPRET2_CONF"
+zapret2_exclude_command remove 192.0.2.99/24
+[ "$(zapret2_exclude_command list)" = 203.0.113.2 ]
+if zapret2_exclude_command add 192.0.2.0/33 || zapret2_exclude_command add example.org; then exit 1; fi
 echo OK

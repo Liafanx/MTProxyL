@@ -1615,6 +1615,19 @@ mtproxyl nft zapret2-v2 ios on 92
 mtproxyl nft zapret2-v2 ios off
 ```
 
+Исключения для клиентских IPv4-адресов и подсетей настраиваются в меню
+Zapret2, пункт [14]. Они действуют для профилей v1 и v2.
+
+```bash
+mtproxyl nft zapret2-exclude add 192.0.2.42
+mtproxyl nft zapret2-exclude add 198.51.100.0/24
+mtproxyl nft zapret2-exclude list
+mtproxyl nft zapret2-exclude remove 192.0.2.42
+```
+
+Первое подключение списка к уже запущенному Zapret2 перезапускает службу.
+Дальнейшие изменения списка nfqws2 подхватывает автоматически.
+
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
 mtproxyl nft zapret2-refresh  # Обновить установленную сборку

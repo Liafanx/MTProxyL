@@ -868,6 +868,7 @@ tui_zapret2_menu() {
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         echo -e "  ${CYAN}[13]${NC} Профиль iOS в v2 (${ZAPRET2_V2_IOS}, MSS=${ZAPRET2_V2_IOS_MSS})"
+        echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -1031,8 +1032,32 @@ tui_zapret2_menu() {
                 zapret2_v2_command ios "${_ios:-$ZAPRET2_V2_IOS}" "${_mss:-$ZAPRET2_V2_IOS_MSS}"
                 load_nft_settings
                 press_any_key ;;
+            14) tui_zapret2_exclude_menu ;;
             0|"") return ;;
         esac
+    done
+}
+
+tui_zapret2_exclude_menu() {
+    local _action _entry _list
+    while true; do
+        clear_screen
+        draw_header "IP-ИСКЛЮЧЕНИЯ ZAPRET2"
+        _list=$(zapret2_exclude_command list)
+        printf '\n%s\n\n' "${_list:-Список пуст}"
+        echo -e "  ${GREEN}[1]${NC} Добавить IPv4 или подсеть"
+        echo -e "  ${RED}[2]${NC} Удалить запись"
+        echo -e "  ${DIM}[0]${NC} Назад"
+        case "$(read_choice "выбор" "0")" in
+            1) _action=add ;;
+            2) _action=remove ;;
+            0) return ;;
+            *) continue ;;
+        esac
+        read_line _entry "  IPv4 или подсеть в формате CIDR: "
+        [ -n "$_entry" ] || continue
+        zapret2_exclude_command "$_action" "$_entry"
+        press_any_key
     done
 }
 

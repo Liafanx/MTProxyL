@@ -1788,11 +1788,23 @@ zapret2_write_conf() {
 zapret2_write_instance_conf() {
     local _i="$1" _port="$2" _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
     local _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
+    local _conf _source _excludes _exclude_file _managed
     if [ "$ZAPRET2_PROFILE" = v2 ]; then _out=a; _in=a; fi
     [ "$_i" -eq 0 ] || _log="${ZAPRET2_DEBUG_LOG%.log}-${_i}.log"
     [ "${ZAPRET2_DEBUG:-false}" = "true" ] && _debug_line="--debug=@${_log}"
 
-    cat > "$(zapret2_instance_conf "$_i")" << EOF
+    _conf=$(zapret2_instance_conf "$_i")
+    _exclude_file=$(zapret2_exclude_file)
+    _managed="--ipset-exclude=$_exclude_file"
+    _source="$_conf"
+    [ -f "$_source" ] || _source="$ZAPRET2_CONF"
+    _excludes=$(awk -v managed="$_managed" '
+        /^--new(=|$)/ {exit} /^--ipset-exclude(-ip)?=/ && $0 != managed {print}
+    ' "$_source" 2>/dev/null || true)
+    if [ -f "$_exclude_file" ]; then
+        _excludes="${_excludes:+$_excludes$'\n'}$_managed"
+    fi
+    cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
 --fwmark=${ZAPRET2_FWMARK}
 --server
@@ -1802,6 +1814,7 @@ ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-antidpi.lua
 --lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
 --filter-tcp=${_port}
+${_excludes}
 --out-range=${_out}
 --in-range=${_in}
 --payload-disable=all
@@ -1893,6 +1906,75 @@ zapret2_validate_v2_extra() {
     [[ "$_ios" == on || "$_ios" == off ]] &&
         [[ "$_release" =~ ^[1-9][0-9]{0,4}$ && "$_mss" =~ ^[1-9][0-9]{0,3}$ ]] &&
         [ "$_release" -le 65535 ] && [ "$_mss" -ge 64 ] && [ "$_mss" -le 1460 ]
+}
+
+zapret2_exclude_file() {
+    printf '%s/zapret2-exclude.list\n' "$ZAPRET2_ETC_DIR"
+}
+
+zapret2_exclude_attached() {
+    local _entry="--ipset-exclude=$(zapret2_exclude_file)" _conf
+    grep -qxF -- "$_entry" "$ZAPRET2_CONF" || return 1
+    for _conf in "${ZAPRET2_CONF%.conf}"-*.conf; do
+        [ -f "$_conf" ] || continue
+        grep -qxF -- "$_entry" "$_conf" || return 1
+    done
+}
+
+zapret2_exclude_normalize() {
+    local _input="$1" _ip="${1%%/*}" _prefix=32 _a _b _c _d _net
+    zapret2_validate_ipv4 "$_ip" || return 1
+    if [[ "$_input" == */* ]]; then
+        _prefix="${_input#*/}"
+        [[ "$_prefix" =~ ^[0-9]{1,2}$ ]] && [ "$_prefix" -le 32 ] || return 1
+        _prefix=$((10#$_prefix))
+    fi
+    IFS=. read -r _a _b _c _d <<< "$_ip"
+    _net=$(( (10#$_a << 24) | (10#$_b << 16) | (10#$_c << 8) | 10#$_d ))
+    _net=$(( (_net >> (32 - _prefix)) << (32 - _prefix) ))
+    printf '%d.%d.%d.%d' "$((_net >> 24))" "$((_net >> 16 & 255))" "$((_net >> 8 & 255))" "$((_net & 255))"
+    [ "$_prefix" -eq 32 ] || printf '/%d' "$_prefix"
+    printf '\n'
+}
+
+zapret2_exclude_change() (
+    local _action="$1" _entry="$2" _file="$3" _tmp _lock
+    mkdir -p "$ZAPRET2_ETC_DIR" || return 1
+    exec {_lock}>"${_file}.lock" && flock -x "$_lock" || return 1
+    if [ ! -e "$_file" ]; then
+        [ "$_action" = add ] || return 0
+        install -m 644 /dev/null "$_file" || return 1
+    fi
+
+    _tmp=$(mktemp "${_file}.XXXXXX") || return 1
+    trap 'rm -f -- "$_tmp"' EXIT
+    # Перед подключением файла к работающему nfqws2 сохраняем старое содержимое.
+    awk -v entry="$_entry" -v action="$_action" '
+        $0 == entry {if (action == "remove") next; found = 1}
+        {print}
+        END {if (action == "add" && !found) print entry}
+    ' "$_file" > "$_tmp" || return 1
+    if [ "$ZAPRET2_APPLIED" = true ] && ! zapret2_exclude_attached; then
+        zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" || return 1
+    fi
+    if ! cmp -s "$_tmp" "$_file"; then
+        chmod 644 "$_tmp" && mv -f "$_tmp" "$_file" || return 1
+    fi
+)
+
+zapret2_exclude_command() {
+    local _file _entry
+    _file=$(zapret2_exclude_file)
+    case "$#:${1:-list}" in
+        0:list|1:list)
+            if [ -r "$_file" ]; then awk 'NF && !/^[[:space:]]*#/' "$_file"; fi ;;
+        2:add|2:remove)
+            check_root
+            _entry=$(zapret2_exclude_normalize "$2") || { log_error "Укажите IPv4-адрес или подсеть IPv4 в формате CIDR"; return 1; }
+            zapret2_exclude_change "$1" "$_entry" "$_file" || { log_error "Не удалось сохранить исключения Zapret2"; return 1; }
+            log_success "Исключения Zapret2 сохранены" ;;
+        *) log_error "Использование: mtproxyl nft zapret2-exclude list|add <IPv4/CIDR>|remove <IPv4/CIDR>"; return 1 ;;
+    esac
 }
 
 zapret2_write_v2_lua() {
@@ -2048,7 +2130,7 @@ zapret2_set_profile() (
     local _profile="$1" _win="$2" _len="$3"
     local _release="${4-$ZAPRET2_V2_RELEASE}" _ios="${5-$ZAPRET2_V2_IOS}" _mss="${6-$ZAPRET2_V2_IOS_MSS}"
     local _reload=false _stage="" _running=false _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
-    local _file _name _updated=true _restore_failed=false _update_nft=false
+    local _file _name _updated=true _restore_failed=false _update_nft=false _exclude _add_exclude
     local -a _changed=()
     zapret2_validate_v2_extra "$_release" "$_ios" "$_mss" ||
         { log_error "Порог 1–65535 байт, профиль iOS on/off, MSS 64–1460 байт"; return 1; }
@@ -2065,6 +2147,10 @@ zapret2_set_profile() (
     if [ "$ZAPRET2_APPLIED" = true ] && ! zapret2_nft_profile_current "$_profile"; then
         _reload=true
         _update_nft=true
+    fi
+    _exclude=$(zapret2_exclude_file)
+    if [ "$ZAPRET2_APPLIED" = true ] && [ -f "$_exclude" ] && ! zapret2_exclude_attached; then
+        _reload=true
     fi
     ZAPRET2_PROFILE="$_profile" ZAPRET2_V2_WIN="$_win" ZAPRET2_V2_LEN="$_len"
     ZAPRET2_V2_RELEASE="$_release" ZAPRET2_V2_IOS="$_ios" ZAPRET2_V2_IOS_MSS="$_mss"
@@ -2084,9 +2170,14 @@ zapret2_set_profile() (
         for _file in "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}"-*.conf; do
             [ -f "$_file" ] || continue
             _name="${_file##*/}"
-            awk -v out="$_out" -v inrange="$_in" '
+            _add_exclude=""
+            if [ -f "$_exclude" ] && ! grep -qxF -- "--ipset-exclude=$_exclude" "$_file"; then
+                _add_exclude="--ipset-exclude=$_exclude"
+            fi
+            awk -v out="$_out" -v inrange="$_in" -v exclude="$_add_exclude" '
                 /^--out-range=/ { $0 = "--out-range=" out }
                 /^--in-range=/ { $0 = "--in-range=" inrange }
+                /^--lua-desync=/ && exclude != "" { print exclude; exclude = "" }
                 { print }
             ' "$_file" > "$_stage/next-$_name" || return 1
             if ! cmp -s "$_file" "$_stage/next-$_name"; then
@@ -2919,7 +3010,8 @@ zapret2_refresh_if_needed() {
     if [ -x "$ZAPRET2_BIN" ]; then
         zapret2_download_bundle "" upgrade || return 1
     fi
-    if ! zapret2_nft_profile_current "$ZAPRET2_PROFILE"; then
+    if ! zapret2_nft_profile_current "$ZAPRET2_PROFILE" ||
+        { [ -f "$(zapret2_exclude_file)" ] && ! zapret2_exclude_attached; }; then
         zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" || return 1
     fi
     systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null || return 0
