@@ -787,7 +787,11 @@ tui_zapret2_menu() {
 
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
             echo -e "  ${BOLD}Параметры:${NC}"
-            if [ "$ZAPRET2_PROFILE" = v2 ]; then
+            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                echo -e "    win:         ${ZAPRET2_V3_WIN}"
+                echo -e "    len:         ${ZAPRET2_V3_LEN}"
+                echo -e "    Профиль iOS: ${ZAPRET2_V3_IOS_MODE}"
+            elif [ "$ZAPRET2_PROFILE" = v2 ]; then
                 echo -e "    win:         ${ZAPRET2_V2_WIN}"
                 echo -e "    len:         ${ZAPRET2_V2_LEN}"
             else
@@ -869,6 +873,7 @@ tui_zapret2_menu() {
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         echo -e "  ${CYAN}[13]${NC} Профиль iOS в v2 (${ZAPRET2_V2_IOS}, MSS=${ZAPRET2_V2_IOS_MSS})"
         echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
+        echo -e "  ${CYAN}[15]${NC} Профиль Zapret2 v3"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -965,6 +970,7 @@ tui_zapret2_menu() {
                         ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
                         ZAPRET2_V2_IOS="$ZAPRET2_DEFAULT_V2_IOS"
                         ZAPRET2_V2_IOS_MSS="$ZAPRET2_DEFAULT_V2_IOS_MSS"
+                        zapret2_reset_v3_settings
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
                         ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
@@ -1033,6 +1039,7 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             14) tui_zapret2_exclude_menu ;;
+            15) tui_zapret2_v3_menu ;;
             0|"") return ;;
         esac
     done
@@ -1057,6 +1064,51 @@ tui_zapret2_exclude_menu() {
         read_line _entry "  IPv4 или подсеть в формате CIDR: "
         [ -n "$_entry" ] || continue
         zapret2_exclude_command "$_action" "$_entry"
+        press_any_key
+    done
+}
+
+tui_zapret2_v3_menu() {
+    local _choice _win _len _release _mss
+    while true; do
+        load_nft_settings
+        clear_screen
+        draw_header "ПРОФИЛЬ ZAPRET2 V3"
+        echo -e "  Текущий профиль: ${ZAPRET2_PROFILE}"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${CYAN}[1]${NC} Переключить на Zapret2 v2"
+        else
+            echo -e "  ${CYAN}[1]${NC} Переключить на Zapret2 v3"
+        fi
+        echo -e "  ${CYAN}[2]${NC} Общие параметры (win=${ZAPRET2_V3_WIN}, len=${ZAPRET2_V3_LEN}, порог=${ZAPRET2_V3_RELEASE})"
+        echo -e "  ${CYAN}[3]${NC} iOS: hello (MSS=${ZAPRET2_V3_IOS_MSS})"
+        echo -e "  ${CYAN}[4]${NC} iOS: split (win=${ZAPRET2_V3_IOS_WIN}, len=${ZAPRET2_V3_IOS_LEN}, порог=${ZAPRET2_V3_IOS_RELEASE})"
+        echo -e "  Режим iOS в v3: ${ZAPRET2_V3_IOS_MODE}"
+        echo -e "  ${DIM}[0]${NC} Назад"
+        _choice=$(read_choice "выбор" "0")
+        case "$_choice" in
+            1)
+                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                    zapret2_v3_command off
+                else
+                    zapret2_v3_command on
+                fi ;;
+            2)
+                read_line _win "  Окно win, байт [${ZAPRET2_V3_WIN}]: "
+                read_line _len "  Длина len, байт [${ZAPRET2_V3_LEN}]: "
+                read_line _release "  Порог освобождения окна, байт [${ZAPRET2_V3_RELEASE}]: "
+                zapret2_v3_command set "${_win:-$ZAPRET2_V3_WIN}" "${_len:-$ZAPRET2_V3_LEN}" "${_release:-$ZAPRET2_V3_RELEASE}" ;;
+            3)
+                read_line _mss "  MSS для iOS, байт [${ZAPRET2_V3_IOS_MSS}]: "
+                zapret2_v3_command ios hello "${_mss:-$ZAPRET2_V3_IOS_MSS}" ;;
+            4)
+                read_line _win "  Окно win для iOS, байт [${ZAPRET2_V3_IOS_WIN}]: "
+                read_line _len "  Длина len для iOS, байт [${ZAPRET2_V3_IOS_LEN}]: "
+                read_line _release "  Порог освобождения окна для iOS, байт [${ZAPRET2_V3_IOS_RELEASE}]: "
+                zapret2_v3_command ios split "${_win:-$ZAPRET2_V3_IOS_WIN}" "${_len:-$ZAPRET2_V3_IOS_LEN}"                     "${_release:-$ZAPRET2_V3_IOS_RELEASE}" ;;
+            0|"") return 0 ;;
+            *) continue ;;
+        esac
         press_any_key
     done
 }

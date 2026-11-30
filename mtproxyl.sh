@@ -507,6 +507,7 @@ cli_main() {
                 zapret2-rm)    check_root; load_nft_settings; zapret2_remove ;;
                 zapret2-wscale) load_nft_settings; zapret2_check_wscale "true" ;;
                 zapret2-v2) load_nft_settings; zapret2_v2_command "${@:2}" ;;
+                zapret2-v3) load_nft_settings; zapret2_v3_command "${@:2}" ;;
                 zapret2-exclude) load_nft_settings; zapret2_exclude_command "${@:2}" ;;
                 set)      check_root; nft_set_param "$2" "$3" ;;
                 settable) nft_settable_json ;;
@@ -547,6 +548,9 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-v2 status|on|off${NC} Профиль Zapret2 v2"
                     echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
                     echo -e "    ${GREEN}nft zapret2-v2 ios <on|off> [mss]${NC} Профиль iOS и размер сегмента"
+                    echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3"
+                    echo -e "    ${GREEN}nft zapret2-v3 set <win> <len> [release-at]${NC} Общие параметры v3"
+                    echo -e "    ${GREEN}nft zapret2-v3 ios hello [mss]|split [win len [release-at]]${NC} Параметры iOS в v3"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"
                     ;;
             esac

@@ -16,6 +16,10 @@ load_nft_settings
 printf "ZAPRET2_PROFILE='v2'\n" >> "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
+printf "ZAPRET2_PROFILE='v3'\nZAPRET2_V3_IOS_MODE='split'\nZAPRET2_V3_IOS_LEN='380'\n" >> "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V3_IOS_MODE:$ZAPRET2_V3_IOS_LEN" = v3:split:380 ]
+zapret2_reset_v3_settings
 
 ZAPRET2_PROFILE=v1
 ZAPRET2_LUA="$tmp/mtproto.lua"
@@ -48,9 +52,11 @@ zapret2_write_lua "$tmp/v2.lua"
 grep -qFx 'local win, len, release_at = 768, 256, 1400' "$tmp/v2.lua"
 ZAPRET2_V2_IOS=off ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
 ZAPRET2_V2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
+ZAPRET2_PROFILE=v3 zapret2_write_lua "$tmp/v3.lua"
+ZAPRET2_PROFILE=v3 ZAPRET2_V3_IOS_MODE=split zapret2_write_lua "$tmp/v3-ios-split.lua"
 
 if command -v lua >/dev/null; then
-    lua - "$tmp/v2.lua" "$tmp/v2-general.lua" "$tmp/v2-ios128.lua" <<'LUA'
+    lua - "$tmp/v2.lua" "$tmp/v2-general.lua" "$tmp/v2-ios128.lua" "$tmp/v3.lua" "$tmp/v3-ios-split.lua" <<'LUA'
 TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 TCP_KIND_SCALE = 3
 VERDICT_PASS, VERDICT_MODIFY, VERDICT_DROP = 0, 1, 2
@@ -170,6 +176,37 @@ assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
 assert(packet(false, TH_ACK, 0, hello) == VERDICT_PASS)
 assert(packet(true, TH_ACK, 1, reply) == VERDICT_DROP)
 assert(#sent == 2 and #sent[1][1] == 128 and sent[2][2] == 128)
+
+dofile(arg[4])
+for _, shift in ipairs({0, 7, 8, 9, 14}) do
+    state, sent, cutoff = {}, {}, false
+    local options = {{kind = TCP_KIND_SCALE, data = string.char(shift)}}
+    assert(packet(true, TH_SYN + TH_ACK, 0, "", options) == VERDICT_MODIFY)
+    assert(window.wsize == 1200 and window.scale == nil)
+    assert(packet(false, TH_ACK, 0, ("x"):rep(600)) == VERDICT_DROP)
+    assert(#sent == 3 and #sent[1][1] == 200 and sent[2][2] == 400)
+    assert(sent[3][2] == 200 and sent[3][3])
+    assert(packet(false, TH_ACK, 200, ("x"):rep(500)) == VERDICT_PASS and #sent == 3)
+    assert(packet(true, TH_ACK, 1399, reply) == VERDICT_MODIFY and not cutoff)
+    assert(window.wsize == math.max(1, math.floor(1200 / 2^shift + 0.5)) and window.scale == nil)
+    assert(packet(true, TH_ACK, 1400) == VERDICT_PASS and cutoff)
+end
+state, sent, cutoff = {}, {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_PASS)
+assert(packet(false, TH_ACK, 0, hello) == VERDICT_PASS)
+assert(packet(true, TH_ACK, 1, reply) == VERDICT_DROP)
+assert(#sent == 3 and #sent[1][1] == 92 and sent[2][2] == 92 and #sent[3][1] == 16)
+
+dofile(arg[5])
+state, sent, cutoff = {}, {}, false
+assert(packet(false, TH_SYN, 0, "", ios_options) == VERDICT_PASS)
+assert(packet(true, TH_SYN + TH_ACK, 0, "", scale) == VERDICT_MODIFY and window.wsize == 1200)
+assert(packet(false, TH_ACK, 0, ("x"):rep(1200)) == VERDICT_DROP)
+assert(#sent == 3 and #sent[1][1] == 400 and sent[2][2] == 800)
+assert(sent[3][2] == 400 and sent[3][3])
+assert(packet(true, TH_ACK, 1399, reply) == VERDICT_MODIFY and not cutoff)
+assert(packet(true, TH_ACK, 1400) == VERDICT_PASS and cutoff)
 LUA
 fi
 
@@ -191,7 +228,7 @@ ZAPRET2_BIN=check_conf
 check_conf() {
     grep -qxF -- '--dry-run' "${1#@}" || return 1
     local out=$ZAPRET2_OUT_RANGE
-    [ "$ZAPRET2_PROFILE" != v2 ] || out=a
+    [ "$ZAPRET2_PROFILE" = v1 ] || out=a
     grep -qxF -- "--out-range=$out" "${1#@}"
 }
 save_nft_settings() { printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"; }
@@ -224,8 +261,22 @@ check_root() { :; }
 zapret2_v2_command set 420 140 1750
 grep -qxF 'local win, len, release_at = 420, 140, 1750' "$ZAPRET2_LUA"
 zapret2_v2_command ios off 128
-grep -qxF 'local ios_mss, ios_limit = 0, 8192' "$ZAPRET2_LUA"
+grep -qxF 'local ios_mode, ios_mss, ios_limit = "off", 128, 8192' "$ZAPRET2_LUA"
 if zapret2_v2_command ios on 63 || zapret2_v2_command set 420 140 65536; then exit 1; fi
+zapret2_v3_command on
+grep -qxF v3 "$tmp/profile"
+cmp -s "$tmp/v3.lua" "$ZAPRET2_LUA"
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+ZAPRET2_PROFILE=v3
+zapret2_v3_command ios split
+cmp -s "$tmp/v3-ios-split.lua" "$ZAPRET2_LUA"
+zapret2_v3_command ios split 1300 401 1500
+grep -qxF 'local ios_win, ios_len, ios_release_at = 1300, 401, 1500' "$ZAPRET2_LUA"
+if zapret2_v3_command ios split 600 600 || zapret2_v3_command set 1200 200 0; then exit 1; fi
+zapret2_v3_command off
+grep -qxF v2 "$tmp/profile"
+grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+grep -qxF -- '--in-range=a' "$tmp/mtproto-1.conf"
 zapret2_set_profile v1 420 140
 cmp -s "$tmp/original.lua" "$ZAPRET2_LUA"
 cmp -s "$tmp/original.conf" "$ZAPRET2_CONF"

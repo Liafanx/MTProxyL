@@ -1607,6 +1607,7 @@ mtproxyl nft smart            # Переприменить правила (smart
 В меню Zapret2 доступны настройки v2 [12], профиль iOS [13] и исключения IPv4/CIDR для v1 и v2 [14].
 Команды CLI: `mtproxyl nft zapret2-v2` и `mtproxyl nft zapret2-exclude`.
 В панели эти настройки доступны в разделе «Лимитер и защита → Профили Zapret2» с MTProxyL 1.8.8.
+Экспериментальный профиль Zapret2 v3 доступен в меню Zapret2 [15] и через `mtproxyl nft zapret2-v3`.
 
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
