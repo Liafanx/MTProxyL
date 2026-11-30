@@ -1069,7 +1069,7 @@ tui_zapret2_exclude_menu() {
 }
 
 tui_zapret2_v3_menu() {
-    local _choice _win _len _release _mss
+    local _choice _win _len _release _mss _ack
     while true; do
         load_nft_settings
         clear_screen
@@ -1083,6 +1083,8 @@ tui_zapret2_v3_menu() {
         echo -e "  ${CYAN}[2]${NC} Общие параметры (win=${ZAPRET2_V3_WIN}, len=${ZAPRET2_V3_LEN}, порог=${ZAPRET2_V3_RELEASE})"
         echo -e "  ${CYAN}[3]${NC} iOS: hello (MSS=${ZAPRET2_V3_IOS_MSS})"
         echo -e "  ${CYAN}[4]${NC} iOS: split (win=${ZAPRET2_V3_IOS_WIN}, len=${ZAPRET2_V3_IOS_LEN}, порог=${ZAPRET2_V3_IOS_RELEASE})"
+        echo -e "  ${CYAN}[5]${NC} Целевое окно ACK, байт (${ZAPRET2_V3_ACK})"
+        echo -e "  ${CYAN}[6]${NC} Целевое окно ACK для iOS split, байт (${ZAPRET2_V3_IOS_ACK})"
         echo -e "  Режим iOS в v3: ${ZAPRET2_V3_IOS_MODE}"
         echo -e "  ${DIM}[0]${NC} Назад"
         _choice=$(read_choice "выбор" "0")
@@ -1105,7 +1107,14 @@ tui_zapret2_v3_menu() {
                 read_line _win "  Окно win для iOS, байт [${ZAPRET2_V3_IOS_WIN}]: "
                 read_line _len "  Длина len для iOS, байт [${ZAPRET2_V3_IOS_LEN}]: "
                 read_line _release "  Порог освобождения окна для iOS, байт [${ZAPRET2_V3_IOS_RELEASE}]: "
-                zapret2_v3_command ios split "${_win:-$ZAPRET2_V3_IOS_WIN}" "${_len:-$ZAPRET2_V3_IOS_LEN}"                     "${_release:-$ZAPRET2_V3_IOS_RELEASE}" ;;
+                zapret2_v3_command ios split "${_win:-$ZAPRET2_V3_IOS_WIN}" "${_len:-$ZAPRET2_V3_IOS_LEN}" \
+                    "${_release:-$ZAPRET2_V3_IOS_RELEASE}" ;;
+            5)
+                read_line _ack "  Целевое окно в байтах или auto по окну SYN+ACK [${ZAPRET2_V3_ACK}]: "
+                zapret2_v3_command ack "${_ack:-$ZAPRET2_V3_ACK}" ;;
+            6)
+                read_line _ack "  Целевое окно в байтах или auto по окну SYN+ACK [${ZAPRET2_V3_IOS_ACK}]: "
+                zapret2_v3_command ios ack "${_ack:-$ZAPRET2_V3_IOS_ACK}" ;;
             0|"") return 0 ;;
             *) continue ;;
         esac

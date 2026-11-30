@@ -550,6 +550,8 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-v2 ios <on|off> [mss]${NC} Профиль iOS и размер сегмента"
                     echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3"
                     echo -e "    ${GREEN}nft zapret2-v3 set <win> <len> [release-at]${NC} Общие параметры v3"
+                    echo -e "    ${GREEN}nft zapret2-v3 ack <байты|auto>${NC} Целевое окно ACK"
+                    echo -e "    ${GREEN}nft zapret2-v3 ios ack <байты|auto>${NC} Целевое окно ACK для iOS split"
                     echo -e "    ${GREEN}nft zapret2-v3 ios hello [mss]|split [win len [release-at]]${NC} Параметры iOS в v3"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"
                     ;;
