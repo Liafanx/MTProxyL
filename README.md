@@ -991,6 +991,7 @@ mtproxyl suspects unblock       # убрать из «Блокировки IP» 
 
 **Метрики.** `mtproxyl metrics engine [live]` у mtdd показывает тот же дашборд,
 что `mtdd-ctl metrics` (рендер перенесён из `ugDeDe/mtdd` по лицензии MIT).
+`mtproxyl metrics engine` у Telemt выводит рамку, подстраиваемую под ширину строк.
 `mtproxyl metrics ips [--json]` — уникальные IP за час, день и неделю: «seen» —
 все адреса после рукопожатия, «active» — передавшие не меньше
 `unique_ip_min_bytes` (1 MiB). Оценка HyperLogLog без хранения самих адресов,
