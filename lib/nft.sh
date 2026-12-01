@@ -2759,9 +2759,15 @@ zapret2_ios_command() {
 zapret2_v3_command() {
     case "${1:-status}" in
         status)
-            printf 'Zapret2 %s · ios+all · окно=%s · поток=%s · фрагмент=%s · возврат=%s\n' \
-                "$ZAPRET2_PROFILE" "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" \
-                "$ZAPRET2_V3_CHOP" "$ZAPRET2_PREV_PROFILE"
+            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                printf 'Zapret2 v3 (ios+all) · окно=%s · поток=%s · фрагмент=%s · возврат=%s\n' \
+                    "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP" \
+                    "$ZAPRET2_PREV_PROFILE"
+            else
+                printf 'Zapret2 %s · параметры v3: окно=%s · поток=%s · фрагмент=%s\n' \
+                    "$ZAPRET2_PROFILE" "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" \
+                    "$ZAPRET2_V3_CHOP"
+            fi
             ;;
         on)
             check_root
