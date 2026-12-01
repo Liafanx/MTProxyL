@@ -48,6 +48,8 @@ type Zapret2Status struct {
 	V2Release     string `json:"v2_release_at,omitempty"`
 	V2IOS         *bool  `json:"v2_ios,omitempty"`
 	V2IOSMSS      string `json:"v2_ios_mss,omitempty"`
+	PaceRate      string `json:"pace_rate,omitempty"`
+	PaceBurst     string `json:"pace_burst,omitempty"`
 }
 
 // NftServerIPs mirrors `mtproxyl ips --json`.

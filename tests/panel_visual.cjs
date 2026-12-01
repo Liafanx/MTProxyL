@@ -727,7 +727,8 @@ async function checkMtdd(page, state, width) {
 
 async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
-    v2_win: '768', v2_len: '256', v2_release_at: '1400', v2_ios: true, v2_ios_mss: '92' };
+    v2_win: '768', v2_len: '256', v2_release_at: '1400', v2_ios: true, v2_ios_mss: '92',
+    pace_rate: '14', pace_burst: '1' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -747,6 +748,7 @@ async function checkZapret2(page, width) {
     if (change.action === 'profile') zapret2.profile = change.profile;
     if (change.action === 'settings') zapret2.v2_release_at = String(change.release_at);
     if (change.action === 'ios') { zapret2.v2_ios = change.ios === 'on'; zapret2.v2_ios_mss = String(change.mss); }
+    if (change.action === 'pace') { zapret2.pace_rate = String(change.rate); zapret2.pace_burst = String(change.burst); }
     if (change.action === 'add') entries = ['192.0.2.0/24'];
     if (change.action === 'remove') entries = [];
     const name = `nft:zapret2:${change.action}`;
@@ -773,12 +775,20 @@ async function checkZapret2(page, width) {
   await page.screenshot({ path: path.join(output, `zapret2-${width}.png`), fullPage: true });
   await remove.click();
   await page.getByText('Список пуст.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Zapret2 v3 (пейсер)', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
+  await page.getByLabel('Новых рукопожатий на IP в минуту').fill('10');
+  await page.getByLabel('burst (рекомендуется 1)').fill('2');
+  await page.getByRole('button', { name: 'Сохранить темп v3' }).click();
+  await page.getByRole('button', { name: 'Сохранить темп v3', disabled: true }).waitFor();
   assert.deepEqual(changes, [
     { action: 'profile', profile: 'v2' },
     { action: 'settings', win: 768, len: 256, release_at: 1500 },
     { action: 'ios', ios: 'off', mss: 96 },
     { action: 'add', entry: '192.0.2.7/24' },
     { action: 'remove', entry: '192.0.2.0/24' },
+    { action: 'profile', profile: 'v3' },
+    { action: 'pace', rate: 10, burst: 2 },
   ]);
   old = true;
   await page.reload();

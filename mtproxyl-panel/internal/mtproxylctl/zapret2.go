@@ -17,6 +17,8 @@ type Zapret2Change struct {
 	IOS       string `json:"ios"`
 	MSS       int    `json:"mss"`
 	Entry     string `json:"entry"`
+	PaceRate  int    `json:"rate"`
+	PaceBurst int    `json:"burst"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -32,8 +34,10 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v2", "off"}, nil
 		case "v2":
 			return []string{"zapret2-v2", "on"}, nil
+		case "v3":
+			return []string{"zapret2-v3", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v1 или v2")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2 или v3")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {
@@ -51,6 +55,14 @@ func (z Zapret2Change) args() ([]string, error) {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
 		}
 		return []string{"zapret2-v2", "ios", z.IOS, strconv.Itoa(z.MSS)}, nil
+	case "pace":
+		if z.PaceRate < 1 || z.PaceRate > 14 {
+			return nil, fmt.Errorf("Укажите темп от 1 до 14 рукопожатий на IP в минуту")
+		}
+		if z.PaceBurst < 1 || z.PaceBurst > 10 {
+			return nil, fmt.Errorf("Укажите burst от 1 до 10")
+		}
+		return []string{"zapret2-v3", "set", strconv.Itoa(z.PaceRate), strconv.Itoa(z.PaceBurst)}, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {

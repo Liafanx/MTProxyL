@@ -191,7 +191,7 @@ ZAPRET2_BIN=check_conf
 check_conf() {
     grep -qxF -- '--dry-run' "${1#@}" || return 1
     local out=$ZAPRET2_OUT_RANGE
-    [ "$ZAPRET2_PROFILE" != v2 ] || out=a
+    [ "$ZAPRET2_PROFILE" = v1 ] || out=a
     grep -qxF -- "--out-range=$out" "${1#@}"
 }
 save_nft_settings() { printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"; }
@@ -248,4 +248,92 @@ grep -qxF -- '--ipset-exclude-ip=198.51.100.7' "$ZAPRET2_CONF"
 zapret2_exclude_command remove 192.0.2.99/24
 [ "$(zapret2_exclude_command list)" = 203.0.113.2 ]
 if zapret2_exclude_command add 192.0.2.0/33 || zapret2_exclude_command add example.org; then exit 1; fi
+
+# v3: темп новых рукопожатий, конфиг без uid и с pace_syn.
+ZAPRET2_PROFILE=v3
+ZAPRET2_PACE_RATE=14
+ZAPRET2_PACE_BURST=1
+zapret2_write_lua "$tmp/v3.lua"
+grep -qF -- '-- Zapret2 MTProto fix v3' "$tmp/v3.lua"
+grep -qxF 'local default_gap = 4286' "$tmp/v3.lua"
+grep -qxF 'local default_burst = 1' "$tmp/v3.lua"
+[ "$(zapret2_instance_count)" = 1 ]
+zapret2_write_instance_conf 0 443
+grep -qxF -- '--lua-desync=pace_syn:gap=4286:burst=1' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-init=@'"$tmp"'/zapret-lib.lua' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-init=@'"$tmp"'/mtproto.lua' "$ZAPRET2_CONF"
+! grep -qF -- '--uid=' "$ZAPRET2_CONF"
+! grep -qF -- 'zapret-antidpi.lua' "$ZAPRET2_CONF"
+! grep -qF -- 'lets_resend' "$ZAPRET2_CONF"
+zapret2_write_nft_script "$tmp/v3-start.sh"
+grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
+grep -qF 'SYN_MATCH="tcp flags & (fin | syn | rst | ack) == syn"' "$tmp/v3-start.sh"
+grep -qF 'SYNACK_MATCH="tcp flags & (syn | ack) == syn,ack"' "$tmp/v3-start.sh"
+grep -qF 'tcp dport $PORT $SYN_MATCH' "$tmp/v3-start.sh"
+grep -qF 'tcp sport $PORT $SYNACK_MATCH' "$tmp/v3-start.sh"
+! grep -qF 'tcp dport $PORT counter queue' "$tmp/v3-start.sh"
+
+if command -v lua >/dev/null; then
+    lua - "$tmp/v3.lua" <<'LUA'
+TH_SYN, TH_ACK = 2, 16
+VERDICT_PASS, VERDICT_DROP = 0, 2
+function bitand(n, mask)
+    local result, bit = 0, 1
+    while mask > 0 do
+        if n % 2 == 1 and mask % 2 == 1 then result = result + bit end
+        n, mask, bit = math.floor(n / 2), math.floor(mask / 2), bit * 2
+    end
+    return result
+end
+local now, sent = 1000, 0
+local timers = {}
+function clock_getfloattime() return now end
+function ntop(addr) return addr end
+function DLOG() end
+function rawsend_opts() return {} end
+function rawsend_dissect() sent = sent + 1 end
+function deepcopy(value)
+    if type(value) ~= 'table' then return value end
+    local copy = {}
+    for key, item in pairs(value) do copy[key] = deepcopy(item) end
+    return copy
+end
+function timer_set(name, fn, wait, periodic, data)
+    timers[#timers + 1] = {name = name, fn = fn, wait = wait, data = data}
+end
+dofile(arg[1])
+local function syn(ip, flags)
+    return pace_syn({}, {dis = {tcp = {th_flags = flags or TH_SYN}, ip = {ip_src = ip}}, arg = {}})
+end
+assert(syn('192.0.2.10') == VERDICT_PASS)
+assert(syn('192.0.2.10') == VERDICT_DROP)
+assert(#timers == 1 and timers[1].wait == 4286)
+assert(syn('192.0.2.10') == VERDICT_DROP and #timers == 1)
+now = now + 4.286
+timers[1].fn(timers[1].name, timers[1].data)
+assert(sent == 1)
+assert(syn('192.0.2.10') == VERDICT_DROP and #timers == 2)
+assert(syn('192.0.2.11') == VERDICT_PASS)
+assert(syn('192.0.2.10', TH_SYN + TH_ACK) == VERDICT_PASS)
+LUA
+fi
+
+# Переключение v3 -> v2 -> v3 сохраняет настройки и число экземпляров.
+ZAPRET2_APPLIED=true
+ZAPRET2_PROFILE=v3
+ZAPRET2_PACE_RATE=14
+ZAPRET2_PACE_BURST=1
+zapret2_set_profile v2 768 256
+grep -qxF v2 "$tmp/profile"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
+grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+[ -f "$tmp/mtproto-1.conf" ]
+ZAPRET2_PROFILE=v2
+zapret2_set_profile v3 768 256 1400 on 92 10 1
+grep -qxF v3 "$tmp/profile"
+! grep -qF -- '--uid=' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-desync=pace_syn:gap=6000:burst=1' "$ZAPRET2_CONF"
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+[ ! -e "$tmp/mtproto-1.conf" ]
 echo OK

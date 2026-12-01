@@ -787,7 +787,11 @@ tui_zapret2_menu() {
 
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
             echo -e "  ${BOLD}Параметры:${NC}"
-            if [ "$ZAPRET2_PROFILE" = v2 ]; then
+            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                echo -e "    темп:        ${ZAPRET2_PACE_RATE}/мин"
+                echo -e "    burst:       ${ZAPRET2_PACE_BURST}"
+                echo -e "    пауза:       $(zapret2_pace_gap "$ZAPRET2_PACE_RATE") мс"
+            elif [ "$ZAPRET2_PROFILE" = v2 ]; then
                 echo -e "    win:         ${ZAPRET2_V2_WIN}"
                 echo -e "    len:         ${ZAPRET2_V2_LEN}"
             else
@@ -799,7 +803,7 @@ tui_zapret2_menu() {
             fi
             echo -e "    NFQUEUE:     $(zapret2_queue_spec)  (экземпляров nfqws2: $(zapret2_instance_count))"
             echo -e "    fwmark:      ${ZAPRET2_FWMARK}"
-            echo -e "    UID:GID:     ${ZAPRET2_UID}:${ZAPRET2_GID}"
+            [ "$ZAPRET2_PROFILE" = v3 ] || echo -e "    UID:GID:     ${ZAPRET2_UID}:${ZAPRET2_GID}"
             echo -e "    Порт:        $(zapret2_main_port)"
             if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
                 echo -e "    Debug:       ${YELLOW}включён${NC} → ${ZAPRET2_DEBUG_LOG}"
@@ -861,7 +865,9 @@ tui_zapret2_menu() {
         elif zapret2_has_residue; then
             echo -e "  ${YELLOW}[8]${NC}  Очистить следы неудачной установки"
         fi
-        if [ "$ZAPRET2_PROFILE" = v2 ]; then
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${CYAN}[11]${NC} Вернуться к Zapret2 ${ZAPRET2_PREV_PROFILE}"
+        elif [ "$ZAPRET2_PROFILE" = v2 ]; then
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v1"
         else
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v2"
@@ -869,6 +875,12 @@ tui_zapret2_menu() {
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         echo -e "  ${CYAN}[13]${NC} Профиль iOS в v2 (${ZAPRET2_V2_IOS}, MSS=${ZAPRET2_V2_IOS_MSS})"
         echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 ${ZAPRET2_PREV_PROFILE}"
+        else
+            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 v3 (темп рукопожатий)"
+        fi
+        echo -e "  ${CYAN}[16]${NC} Темп v3 (${ZAPRET2_PACE_RATE}/мин, burst=${ZAPRET2_PACE_BURST})"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -952,6 +964,7 @@ tui_zapret2_menu() {
                     echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_V2_IOS}  MSS: ${ZAPRET2_DEFAULT_V2_IOS_MSS}"
                     echo -e "    NFQUEUE: ${ZAPRET2_DEFAULT_QNUM}  fwmark: ${ZAPRET2_DEFAULT_FWMARK}"
                     echo -e "    UID:GID: ${ZAPRET2_DEFAULT_UID}:${ZAPRET2_DEFAULT_GID}"
+                    echo -e "    v3: темп ${ZAPRET2_DEFAULT_PACE_RATE}/мин  burst: ${ZAPRET2_DEFAULT_PACE_BURST}"
                     echo ""
                     local _yn; read_line _yn "  ${BOLD}Сбросить и перезапустить? [y/N]:${NC} "
                     if [[ "$_yn" =~ ^[yY] ]]; then
@@ -965,6 +978,9 @@ tui_zapret2_menu() {
                         ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
                         ZAPRET2_V2_IOS="$ZAPRET2_DEFAULT_V2_IOS"
                         ZAPRET2_V2_IOS_MSS="$ZAPRET2_DEFAULT_V2_IOS_MSS"
+                        ZAPRET2_PACE_RATE="$ZAPRET2_DEFAULT_PACE_RATE"
+                        ZAPRET2_PACE_BURST="$ZAPRET2_DEFAULT_PACE_BURST"
+                        ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
                         ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
@@ -1010,7 +1026,9 @@ tui_zapret2_menu() {
                 fi
                 press_any_key ;;
             11)
-                if [ "$ZAPRET2_PROFILE" = v2 ]; then
+                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                    zapret2_v3_command off
+                elif [ "$ZAPRET2_PROFILE" = v2 ]; then
                     zapret2_v2_command off
                 else
                     zapret2_v2_command on
@@ -1033,6 +1051,21 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             14) tui_zapret2_exclude_menu ;;
+            15)
+                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                    zapret2_v3_command off
+                else
+                    zapret2_v3_command on
+                fi
+                load_nft_settings
+                press_any_key ;;
+            16)
+                local _rate _burst
+                read_line _rate "  Новых рукопожатий на IP в минуту (1-14) [${ZAPRET2_PACE_RATE}]: "
+                read_line _burst "  burst (1-10, рекомендуется 1) [${ZAPRET2_PACE_BURST}]: "
+                zapret2_v3_command set "${_rate:-$ZAPRET2_PACE_RATE}" "${_burst:-$ZAPRET2_PACE_BURST}"
+                load_nft_settings
+                press_any_key ;;
             0|"") return ;;
         esac
     done

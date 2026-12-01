@@ -989,12 +989,14 @@ export interface NftStatus {
   zapret2: {
     applied: boolean;
     service_active: boolean;
-    profile?: 'v1' | 'v2';
+    profile?: 'v1' | 'v2' | 'v3';
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
     v2_ios?: boolean;
     v2_ios_mss?: string;
+    pace_rate?: string;
+    pace_burst?: string;
   };
   meko_opt: { applied: boolean };
   /** Нет у MTProxyL до 1.7.8. */
@@ -1022,9 +1024,10 @@ export type NftAction =
   | 'drop';
 
 export type Zapret2Change =
-  | { action: 'profile'; profile: 'v1' | 'v2' }
+  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: 'on' | 'off'; mss: number }
+  | { action: 'pace'; rate: number; burst: number }
   | { action: 'add' | 'remove'; entry: string };
 
 export interface Upstream {

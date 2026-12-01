@@ -9,7 +9,8 @@ type Status = NftStatus['zapret2'];
 type Change = (change: Zapret2Change) => Promise<boolean>;
 
 export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
-  const { profile, v2_win, v2_len, v2_release_at, v2_ios, v2_ios_mss } = status;
+  const { profile, v2_win, v2_len, v2_release_at, v2_ios, v2_ios_mss, pace_rate, pace_burst } = status;
+  const v3Ready = Boolean(pace_rate && pace_burst);
 
   return (
     <Card>
@@ -26,11 +27,22 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                     {value === 'v1' ? 'Zapret2 v1' : 'Zapret2 v2 (бета)'}
                   </Button>
                 ))}
+                {v3Ready && (
+                  <Button variant={profile === 'v3' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v3'} disabled={busy || profile === 'v3'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v3' })}>
+                    Zapret2 v3 (пейсер)
+                  </Button>
+                )}
               </div>
               <p className="text-xs text-text-secondary">
                 {status.service_active ? 'При смене профиля служба Zapret2 перезапускается.' : 'Профиль сохранится для следующего запуска Zapret2.'}
               </p>
             </div>
+            {v3Ready && (
+              <PaceOptions key={JSON.stringify([pace_rate, pace_burst])}
+                rate={pace_rate ?? ''} burst={pace_burst ?? ''} busy={busy} onChange={onChange} />
+            )}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
@@ -42,6 +54,35 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function PaceOptions({ rate, burst, busy, onChange }: {
+  rate: string; burst: string; busy: boolean; onChange: Change;
+}) {
+  const [paceRate, setPaceRate] = useState(rate);
+  const [paceBurst, setPaceBurst] = useState(burst);
+  const changed = rate !== paceRate || burst !== paceBurst;
+
+  return (
+    <form className="border-t border-border pt-4" onSubmit={(event) => {
+        event.preventDefault();
+        void onChange({ action: 'pace', rate: Number(paceRate), burst: Number(paceBurst) });
+      }}>
+        <fieldset disabled={busy} className="min-w-0 space-y-3">
+          <legend className="mb-3 text-sm font-medium">Темп Zapret2 v3</legend>
+          <p className="text-xs text-text-secondary">
+            Ограничивает число новых TCP-рукопожатий с одного IP: по умолчанию 14 в минуту, burst 1.
+            Установленные соединения и передача данных не ограничиваются.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <NumberField label="Новых рукопожатий на IP в минуту" value={paceRate} onChange={setPaceRate} min={1} max={14} />
+            <NumberField label="burst (рекомендуется 1)" value={paceBurst} onChange={setPaceBurst} min={1} max={10} />
+          </div>
+          {Number(paceBurst) > 1 && <p className="text-xs text-danger">burst больше 1 поднимает несколько рукопожатий сразу и снижает защиту.</p>}
+          <Button type="submit" variant="outline" disabled={busy || !changed}>Сохранить темп v3</Button>
+        </fieldset>
+    </form>
   );
 }
 
