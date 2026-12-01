@@ -7,11 +7,17 @@ INSTALL_DIR=/opt/mtproxyl
 set +u; source "$ROOT/lib/nft.sh"; set -u
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 refute() { if grep -qF -- "$1" "$2"; then echo "не ожидалось: $1"; exit 1; fi; }
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 NFT_CONF="$tmp/nft-rules.conf"
 ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3 ]
 [ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
+if command -v jq >/dev/null; then
+    _fresh=$(nft_status_json)
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3 ] || { echo "статус: профиль по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = exclude ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
+fi
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v1 ]
@@ -210,7 +216,13 @@ check_conf() {
     [ "$ZAPRET2_PROFILE" = v1 ] || out=a
     grep -qxF -- "--out-range=$out" "${1#@}"
 }
-save_nft_settings() { printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"; }
+save_nft_settings() {
+    printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"
+    printf 'profile=%s\nwin=%s\nlen=%s\nrelease=%s\nios=%s\nmss=%s\nhold=%s\ntotal=%s\nchop=%s\nprev=%s\n' \
+        "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" "$ZAPRET2_V2_RELEASE" \
+        "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" \
+        "$ZAPRET2_V3_CHOP" "$ZAPRET2_PREV_PROFILE" > "$tmp/settings"
+}
 systemctl() {
     if [ "$1" = restart ] && grep -qF -- 'fix v2' "$ZAPRET2_LUA"; then return 1; fi
     return 0
@@ -417,4 +429,59 @@ grep -qxF 'local DEF_HOLD = 600' "$ZAPRET2_LUA"
 grep -qxF 'local DEF_SH = 96' "$ZAPRET2_LUA"
 grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
 [ ! -e "$tmp/mtproto-1.conf" ]
+
+# Матрица переключений: параметры каждого профиля сохраняются.
+check_root() { :; }
+ZAPRET2_PROFILE=v1 ZAPRET2_IOS=normal ZAPRET2_IOS_MSS=120
+ZAPRET2_V2_WIN=700 ZAPRET2_V2_LEN=200 ZAPRET2_V2_RELEASE=1800
+ZAPRET2_V3_HOLD=640 ZAPRET2_V3_TOTAL=60000 ZAPRET2_V3_CHOP=100
+ZAPRET2_PREV_PROFILE=v1
+zapret2_set_profile v2 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'hold=640' "$tmp/settings"
+grep -qxF 'prev=v2' "$tmp/settings"
+ZAPRET2_PROFILE=v2
+zapret2_set_profile v3 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--lua-desync=paws:mode=ts:hold=640:total=60000:seg=1300:tsback=120000:seqoff=1073741824:sh=100:shlimit=8192:ios=all' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'prev=v2' "$tmp/settings"
+ZAPRET2_PROFILE=v3
+zapret2_set_profile v1 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
+refute 'paws' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'hold=640' "$tmp/settings"
+grep -qxF 'prev=v1' "$tmp/settings"
+
+# Параметры v3 вне профиля только сохраняются, профиль не меняется.
+ZAPRET2_PROFILE=v1
+zapret2_v3_command set 700 61000 110 >/dev/null
+[ "$ZAPRET2_PROFILE" = v1 ] && [ "$ZAPRET2_V3_HOLD" = 700 ]
+grep -qxF 'hold=700' "$tmp/settings"
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+
+# on/off: возврат к профилю, действовавшему до v3, и его параметрам.
+zapret2_v3_command on >/dev/null
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+grep -qF -- ':hold=700:' "$ZAPRET2_CONF"
+grep -qxF 'prev=v1' "$tmp/settings"
+ZAPRET2_PROFILE=v3
+zapret2_v3_command off >/dev/null
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+grep -qxF 'prev=v1' "$tmp/settings"
+grep -qxF 'hold=700' "$tmp/settings"
+
+# Подпись статуса различает действующий профиль и сохранённые параметры v3.
+ZAPRET2_PROFILE=v3
+[ "$(zapret2_v3_command status)" = "Zapret2 v3 (ios+all) · окно=700 · поток=61000 · фрагмент=110 · возврат=v1" ]
+ZAPRET2_PROFILE=v1
+case "$(zapret2_v3_command status)" in
+    "Zapret2 v1 · параметры v3: окно=700 · поток=61000 · фрагмент=110") ;;
+    *) echo "подпись статуса v3"; exit 1 ;;
+esac
 echo OK
