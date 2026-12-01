@@ -761,7 +761,7 @@ async function checkZapret2(page, width) {
   });
 
   await page.goto(`${base}/nft`);
-  await page.getByRole('button', { name: 'Zapret2 v2 (бета)', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v2', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v2' }).waitFor();
   const release = page.getByLabel('Порог освобождения окна, байт');
   await release.fill('1500');

@@ -25,7 +25,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                   <Button key={value} variant={profile === value ? 'default' : 'outline'}
                     aria-pressed={profile === value} disabled={busy || profile === value}
                     onClick={() => void onChange({ action: 'profile', profile: value })}>
-                    {value === 'v1' ? 'Zapret2 v1' : 'Zapret2 v2 (бета)'}
+                    {value === 'v1' ? 'Zapret2 v1' : 'Zapret2 v2'}
                   </Button>
                 ))}
                 {v3Ready && (
