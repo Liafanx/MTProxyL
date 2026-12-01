@@ -6,10 +6,18 @@ log_info() { :; }; log_warn() { :; }; log_error() { :; }; log_success() { :; }
 INSTALL_DIR=/opt/mtproxyl
 set +u; source "$ROOT/lib/nft.sh"; set -u
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+refute() { if grep -qF -- "$1" "$2"; then echo "не ожидалось: $1"; exit 1; fi; }
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 NFT_CONF="$tmp/nft-rules.conf"
 ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v2 ]
+[ "$ZAPRET2_PROFILE" = v3 ]
+[ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
+if command -v jq >/dev/null; then
+    _fresh=$(nft_status_json)
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3 ] || { echo "статус: профиль по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = exclude ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
+fi
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v1 ]
@@ -17,6 +25,19 @@ printf "ZAPRET2_PROFILE='v2'\n" >> "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
 
+# Прежние ключи v2: on — только дробление, off — общая обработка.
+printf "ZAPRET2_V2_IOS='on'\nZAPRET2_V2_IOS_MSS='128'\n" >> "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = split ] && [ "$ZAPRET2_IOS_MSS" = 128 ] || { echo "миграция iOS on"; exit 1; }
+sed -i "s/^ZAPRET2_V2_IOS='on'/ZAPRET2_V2_IOS='off'/" "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = normal ] || { echo "миграция iOS off"; exit 1; }
+sed -i "/^ZAPRET2_V2_IOS/d" "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "сброс режима iOS"; exit 1; }
+
+# Дальше проверяется поведение дробления ServerHello.
+ZAPRET2_IOS=split
 ZAPRET2_PROFILE=v1
 ZAPRET2_LUA="$tmp/mtproto.lua"
 restarts=0
@@ -46,8 +67,9 @@ zapret2_validate_v2 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
 ZAPRET2_PROFILE=v2
 zapret2_write_lua "$tmp/v2.lua"
 grep -qFx 'local win, len, release_at = 768, 256, 1400' "$tmp/v2.lua"
-ZAPRET2_V2_IOS=off ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
-ZAPRET2_V2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
+grep -qxF 'local ios_mss, ios_limit = 92, 8192' "$tmp/v2.lua"
+ZAPRET2_IOS=normal ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
+ZAPRET2_IOS=split ZAPRET2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
 
 if command -v lua >/dev/null; then
     lua - "$tmp/v2.lua" "$tmp/v2-general.lua" "$tmp/v2-ios128.lua" <<'LUA'
@@ -191,10 +213,16 @@ ZAPRET2_BIN=check_conf
 check_conf() {
     grep -qxF -- '--dry-run' "${1#@}" || return 1
     local out=$ZAPRET2_OUT_RANGE
-    [ "$ZAPRET2_PROFILE" != v2 ] || out=a
+    [ "$ZAPRET2_PROFILE" = v1 ] || out=a
     grep -qxF -- "--out-range=$out" "${1#@}"
 }
-save_nft_settings() { printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"; }
+save_nft_settings() {
+    printf '%s\n' "$ZAPRET2_PROFILE" > "$tmp/profile"
+    printf 'profile=%s\nwin=%s\nlen=%s\nrelease=%s\nios=%s\nmss=%s\nhold=%s\ntotal=%s\nchop=%s\nprev=%s\n' \
+        "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" "$ZAPRET2_V2_RELEASE" \
+        "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" \
+        "$ZAPRET2_V3_CHOP" "$ZAPRET2_PREV_PROFILE" > "$tmp/settings"
+}
 systemctl() {
     if [ "$1" = restart ] && grep -qF -- 'fix v2' "$ZAPRET2_LUA"; then return 1; fi
     return 0
@@ -248,4 +276,212 @@ grep -qxF -- '--ipset-exclude-ip=198.51.100.7' "$ZAPRET2_CONF"
 zapret2_exclude_command remove 192.0.2.99/24
 [ "$(zapret2_exclude_command list)" = 203.0.113.2 ]
 if zapret2_exclude_command add 192.0.2.0/33 || zapret2_exclude_command add example.org; then exit 1; fi
+
+# v3: профиль ios+all, конфиг без uid и с paws.
+ZAPRET2_PROFILE=v3
+ZAPRET2_V3_HOLD=500
+ZAPRET2_V3_TOTAL=55296
+ZAPRET2_V3_CHOP=92
+ZAPRET2_IOS=exclude
+zapret2_write_lua "$tmp/v3.lua"
+grep -qF -- '-- Zapret2 MTProto fix v3' "$tmp/v3.lua"
+grep -qxF 'local DEF_HOLD = 500' "$tmp/v3.lua"
+grep -qxF 'local DEF_TOTAL = 55296' "$tmp/v3.lua"
+grep -qxF 'local DEF_SH = 92' "$tmp/v3.lua"
+grep -qF 'function paws(ctx, desync)' "$tmp/v3.lua"
+grep -qF 'local function is_ios_syn(tcp)' "$tmp/v3.lua"
+[ "$(zapret2_instance_count)" = 1 ]
+zapret2_write_instance_conf 0 443
+grep -qxF -- '--lua-desync=paws:mode=ts:hold=500:total=55296:seg=1300:tsback=120000:seqoff=1073741824:sh=92:shlimit=8192:ios=split' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-init=@'"$tmp"'/zapret-lib.lua' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-init=@'"$tmp"'/mtproto.lua' "$ZAPRET2_CONF"
+refute '--uid=' "$ZAPRET2_CONF"
+refute 'zapret-antidpi.lua' "$ZAPRET2_CONF"
+refute 'lets_resend' "$ZAPRET2_CONF"
+ZAPRET2_IOS=normal
+zapret2_write_instance_conf 0 443
+grep -qF -- ':ios=all' "$ZAPRET2_CONF"
+ZAPRET2_IOS=exclude
+zapret2_write_nft_script "$tmp/v3-start.sh"
+grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
+grep -qF 'ct original packets 1-40' "$tmp/v3-start.sh"
+grep -qF 'ct reply packets 1-40' "$tmp/v3-start.sh"
+refute 'ct mark set $IOS_MARK' "$tmp/v3-start.sh"
+refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
+
+# iOS: исключение из обработчика, только дробление или обычная обработка.
+ZAPRET2_PROFILE=v2
+ZAPRET2_IOS=exclude
+zapret2_write_nft_script "$tmp/ios-exclude.sh"
+grep -qxF 'IOS_MODE="exclude"' "$tmp/ios-exclude.sh"
+grep -qF 'ct mark set $IOS_MARK' "$tmp/ios-exclude.sh"
+grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-exclude.sh"
+grep -qF '@th,108,20 0x2ffff' "$tmp/ios-exclude.sh"
+ZAPRET2_IOS=split
+zapret2_write_nft_script "$tmp/ios-split.sh"
+grep -qxF 'IOS_MODE="split"' "$tmp/ios-split.sh"
+refute 'ct mark set $IOS_MARK' "$tmp/ios-split.sh"
+refute 'ct mark $IOS_MARK counter accept' "$tmp/ios-split.sh"
+ZAPRET2_IOS=normal
+zapret2_write_nft_script "$tmp/ios-normal.sh"
+grep -qxF 'IOS_MODE="normal"' "$tmp/ios-normal.sh"
+refute 'ct mark set $IOS_MARK' "$tmp/ios-normal.sh"
+refute 'ct mark $IOS_MARK counter accept' "$tmp/ios-normal.sh"
+
+if command -v lua >/dev/null; then
+    lua - "$tmp/v3.lua" <<'LUA'
+TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
+TCP_KIND_TS = 8
+VERDICT_PASS, VERDICT_MODIFY, VERDICT_DROP = 0, 1, 2
+function bitand(n, mask)
+    local result, bit = 0, 1
+    while mask > 0 do
+        if n % 2 == 1 and mask % 2 == 1 then result = result + bit end
+        n, mask, bit = math.floor(n / 2), math.floor(mask / 2), bit * 2
+    end
+    return result
+end
+local sent = {}
+function rawsend_payload_segmented(desync, payload, off)
+    sent[#sent + 1] = { payload, off }
+    return true
+end
+function find_tcp_option(options, kind)
+    for i, opt in ipairs(options or {}) do
+        if opt.kind == kind then return i end
+    end
+    return nil
+end
+function deepcopy(value)
+    if type(value) ~= 'table' then return value end
+    local copy = {}
+    for key, item in pairs(value) do copy[key] = deepcopy(item) end
+    return copy
+end
+function DLOG() end
+dofile(arg[1])
+
+local ios_options = {
+    { kind = 2 }, { kind = 1 }, { kind = 3 }, { kind = 1 }, { kind = 1 },
+    { kind = 8, data = string.rep('\0', 8) }, { kind = 4 },
+}
+local plain_options = {
+    { kind = 2 }, { kind = 3 }, { kind = 1 }, { kind = 1 },
+    { kind = 8, data = string.rep('\0', 8) }, { kind = 4 },
+}
+
+local function connection(options, ios_arg)
+    local state = {}
+    local function send(outgoing, flags, win, payload, seq)
+        local dis = { tcp = { th_flags = flags, th_win = win, th_seq = seq or 1000,
+            th_ack = 200, options = options }, payload = payload or '', ip = {} }
+        local desync = { dis = dis, arg = { hold = '500', sh = '92', shlimit = '8192', ios = ios_arg },
+            track = { lua_state = state }, outgoing = outgoing }
+        return paws(nil, desync), dis
+    end
+    return send
+end
+
+-- split: iOS определяется по SYN, окно не меняется, ответ режется.
+local send = connection(ios_options, 'split')
+sent = {}
+assert(send(false, TH_SYN, 65535, '') == VERDICT_PASS)
+local verdict, dis = send(true, TH_SYN + TH_ACK, 65535, '')
+assert(verdict == VERDICT_PASS and dis.tcp.th_win == 65535)
+assert(send(false, TH_ACK, 65535, 'hello') == VERDICT_PASS)
+verdict = send(true, TH_ACK, 65535, string.rep('r', 300), 1001)
+assert(verdict == VERDICT_DROP and #sent == 4)
+assert(#sent[1][1] == 92 and #sent[4][1] == 24 and sent[1][2] == 0)
+
+-- split: остальные клиенты обрабатываются окном.
+send = connection(plain_options, 'split')
+assert(send(false, TH_SYN, 64240, '') == VERDICT_PASS)
+verdict, dis = send(true, TH_SYN + TH_ACK, 64240, '')
+assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
+
+-- all: iOS обрабатывается как обычный клиент.
+send = connection(ios_options, 'all')
+assert(send(false, TH_SYN, 65535, '') == VERDICT_PASS)
+verdict, dis = send(true, TH_SYN + TH_ACK, 65535, '')
+assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
+LUA
+fi
+
+# Переключение v3 -> v2 -> v3 сохраняет настройки и число экземпляров.
+ZAPRET2_APPLIED=true
+ZAPRET2_PROFILE=v3
+ZAPRET2_V3_HOLD=500
+ZAPRET2_V3_TOTAL=55296
+ZAPRET2_V3_CHOP=92
+ZAPRET2_IOS=split
+zapret2_set_profile v2 768 256
+grep -qxF v2 "$tmp/profile"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
+grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+[ -f "$tmp/mtproto-1.conf" ]
+ZAPRET2_PROFILE=v2
+zapret2_set_profile v3 768 256 1400 split 92 600 55296 96
+grep -qxF v3 "$tmp/profile"
+refute '--uid=' "$ZAPRET2_CONF"
+grep -qxF -- '--lua-desync=paws:mode=ts:hold=600:total=55296:seg=1300:tsback=120000:seqoff=1073741824:sh=96:shlimit=8192:ios=split' "$ZAPRET2_CONF"
+grep -qxF 'local DEF_HOLD = 600' "$ZAPRET2_LUA"
+grep -qxF 'local DEF_SH = 96' "$ZAPRET2_LUA"
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+[ ! -e "$tmp/mtproto-1.conf" ]
+
+# Матрица переключений: параметры каждого профиля сохраняются.
+check_root() { :; }
+ZAPRET2_PROFILE=v1 ZAPRET2_IOS=normal ZAPRET2_IOS_MSS=120
+ZAPRET2_V2_WIN=700 ZAPRET2_V2_LEN=200 ZAPRET2_V2_RELEASE=1800
+ZAPRET2_V3_HOLD=640 ZAPRET2_V3_TOTAL=60000 ZAPRET2_V3_CHOP=100
+ZAPRET2_PREV_PROFILE=v1
+zapret2_set_profile v2 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'hold=640' "$tmp/settings"
+grep -qxF 'prev=v2' "$tmp/settings"
+ZAPRET2_PROFILE=v2
+zapret2_set_profile v3 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--lua-desync=paws:mode=ts:hold=640:total=60000:seg=1300:tsback=120000:seqoff=1073741824:sh=100:shlimit=8192:ios=all' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'prev=v2' "$tmp/settings"
+ZAPRET2_PROFILE=v3
+zapret2_set_profile v1 900 300 1800 normal 120 640 60000 100 >/dev/null
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+grep -qF -- '--uid=65534:65534' "$ZAPRET2_CONF"
+grep -qF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
+refute 'paws' "$ZAPRET2_CONF"
+grep -qxF 'win=900' "$tmp/settings"
+grep -qxF 'hold=640' "$tmp/settings"
+grep -qxF 'prev=v1' "$tmp/settings"
+
+# Параметры v3 вне профиля только сохраняются, профиль не меняется.
+ZAPRET2_PROFILE=v1
+zapret2_v3_command set 700 61000 110 >/dev/null
+[ "$ZAPRET2_PROFILE" = v1 ] && [ "$ZAPRET2_V3_HOLD" = 700 ]
+grep -qxF 'hold=700' "$tmp/settings"
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+
+# on/off: возврат к профилю, действовавшему до v3, и его параметрам.
+zapret2_v3_command on >/dev/null
+grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
+grep -qF -- ':hold=700:' "$ZAPRET2_CONF"
+grep -qxF 'prev=v1' "$tmp/settings"
+ZAPRET2_PROFILE=v3
+zapret2_v3_command off >/dev/null
+grep -qxF 'PROFILE=v1' "$ZAPRET2_START_SCRIPT"
+grep -qxF 'prev=v1' "$tmp/settings"
+grep -qxF 'hold=700' "$tmp/settings"
+
+# Подпись статуса различает действующий профиль и сохранённые параметры v3.
+ZAPRET2_PROFILE=v3
+[ "$(zapret2_v3_command status)" = "Zapret2 v3 (ios+all) · окно=700 · поток=61000 · фрагмент=110 · возврат=v1" ]
+ZAPRET2_PROFILE=v1
+case "$(zapret2_v3_command status)" in
+    "Zapret2 v1 · параметры v3: окно=700 · поток=61000 · фрагмент=110") ;;
+    *) echo "подпись статуса v3"; exit 1 ;;
+esac
 echo OK

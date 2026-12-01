@@ -17,6 +17,9 @@ type Zapret2Change struct {
 	IOS       string `json:"ios"`
 	MSS       int    `json:"mss"`
 	Entry     string `json:"entry"`
+	Hold      int    `json:"hold"`
+	Total     int    `json:"total"`
+	Chop      int    `json:"chop"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -32,8 +35,10 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v2", "off"}, nil
 		case "v2":
 			return []string{"zapret2-v2", "on"}, nil
+		case "v3":
+			return []string{"zapret2-v3", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v1 или v2")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2 или v3")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {
@@ -44,13 +49,30 @@ func (z Zapret2Change) args() ([]string, error) {
 		}
 		return []string{"zapret2-v2", "set", strconv.Itoa(z.Win), strconv.Itoa(z.Len), strconv.Itoa(z.ReleaseAt)}, nil
 	case "ios":
-		if z.IOS != "on" && z.IOS != "off" {
-			return nil, fmt.Errorf("Выберите состояние профиля iOS")
+		switch z.IOS {
+		case "exclude", "split", "normal":
+		case "on":
+			z.IOS = "split"
+		case "off":
+			z.IOS = "normal"
+		default:
+			return nil, fmt.Errorf("Выберите режим iOS: exclude, split или normal")
 		}
 		if z.MSS < 64 || z.MSS > 1460 {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
 		}
-		return []string{"zapret2-v2", "ios", z.IOS, strconv.Itoa(z.MSS)}, nil
+		return []string{"zapret2-ios", "set", z.IOS, strconv.Itoa(z.MSS)}, nil
+	case "v3":
+		if z.Hold < 100 || z.Hold > 4000 {
+			return nil, fmt.Errorf("Укажите окно от 100 до 4000 байт")
+		}
+		if z.Total != 0 && (z.Total < 4096 || z.Total > 200000) {
+			return nil, fmt.Errorf("Укажите объём потока 0 или от 4096 до 200000 байт")
+		}
+		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
+			return nil, fmt.Errorf("Укажите фрагмент 0 или от 32 до 1460 байт")
+		}
+		return []string{"zapret2-v3", "set", strconv.Itoa(z.Hold), strconv.Itoa(z.Total), strconv.Itoa(z.Chop)}, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {

@@ -46,8 +46,13 @@ type Zapret2Status struct {
 	V2Win         string `json:"v2_win,omitempty"`
 	V2Len         string `json:"v2_len,omitempty"`
 	V2Release     string `json:"v2_release_at,omitempty"`
-	V2IOS         *bool  `json:"v2_ios,omitempty"`
+	IOS           string `json:"ios,omitempty"`
+	IOSMSS        string `json:"ios_mss,omitempty"`
+	V2IOS         *bool  `json:"v2_ios,omitempty"` // V2IOS и V2IOSMSS — прежние имена, нужны для скриптов до 1.8.9
 	V2IOSMSS      string `json:"v2_ios_mss,omitempty"`
+	V3Hold        string `json:"v3_hold,omitempty"`
+	V3Total       string `json:"v3_total,omitempty"`
+	V3Chop        string `json:"v3_chop,omitempty"`
 }
 
 // NftServerIPs mirrors `mtproxyl ips --json`.

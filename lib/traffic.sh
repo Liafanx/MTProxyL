@@ -1526,62 +1526,78 @@ show_metrics() {
     local me_rate_disp; [ "${me_att:-0}" -gt 0 ] && me_rate_disp="${me_rate}%" || me_rate_disp="—"
 
     local W=72
+    local -a rows=() widths=()
 
-    echo ""
-    echo -e "  ${BRIGHT_CYAN}${BOX_TL}$(_repeat "$BOX_H" $W)${BOX_TR}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}МЕТРИКИ ДВИЖКА${NC}$(printf '%*s' $((W - 16)))${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
+    rows+=("  ${BOLD}МЕТРИКИ ДВИЖКА${NC}")
+    rows+=("")
 
     # Шапка
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${DIM}Аптайм:${NC} $(format_duration "${uptime:-0}")   ${DIM}Upstream:${NC} ${up_color}${up_label}${NC}   ${DIM}Активных:${NC} ${c_cur:-0}   ${DIM}Writers:${NC} ${me_wa:-0}/${me_ww:-0}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
+    rows+=("  ${DIM}Аптайм:${NC} $(format_duration "${uptime:-0}")   ${DIM}Upstream:${NC} ${up_color}${up_label}${NC}   ${DIM}Активных:${NC} ${c_cur:-0}   ${DIM}Writers:${NC} ${me_wa:-0}/${me_ww:-0}")
+    rows+=("")
 
     # Соединения
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}Соединения${NC}$(printf '%*s' $((W - 12)))${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Всего:${NC} ${c_tot:-0}   ${DIM}Авториз.:${NC} ${BRIGHT_GREEN}${c_good}${NC}   ${DIM}Ошибки:${NC} ${BRIGHT_RED}${c_err}${NC}   ${DIM}Отбито проб:${NC} ${c_probe:-0}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+    rows+=("  ${BOLD}Соединения${NC}")
+    rows+=("    ${DIM}Всего:${NC} ${c_tot:-0}   ${DIM}Авториз.:${NC} ${BRIGHT_GREEN}${c_good}${NC}   ${DIM}Ошибки:${NC} ${BRIGHT_RED}${c_err}${NC}   ${DIM}Отбито проб:${NC} ${c_probe:-0}")
     # Разбивку ME/Direct движок отдаёт не всегда — с 3.5.x этих счётчиков нет.
     local c_split=""
     [ $(( ${c_me:-0} + ${c_dir:-0} )) -gt 0 ] && c_split="  (ME: ${c_me:-0}  Direct: ${c_dir:-0})"
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Активных:${NC} ${c_cur:-0}${c_split}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
+    rows+=("    ${DIM}Активных:${NC} ${c_cur:-0}${c_split}")
+    rows+=("")
 
     # Upstream
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}Upstream${NC}$(printf '%*s' $((W - 10)))${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Попыток:${NC} ${up_att:-0}   ${DIM}Успех:${NC} ${BRIGHT_GREEN}${up_ok:-0}${NC}   ${DIM}Ошибок:${NC} ${BRIGHT_RED}${up_fail:-0}${NC}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+    rows+=("  ${BOLD}Upstream${NC}")
+    rows+=("    ${DIM}Попыток:${NC} ${up_att:-0}   ${DIM}Успех:${NC} ${BRIGHT_GREEN}${up_ok:-0}${NC}   ${DIM}Ошибок:${NC} ${BRIGHT_RED}${up_fail:-0}${NC}")
 
     while IFS='|' read -r _ bk bn ok fail pct; do
         local ppct
         ppct=$(awk -v p="$pct" 'BEGIN{if(p+0<0) print "—"; else printf "%.0f%%", p}')
-        echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}      ${DIM}${bn}${NC}  ${ok} ок  ${fail} ош  (${ppct})$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+        rows+=("      ${DIM}${bn}${NC}  ${ok} ок  ${fail} ош  (${ppct})")
     done < <(echo "$parsed" | grep '^D|')
-    echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
+    rows+=("")
 
     # Пользователи
     local user_lines
     user_lines=$(echo "$parsed" | grep '^U|' | sort -t'|' -k3 -rn)
     if [ -n "$user_lines" ]; then
-        echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}Пользователи${NC}$(printf '%*s' $((W - 14)))${BRIGHT_CYAN}${BOX_V}${NC}"
+        rows+=("  ${BOLD}Пользователи${NC}")
         while IFS='|' read -r _ uname ucur utot urx utx uips; do
-            echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${GREEN}${SYM_OK}${NC} ${BOLD}${uname}${NC}  акт: ${ucur}  всего: ${utot}  ${SYM_DOWN} $(format_bytes "$urx")  ${SYM_UP} $(format_bytes "$utx")  IP: ${uips}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+            rows+=("    ${GREEN}${SYM_OK}${NC} ${BOLD}${uname}${NC}  акт: ${ucur}  всего: ${utot}  ${SYM_DOWN} $(format_bytes "$urx")  ${SYM_UP} $(format_bytes "$utx")  IP: ${uips}")
         done <<< "$user_lines"
-        echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
+        rows+=("")
     fi
 
     # ME Health
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}ME Health${NC}$(printf '%*s' $((W - 11)))${BRIGHT_CYAN}${BOX_V}${NC}"
-    echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Переподкл.:${NC} ${me_ok:-0}/${me_att:-0} (${me_rate_disp})   ${DIM}Writers:${NC} ${me_wa:-0} акт. / ${me_ww:-0} warm$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-    [ "${me_quar:-0}" -gt 0 ] && echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Карантин endpoint:${NC} ${YELLOW}${me_quar}${NC}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-    [ "${me_crc:-0}"  -gt 0 ] && echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}CRC несовпадений:${NC} ${YELLOW}${me_crc}${NC}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-    [ "${pool:-0}"    -gt 0 ] && echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Writers draining:${NC} ${pool}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+    rows+=("  ${BOLD}ME Health${NC}")
+    rows+=("    ${DIM}Переподкл.:${NC} ${me_ok:-0}/${me_att:-0} (${me_rate_disp})   ${DIM}Writers:${NC} ${me_wa:-0} акт. / ${me_ww:-0} warm")
+    [ "${me_quar:-0}" -gt 0 ] && rows+=("    ${DIM}Карантин endpoint:${NC} ${YELLOW}${me_quar}${NC}")
+    [ "${me_crc:-0}"  -gt 0 ] && rows+=("    ${DIM}CRC несовпадений:${NC} ${YELLOW}${me_crc}${NC}")
+    [ "${pool:-0}"    -gt 0 ] && rows+=("    ${DIM}Writers draining:${NC} ${pool}")
 
     # Безопасность (если есть проблемы)
     if [ "${desync:-0}" -gt 0 ] || [ "${padinv:-0}" -gt 0 ]; then
-        echo -e "  ${BRIGHT_CYAN}${BOX_LT}$(_repeat "$BOX_H" $W)${BOX_RT}${NC}"
-        echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}  ${BOLD}Безопасность${NC}$(printf '%*s' $((W - 14)))${BRIGHT_CYAN}${BOX_V}${NC}"
-        [ "${desync:-0}"  -gt 0 ] && echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Desync событий:${NC}   ${YELLOW}${desync}${NC}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
-        [ "${padinv:-0}"  -gt 0 ] && echo -e "  ${BRIGHT_CYAN}${BOX_V}${NC}    ${DIM}Невалидный padding:${NC} ${YELLOW}${padinv}${NC}$(printf '%*s' 1)${BRIGHT_CYAN}${BOX_V}${NC}"
+        rows+=("")
+        rows+=("  ${BOLD}Безопасность${NC}")
+        [ "${desync:-0}"  -gt 0 ] && rows+=("    ${DIM}Desync событий:${NC}   ${YELLOW}${desync}${NC}")
+        [ "${padinv:-0}"  -gt 0 ] && rows+=("    ${DIM}Невалидный padding:${NC} ${YELLOW}${padinv}${NC}")
     fi
 
-    echo -e "  ${BRIGHT_CYAN}${BOX_BL}$(_repeat "$BOX_H" $W)${BOX_BR}${NC}"
-    echo ""
+    # Размер рамки считаем по тексту без ANSI-цветов; длинные строки не обрезаем.
+    local row width rule i
+    for row in "${rows[@]}"; do
+        width=$(LC_ALL=C.UTF-8 _strlen "$row")
+        widths+=("$width")
+        if (( width > W )); then W=$width; fi
+    done
+    rule=$(_repeat "$BOX_H" "$W")
+    printf '\n  %b\n' "${BRIGHT_CYAN}${BOX_TL}${rule}${BOX_TR}${NC}"
+    for i in "${!rows[@]}"; do
+        row=${rows[i]}
+        if [[ -z "$row" ]]; then
+            printf '  %b\n' "${BRIGHT_CYAN}${BOX_LT}${rule}${BOX_RT}${NC}"
+        else
+            printf '  %b%b%*s%b\n' "${BRIGHT_CYAN}${BOX_V}${NC}" "$row" \
+                "$((W - widths[i]))" '' "${BRIGHT_CYAN}${BOX_V}${NC}"
+        fi
+    done
+    printf '  %b\n\n' "${BRIGHT_CYAN}${BOX_BL}${rule}${BOX_BR}${NC}"
 }

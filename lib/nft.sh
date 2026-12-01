@@ -120,8 +120,14 @@ ZAPRET2_DEFAULT_WIN_ACK="10"
 ZAPRET2_DEFAULT_V2_WIN="768"
 ZAPRET2_DEFAULT_V2_LEN="256"
 ZAPRET2_DEFAULT_V2_RELEASE="1400"
-ZAPRET2_DEFAULT_V2_IOS="on"
-ZAPRET2_DEFAULT_V2_IOS_MSS="92"
+ZAPRET2_DEFAULT_IOS="exclude"
+ZAPRET2_DEFAULT_IOS_MSS="92"
+# Профиль для новой установки: v3 обрабатывает всех клиентов, включая iOS.
+ZAPRET2_DEFAULT_PROFILE="v3"
+ZAPRET2_DEFAULT_V3_HOLD="500"
+ZAPRET2_DEFAULT_V3_TOTAL="55296"
+ZAPRET2_DEFAULT_V3_CHOP="92"
+ZAPRET2_DEFAULT_PREV_PROFILE="v2"
 # nobody:nogroup — под них nfqws2 сбрасывает привилегии. Без явного --uid он
 # берёт своё значение по умолчанию и в LXC падает на setgroups.
 ZAPRET2_DEFAULT_UID="65534"
@@ -136,12 +142,16 @@ ZAPRET2_DEBUG="false"
 ZAPRET2_DEBUG_LOG="/var/log/mtproxyl-nfqws2.log"
 ZAPRET2_WIN_SYNACK="$ZAPRET2_DEFAULT_WIN_SYNACK"
 ZAPRET2_WIN_ACK="$ZAPRET2_DEFAULT_WIN_ACK"
-ZAPRET2_PROFILE="v2"
+ZAPRET2_PROFILE="$ZAPRET2_DEFAULT_PROFILE"
 ZAPRET2_V2_WIN="$ZAPRET2_DEFAULT_V2_WIN"
 ZAPRET2_V2_LEN="$ZAPRET2_DEFAULT_V2_LEN"
 ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
-ZAPRET2_V2_IOS="$ZAPRET2_DEFAULT_V2_IOS"
-ZAPRET2_V2_IOS_MSS="$ZAPRET2_DEFAULT_V2_IOS_MSS"
+ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS"
+ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
+ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
+ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
+ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
 ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
 ZAPRET2_GID="$ZAPRET2_DEFAULT_GID"
 # Доп. порты/диапазоны для --filter-tcp, через запятую (напр. "8443,9000-9100").
@@ -246,8 +256,12 @@ ZAPRET2_PROFILE='${ZAPRET2_PROFILE}'
 ZAPRET2_V2_WIN='${ZAPRET2_V2_WIN}'
 ZAPRET2_V2_LEN='${ZAPRET2_V2_LEN}'
 ZAPRET2_V2_RELEASE='${ZAPRET2_V2_RELEASE}'
-ZAPRET2_V2_IOS='${ZAPRET2_V2_IOS}'
-ZAPRET2_V2_IOS_MSS='${ZAPRET2_V2_IOS_MSS}'
+ZAPRET2_IOS='${ZAPRET2_IOS}'
+ZAPRET2_IOS_MSS='${ZAPRET2_IOS_MSS}'
+ZAPRET2_V3_HOLD='${ZAPRET2_V3_HOLD}'
+ZAPRET2_V3_TOTAL='${ZAPRET2_V3_TOTAL}'
+ZAPRET2_V3_CHOP='${ZAPRET2_V3_CHOP}'
+ZAPRET2_PREV_PROFILE='${ZAPRET2_PREV_PROFILE}'
 ZAPRET2_EXTRA_PORTS='${ZAPRET2_EXTRA_PORTS}'
 ZAPRET2_PORT='${ZAPRET2_PORT}'
 ZAPRET2_FILTER_IP_ENABLED='${ZAPRET2_FILTER_IP_ENABLED}'
@@ -277,9 +291,11 @@ EOF
 }
 
 load_nft_settings() {
-    ZAPRET2_PROFILE=v2
+    ZAPRET2_PROFILE="$ZAPRET2_DEFAULT_PROFILE"
+    ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS" ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
     [ -f "$NFT_CONF" ] || return 0
     local _have_ios_detect="false" _have_zapret2_profile="false"
+    local _have_ios="false" _legacy_v2_ios="" _legacy_v2_ios_mss=""
     while IFS= read -r _line; do
         [[ "$_line" =~ ^[[:space:]]*# ]] && continue
         [[ "$_line" =~ ^[[:space:]]*$ ]] && continue
@@ -304,16 +320,24 @@ load_nft_settings() {
                 ZAPRET2_APPLIED|ZAPRET2_SERVICE_ENABLED|\
                 ZAPRET2_OUT_RANGE|ZAPRET2_IN_RANGE|ZAPRET2_SPLIT_LEN|\
                 ZAPRET2_WIN_SYNACK|ZAPRET2_WIN_ACK|ZAPRET2_EXTRA_PORTS|\
-                ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_V2_IOS|ZAPRET2_V2_IOS_MSS|\
+                ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_IOS|ZAPRET2_IOS_MSS|\
+                ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_PREV_PROFILE|\
                 ZAPRET2_PORT|ZAPRET2_FILTER_IP_ENABLED|ZAPRET2_FILTER_IP|\
                 ZAPRET2_EXCLUDE_IFACES|\
                 ZAPRET2_QNUM|ZAPRET2_FWMARK|ZAPRET2_DEBUG|ZAPRET2_ORIG_TW_REUSE|\
                 ZAPRET2_UID|ZAPRET2_GID|ZAPRET2_HOOK|ZAPRET2_INSTANCES|ZAPRET2_QUEUE_LIMIT)
                     printf -v "$_key" '%s' "$_val"
                     [ "$_key" = "NFT_IOS_DETECT" ] && _have_ios_detect="true"
+                    [ "$_key" = "ZAPRET2_IOS" ] && _have_ios="true"
+                    ;;
+                ZAPRET2_V2_IOS)
+                    _legacy_v2_ios="$_val"
+                    ;;
+                ZAPRET2_V2_IOS_MSS)
+                    _legacy_v2_ios_mss="$_val"
                     ;;
                 ZAPRET2_PROFILE)
-                    if [[ "$_val" == v1 || "$_val" == v2 ]]; then
+                    if [[ "$_val" == v1 || "$_val" == v2 || "$_val" == v3 ]]; then
                         ZAPRET2_PROFILE="$_val"
                         _have_zapret2_profile=true
                     fi
@@ -356,6 +380,32 @@ load_nft_settings() {
                 NFT_IOS_DETECT="fingerprint"
             fi
             ;;
+    esac
+
+    # Старый ключ v2 IOS=on|off: on — только дробление ServerHello, off — общая обработка.
+    if [ "$_have_ios" != "true" ] && [ -n "$_legacy_v2_ios" ]; then
+        case "$_legacy_v2_ios" in
+            on) ZAPRET2_IOS="split" ;;
+            off) ZAPRET2_IOS="normal" ;;
+        esac
+        [ -n "$_legacy_v2_ios_mss" ] && ZAPRET2_IOS_MSS="$_legacy_v2_ios_mss"
+    fi
+    case "$ZAPRET2_IOS" in
+        exclude|split|normal) ;;
+        *) ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS" ;;
+    esac
+    if [[ ! "$ZAPRET2_IOS_MSS" =~ ^[0-9]+$ ]] || [ "$ZAPRET2_IOS_MSS" -lt 64 ] || [ "$ZAPRET2_IOS_MSS" -gt 1460 ]; then
+        ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
+    fi
+
+    zapret2_validate_v3 "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP" || {
+        ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
+        ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
+        ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+    }
+    case "$ZAPRET2_PREV_PROFILE" in
+        v1|v2) ;;
+        *) ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE" ;;
     esac
 }
 
@@ -1424,6 +1474,9 @@ zapret2_find_free_queue() {
 
 # Число экземпляров nfqws2 из ZAPRET2_INSTANCES.
 zapret2_instance_count() {
+    # Пейсер ведёт общий счётчик на процесс: несколько экземпляров делили бы
+    # лимит между собой.
+    [ "$ZAPRET2_PROFILE" = v3 ] && { echo 1; return 0; }
     local _n="${ZAPRET2_INSTANCES:-auto}"
     if [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ]; then
         [ "$_n" -le 16 ] || _n=16
@@ -1527,6 +1580,11 @@ zapret2_status() {
         [ "${ZAPRET2_HOOK:-auto}" = "auto" ] || _br="${_br} hook=${ZAPRET2_HOOK}"
         local _params="len=${ZAPRET2_SPLIT_LEN} win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}"
         [ "$ZAPRET2_PROFILE" != v2 ] || _params="len=${ZAPRET2_V2_LEN} win=${ZAPRET2_V2_WIN}"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            _params="hold=${ZAPRET2_V3_HOLD} total=${ZAPRET2_V3_TOTAL} sh=${ZAPRET2_V3_CHOP}"
+            echo -e "${GREEN}активен${NC} (v3 ${_params}${_extra}${_br})${_dbg}"
+            return
+        fi
         echo -e "${GREEN}активен${NC} (${ZAPRET2_PROFILE} out-range=${ZAPRET2_OUT_RANGE} ${_params}${_extra}${_br})${_dbg}"
     else
         echo -e "${YELLOW}установлен, остановлен${NC}"
@@ -1786,23 +1844,51 @@ zapret2_write_conf() {
 }
 
 zapret2_write_instance_conf() {
-    local _i="$1" _port="$2" _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
+    local _i="$1" _port="$2" _dst="${3:-}" _profile="${4:-$ZAPRET2_PROFILE}"
+    local _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
     local _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
-    local _conf _source _excludes _exclude_file _managed
-    if [ "$ZAPRET2_PROFILE" = v2 ]; then _out=a; _in=a; fi
+    local _conf _live _source _excludes _exclude_file _managed
+    if [ "$_profile" = v2 ] || [ "$_profile" = v3 ]; then _out=a; _in=a; fi
     [ "$_i" -eq 0 ] || _log="${ZAPRET2_DEBUG_LOG%.log}-${_i}.log"
     [ "${ZAPRET2_DEBUG:-false}" = "true" ] && _debug_line="--debug=@${_log}"
 
-    _conf=$(zapret2_instance_conf "$_i")
+    _live=$(zapret2_instance_conf "$_i")
+    _conf="$_live"
+    [ -n "$_dst" ] && _conf="$_dst"
     _exclude_file=$(zapret2_exclude_file)
     _managed="--ipset-exclude=$_exclude_file"
-    _source="$_conf"
+    _source="$_live"
     [ -f "$_source" ] || _source="$ZAPRET2_CONF"
     _excludes=$(awk -v managed="$_managed" '
         /^--new(=|$)/ {exit} /^--ipset-exclude(-ip)?=/ && $0 != managed {print}
     ' "$_source" 2>/dev/null || true)
     if [ -f "$_exclude_file" ]; then
         _excludes="${_excludes:+$_excludes$'\n'}$_managed"
+    fi
+    if [ "$_profile" = v3 ]; then
+        local _hold="$ZAPRET2_V3_HOLD" _total="$ZAPRET2_V3_TOTAL" _chop="$ZAPRET2_V3_CHOP" _ios="split"
+        [ "$ZAPRET2_IOS" = normal ] && _ios="all"
+        zapret2_validate_v3 "$_hold" "$_total" "$_chop" || {
+            _hold="$ZAPRET2_DEFAULT_V3_HOLD"
+            _total="$ZAPRET2_DEFAULT_V3_TOTAL"
+            _chop="$ZAPRET2_DEFAULT_V3_CHOP"
+        }
+        cat > "$_conf" << EOF
+--qnum $(( ZAPRET2_QNUM + _i ))
+--fwmark=${ZAPRET2_FWMARK}
+--server
+${_debug_line}
+--lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
+--lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--filter-tcp=${_port}
+${_excludes}
+--out-range=a
+--in-range=a
+--payload-disable=all
+--lua-desync=paws:mode=ts:hold=${_hold}:total=${_total}:seg=1300:tsback=120000:seqoff=1073741824:sh=${_chop}:shlimit=8192:ios=${_ios}
+--new
+EOF
+        return
     fi
     cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
@@ -1823,6 +1909,70 @@ ${_excludes}
 EOF
 }
 
+# Общий блок iOS для профилей v1/v2/v3. Отпечаток SYN отличает iOS от
+# остальных клиентов, дробление ServerHello режет ответ на куски ios_mss.
+# ios_mss = 0 — блок не активен, поток обрабатывается как обычный.
+_zapret2_ios_lua() {
+    local _mss="${1:-0}"
+    cat << LUAEOF
+local ios_mss, ios_limit = ${_mss}, 8192
+local sequence_space = 4294967296
+
+local function is_ios_syn(tcp)
+    if tcp.th_win ~= 65535 or not tcp.options then return false end
+    local o, n = tcp.options, #tcp.options
+    if n == 8 and o[8].kind == 0 then n = 7 end
+    return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
+        o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
+end
+
+local function ios_client_data(ctx, state, tcp, payload)
+    local offset = (tcp.th_seq - state.ack0) % sequence_space
+    if state.hello_end then
+        if state.ios_reply and offset >= state.hello_end and offset < sequence_space / 2 then
+            instance_cutoff(ctx, nil)
+        end
+    elseif offset < 6 then
+        -- Собираем первые шесть байт даже при разбитом заголовке TLS.
+        local h = state.hello_header or {}
+        state.hello_header = h
+        for i = 1, math.min(#payload, 6 - offset) do h[offset + i] = payload:byte(i) end
+        if h[1] and h[2] and h[3] and h[4] and h[5] and h[6] then
+            local size = h[4] * 256 + h[5]
+            if h[1] == 22 and h[2] == 3 and h[6] == 1 and size >= 4 and size <= 16384 then
+                state.hello_end = 5 + size
+            else
+                instance_cutoff(ctx, nil)
+            end
+        end
+    end
+    return VERDICT_PASS
+end
+
+local function ios_server_data(ctx, desync, state, tcp, payload)
+    if #payload == 0 then return VERDICT_PASS end
+    if not state.ios_server_seq then return VERDICT_PASS end
+    local offset = (tcp.th_seq - state.ios_server_seq) % sequence_space
+    if not state.hello_end or offset >= ios_limit then
+        instance_cutoff(ctx, nil)
+        return VERDICT_PASS
+    end
+    state.ios_reply = true
+    local limit = math.min(#payload, ios_limit - offset)
+    if limit <= ios_mss then return VERDICT_PASS end
+    -- Инъекции получают штатную метку nfqws2 и проходят мимо очереди.
+    for off = 0, limit - 1, ios_mss do
+        local piece = payload:sub(off + 1, math.min(off + ios_mss, limit))
+        if not rawsend_payload_segmented(desync, piece, off) then return VERDICT_PASS end
+    end
+    if limit < #payload and not rawsend_payload_segmented(desync, payload:sub(limit + 1), limit) then
+        return VERDICT_PASS
+    end
+    return VERDICT_DROP
+end
+LUAEOF
+}
+
 zapret2_write_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     mkdir -p "$(dirname "$_dst")" || return 1
@@ -1830,65 +1980,312 @@ zapret2_write_lua() {
         zapret2_write_v2_lua "$_dst"
         return
     fi
+    if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        zapret2_write_paws_lua "$_dst"
+        return
+    fi
+    local _ios_mss=0
+    [ "$ZAPRET2_IOS" != split ] || _ios_mss="$ZAPRET2_IOS_MSS"
     cat > "$_dst" << LUAEOF
 -- Zapret2 MTProto fix — MTProxyL
--- Серверный обход: disorder + badsum + window control + iOS fwmark bypass
+-- Серверный обход: disorder + badsum + window control
 -- https://github.com/Liafanx/MTProxyL
+$(_zapret2_ios_lua "$_ios_mss")
 
 function lets_resend(ctx, desync)
-    -- iOS fingerprint bypass: пропускаем через fwmark без обработки
-    if bitand(desync.dis.tcp.th_flags, TH_SYN + TH_ACK) == TH_SYN then
-        -- nfqws2 с v1.0.5 отрезает завершающий EOL, до него — оставляет
-        local o = desync.dis.tcp.options
-        local n = #o
-        if n == 8 and o[8].kind == 0 then n = 7 end
-        if desync.dis.tcp.th_win == 65535 and n == 7 and
-           o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
-           o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and
-           o[7].kind == 4 then
-            instance_cutoff(ctx, nil)
-            desync.arg.fwmark = 0x40000
-            rawsend_dissect_segmented(desync)
-            return VERDICT_DROP
-        end
+    local dis = desync.dis
+    local tcp = dis.tcp
+    local payload = dis.payload or ""
+    local state = desync.track and desync.track.lua_state
+    if not tcp then return VERDICT_PASS end
+    local flags = tcp.th_flags
+    if bitand(flags, TH_FIN + TH_RST) ~= 0 then return VERDICT_PASS end
+
+    -- Клиентский SYN: iOS обрабатываем только дроблением ServerHello.
+    if state and not desync.outgoing and bitand(flags, TH_SYN + TH_ACK) == TH_SYN then
+        state.ios = ios_mss > 0 and is_ios_syn(tcp)
+        return VERDICT_PASS
     end
 
-    -- SYN+ACK: запоминаем ack и зажимаем окно
-    if bitand(desync.dis.tcp.th_flags, TH_SYN + TH_ACK) == (TH_SYN + TH_ACK) then
-        desync.track.lua_state["ack0"] = desync.dis.tcp.th_ack
-        desync.dis.tcp.th_win = ${ZAPRET2_WIN_SYNACK}
-        return VERDICT_MODIFY
-    end
-
-    -- Пустые ACK: зажимаем окно, отпускаем после первого payload
-    if direction_check(desync) and bitand(desync.dis.tcp.th_flags, TH_SYN + TH_ACK) == (TH_ACK) then
-        local ack0 = desync.track and desync.track.lua_state["ack0"]
-        if ack0 and (desync.dis.tcp.th_ack - ack0 >= ${ZAPRET2_WIN_SYNACK}) then
-            instance_cutoff(ctx, true)
-            desync.arg.fwmark = 0x40000
-            rawsend_dissect_segmented(desync)
-            return VERDICT_DROP
+    if desync.outgoing then
+        -- SYN+ACK: запоминаем ack и зажимаем окно
+        if bitand(flags, TH_SYN + TH_ACK) == (TH_SYN + TH_ACK) then
+            if not state then return VERDICT_PASS end
+            state.ack0 = tcp.th_ack
+            if state.ios then
+                state.ios_server_seq = (tcp.th_seq + 1) % sequence_space
+                return VERDICT_PASS
+            end
+            tcp.th_win = ${ZAPRET2_WIN_SYNACK}
+            return VERDICT_MODIFY
         end
-        desync.dis.tcp.th_win = ${ZAPRET2_WIN_ACK}
-        return VERDICT_MODIFY
+        if state and state.ios then return ios_server_data(ctx, desync, state, tcp, payload) end
+        -- Пустые ACK: зажимаем окно, отпускаем после первого payload
+        if bitand(flags, TH_SYN + TH_ACK) == TH_ACK then
+            local ack0 = state and state.ack0
+            if ack0 and (tcp.th_ack - ack0 >= ${ZAPRET2_WIN_SYNACK}) then
+                instance_cutoff(ctx, true)
+                desync.arg.fwmark = 0x40000
+                rawsend_dissect_segmented(desync)
+                return VERDICT_DROP
+            end
+            tcp.th_win = ${ZAPRET2_WIN_ACK}
+            return VERDICT_MODIFY
+        end
+    elseif state and state.ios then
+        if #payload == 0 then return VERDICT_PASS end
+        return ios_client_data(ctx, state, tcp, payload)
     end
 
     -- Только первый data-пакет клиента
-    if #desync.dis.payload == 0 or desync.track == nil or desync.track.pos.client.tcp.rseq ~= 1 then
+    if #payload == 0 or desync.track == nil or desync.track.pos.client.tcp.rseq ~= 1 then
         return VERDICT_PASS
     end
 
     -- Split на 3 части, средняя с badsum (disorder)
     local len = ${ZAPRET2_SPLIT_LEN}
-    local first  = string.sub(desync.dis.payload, 1, len)
-    local second = string.sub(desync.dis.payload, len + 1, 2 * len)
-    local third  = string.sub(desync.dis.payload, 2 * len + 1)
+    local first  = string.sub(payload, 1, len)
+    local second = string.sub(payload, len + 1, 2 * len)
+    local third  = string.sub(payload, 2 * len + 1)
     rawsend_payload_segmented(desync, first)
     rawsend_payload_segmented(desync, third, 2 * len)
     desync.arg["badsum"] = true
     rawsend_payload_segmented(desync, second, len)
     instance_cutoff(ctx, false)
     return VERDICT_DROP
+end
+LUAEOF
+    [ "$?" -eq 0 ] || return 1
+    if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
+}
+
+zapret2_write_paws_lua() {
+    local _dst="${1:-$ZAPRET2_LUA}" _hold _total _chop
+    _hold="$ZAPRET2_V3_HOLD" _total="$ZAPRET2_V3_TOTAL" _chop="$ZAPRET2_V3_CHOP"
+    zapret2_validate_v3 "$_hold" "$_total" "$_chop" || {
+        _hold="$ZAPRET2_DEFAULT_V3_HOLD"
+        _total="$ZAPRET2_DEFAULT_V3_TOTAL"
+        _chop="$ZAPRET2_DEFAULT_V3_CHOP"
+    }
+    cat > "$_dst" << LUAEOF
+-- Zapret2 MTProto fix v3 — MTProxyL
+-- Профиль ios+all: обработка всех клиентов на этапе рукопожатия.
+-- https://github.com/Liafanx/MTProxyL
+
+local SEQ_SPACE = 4294967296
+local DEF_HOLD = ${_hold}
+local DEF_TOTAL = ${_total}
+local DEF_SEG = 1300
+local DEF_TSBACK = 120000
+local DEF_SEQOFF = 0x40000000
+local DEF_HOLDWIN = ${_hold}
+local DEF_SH = ${_chop}
+local DEF_SHLIMIT = 8192
+local DEF_BANNER = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5\r\n"
+local TAIL_CAP = 8192
+
+-- string.unpack в песочнице nfqws2 недоступен — считаем байты вручную.
+local function u32be(d, pos)
+	return d:byte(pos) * 16777216 + d:byte(pos + 1) * 65536 + d:byte(pos + 2) * 256 + d:byte(pos + 3)
+end
+
+local function u32bin(v)
+	v = v % SEQ_SPACE
+	return string.char(math.floor(v / 16777216) % 256,
+		math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256)
+end
+
+local function is_ios_syn(tcp)
+	if tcp.th_win ~= 65535 or not tcp.options then return false end
+	local o, n = tcp.options, #tcp.options
+	if n == 8 and o[8].kind == 0 then n = 7 end
+	return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
+		o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
+end
+
+local function ts_shift(dis, delta)
+	local tcp = dis.tcp
+	if not tcp or not tcp.options then return false end
+	local i = find_tcp_option(tcp.options, TCP_KIND_TS)
+	if not i then return false end
+	local d = tcp.options[i].data
+	if not d or #d < 8 then return false end
+	local tsval = u32be(d, 1)
+	local tsecr = d:sub(5, 8)
+	tcp.options[i].data = u32bin(tsval - delta) .. tsecr
+	return true
+end
+
+local function piece(banner, off, len)
+	local s = off == 0 and banner or ""
+	if #s >= len then return s:sub(1, len) end
+	local fill = "0123456789abcdef"
+	local need = len - #s
+	local reps = math.ceil(need / #fill)
+	return s .. string.rep(fill, reps):sub(1, need)
+end
+
+local function fake_desync(desync, dis)
+	return {
+		dis = dis,
+		arg = {},
+		ifout = nil,
+		fwmark = desync.fwmark,
+		tcp_mss = desync.tcp_mss or 1400,
+		outgoing = false,
+		track = desync.track,
+	}
+end
+
+local function send_fakes(desync, state, opt)
+	local dis = deepcopy(desync.dis)
+	local ok
+	if opt.mode == "badseq" then
+		dis.tcp.th_seq = (dis.tcp.th_seq + opt.seqoff) % SEQ_SPACE
+		ok = true
+	else
+		ok = ts_shift(dis, opt.tsback)
+	end
+	dis.payload = ""
+	local fake = {
+		dis = dis,
+		arg = {},
+		ifout = desync.ifout,
+		fwmark = desync.fwmark,
+		tcp_mss = desync.tcp_mss or 1400,
+		outgoing = true,
+		track = desync.track,
+	}
+	local sent = 0
+	for off = 0, opt.total - 1, opt.seg do
+		local len = math.min(opt.seg, opt.total - off)
+		if not rawsend_payload_segmented(fake, piece(opt.banner, off, len), off) then break end
+		sent = sent + len
+	end
+	DLOG("paws: sent "..sent.." mode="..opt.mode.." ok="..tostring(ok).." seqoff="..opt.seqoff)
+	return sent
+end
+
+local function flush_tail(desync, state)
+	local list = state.paws_pending
+	if not list then return 0 end
+	local total = 0
+	for i = 1, #list do
+		local p = list[i]
+		if rawsend_payload_segmented(fake_desync(desync, p.dis), p.dis.payload) then
+			total = total + #p.dis.payload
+		end
+	end
+	state.paws_pending = nil
+	return total
+end
+
+local function stash(state, dis, payload, seq_off)
+	if not state.paws_pending then state.paws_pending = {} end
+	local used = state.paws_bytes or 0
+	if used + #payload > TAIL_CAP then return end
+	local d = deepcopy(dis)
+	d.payload = payload
+	if seq_off and seq_off ~= 0 then d.tcp.th_seq = d.tcp.th_seq + seq_off end
+	table.insert(state.paws_pending, { dis = d })
+	state.paws_bytes = used + #payload
+end
+
+function paws(ctx, desync)
+	local dis = desync.dis
+	local tcp = dis.tcp
+	local state = desync.track and desync.track.lua_state
+	if not tcp or not state then return VERDICT_PASS end
+	local flags = tcp.th_flags
+	if bitand(flags, TH_FIN + TH_RST) ~= 0 then return VERDICT_PASS end
+	local payload = dis.payload or ""
+	local hold = tonumber(desync.arg.hold) or DEF_HOLD
+	local mode = desync.arg.mode or "ts"
+	local ios_mode = desync.arg.ios or "all"
+
+	if desync.outgoing then
+		if bitand(flags, TH_SYN + TH_ACK) == TH_SYN + TH_ACK then
+			if state.paws_ios then
+				state.paws_sisn = tcp.th_seq
+				state.paws_ok = true
+				state.paws_ready = true
+				DLOG("paws: ios chop only")
+				return VERDICT_PASS
+			end
+			state.paws_client0 = tcp.th_ack
+			state.paws_sisn = tcp.th_seq
+			local has_ts = find_tcp_option(tcp.options, TCP_KIND_TS) ~= nil
+			-- Клиентам без TCP-timestamps отправляем внеоконный вариант.
+			local effmode = mode
+			if mode ~= "chop" and mode ~= "badseq" and not has_ts then effmode = "badseq" end
+			state.paws_effmode = effmode
+			state.paws_ok = (effmode == "badseq") or (mode == "chop") or has_ts
+			DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts))
+			if mode == "chop" then state.paws_ready = true; return VERDICT_PASS end
+			local hw = tonumber(desync.arg.holdwin) or DEF_HOLDWIN
+			if state.paws_ok and hw > 0 then
+				tcp.th_win = hw
+				state.paws_holdwin = hw
+				DLOG("paws: synack win "..hw)
+				return VERDICT_MODIFY
+			end
+			return VERDICT_PASS
+		end
+		if state.paws_ok and not state.paws_ready and #payload == 0
+				and bitand(flags, TH_ACK) ~= 0 then
+			local acked = (tcp.th_ack - (state.paws_client0 or 0)) % SEQ_SPACE
+			if state.paws_client0 and acked >= hold then
+				send_fakes(desync, state, {
+					mode = state.paws_effmode or mode,
+					total = tonumber(desync.arg.total) or DEF_TOTAL,
+					seg = tonumber(desync.arg.seg) or DEF_SEG,
+					tsback = tonumber(desync.arg.tsback) or DEF_TSBACK,
+					seqoff = tonumber(desync.arg.seqoff) or DEF_SEQOFF,
+					banner = desync.arg.banner or DEF_BANNER,
+				})
+				state.paws_ready = true
+				local sent = flush_tail(desync, state)
+				DLOG("paws: tail flushed "..sent)
+			end
+			return VERDICT_PASS
+		end
+		if state.paws_ok and state.paws_ready and #payload > 0 and state.paws_sisn then
+			local sh = tonumber(desync.arg.sh) or DEF_SH
+			local lim = tonumber(desync.arg.shlimit) or DEF_SHLIMIT
+			local offset = (tcp.th_seq - (state.paws_sisn + 1)) % SEQ_SPACE
+			if sh > 0 and offset < lim then
+				for off = 0, #payload - 1, sh do
+					rawsend_payload_segmented(desync, payload:sub(off + 1, off + sh), off)
+				end
+				DLOG("paws: sh chopped "..#payload.." by "..sh.." at "..offset)
+				return VERDICT_DROP
+			end
+		end
+		return VERDICT_PASS
+	end
+
+	-- iOS в профиле v3: только фрагментация ответа, без придержания и служебного потока.
+	if ios_mode ~= "all" and #payload == 0 and bitand(flags, TH_SYN + TH_ACK) == TH_SYN and is_ios_syn(tcp) then
+		state.paws_ios = true
+		DLOG("paws: ios client")
+		return VERDICT_PASS
+	end
+
+	-- Входящие данные клиента.
+	if #payload == 0 or not state.paws_client0 or not state.paws_ok then return VERDICT_PASS end
+	if state.paws_ready then return VERDICT_PASS end
+	local offset = (tcp.th_seq - state.paws_client0) % SEQ_SPACE
+	if not state.paws_hold then
+		if offset ~= 0 or #payload <= hold then return VERDICT_PASS end
+		state.paws_hold = true
+		local head = payload:sub(1, hold)
+		if not rawsend_payload_segmented(desync, head) then return VERDICT_PASS end
+		if #payload > hold then stash(state, dis, payload:sub(hold + 1), hold) end
+		DLOG("paws: hold "..hold.." of "..#payload)
+		return VERDICT_DROP
+	end
+	stash(state, dis, payload, 0)
+	return VERDICT_DROP
 end
 LUAEOF
     [ "$?" -eq 0 ] || return 1
@@ -1902,10 +2299,30 @@ zapret2_validate_v2() {
 }
 
 zapret2_validate_v2_extra() {
-    local _release="$1" _ios="$2" _mss="$3"
-    [[ "$_ios" == on || "$_ios" == off ]] &&
-        [[ "$_release" =~ ^[1-9][0-9]{0,4}$ && "$_mss" =~ ^[1-9][0-9]{0,3}$ ]] &&
-        [ "$_release" -le 65535 ] && [ "$_mss" -ge 64 ] && [ "$_mss" -le 1460 ]
+    local _release="$1" _ios="${2:-$ZAPRET2_IOS}" _mss="${3:-$ZAPRET2_IOS_MSS}"
+    [[ "$_release" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$_release" -le 65535 ] &&
+        zapret2_validate_ios "$_ios" "$_mss"
+}
+
+zapret2_validate_ios() {
+    case "$1" in exclude|split|normal) ;; *) return 1 ;; esac
+    [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$2" -ge 64 ] && [ "$2" -le 1460 ]
+}
+
+# Отпечаток SYN от iOS/macOS: окно 65535 и порядок опций MSS,NOP,WS,NOP,NOP,TS,SACK.
+zapret2_ios_fingerprint() {
+    printf %s "@th,108,20 0x2ffff @th,160,16 0x204 @th,192,16 0x103 @th,224,24 0x10108 @th,320,32 0x4020000"
+}
+
+# Параметры профиля v3: окно SYN+ACK, объём служебного потока, фрагмент ответа.
+zapret2_validate_v3() {
+    local _hold="$1" _total="$2" _chop="$3"
+    [[ "$_hold" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$_hold" -ge 100 ] && [ "$_hold" -le 4000 ] || return 1
+    [[ "$_total" =~ ^[0-9]{1,6}$ ]] && [ "$_total" -le 200000 ] || return 1
+    [[ "$_chop" =~ ^[0-9]{1,4}$ ]] && [ "$_chop" -le 1460 ] || return 1
+    [ "$_total" -eq 0 ] || [ "$_total" -ge 4096 ] || return 1
+    [ "$_chop" -eq 0 ] || [ "$_chop" -ge 32 ] || return 1
+    return 0
 }
 
 zapret2_exclude_file() {
@@ -1979,14 +2396,13 @@ zapret2_exclude_command() {
 
 zapret2_write_v2_lua() {
     zapret2_validate_v2 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" &&
-        zapret2_validate_v2_extra "$ZAPRET2_V2_RELEASE" "$ZAPRET2_V2_IOS" "$ZAPRET2_V2_IOS_MSS" || return 1
+        zapret2_validate_v2_extra "$ZAPRET2_V2_RELEASE" || return 1
     local _ios_mss=0
-    [ "$ZAPRET2_V2_IOS" != on ] || _ios_mss="$ZAPRET2_V2_IOS_MSS"
+    [ "$ZAPRET2_IOS" != split ] || _ios_mss="$ZAPRET2_IOS_MSS"
     cat > "$1" << LUAEOF
 -- Zapret2 MTProto fix v2 — MTProxyL
 local win, len, release_at = ${ZAPRET2_V2_WIN}, ${ZAPRET2_V2_LEN}, ${ZAPRET2_V2_RELEASE}
-local ios_mss, ios_limit = ${_ios_mss}, 8192
-local sequence_space = 4294967296
+$(_zapret2_ios_lua "$_ios_mss")
 
 local function get_wscale(options)
     local i = find_tcp_option(options, TCP_KIND_SCALE)
@@ -2128,23 +2544,37 @@ _zapret2_validate_profile_lua() {
 
 zapret2_set_profile() (
     local _profile="$1" _win="$2" _len="$3"
-    local _release="${4-$ZAPRET2_V2_RELEASE}" _ios="${5-$ZAPRET2_V2_IOS}" _mss="${6-$ZAPRET2_V2_IOS_MSS}"
+    local _release="${4-$ZAPRET2_V2_RELEASE}" _ios="${5-$ZAPRET2_IOS}" _mss="${6-$ZAPRET2_IOS_MSS}"
+    local _hold="${7-$ZAPRET2_V3_HOLD}" _total="${8-$ZAPRET2_V3_TOTAL}" _chop="${9-$ZAPRET2_V3_CHOP}"
     local _reload=false _stage="" _running=false _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
-    local _file _name _updated=true _restore_failed=false _update_nft=false _exclude _add_exclude
-    local -a _changed=()
+    local _file _name _live _updated=true _restore_failed=false _update_nft=false _exclude _first_next=""
+    local _n_target _n_current _port _i _prev_profile
+    local -a _changed=() _created=() _removed=()
+    case "$_profile" in
+        v1|v2|v3) ;;
+        *) log_error "Неизвестный профиль Zapret2: $_profile"; return 1 ;;
+    esac
     zapret2_validate_v2_extra "$_release" "$_ios" "$_mss" ||
-        { log_error "Порог 1–65535 байт, профиль iOS on/off, MSS 64–1460 байт"; return 1; }
+        { log_error "Порог 1–65535 байт, режим iOS exclude|split|normal, MSS 64–1460 байт"; return 1; }
     if [ "$_profile" = v2 ]; then
         zapret2_validate_v2 "$_win" "$_len" || { log_error "Допустимо 1 ≤ len < win ≤ 1400"; return 1; }
         _out=a _in=a
     fi
+    if [ "$_profile" = v3 ]; then
+        zapret2_validate_v3 "$_hold" "$_total" "$_chop" ||
+            { log_error "Окно 100–4000, объём 0 или 4096–200000, фрагмент 0 или 32–1460 байт"; return 1; }
+        _out=a _in=a
+    fi
     if [ "$_profile" != "$ZAPRET2_PROFILE" ] ||
-        { [ "$_profile" = v2 ] &&
-            [ "$_win:$_len:$_release:$_ios:$_mss" != \
-                "${ZAPRET2_V2_WIN}:${ZAPRET2_V2_LEN}:${ZAPRET2_V2_RELEASE}:${ZAPRET2_V2_IOS}:${ZAPRET2_V2_IOS_MSS}" ]; }; then
+        [ "$_release:$_ios:$_mss" != "$ZAPRET2_V2_RELEASE:$ZAPRET2_IOS:$ZAPRET2_IOS_MSS" ] ||
+        { [ "$_profile" = v2 ] && [ "$_win:$_len" != "$ZAPRET2_V2_WIN:$ZAPRET2_V2_LEN" ]; } ||
+        { [ "$_profile" = v3 ] &&
+            [ "$_hold:$_total:$_chop" != "$ZAPRET2_V3_HOLD:$ZAPRET2_V3_TOTAL:$ZAPRET2_V3_CHOP" ]; }; then
         _reload=true
     fi
-    if [ "$ZAPRET2_APPLIED" = true ] && ! zapret2_nft_profile_current "$_profile"; then
+    if [ "$ZAPRET2_APPLIED" = true ] &&
+        { ! zapret2_nft_profile_current "$_profile" ||
+            { [ "$_profile" != v3 ] && ! zapret2_nft_ios_current "$_ios"; }; }; then
         _reload=true
         _update_nft=true
     fi
@@ -2152,10 +2582,18 @@ zapret2_set_profile() (
     if [ "$ZAPRET2_APPLIED" = true ] && [ -f "$_exclude" ] && ! zapret2_exclude_attached; then
         _reload=true
     fi
+    _prev_profile="$ZAPRET2_PREV_PROFILE"
+    if [ "$_profile" != v3 ]; then
+        _prev_profile="$_profile"
+    elif [ "$ZAPRET2_PROFILE" != v3 ]; then
+        _prev_profile="$ZAPRET2_PROFILE"
+    fi
     ZAPRET2_PROFILE="$_profile" ZAPRET2_V2_WIN="$_win" ZAPRET2_V2_LEN="$_len"
-    ZAPRET2_V2_RELEASE="$_release" ZAPRET2_V2_IOS="$_ios" ZAPRET2_V2_IOS_MSS="$_mss"
-    if [ "$ZAPRET2_APPLIED" = true ] && [ "$_profile" = v2 ] && [ "$_reload" = false ] &&
-        ! cmp -s "$ZAPRET2_LUA" <(zapret2_write_v2_lua /dev/stdout); then
+    ZAPRET2_V2_RELEASE="$_release" ZAPRET2_IOS="$_ios" ZAPRET2_IOS_MSS="$_mss"
+    ZAPRET2_V3_HOLD="$_hold" ZAPRET2_V3_TOTAL="$_total" ZAPRET2_V3_CHOP="$_chop"
+    ZAPRET2_PREV_PROFILE="$_prev_profile"
+    if [ "$ZAPRET2_APPLIED" = true ] && [ "$_reload" = false ] &&
+        ! cmp -s "$ZAPRET2_LUA" <(zapret2_write_lua /dev/stdout); then
         _reload=true
     fi
 
@@ -2167,26 +2605,33 @@ zapret2_set_profile() (
             log_error "Проверка нового профиля Zapret2 не прошла"
             return 1
         fi
-        for _file in "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}"-*.conf; do
-            [ -f "$_file" ] || continue
-            _name="${_file##*/}"
-            _add_exclude=""
-            if [ -f "$_exclude" ] && ! grep -qxF -- "--ipset-exclude=$_exclude" "$_file"; then
-                _add_exclude="--ipset-exclude=$_exclude"
+        _n_target=$(zapret2_instance_count)
+        _port=$(zapret2_filter_ports)
+        for ((_i = 0; _i < _n_target; _i++)); do
+            _live=$(zapret2_instance_conf "$_i")
+            _name="${_live##*/}"
+            if ! zapret2_write_instance_conf "$_i" "$_port" "$_stage/next-$_name" "$_profile"; then
+                log_error "Не удалось подготовить конфиг Zapret2"
+                return 1
             fi
-            awk -v out="$_out" -v inrange="$_in" -v exclude="$_add_exclude" '
-                /^--out-range=/ { $0 = "--out-range=" out }
-                /^--in-range=/ { $0 = "--in-range=" inrange }
-                /^--lua-desync=/ && exclude != "" { print exclude; exclude = "" }
-                { print }
-            ' "$_file" > "$_stage/next-$_name" || return 1
-            if ! cmp -s "$_file" "$_stage/next-$_name"; then
-                cp -p "$_file" "$_stage/prev-$_name" || return 1
-                _changed+=("$_file")
+            [ -n "$_first_next" ] || _first_next="$_stage/next-$_name"
+            if [ -f "$_live" ]; then
+                if ! cmp -s "$_live" "$_stage/next-$_name"; then
+                    cp -p "$_live" "$_stage/prev-$_name" || return 1
+                    _changed+=("$_live")
+                fi
+            else
+                _created+=("$_live")
             fi
         done
-        if ! _zapret2_validate_profile_lua "$_stage/next.lua" "$_stage/check.conf" \
-            "$_stage/next-${ZAPRET2_CONF##*/}"; then
+        for _file in "${ZAPRET2_CONF%.conf}"-*.conf; do
+            [ -f "$_file" ] || continue
+            _i="${_file##*-}"; _i="${_i%.conf}"
+            [[ "$_i" =~ ^[0-9]+$ ]] && [ "$_i" -ge "$_n_target" ] || continue
+            cp -p "$_file" "$_stage/prev-${_file##*/}" || return 1
+            _removed+=("$_file")
+        done
+        if ! _zapret2_validate_profile_lua "$_stage/next.lua" "$_stage/check.conf" "$_first_next"; then
             log_error "Проверка нового профиля Zapret2 не прошла"
             return 1
         fi
@@ -2202,6 +2647,12 @@ zapret2_set_profile() (
     for _file in "${_changed[@]}"; do
         if ! cat "$_stage/next-${_file##*/}" > "$_file"; then _updated=false; break; fi
     done
+    for _file in "${_created[@]}"; do
+        if [ "$_updated" = true ] && ! cat "$_stage/next-${_file##*/}" > "$_file"; then _updated=false; fi
+    done
+    for _file in "${_removed[@]}"; do
+        if [ "$_updated" = true ] && ! rm -f "$_file"; then _updated=false; fi
+    done
     if [ "$_updated" = true ] && [ "$_update_nft" = true ] &&
         ! zapret2_replace_start_script "$_stage/next-start.sh"; then
         _updated=false
@@ -2209,13 +2660,23 @@ zapret2_set_profile() (
     if [ "$_updated" = true ] && { [ "$_running" = false ] ||
         { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; } &&
         save_nft_settings; then
-        log_success "$(zapret2_v2_command status)"
+        if [ "$_profile" = v3 ]; then
+            log_success "$(zapret2_v3_command status)"
+        else
+            log_success "$(zapret2_v2_command status)"
+        fi
         return 0
     fi
 
     if [ -n "$_stage" ]; then
         mv -f "$_stage/previous.lua" "$ZAPRET2_LUA" || _restore_failed=true
         for _file in "${_changed[@]}"; do
+            cat "$_stage/prev-${_file##*/}" > "$_file" || _restore_failed=true
+        done
+        for _file in "${_created[@]}"; do
+            rm -f "$_file" || _restore_failed=true
+        done
+        for _file in "${_removed[@]}"; do
             cat "$_stage/prev-${_file##*/}" > "$_file" || _restore_failed=true
         done
         if [ "$_update_nft" = true ]; then
@@ -2241,7 +2702,7 @@ zapret2_v2_command() {
         status)
             printf 'Zapret2 %s · v2 win=%s · len=%s · release-at=%s · iOS=%s · MSS=%s\n' \
                 "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
-                "$ZAPRET2_V2_RELEASE" "$ZAPRET2_V2_IOS" "$ZAPRET2_V2_IOS_MSS"
+                "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS"
             ;;
         on|off)
             check_root
@@ -2260,14 +2721,88 @@ zapret2_v2_command() {
             ;;
         ios)
             check_root
-            if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || [[ "$2" != on && "$2" != off ]]; then
-                log_error "Использование: mtproxyl nft zapret2-v2 ios <on|off> [mss]"
+            local _mode="$2"
+            case "$_mode" in
+                on) _mode=split ;;
+                off) _mode=normal ;;
+            esac
+            if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || ! zapret2_validate_ios "$_mode" "${3-$ZAPRET2_IOS_MSS}"; then
+                log_error "Использование: mtproxyl nft zapret2-v2 ios <on|off|exclude|split|normal> [mss]"
                 return 1
             fi
             zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
-                "$ZAPRET2_V2_RELEASE" "$2" "${3-$ZAPRET2_V2_IOS_MSS}"
+                "$ZAPRET2_V2_RELEASE" "$_mode" "${3-$ZAPRET2_IOS_MSS}"
             ;;
         *) log_error "Использование: mtproxyl nft zapret2-v2 status|on|off|set <win> <len> [release-at]|ios <on|off> [mss]"; return 1 ;;
+    esac
+}
+
+zapret2_ios_command() {
+    case "${1:-status}" in
+        status)
+            printf 'iOS: %s · MSS=%s\n' "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS"
+            ;;
+        set)
+            check_root
+            if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] ||
+                ! zapret2_validate_ios "$2" "${3-$ZAPRET2_IOS_MSS}"; then
+                log_error "Режим exclude|split|normal, MSS 64–1460. Использование: mtproxyl nft zapret2-ios set <режим> [mss]"
+                return 1
+            fi
+            zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
+                "$ZAPRET2_V2_RELEASE" "$2" "${3-$ZAPRET2_IOS_MSS}"
+            ;;
+        *) log_error "Использование: mtproxyl nft zapret2-ios status|set <exclude|split|normal> [mss]"; return 1 ;;
+    esac
+}
+
+zapret2_v3_command() {
+    case "${1:-status}" in
+        status)
+            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                printf 'Zapret2 v3 (ios+all) · окно=%s · поток=%s · фрагмент=%s · возврат=%s\n' \
+                    "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP" \
+                    "$ZAPRET2_PREV_PROFILE"
+            else
+                printf 'Zapret2 %s · параметры v3: окно=%s · поток=%s · фрагмент=%s\n' \
+                    "$ZAPRET2_PROFILE" "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" \
+                    "$ZAPRET2_V3_CHOP"
+            fi
+            ;;
+        on)
+            check_root
+            [ "$#" -eq 1 ] || { log_error "Использование: mtproxyl nft zapret2-v3 on"; return 1; }
+            zapret2_set_profile v3 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
+                "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" \
+                "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP"
+            ;;
+        off)
+            check_root
+            [ "$#" -eq 1 ] || { log_error "Использование: mtproxyl nft zapret2-v3 off"; return 1; }
+            [ "$ZAPRET2_PROFILE" = v3 ] ||
+                { log_error "Профиль Zapret2 v3 не включён"; return 1; }
+            local _back="$ZAPRET2_PREV_PROFILE"
+            case "$_back" in v1|v2) ;; *) _back=v2 ;; esac
+            zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
+                "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" \
+                "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP"
+            ;;
+        set)
+            check_root
+            if [ "$#" -ne 4 ] || ! zapret2_validate_v3 "$2" "$3" "$4"; then
+                log_error "Окно 100–4000, объём 0 или 4096–200000, фрагмент 0 или 32–1460 байт. Использование: mtproxyl nft zapret2-v3 set <окно> <поток> <фрагмент>"
+                return 1
+            fi
+            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                zapret2_set_profile v3 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
+                    "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" "$2" "$3" "$4"
+            else
+                ZAPRET2_V3_HOLD="$2" ZAPRET2_V3_TOTAL="$3" ZAPRET2_V3_CHOP="$4"
+                save_nft_settings
+                log_success "$(zapret2_v3_command status)"
+            fi
+            ;;
+        *) log_error "Использование: mtproxyl nft zapret2-v3 status|on|off|set <окно> <поток> <фрагмент>"; return 1 ;;
     esac
 }
 
@@ -2297,6 +2832,11 @@ zapret2_nft_profile_current() {
     [ "$1" = v1 ] && ! grep -q '^PROFILE=' "$ZAPRET2_START_SCRIPT"
 }
 
+zapret2_nft_ios_current() {
+    [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
+    grep -qxF "IOS_MODE=\"$1\"" "$ZAPRET2_START_SCRIPT"
+}
+
 zapret2_replace_start_script() {
     local _tmp; _tmp=$(mktemp "${ZAPRET2_START_SCRIPT}.XXXXXX") || return 1
     if install -m 755 "$1" "$_tmp" && mv -f "$_tmp" "$ZAPRET2_START_SCRIPT"; then return 0; fi
@@ -2307,6 +2847,24 @@ zapret2_replace_start_script() {
 zapret2_write_nft_script() {
     local _nft_script="$1"
     local _ct_mark="0x00040000"
+    local _ios_mark="0x00080000" _ios_fp
+    local _pre_ios="" _post_ios="" _fwd_ios=""
+    _ios_fp=$(zapret2_ios_fingerprint)
+    # В v3 обработка общая для всех клиентов: отдельные правила iOS не нужны.
+    if [ "$ZAPRET2_PROFILE" != v3 ]; then
+        case "$ZAPRET2_IOS" in
+            exclude)
+                _pre_ios=$(printf '%s\n' \
+                    'nft "add rule ip $TABLE prerouting ${DADDR}tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
+                    'nft "add rule ip $TABLE prerouting ct mark $IOS_MARK counter accept"')
+                _post_ios='nft "add rule ip $TABLE postrouting ct mark $IOS_MARK counter accept"'
+                _fwd_ios=$(printf '%s\n' \
+                    'nft "add rule ip $TABLE forward ${DADDR_MATCH}tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
+                    'nft "add rule ip $TABLE forward ${DADDR_MATCH}ct mark $IOS_MARK counter accept"' \
+                    'nft "add rule ip $TABLE forward ${SADDR_MATCH}ct mark $IOS_MARK counter accept"')
+                ;;
+        esac
+    fi
     local _combined_mark
     printf -v _combined_mark '0x%08x' "$(( ZAPRET2_FWMARK | _ct_mark ))"
 
@@ -2334,11 +2892,20 @@ QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 CT_MARK="${_ct_mark}"
 COMBINED_MARK="${_combined_mark}"
+# iOS: exclude — мимо очереди, split — только дробление ServerHello,
+# normal — общая обработка профиля; в v3 обрабатываются все клиенты.
+IOS_MODE="$([ "$ZAPRET2_PROFILE" = v3 ] && echo all || echo "$ZAPRET2_IOS")"
+IOS_MARK="${_ios_mark}"
+IOS_FP="${_ios_fp}"
 # Мимо очереди — только пакеты с данными: FIN/SYN/RST нужны самому nfqws2,
 # иначе его conntrack держит закрытые соединения живыми (см. lib/nft.sh).
 BYPASS_MATCH="${ZAPRET2_BYPASS_MATCH}"
+# v3: очередь только на новые рукопожатия и ответ на них.
+SYN_MATCH="tcp flags & (fin | syn | rst | ack) == syn"
+SYNACK_MATCH="tcp flags & (syn | ack) == syn,ack"
 # Потолок пакетов соединения в очереди (ZAPRET2_QUEUE_LIMIT); пусто — нет.
 LIMIT_MATCH="$(zapret2_limit_match)"
+if [ "\$PROFILE" = v3 ]; then LIMIT_MATCH=""; fi
 IS_BRIDGE="${_is_bridge}"
 IS_PRECISE="${_is_precise}"
 CONTAINER="${DETECTED_CONTAINER:-}"
@@ -2403,23 +2970,39 @@ if [ "\$IS_BRIDGE" = "true" ]; then
     nft "add rule ip \$TABLE forward ct state invalid counter drop"
     iface_accept forward iifname
     iface_accept forward oifname
-    [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE forward \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
-    [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE forward \$LIMIT_MATCH counter accept"
-    nft "add rule ip \$TABLE forward \${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT counter queue num \$QNUM bypass"
-    nft "add rule ip \$TABLE forward \${SADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT counter queue num \$QNUM bypass"
+${_fwd_ios}
+    if [ "\$PROFILE" = v3 ]; then
+        nft "add rule ip \$TABLE forward \${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT ct original packets 1-40 counter queue num \$QNUM bypass"
+        nft "add rule ip \$TABLE forward \${SADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT ct reply packets 1-40 counter queue num \$QNUM bypass"
+    else
+        [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE forward \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
+        [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE forward \$LIMIT_MATCH counter accept"
+        nft "add rule ip \$TABLE forward \${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT counter queue num \$QNUM bypass"
+        nft "add rule ip \$TABLE forward \${SADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT counter queue num \$QNUM bypass"
+    fi
 else
     nft "add chain ip \$TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
     iface_accept postrouting oifname
-    [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE postrouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
-    [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE postrouting \$LIMIT_MATCH counter accept"
-    nft "add rule ip \$TABLE postrouting meta mark and \$FWMARK == 0x00000000 \${SADDR}tcp sport \$PORT counter queue num \$QNUM bypass"
+${_post_ios}
+    if [ "\$PROFILE" = v3 ]; then
+        nft "add rule ip \$TABLE postrouting meta mark and \$FWMARK == 0x00000000 \${SADDR}tcp sport \$PORT ct direction reply ct reply packets 1-40 counter queue num \$QNUM bypass"
+    else
+        [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE postrouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
+        [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE postrouting \$LIMIT_MATCH counter accept"
+        nft "add rule ip \$TABLE postrouting meta mark and \$FWMARK == 0x00000000 \${SADDR}tcp sport \$PORT counter queue num \$QNUM bypass"
+    fi
 
     nft "add chain ip \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
     nft "add rule ip \$TABLE prerouting ct state invalid counter drop"
     iface_accept prerouting iifname
-    [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE prerouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
-    [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE prerouting \$LIMIT_MATCH counter accept"
-    nft "add rule ip \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT counter queue num \$QNUM bypass"
+${_pre_ios}
+    if [ "\$PROFILE" = v3 ]; then
+        nft "add rule ip \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT ct original packets 1-40 counter queue num \$QNUM bypass"
+    else
+        [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE prerouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
+        [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE prerouting \$LIMIT_MATCH counter accept"
+        nft "add rule ip \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT counter queue num \$QNUM bypass"
+    fi
 fi
 
 # Потолку нужен учёт пакетов conntrack; новые ядра включают его сами.
@@ -2732,6 +3315,10 @@ _zapret2_apply_nft_now() {
     local _port; _port=$(zapret2_nft_port_spec)
     local _ct_mark="0x00040000"
     local _combined_mark
+    local _ios_mark="0x00080000" _ios_fp _r
+    _ios_fp=$(zapret2_ios_fingerprint)
+    local _syn_match="tcp flags & (fin | syn | rst | ack) == syn"
+    local _synack_match="tcp flags & (syn | ack) == syn,ack"
 
     printf -v _combined_mark '0x%08x' "$(( _fwmark | _ct_mark ))"
 
@@ -2774,10 +3361,26 @@ _zapret2_apply_nft_now() {
         nft "add rule ip $_table forward ct state invalid counter drop"
         _zapret2_iface_accept "$_table" forward iifname
         _zapret2_iface_accept "$_table" forward oifname
-        [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table forward ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
-        [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table forward $(zapret2_limit_match) counter accept"
-        nft "add rule ip $_table forward ${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
-        nft "add rule ip $_table forward ${_saddr_match}meta mark and $_fwmark == 0x00000000 tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+        local -a _fwd_rules=()
+        if [ "$ZAPRET2_PROFILE" != v3 ]; then
+            case "$ZAPRET2_IOS" in
+                exclude)
+                    _fwd_rules+=("${_daddr_match}tcp dport ${_port} ${_syn_match} ${_ios_fp} counter ct mark set ${_ios_mark}")
+                    _fwd_rules+=("${_daddr_match}ct mark ${_ios_mark} counter accept")
+                    _fwd_rules+=("${_saddr_match}ct mark ${_ios_mark} counter accept")
+                    ;;
+            esac
+        fi
+        for _r in "${_fwd_rules[@]}"; do nft "add rule ip $_table forward $_r"; done
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            nft "add rule ip $_table forward ${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} ct original packets 1-40 counter queue num $(zapret2_queue_spec) bypass"
+            nft "add rule ip $_table forward ${_saddr_match}meta mark and $_fwmark == 0x00000000 tcp sport ${_port} ct reply packets 1-40 counter queue num $(zapret2_queue_spec) bypass"
+        else
+            [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table forward ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
+            [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table forward $(zapret2_limit_match) counter accept"
+            nft "add rule ip $_table forward ${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+            nft "add rule ip $_table forward ${_saddr_match}meta mark and $_fwmark == 0x00000000 tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+        fi
         local _why="цель в Docker bridge"
         [ "${ZAPRET2_HOOK:-auto}" = "forward" ] && _why="цепочка задана вручную"
         log_success "NFT таблица ${_table} применена в forward, ${_why} (порты=${_port} qnum=$(zapret2_queue_spec) strategy=${DETECT_BRIDGE_STRATEGY:-simple})"
@@ -2790,20 +3393,41 @@ _zapret2_apply_nft_now() {
     _sa=$(zapret2_ip_match saddr)
     _da=$(zapret2_ip_match daddr)
 
+    local -a _pre_rules=() _post_rules=()
+    if [ "$ZAPRET2_PROFILE" != v3 ]; then
+        case "$ZAPRET2_IOS" in
+            exclude)
+                _pre_rules+=("${_da}tcp dport ${_port} ${_syn_match} ${_ios_fp} counter ct mark set ${_ios_mark}")
+                _pre_rules+=("ct mark ${_ios_mark} counter accept")
+                _post_rules+=("ct mark ${_ios_mark} counter accept")
+                ;;
+        esac
+    fi
+
     nft "add chain ip $_table postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
     _zapret2_iface_accept "$_table" postrouting oifname
-    [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table postrouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
-    [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table postrouting $(zapret2_limit_match) counter accept"
-    nft "add rule ip $_table postrouting meta mark and $_fwmark == 0x00000000 ${_sa}tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+    for _r in "${_post_rules[@]}"; do nft "add rule ip $_table postrouting $_r"; done
+    if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        nft "add rule ip $_table postrouting meta mark and $_fwmark == 0x00000000 ${_sa}tcp sport ${_port} ct direction reply ct reply packets 1-40 counter queue num $(zapret2_queue_spec) bypass"
+    else
+        [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table postrouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
+        [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table postrouting $(zapret2_limit_match) counter accept"
+        nft "add rule ip $_table postrouting meta mark and $_fwmark == 0x00000000 ${_sa}tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+    fi
 
     nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }"
     nft "add rule ip $_table prerouting ct state invalid counter drop"
     _zapret2_iface_accept "$_table" prerouting iifname
-    [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table prerouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
-    [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table prerouting $(zapret2_limit_match) counter accept"
-    nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+    for _r in "${_pre_rules[@]}"; do nft "add rule ip $_table prerouting $_r"; done
+    if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} ct original packets 1-40 counter queue num $(zapret2_queue_spec) bypass"
+    else
+        [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table prerouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
+        [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table prerouting $(zapret2_limit_match) counter accept"
+        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+    fi
 
-    zapret2_conntrack_acct
+    [ "$ZAPRET2_PROFILE" = v3 ] || zapret2_conntrack_acct
 
     local _ip_note=" ip=все"
     [ -n "$_sa" ] && _ip_note=" ip=${ZAPRET2_FILTER_IP}"
@@ -3056,7 +3680,11 @@ zapret2_install() {
     echo ""
     echo -e "  ${BOLD}Текущие параметры:${NC}"
     echo -e "    Профиль:     ${ZAPRET2_PROFILE}"
-    if [ "$ZAPRET2_PROFILE" = v2 ]; then
+    if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        echo -e "    окно:        ${ZAPRET2_V3_HOLD}"
+        echo -e "    поток:       ${ZAPRET2_V3_TOTAL}"
+        echo -e "    фрагмент:    ${ZAPRET2_V3_CHOP}"
+    elif [ "$ZAPRET2_PROFILE" = v2 ]; then
         echo -e "    win:         ${ZAPRET2_V2_WIN}"
         echo -e "    len:         ${ZAPRET2_V2_LEN}"
     else
@@ -3205,6 +3833,14 @@ zapret2_remove() {
 zapret2_check_wscale() {
     local _show_only="${1:-false}"
     local _max_allowed=1399
+
+    if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        echo ""
+        echo -e "  ${BOLD}=== Zapret2 v3 ===${NC}"
+        echo -e "  Профиль v3 (ios+all): окно ${ZAPRET2_V3_HOLD}, поток ${ZAPRET2_V3_TOTAL}, фрагмент ${ZAPRET2_V3_CHOP}"
+        echo -e "  ${DIM}Окно TCP и wscale для этого профиля не используются.${NC}"
+        return 0
+    fi
 
     local _rmem_max
     _rmem_max=$(sysctl -n net.core.rmem_max 2>/dev/null || echo "212992")
@@ -3590,12 +4226,14 @@ nft_status_json() {
     printf '"ios_fix_v1":{"enabled":%s},"ios_fix_v2":{"enabled":%s},' \
         "$([ "${IOS_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)" \
         "$([ "${IOS2_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)"
-    printf '"zapret2":{"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","v2_ios":%s,"v2_ios_mss":"%s"},' \
+    printf '"zapret2":{"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s"},' \
         "$([ "${ZAPRET2_APPLIED:-false}" = "true" ] && echo true || echo false)" \
         "$_zapret_active" "$(json_escape "$ZAPRET2_PROFILE")" \
         "$(json_escape "$ZAPRET2_V2_WIN")" "$(json_escape "$ZAPRET2_V2_LEN")" \
         "$(json_escape "$ZAPRET2_V2_RELEASE")" \
-        "$([ "$ZAPRET2_V2_IOS" = on ] && echo true || echo false)" "$(json_escape "$ZAPRET2_V2_IOS_MSS")"
+        "$(json_escape "$ZAPRET2_IOS")" "$(json_escape "$ZAPRET2_IOS_MSS")" \
+        "$([ "$ZAPRET2_IOS" = split ] && echo true || echo false)" "$(json_escape "$ZAPRET2_IOS_MSS")" \
+        "$(json_escape "$ZAPRET2_V3_HOLD")" "$(json_escape "$ZAPRET2_V3_TOTAL")" "$(json_escape "$ZAPRET2_V3_CHOP")"
     printf '"meko_opt":{"applied":%s},' \
         "$([ "${MEKO_OPT_APPLIED:-false}" = "true" ] && echo true || echo false)"
     printf '"server_ips":%s,' "$(server_ips_show --json 2>/dev/null || echo null)"

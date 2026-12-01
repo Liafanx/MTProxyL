@@ -727,7 +727,8 @@ async function checkMtdd(page, state, width) {
 
 async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
-    v2_win: '768', v2_len: '256', v2_release_at: '1400', v2_ios: true, v2_ios_mss: '92' };
+    v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
+    v3_hold: '500', v3_total: '55296', v3_chop: '92' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -746,7 +747,12 @@ async function checkZapret2(page, width) {
     changes.push(change);
     if (change.action === 'profile') zapret2.profile = change.profile;
     if (change.action === 'settings') zapret2.v2_release_at = String(change.release_at);
-    if (change.action === 'ios') { zapret2.v2_ios = change.ios === 'on'; zapret2.v2_ios_mss = String(change.mss); }
+    if (change.action === 'ios') { zapret2.ios = change.ios; zapret2.ios_mss = String(change.mss); }
+    if (change.action === 'v3') {
+      zapret2.v3_hold = String(change.hold);
+      zapret2.v3_total = String(change.total);
+      zapret2.v3_chop = String(change.chop);
+    }
     if (change.action === 'add') entries = ['192.0.2.0/24'];
     if (change.action === 'remove') entries = [];
     const name = `nft:zapret2:${change.action}`;
@@ -755,16 +761,15 @@ async function checkZapret2(page, width) {
   });
 
   await page.goto(`${base}/nft`);
-  await page.getByRole('button', { name: 'Zapret2 v2 (бета)', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v2', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v2' }).waitFor();
   const release = page.getByLabel('Порог освобождения окна, байт');
   await release.fill('1500');
   await page.getByRole('button', { name: 'Сохранить параметры v2' }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v2', disabled: true }).waitFor();
-  const ios = page.getByLabel('Использовать отдельный профиль iOS');
-  await ios.uncheck();
+  await page.getByLabel('Режим обработки').selectOption('normal');
   await page.getByLabel('MSS для iOS, байт').fill('96');
-  await page.getByRole('button', { name: 'Сохранить профиль iOS' }).click();
+  await page.getByRole('button', { name: 'Сохранить режим iOS' }).click();
   await page.getByLabel('IPv4-адрес или подсеть').fill('192.0.2.7/24');
   await page.getByRole('button', { name: 'Добавить исключение' }).click();
   const remove = page.getByRole('button', { name: 'Убрать исключение 192.0.2.0/24' });
@@ -773,12 +778,23 @@ async function checkZapret2(page, width) {
   await page.screenshot({ path: path.join(output, `zapret2-${width}.png`), fullPage: true });
   await remove.click();
   await page.getByText('Список пуст.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Zapret2 v3 (ios+all)', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
+  await page.getByLabel('Окно SYN+ACK, байт').fill('600');
+  await page.getByLabel('Фрагмент ответа, байт').fill('96');
+  await page.getByRole('button', { name: 'Сохранить параметры v3' }).click();
+  await page.getByRole('button', { name: 'Сохранить параметры v3', disabled: true }).waitFor();
+  await page.getByLabel('Режим обработки').waitFor();
+  await page.getByText(/фрагментация ответа применяется ко всем клиентам/).waitFor();
+  assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3');
   assert.deepEqual(changes, [
     { action: 'profile', profile: 'v2' },
     { action: 'settings', win: 768, len: 256, release_at: 1500 },
-    { action: 'ios', ios: 'off', mss: 96 },
+    { action: 'ios', ios: 'normal', mss: 96 },
     { action: 'add', entry: '192.0.2.7/24' },
     { action: 'remove', entry: '192.0.2.0/24' },
+    { action: 'profile', profile: 'v3' },
+    { action: 'v3', hold: 600, total: 55296, chop: 96 },
   ]);
   old = true;
   await page.reload();
