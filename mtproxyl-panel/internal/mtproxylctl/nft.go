@@ -48,8 +48,7 @@ type Zapret2Status struct {
 	V2Release     string `json:"v2_release_at,omitempty"`
 	IOS           string `json:"ios,omitempty"`
 	IOSMSS        string `json:"ios_mss,omitempty"`
-	// V2IOS/V2IOSMSS — прежние имена, оставлены для старых сборок скрипта.
-	V2IOS         *bool  `json:"v2_ios,omitempty"`
+	V2IOS         *bool  `json:"v2_ios,omitempty"` // V2IOS и V2IOSMSS — прежние имена, нужны для скриптов до 1.8.9
 	V2IOSMSS      string `json:"v2_ios_mss,omitempty"`
 	PaceRate      string `json:"pace_rate,omitempty"`
 	PaceBurst     string `json:"pace_burst,omitempty"`
