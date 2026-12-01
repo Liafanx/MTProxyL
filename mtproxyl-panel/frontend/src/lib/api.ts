@@ -993,6 +993,10 @@ export interface NftStatus {
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
+    /** exclude | split | normal; нет у скрипта до 1.8.9. */
+    ios?: 'exclude' | 'split' | 'normal';
+    ios_mss?: string;
+    /** Прежние имена, скрипт до 1.8.9. */
     v2_ios?: boolean;
     v2_ios_mss?: string;
     pace_rate?: string;
@@ -1026,7 +1030,7 @@ export type NftAction =
 export type Zapret2Change =
   | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' }
   | { action: 'settings'; win: number; len: number; release_at: number }
-  | { action: 'ios'; ios: 'on' | 'off'; mss: number }
+  | { action: 'ios'; ios: 'exclude' | 'split' | 'normal' | 'on' | 'off'; mss: number }
   | { action: 'pace'; rate: number; burst: number }
   | { action: 'add' | 'remove'; entry: string };
 

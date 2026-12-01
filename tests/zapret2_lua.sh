@@ -10,6 +10,7 @@ NFT_CONF="$tmp/nft-rules.conf"
 ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
+[ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v1 ]
@@ -17,6 +18,19 @@ printf "ZAPRET2_PROFILE='v2'\n" >> "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
 
+# Прежние ключи v2: on — только дробление, off — общая обработка.
+printf "ZAPRET2_V2_IOS='on'\nZAPRET2_V2_IOS_MSS='128'\n" >> "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = split ] && [ "$ZAPRET2_IOS_MSS" = 128 ] || { echo "миграция iOS on"; exit 1; }
+sed -i "s/^ZAPRET2_V2_IOS='on'/ZAPRET2_V2_IOS='off'/" "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = normal ] || { echo "миграция iOS off"; exit 1; }
+sed -i "/^ZAPRET2_V2_IOS/d" "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "сброс режима iOS"; exit 1; }
+
+# Дальше проверяется поведение дробления ServerHello.
+ZAPRET2_IOS=split
 ZAPRET2_PROFILE=v1
 ZAPRET2_LUA="$tmp/mtproto.lua"
 restarts=0
@@ -46,8 +60,9 @@ zapret2_validate_v2 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
 ZAPRET2_PROFILE=v2
 zapret2_write_lua "$tmp/v2.lua"
 grep -qFx 'local win, len, release_at = 768, 256, 1400' "$tmp/v2.lua"
-ZAPRET2_V2_IOS=off ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
-ZAPRET2_V2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
+grep -qxF 'local ios_mss, ios_limit = 92, 8192' "$tmp/v2.lua"
+ZAPRET2_IOS=normal ZAPRET2_V2_RELEASE=1750 zapret2_write_lua "$tmp/v2-general.lua"
+ZAPRET2_IOS=split ZAPRET2_IOS_MSS=128 zapret2_write_lua "$tmp/v2-ios128.lua"
 
 if command -v lua >/dev/null; then
     lua - "$tmp/v2.lua" "$tmp/v2-general.lua" "$tmp/v2-ios128.lua" <<'LUA'
@@ -273,9 +288,27 @@ grep -qF 'tcp dport $PORT $SYN_MATCH' "$tmp/v3-start.sh"
 grep -qF 'tcp sport $PORT $SYNACK_MATCH' "$tmp/v3-start.sh"
 ! grep -qF 'tcp dport $PORT counter queue' "$tmp/v3-start.sh"
 
+# iOS: исключение из обработчика, только дробление или обычная обработка.
+ZAPRET2_IOS=exclude
+zapret2_write_nft_script "$tmp/ios-exclude.sh"
+grep -qxF 'IOS_MODE="exclude"' "$tmp/ios-exclude.sh"
+grep -qF 'ct mark set $IOS_MARK' "$tmp/ios-exclude.sh"
+grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-exclude.sh"
+grep -qF '@th,108,20 0x2ffff' "$tmp/ios-exclude.sh"
+ZAPRET2_IOS=split
+zapret2_write_nft_script "$tmp/ios-split.sh"
+grep -qxF 'IOS_MODE="split"' "$tmp/ios-split.sh"
+grep -qF 'ct mark $IOS_MARK tcp flags & (fin | syn | rst) == 0 counter queue num $QNUM bypass' "$tmp/ios-split.sh"
+! grep -qF 'ct mark $IOS_MARK counter accept' "$tmp/ios-split.sh"
+ZAPRET2_IOS=normal
+zapret2_write_nft_script "$tmp/ios-normal.sh"
+grep -qxF 'IOS_MODE="normal"' "$tmp/ios-normal.sh"
+! grep -qF 'ct mark set $IOS_MARK' "$tmp/ios-normal.sh"
+! grep -qF 'ct mark $IOS_MARK counter accept' "$tmp/ios-normal.sh"
+
 if command -v lua >/dev/null; then
     lua - "$tmp/v3.lua" <<'LUA'
-TH_SYN, TH_ACK = 2, 16
+TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 VERDICT_PASS, VERDICT_DROP = 0, 2
 function bitand(n, mask)
     local result, bit = 0, 1
@@ -330,7 +363,7 @@ grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
 grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
 [ -f "$tmp/mtproto-1.conf" ]
 ZAPRET2_PROFILE=v2
-zapret2_set_profile v3 768 256 1400 on 92 10 1
+zapret2_set_profile v3 768 256 1400 split 92 10 1
 grep -qxF v3 "$tmp/profile"
 ! grep -qF -- '--uid=' "$ZAPRET2_CONF"
 grep -qxF -- '--lua-desync=pace_syn:gap=6000:burst=1' "$ZAPRET2_CONF"

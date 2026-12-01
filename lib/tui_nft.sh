@@ -803,6 +803,7 @@ tui_zapret2_menu() {
             fi
             echo -e "    NFQUEUE:     $(zapret2_queue_spec)  (экземпляров nfqws2: $(zapret2_instance_count))"
             echo -e "    fwmark:      ${ZAPRET2_FWMARK}"
+            echo -e "    iOS:         ${ZAPRET2_IOS} (MSS ${ZAPRET2_IOS_MSS})"
             [ "$ZAPRET2_PROFILE" = v3 ] || echo -e "    UID:GID:     ${ZAPRET2_UID}:${ZAPRET2_GID}"
             echo -e "    Порт:        $(zapret2_main_port)"
             if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
@@ -873,7 +874,7 @@ tui_zapret2_menu() {
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v2"
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
-        echo -e "  ${CYAN}[13]${NC} Профиль iOS в v2 (${ZAPRET2_V2_IOS}, MSS=${ZAPRET2_V2_IOS_MSS})"
+        echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
         echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
             echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 ${ZAPRET2_PREV_PROFILE}"
@@ -961,7 +962,7 @@ tui_zapret2_menu() {
                     echo -e "    out-range: ${ZAPRET2_DEFAULT_OUT_RANGE}  in-range: ${ZAPRET2_DEFAULT_IN_RANGE}"
                     echo -e "    split len: ${ZAPRET2_DEFAULT_SPLIT_LEN}  win SYN+ACK: ${ZAPRET2_DEFAULT_WIN_SYNACK}  win ACK: ${ZAPRET2_DEFAULT_WIN_ACK}"
                     echo -e "    v2 win: ${ZAPRET2_DEFAULT_V2_WIN}  len: ${ZAPRET2_DEFAULT_V2_LEN}"
-                    echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_V2_IOS}  MSS: ${ZAPRET2_DEFAULT_V2_IOS_MSS}"
+                    echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_IOS}  MSS: ${ZAPRET2_DEFAULT_IOS_MSS}"
                     echo -e "    NFQUEUE: ${ZAPRET2_DEFAULT_QNUM}  fwmark: ${ZAPRET2_DEFAULT_FWMARK}"
                     echo -e "    UID:GID: ${ZAPRET2_DEFAULT_UID}:${ZAPRET2_DEFAULT_GID}"
                     echo -e "    v3: темп ${ZAPRET2_DEFAULT_PACE_RATE}/мин  burst: ${ZAPRET2_DEFAULT_PACE_BURST}"
@@ -976,8 +977,8 @@ tui_zapret2_menu() {
                         ZAPRET2_V2_WIN="$ZAPRET2_DEFAULT_V2_WIN"
                         ZAPRET2_V2_LEN="$ZAPRET2_DEFAULT_V2_LEN"
                         ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
-                        ZAPRET2_V2_IOS="$ZAPRET2_DEFAULT_V2_IOS"
-                        ZAPRET2_V2_IOS_MSS="$ZAPRET2_DEFAULT_V2_IOS_MSS"
+                        ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS"
+                        ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
                         ZAPRET2_PACE_RATE="$ZAPRET2_DEFAULT_PACE_RATE"
                         ZAPRET2_PACE_BURST="$ZAPRET2_DEFAULT_PACE_BURST"
                         ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
@@ -1045,9 +1046,10 @@ tui_zapret2_menu() {
                 press_any_key ;;
             13)
                 local _ios _mss
-                read_line _ios "  Отдельный профиль iOS (on/off) [${ZAPRET2_V2_IOS}]: "
-                read_line _mss "  MSS для iOS, байт [${ZAPRET2_V2_IOS_MSS}]: "
-                zapret2_v2_command ios "${_ios:-$ZAPRET2_V2_IOS}" "${_mss:-$ZAPRET2_V2_IOS_MSS}"
+                echo -e "  ${DIM}exclude — не обрабатывать iOS, split — только дробление ServerHello, normal — как обычный клиент${NC}"
+                read_line _ios "  Режим iOS (exclude/split/normal) [${ZAPRET2_IOS}]: "
+                read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
+                zapret2_ios_command set "${_ios:-$ZAPRET2_IOS}" "${_mss:-$ZAPRET2_IOS_MSS}"
                 load_nft_settings
                 press_any_key ;;
             14) tui_zapret2_exclude_menu ;;

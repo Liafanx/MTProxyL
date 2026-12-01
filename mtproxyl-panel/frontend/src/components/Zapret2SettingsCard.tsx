@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { mtproxylNetApi, type NftStatus, type Zapret2Change } from '@/lib/api';
 
@@ -9,14 +10,14 @@ type Status = NftStatus['zapret2'];
 type Change = (change: Zapret2Change) => Promise<boolean>;
 
 export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
-  const { profile, v2_win, v2_len, v2_release_at, v2_ios, v2_ios_mss, pace_rate, pace_burst } = status;
+  const { profile, v2_win, v2_len, v2_release_at, ios, ios_mss, v2_ios, v2_ios_mss, pace_rate, pace_burst } = status;
   const v3Ready = Boolean(pace_rate && pace_burst);
 
   return (
     <Card>
       <CardHeader><CardTitle>Профили Zapret2</CardTitle></CardHeader>
       <CardContent className="space-y-5">
-        {profile && v2_win && v2_len && v2_release_at && typeof v2_ios === 'boolean' && v2_ios_mss ? (
+        {profile && v2_win && v2_len && v2_release_at && (ios || (typeof v2_ios === 'boolean' && v2_ios_mss)) ? (
           <>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -45,8 +46,13 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
             )}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
-            <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
-              ios={v2_ios} mss={v2_ios_mss} busy={busy} onChange={onChange} />
+            {ios ? (
+              <IOSModes key={JSON.stringify([ios, ios_mss])}
+                mode={ios} mss={ios_mss ?? '92'} busy={busy} onChange={onChange} />
+            ) : (
+              <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
+                ios={v2_ios ?? false} mss={v2_ios_mss ?? '92'} busy={busy} onChange={onChange} />
+            )}
             <Exclusions status={status} busy={busy} onChange={onChange} />
           </>
         ) : (
@@ -152,6 +158,50 @@ function IOSOptions({ ios, mss, busy, onChange }: {
           <p className="text-xs text-text-secondary">Если профиль выключен, iOS использует общую схему v2.</p>
           <Button type="submit" variant="outline" disabled={busy || (iosEnabled === ios && iosMSS === mss)}>
             Сохранить профиль iOS
+          </Button>
+        </fieldset>
+    </form>
+  );
+}
+
+type IOSMode = 'exclude' | 'split' | 'normal';
+
+const IOS_MODE_LABELS: Record<IOSMode, string> = {
+  exclude: 'Исключить из обработки',
+  split: 'Только дробление ServerHello',
+  normal: 'Обрабатывать как обычный клиент',
+};
+
+function IOSModes({ mode, mss, busy, onChange }: {
+  mode: IOSMode; mss: string; busy: boolean; onChange: Change;
+}) {
+  const [iosMode, setIOSMode] = useState(mode);
+  const [iosMSS, setIOSMSS] = useState(mss);
+
+  return (
+    <form className="border-t border-border pt-4" onSubmit={(event) => {
+        event.preventDefault();
+        void onChange({ action: 'ios', ios: iosMode, mss: Number(iosMSS) });
+      }}>
+        <fieldset disabled={busy} className="min-w-0 space-y-3">
+          <legend className="mb-3 text-sm font-medium">Устройства iOS</legend>
+          <label className="block space-y-1.5 text-sm">
+            <span>Режим обработки</span>
+            <Select value={iosMode} onChange={(event) => setIOSMode(event.target.value as IOSMode)}>
+              {(Object.keys(IOS_MODE_LABELS) as IOSMode[]).map((value) => (
+                <option key={value} value={value}>{IOS_MODE_LABELS[value]}</option>
+              ))}
+            </Select>
+          </label>
+          <div className="sm:max-w-52">
+            <NumberField label="MSS для iOS, байт" value={iosMSS} onChange={setIOSMSS} min={64} max={1460} />
+          </div>
+          <p className="text-xs text-text-secondary">
+            Действует во всех профилях Zapret2. «Исключить» пропускает устройства iOS мимо обработчика;
+            «дробление» оставляет для них только разбивку ServerHello на части.
+          </p>
+          <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && iosMSS === mss)}>
+            Сохранить режим iOS
           </Button>
         </fieldset>
     </form>

@@ -1605,10 +1605,19 @@ mtproxyl nft smart            # Переприменить правила (smart
 
 ### Zapret2 MTProto fix
 
-В меню Zapret2 доступны настройки v2 [12], профиль iOS [13], исключения IPv4/CIDR для v1 и v2 [14],
+В меню Zapret2 доступны настройки v2 [12], режим iOS [13], исключения IPv4/CIDR для v1 и v2 [14],
 переключение на v3 [15] и темп v3 [16].
-Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3` и `mtproxyl nft zapret2-exclude`.
-В панели настройки v1/v2 доступны с MTProxyL 1.8.8, v3 — с MTProxyL 1.8.9.
+Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-ios`
+и `mtproxyl nft zapret2-exclude`.
+В панели настройки v1/v2 доступны с MTProxyL 1.8.8, режим iOS и v3 — с MTProxyL 1.8.9.
+
+Режим iOS действует во всех профилях и по умолчанию — `exclude`: устройства iOS
+определяются по отпечатку TCP SYN и проходят мимо обработчика. `split` оставляет
+для них только дробление ServerHello на части по `MSS` (по умолчанию 92 байта),
+остальные приёмы к iOS не применяются. `normal` обрабатывает iOS как обычного
+клиента — в v3 такие подключения тоже ограничиваются по темпу.
+`mtproxyl nft zapret2-ios set <exclude|split|normal> [mss]`, состояние —
+`mtproxyl nft zapret2-ios status`.
 
 Профиль **v3** ограничивает темп новых TCP-рукопожатий с одного IP клиента:
 по умолчанию не больше 14 в минуту, `burst` 1. Первое подключение проходит

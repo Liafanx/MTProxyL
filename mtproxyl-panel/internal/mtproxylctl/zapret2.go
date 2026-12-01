@@ -48,13 +48,19 @@ func (z Zapret2Change) args() ([]string, error) {
 		}
 		return []string{"zapret2-v2", "set", strconv.Itoa(z.Win), strconv.Itoa(z.Len), strconv.Itoa(z.ReleaseAt)}, nil
 	case "ios":
-		if z.IOS != "on" && z.IOS != "off" {
-			return nil, fmt.Errorf("Выберите состояние профиля iOS")
+		switch z.IOS {
+		case "exclude", "split", "normal":
+		case "on":
+			z.IOS = "split"
+		case "off":
+			z.IOS = "normal"
+		default:
+			return nil, fmt.Errorf("Выберите режим iOS: exclude, split или normal")
 		}
 		if z.MSS < 64 || z.MSS > 1460 {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
 		}
-		return []string{"zapret2-v2", "ios", z.IOS, strconv.Itoa(z.MSS)}, nil
+		return []string{"zapret2-ios", "set", z.IOS, strconv.Itoa(z.MSS)}, nil
 	case "pace":
 		if z.PaceRate < 1 || z.PaceRate > 14 {
 			return nil, fmt.Errorf("Укажите темп от 1 до 14 рукопожатий на IP в минуту")
