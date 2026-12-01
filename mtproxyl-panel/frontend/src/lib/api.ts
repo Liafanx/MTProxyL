@@ -999,8 +999,10 @@ export interface NftStatus {
     /** Прежние имена, скрипт до 1.8.9. */
     v2_ios?: boolean;
     v2_ios_mss?: string;
-    pace_rate?: string;
-    pace_burst?: string;
+    /** Параметры профиля v3; нет у скрипта до 1.8.9. */
+    v3_hold?: string;
+    v3_total?: string;
+    v3_chop?: string;
   };
   meko_opt: { applied: boolean };
   /** Нет у MTProxyL до 1.7.8. */
@@ -1031,7 +1033,7 @@ export type Zapret2Change =
   | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: 'exclude' | 'split' | 'normal' | 'on' | 'off'; mss: number }
-  | { action: 'pace'; rate: number; burst: number }
+  | { action: 'v3'; hold: number; total: number; chop: number }
   | { action: 'add' | 'remove'; entry: string };
 
 export interface Upstream {

@@ -17,8 +17,9 @@ type Zapret2Change struct {
 	IOS       string `json:"ios"`
 	MSS       int    `json:"mss"`
 	Entry     string `json:"entry"`
-	PaceRate  int    `json:"rate"`
-	PaceBurst int    `json:"burst"`
+	Hold      int    `json:"hold"`
+	Total     int    `json:"total"`
+	Chop      int    `json:"chop"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -61,14 +62,17 @@ func (z Zapret2Change) args() ([]string, error) {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
 		}
 		return []string{"zapret2-ios", "set", z.IOS, strconv.Itoa(z.MSS)}, nil
-	case "pace":
-		if z.PaceRate < 1 || z.PaceRate > 14 {
-			return nil, fmt.Errorf("Укажите темп от 1 до 14 рукопожатий на IP в минуту")
+	case "v3":
+		if z.Hold < 100 || z.Hold > 4000 {
+			return nil, fmt.Errorf("Укажите окно от 100 до 4000 байт")
 		}
-		if z.PaceBurst < 1 || z.PaceBurst > 10 {
-			return nil, fmt.Errorf("Укажите burst от 1 до 10")
+		if z.Total != 0 && (z.Total < 4096 || z.Total > 200000) {
+			return nil, fmt.Errorf("Укажите объём потока 0 или от 4096 до 200000 байт")
 		}
-		return []string{"zapret2-v3", "set", strconv.Itoa(z.PaceRate), strconv.Itoa(z.PaceBurst)}, nil
+		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
+			return nil, fmt.Errorf("Укажите фрагмент 0 или от 32 до 1460 байт")
+		}
+		return []string{"zapret2-v3", "set", strconv.Itoa(z.Hold), strconv.Itoa(z.Total), strconv.Itoa(z.Chop)}, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {

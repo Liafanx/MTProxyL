@@ -10,8 +10,8 @@ type Status = NftStatus['zapret2'];
 type Change = (change: Zapret2Change) => Promise<boolean>;
 
 export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
-  const { profile, v2_win, v2_len, v2_release_at, ios, ios_mss, v2_ios, v2_ios_mss, pace_rate, pace_burst } = status;
-  const v3Ready = Boolean(pace_rate && pace_burst);
+  const { profile, v2_win, v2_len, v2_release_at, ios, ios_mss, v2_ios, v2_ios_mss, v3_hold, v3_total, v3_chop } = status;
+  const v3Ready = Boolean(v3_hold && v3_total && v3_chop);
 
   return (
     <Card>
@@ -32,7 +32,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                   <Button variant={profile === 'v3' ? 'default' : 'outline'}
                     aria-pressed={profile === 'v3'} disabled={busy || profile === 'v3'}
                     onClick={() => void onChange({ action: 'profile', profile: 'v3' })}>
-                    Zapret2 v3 (пейсер)
+                    Zapret2 v3 (ios+all)
                   </Button>
                 )}
               </div>
@@ -41,14 +41,14 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
               </p>
             </div>
             {v3Ready && (
-              <PaceOptions key={JSON.stringify([pace_rate, pace_burst])}
-                rate={pace_rate ?? ''} burst={pace_burst ?? ''} busy={busy} onChange={onChange} />
+              <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop])}
+                hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''} busy={busy} onChange={onChange} />
             )}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             {ios ? (
-              <IOSModes key={JSON.stringify([ios, ios_mss])}
-                mode={ios} mss={ios_mss ?? '92'} busy={busy} onChange={onChange} />
+              <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
+                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} onChange={onChange} />
             ) : (
               <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
                 ios={v2_ios ?? false} mss={v2_ios_mss ?? '92'} busy={busy} onChange={onChange} />
@@ -63,30 +63,30 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
   );
 }
 
-function PaceOptions({ rate, burst, busy, onChange }: {
-  rate: string; burst: string; busy: boolean; onChange: Change;
+function V3Options({ hold, total, chop, busy, onChange }: {
+  hold: string; total: string; chop: string; busy: boolean; onChange: Change;
 }) {
-  const [paceRate, setPaceRate] = useState(rate);
-  const [paceBurst, setPaceBurst] = useState(burst);
-  const changed = rate !== paceRate || burst !== paceBurst;
+  const [v3Hold, setV3Hold] = useState(hold);
+  const [v3Total, setV3Total] = useState(total);
+  const [v3Chop, setV3Chop] = useState(chop);
+  const changed = hold !== v3Hold || total !== v3Total || chop !== v3Chop;
 
   return (
     <form className="border-t border-border pt-4" onSubmit={(event) => {
         event.preventDefault();
-        void onChange({ action: 'pace', rate: Number(paceRate), burst: Number(paceBurst) });
+        void onChange({ action: 'v3', hold: Number(v3Hold), total: Number(v3Total), chop: Number(v3Chop) });
       }}>
         <fieldset disabled={busy} className="min-w-0 space-y-3">
-          <legend className="mb-3 text-sm font-medium">Темп Zapret2 v3</legend>
+          <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v3</legend>
           <p className="text-xs text-text-secondary">
-            Ограничивает число новых TCP-рукопожатий с одного IP: по умолчанию 14 в минуту, burst 1.
-            Установленные соединения и передача данных не ограничиваются.
+            Значения по умолчанию подходят для большинства серверов. Ноль отключает соответствующую часть обработки.
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <NumberField label="Новых рукопожатий на IP в минуту" value={paceRate} onChange={setPaceRate} min={1} max={14} />
-            <NumberField label="burst (рекомендуется 1)" value={paceBurst} onChange={setPaceBurst} min={1} max={10} />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <NumberField label="Окно SYN+ACK, байт" value={v3Hold} onChange={setV3Hold} min={100} max={4000} />
+            <NumberField label="Объём служебного потока, байт" value={v3Total} onChange={setV3Total} min={0} max={200000} />
+            <NumberField label="Фрагмент ответа, байт" value={v3Chop} onChange={setV3Chop} min={0} max={1460} />
           </div>
-          {Number(paceBurst) > 1 && <p className="text-xs text-danger">burst больше 1 поднимает несколько рукопожатий сразу и снижает защиту.</p>}
-          <Button type="submit" variant="outline" disabled={busy || !changed}>Сохранить темп v3</Button>
+          <Button type="submit" variant="outline" disabled={busy || !changed}>Сохранить параметры v3</Button>
         </fieldset>
     </form>
   );
@@ -172,8 +172,8 @@ const IOS_MODE_LABELS: Record<IOSMode, string> = {
   normal: 'Обрабатывать как обычный клиент',
 };
 
-function IOSModes({ mode, mss, busy, onChange }: {
-  mode: IOSMode; mss: string; busy: boolean; onChange: Change;
+function IOSModes({ mode, mss, busy, v3, onChange }: {
+  mode: IOSMode; mss: string; busy: boolean; v3: boolean; onChange: Change;
 }) {
   const [iosMode, setIOSMode] = useState(mode);
   const [iosMSS, setIOSMSS] = useState(mss);
@@ -193,12 +193,15 @@ function IOSModes({ mode, mss, busy, onChange }: {
               ))}
             </Select>
           </label>
-          <div className="sm:max-w-52">
-            <NumberField label="MSS для iOS, байт" value={iosMSS} onChange={setIOSMSS} min={64} max={1460} />
-          </div>
+          {!v3 && (
+            <div className="sm:max-w-52">
+              <NumberField label="MSS для iOS, байт" value={iosMSS} onChange={setIOSMSS} min={64} max={1460} />
+            </div>
+          )}
           <p className="text-xs text-text-secondary">
-            Действует во всех профилях Zapret2. «Исключить» пропускает устройства iOS мимо обработчика;
-            «дробление» оставляет для них только разбивку ServerHello на части.
+            {v3
+              ? 'В профиле v3 фрагментация ответа применяется ко всем клиентам. «Исключить» и «дробление» пропускают iOS мимо остальной обработки, «как обычный клиент» — обрабатывают полностью.'
+              : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
           </p>
           <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && iosMSS === mss)}>
             Сохранить режим iOS

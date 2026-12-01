@@ -549,8 +549,8 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-v2 status|on|off${NC} Профиль Zapret2 v2"
                     echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
                     echo -e "    ${GREEN}nft zapret2-ios status|set <exclude|split|normal> [mss]${NC} Режим iOS и размер сегмента"
-                    echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (темп рукопожатий)"
-                    echo -e "    ${GREEN}nft zapret2-v3 set <темп> <burst>${NC} Темп 1–14 в минуту и burst 1–10"
+                    echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"
+                    echo -e "    ${GREEN}nft zapret2-v3 set <окно> <поток> <фрагмент>${NC} Параметры профиля v3"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"
                     ;;
             esac

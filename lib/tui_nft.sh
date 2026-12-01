@@ -788,9 +788,9 @@ tui_zapret2_menu() {
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
             echo -e "  ${BOLD}Параметры:${NC}"
             if [ "$ZAPRET2_PROFILE" = v3 ]; then
-                echo -e "    темп:        ${ZAPRET2_PACE_RATE}/мин"
-                echo -e "    burst:       ${ZAPRET2_PACE_BURST}"
-                echo -e "    пауза:       $(zapret2_pace_gap "$ZAPRET2_PACE_RATE") мс"
+                echo -e "    окно:        ${ZAPRET2_V3_HOLD}"
+                echo -e "    поток:       ${ZAPRET2_V3_TOTAL}"
+                echo -e "    фрагмент:    ${ZAPRET2_V3_CHOP}"
             elif [ "$ZAPRET2_PROFILE" = v2 ]; then
                 echo -e "    win:         ${ZAPRET2_V2_WIN}"
                 echo -e "    len:         ${ZAPRET2_V2_LEN}"
@@ -874,14 +874,18 @@ tui_zapret2_menu() {
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v2"
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
-        echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (в v3 фрагментация ответа обязательна)"
+        else
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
+        fi
         echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
             echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 ${ZAPRET2_PREV_PROFILE}"
         else
-            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 v3 (темп рукопожатий)"
+            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 v3 (ios+all)"
         fi
-        echo -e "  ${CYAN}[16]${NC} Темп v3 (${ZAPRET2_PACE_RATE}/мин, burst=${ZAPRET2_PACE_BURST})"
+        echo -e "  ${CYAN}[16]${NC} Параметры v3 (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP})"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -965,7 +969,7 @@ tui_zapret2_menu() {
                     echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_IOS}  MSS: ${ZAPRET2_DEFAULT_IOS_MSS}"
                     echo -e "    NFQUEUE: ${ZAPRET2_DEFAULT_QNUM}  fwmark: ${ZAPRET2_DEFAULT_FWMARK}"
                     echo -e "    UID:GID: ${ZAPRET2_DEFAULT_UID}:${ZAPRET2_DEFAULT_GID}"
-                    echo -e "    v3: темп ${ZAPRET2_DEFAULT_PACE_RATE}/мин  burst: ${ZAPRET2_DEFAULT_PACE_BURST}"
+                    echo -e "    v3: окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
                     echo ""
                     local _yn; read_line _yn "  ${BOLD}Сбросить и перезапустить? [y/N]:${NC} "
                     if [[ "$_yn" =~ ^[yY] ]]; then
@@ -979,8 +983,9 @@ tui_zapret2_menu() {
                         ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
                         ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS"
                         ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
-                        ZAPRET2_PACE_RATE="$ZAPRET2_DEFAULT_PACE_RATE"
-                        ZAPRET2_PACE_BURST="$ZAPRET2_DEFAULT_PACE_BURST"
+                        ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
+                        ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
+                        ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
                         ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
@@ -1046,9 +1051,15 @@ tui_zapret2_menu() {
                 press_any_key ;;
             13)
                 local _ios _mss
-                echo -e "  ${DIM}exclude — не обрабатывать iOS, split — только дробление ServerHello, normal — как обычный клиент${NC}"
+                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                    echo -e "  ${DIM}exclude/split — iOS мимо обработчика, только фрагментация ответа; normal — как обычный клиент.${NC}"
+                else
+                    echo -e "  ${DIM}exclude — не обрабатывать iOS, split — только дробление ServerHello, normal — как обычный клиент${NC}"
+                fi
                 read_line _ios "  Режим iOS (exclude/split/normal) [${ZAPRET2_IOS}]: "
-                read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
+                if [ "$ZAPRET2_PROFILE" != v3 ]; then
+                    read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
+                fi
                 zapret2_ios_command set "${_ios:-$ZAPRET2_IOS}" "${_mss:-$ZAPRET2_IOS_MSS}"
                 load_nft_settings
                 press_any_key ;;
@@ -1062,10 +1073,11 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             16)
-                local _rate _burst
-                read_line _rate "  Новых рукопожатий на IP в минуту (1-14) [${ZAPRET2_PACE_RATE}]: "
-                read_line _burst "  burst (1-10, рекомендуется 1) [${ZAPRET2_PACE_BURST}]: "
-                zapret2_v3_command set "${_rate:-$ZAPRET2_PACE_RATE}" "${_burst:-$ZAPRET2_PACE_BURST}"
+                local _hold _total _chop
+                read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
+                read_line _total "  Объём служебного потока, байт (0 или 4096-200000) [${ZAPRET2_V3_TOTAL}]: "
+                read_line _chop "  Фрагмент ответа, байт (0 или 32-1460) [${ZAPRET2_V3_CHOP}]: "
+                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" "${_chop:-$ZAPRET2_V3_CHOP}"
                 load_nft_settings
                 press_any_key ;;
             0|"") return ;;

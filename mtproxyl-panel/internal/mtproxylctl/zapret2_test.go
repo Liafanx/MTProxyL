@@ -22,13 +22,16 @@ func TestZapret2ChangeArgs(t *testing.T) {
 		{Zapret2Change{Action: "add", Entry: "192.0.2.7/24"}, []string{"zapret2-exclude", "add", "192.0.2.0/24"}},
 		{Zapret2Change{Action: "remove", Entry: "192.0.2.7/32"}, []string{"zapret2-exclude", "remove", "192.0.2.7"}},
 		{Zapret2Change{Action: "profile", Profile: "v3"}, []string{"zapret2-v3", "on"}},
-		{Zapret2Change{Action: "pace", PaceRate: 14, PaceBurst: 1}, []string{"zapret2-v3", "set", "14", "1"}},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 55296, Chop: 92}, []string{"zapret2-v3", "set", "500", "55296", "92"}},
+		{Zapret2Change{Action: "v3", Hold: 400, Total: 0, Chop: 0}, []string{"zapret2-v3", "set", "400", "0", "0"}},
 		{Zapret2Change{Action: "status"}, nil},
 		{Zapret2Change{Action: "profile", Profile: "v4"}, nil},
-		{Zapret2Change{Action: "pace", PaceRate: 0, PaceBurst: 1}, nil},
-		{Zapret2Change{Action: "pace", PaceRate: 15, PaceBurst: 1}, nil},
-		{Zapret2Change{Action: "pace", PaceRate: 14, PaceBurst: 0}, nil},
-		{Zapret2Change{Action: "pace", PaceRate: 14, PaceBurst: 11}, nil},
+		{Zapret2Change{Action: "v3", Hold: 99, Total: 55296, Chop: 92}, nil},
+		{Zapret2Change{Action: "v3", Hold: 4001, Total: 55296, Chop: 92}, nil},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 4095, Chop: 92}, nil},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 200001, Chop: 92}, nil},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 55296, Chop: 31}, nil},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 55296, Chop: 1461}, nil},
 		{Zapret2Change{Action: "settings", Win: 256, Len: 256, ReleaseAt: 1400}, nil},
 		{Zapret2Change{Action: "settings", Win: 768, Len: 256}, nil},
 		{Zapret2Change{Action: "ios", IOS: "split", MSS: 63}, nil},
@@ -51,7 +54,7 @@ func TestZapret2StatusOlderMTProxyL(t *testing.T) {
 	}{
 		{`{"applied":true,"service_active":true,"profile":"v2"}`, `{"applied":true,"service_active":true,"profile":"v2"}`},
 		{`{"applied":true,"service_active":true,"profile":"v2","v2_ios":false}`, `{"applied":true,"service_active":true,"profile":"v2","v2_ios":false}`},
-		{`{"applied":true,"service_active":true,"profile":"v3","pace_rate":"14","pace_burst":"1"}`, `{"applied":true,"service_active":true,"profile":"v3","pace_rate":"14","pace_burst":"1"}`},
+		{`{"applied":true,"service_active":true,"profile":"v3","v3_hold":"500","v3_total":"55296","v3_chop":"92"}`, `{"applied":true,"service_active":true,"profile":"v3","v3_hold":"500","v3_total":"55296","v3_chop":"92"}`},
 	} {
 		var status Zapret2Status
 		if err := json.Unmarshal([]byte(tt.input), &status); err != nil {
