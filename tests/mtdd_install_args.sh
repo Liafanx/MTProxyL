@@ -88,7 +88,7 @@ wipe_admin   # пустой «сервер»
 run_ia --mode reanimator --target telemt --ad-tag "$ALICE" && fail "target telemt принят"
 run_ia --mode reanimator --ad-tag "$ALICE" && fail "без --target принято"
 run_ia --mode reanimator --target mtdd --ad-tag "$ALICE" --web-domain w.example.org && fail "--web-domain принят"
-grep -q -- "--web-domain: у mtdd этого нет" "$t/out" || fail "нет причины про web: $(cat "$t/out")"
+grep -q -- "Параметры WEB заданы без --web yes" "$t/out" || fail "нет причины про web: $(cat "$t/out")"
 run_ia --mode reanimator --target mtdd --ad-tag "$ALICE" --engine binary && fail "--engine принят"
 run_ia --mode reanimator --target mtdd --ad-tag 00000000000000000000000000000000 && fail "нулевой тег принят"
 run_ia --mode reanimator --target mtdd --ad-tag "$ALICE" --mtdd-channel beta && fail "канал beta принят"

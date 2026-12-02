@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 /** Версии движка (telemt или mtdd): что стоит, что лежит на диске, что опубликовано. */
 export function MtproxylEngineCard() {
-  const { enabled, mode, engineKind } = useMtproxyl();
+  const { enabled, mode, engineKind, refresh } = useMtproxyl();
   const [info, setInfo] = useState<MtproxylEngineVersions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -32,7 +32,7 @@ export function MtproxylEngineCard() {
     }
   }, [enabled]);
 
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['engine:']);
+  const { operation, start, dismiss, running } = useMtproxylOperation(() => { void refresh?.(); void load(); }, ['engine:']);
 
   useEffect(() => {
     void load();
@@ -93,6 +93,17 @@ export function MtproxylEngineCard() {
     }
   };
 
+  const switchEngine = async () => {
+    const kind = isMtdd ? 'telemt' : 'mtdd';
+    try {
+      setActionError(null);
+      const plan = await mtproxylApi.engineKindPlan(kind);
+      if (plan.blockers.length) { setActionError(plan.blockers.join('\n')); return; }
+      if (!window.confirm([`Сменить ${plan.from} на ${plan.to}? Прокси перезапустится.`, ...plan.changes, 'При ошибке будет выполнен откат.'].join('\n'))) return;
+      start(await mtproxylApi.engineKindSwitch(kind));
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Не удалось сменить движок'); }
+  };
+
   const current = info?.current ?? '';
   const previewCleanup = async () => {
     setCleanupLoading(true);
@@ -115,6 +126,10 @@ export function MtproxylEngineCard() {
 
   return (
     <div className="bg-surface rounded-lg p-4 lg:p-5 border border-border">
+      {mode === 'manager' && <button type="button" className="text-sm text-accent mb-3 disabled:opacity-50" disabled={running || loading} onClick={() => void switchEngine()}>
+        Перейти на {isMtdd ? 'telemt' : 'mtdd'}
+      </button>}
+
       <div className="flex items-center justify-between mb-3 lg:mb-4">
         <h2 className="text-xs lg:text-sm font-semibold text-text-primary">Версия движка</h2>
         <button

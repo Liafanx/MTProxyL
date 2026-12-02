@@ -122,3 +122,22 @@ func TestExpertValueStillRejectsDangerous(t *testing.T) {
 		}
 	}
 }
+
+func TestMtddNestedExpertParameters(t *testing.T) {
+	for _, c := range []struct{ section, key, value string }{
+		{"web", "web.users", `["alice","bob"]`},
+		{"web", "web", `{"enabled":true,"hosts":["web.example.org"]}`},
+		{"media", "shaping.media_download.dcs", `[-1,-2]`},
+		{"routing", "modes", `["ee","web"]`},
+		{"access", "proxy_protocol_allow", `["127.0.0.1/32","::1/128"]`},
+	} {
+		if err := ValidateExpertParam(c.section, c.key, c.value); err != nil {
+			t.Errorf("%s: %v", c.key, err)
+		}
+	}
+	for _, value := range []string{`["alice"`, `--no-apply`, "[1]\nnot-json"} {
+		if err := ValidateExpertParam("web", "web.users", value); err == nil {
+			t.Errorf("invalid value accepted: %q", value)
+		}
+	}
+}

@@ -4,6 +4,7 @@
 # Движок TLS не терминирует: nginx MTProxyL либо внешний HAProxy отдаёт
 # обычный HTTP/1.1 на приватный listener transport = "web".
 
+web_is_mtdd() { declare -F engine_is_mtdd >/dev/null && engine_is_mtdd; }
 WEB_MIN_ENGINE_VERSION="3.5.1"
 WEB_SITE_REDEPLOY_MARKER="${INSTALL_DIR}/.web-site-redeploy"
 source "${BASH_SOURCE[0]%/*}/web_hosts.sh"
@@ -59,6 +60,7 @@ web_layout_is_split() {
 # Публичный порт слушает nginx сам. За HAProxy он всегда сидит на приватном,
 # поэтому «прямой» раскладки там нет ни в split, ни в WEB-only.
 web_frontend_is_direct() {
+    if web_is_mtdd && declare -F web_mtdd_native_tls >/dev/null && web_mtdd_native_tls; then return 1; fi
     web_frontend_is_haproxy_nginx && return 1
     web_is_only_mode || web_layout_is_split
 }
@@ -66,6 +68,7 @@ web_frontend_is_direct() {
 # Порт, на который приходит клиент WEB. В ссылку он не пишется, но именно
 # он идёт в public_addr.
 web_public_port() {
+    if web_is_mtdd && web_mtdd_native_tls && web_layout_is_split; then echo "${WEB_PUBLIC_PORT:-443}"; return; fi
     web_is_reanimator && { echo 443; return 0; }
     web_frontend_has_haproxy && { echo 443; return 0; }
     if web_frontend_is_direct; then echo "${WEB_PUBLIC_PORT:-443}"; else echo "${PROXY_PORT:-443}"; fi
@@ -486,7 +489,7 @@ web_sections_toml() {
     local _problems
     _problems=$(web_hosts_problems; web_new_settings_problems)
     [ -z "$_problems" ] || { log_error "$_problems" >&2; return 1; }
-    if [ "${WEB_DECOY_RESOLVE:-never}" = startup ] && ! web_engine_at_least 3.5.14; then
+    if ! web_is_mtdd && [ "${WEB_DECOY_RESOLVE:-never}" = startup ] && ! web_engine_at_least 3.5.14; then
         log_error 'DNS origin требует telemt 3.5.14+' >&2; return 1
     fi
     _domain=$(web_domain)
@@ -536,7 +539,15 @@ web_nginx_stream_block() {
     local _domain _port _listen6="" _connect
     _domain=$(web_domain) || return 1
     _port="${PROXY_PORT:-443}"
+    if web_is_mtdd && web_mtdd_native_tls; then _port=$(web_public_port); fi
     _connect=$(web_listener_connect_addr)
+    local _mtproto_port="${WEB_MTPROXY_PORT:-15443}" _pp=on
+    if web_is_mtdd && web_mtdd_native_tls; then
+        _mtproto_port=$(mtdd_web_tls_port)
+        web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=off
+    fi
+    local _web_tls_port="${WEB_TLS_PORT:-15444}"
+    web_is_mtdd && web_mtdd_native_tls && _web_tls_port="$(mtdd_web_tls_port)"
     web_nginx_ipv6_available && _listen6="        listen [::]:${_port};"
     cat << NGX
 stream {
@@ -546,15 +557,15 @@ $(web_hostnames | sed 's/$/ mtproxyl_web;/')
         default     mtproxyl_faketls;
     }
 
-    upstream mtproxyl_web     { server 127.0.0.1:${WEB_TLS_PORT:-15444}; }
-    upstream mtproxyl_faketls { server ${_connect}:${WEB_MTPROXY_PORT:-15443}; }
+    upstream mtproxyl_web     { server 127.0.0.1:${_web_tls_port}; }
+    upstream mtproxyl_faketls { server ${_connect}:${_mtproto_port}; }
 
     server {
         listen ${_port};
 ${_listen6}
         ssl_preread on;
         proxy_pass \$mtproxyl_upstream;
-        proxy_protocol on;
+        proxy_protocol ${_pp};
         proxy_connect_timeout 5s;
         proxy_timeout 300s;
     }
@@ -840,6 +851,7 @@ HAP
 }
 
 web_haproxy_config() {
+    if web_is_mtdd && web_mtdd_native_tls; then mtdd_web_tls_haproxy_config; return; fi
     local _domain _cert _csp _web_connect
     _domain=$(web_domain 2>/dev/null) || return 1
     [ -n "$_domain" ] || { log_error "Сначала задайте WEB_DOMAIN"; return 1; }
@@ -973,12 +985,12 @@ _web_engine_at_least() {
     _version_ge "$_v" "$1"
 }
 
-web_engine_supports_path() { _web_engine_at_least "$WEB_PATH_MIN_ENGINE_VERSION"; }
+web_engine_supports_path() { web_is_mtdd || _web_engine_at_least "$WEB_PATH_MIN_ENGINE_VERSION"; }
 
 WEB_CARRIERS_MIN_ENGINE_VERSION="3.5.4"
 WEB_CARRIER_ALL="websocket websocket-lanes https-lanes https"
 
-web_engine_supports_carriers() { _web_engine_at_least "$WEB_CARRIERS_MIN_ENGINE_VERSION"; }
+web_engine_supports_carriers() { ! web_is_mtdd && _web_engine_at_least "$WEB_CARRIERS_MIN_ENGINE_VERSION"; }
 
 # Перебор без основного carrier: движок сам ставит его последним.
 web_carriers_effective() {
@@ -1090,6 +1102,7 @@ web_link_for_secret() {
 }
 
 web_link_for_label() {
+    if web_is_mtdd; then mtdd_web_links "$1"; return; fi
     local _label="$1" i
     for i in "${!SECRETS_LABELS[@]}"; do
         [ "${SECRETS_LABELS[$i]}" = "$_label" ] || continue
@@ -1154,6 +1167,12 @@ _web_wait_listener() {
 }
 
 _web_engine_hint() {
+    if web_is_mtdd; then
+        local _unit="${MTDD_MGR_SERVICE:-${MTDD_UNIT:-mtdd.service}}"
+        log_info "Логи движка: journalctl -u ${_unit} -n 50"
+        journalctl -u "$_unit" -n 10 --no-pager 2>/dev/null | sed 's/^/    /'
+        return
+    fi
     log_info "Логи движка: $(engine_is_binary && echo "journalctl -u ${ENGINE_SERVICE} -n 50" \
         || echo "docker logs --tail 50 ${CONTAINER_NAME}")"
     if engine_is_binary; then
@@ -1174,6 +1193,7 @@ _web_wait_static_snapshot() {
 }
 
 _web_ensure_static_snapshot() {
+    web_is_mtdd && return 0
     [ "${WEB_DECOY_MODE:-empty}" = "static_directory" ] || return 0
     web_is_reanimator && return 0
     local _rc
@@ -1211,6 +1231,8 @@ _web_prepare_frontend() {
 
     if web_is_reanimator; then
         :
+    elif web_is_mtdd; then
+        mtdd_mgr_ensure_installed || return 1
     elif engine_is_binary; then
         binengine_ensure_installed || return 1
     else
@@ -1240,6 +1262,7 @@ _web_prepare_frontend() {
             _web_ensure_404 || return 1
             ;;
     esac
+    if web_is_mtdd; then mtdd_web_prepare_decoy || return 1; fi
     return 0
 }
 
@@ -1313,7 +1336,6 @@ _web_obtain_cert() {
 # Поэтому сначала уводим движок на loopback и только потом поднимаем nginx.
 web_enable() {
     web_is_reanimator && { web_target_enable; return; }
-    mtdd_mgr_active && { mtdd_unsupported "WEB Proxy — это транспорт telemt"; return 1; }
     if _superexpert_active; then
         log_error "В режиме супер эксперта transport задаётся в пользовательском конфиге"
         return 1
@@ -1327,6 +1349,7 @@ web_enable() {
     [ "${PROXY_MODE:-mtproto}" = "mtproto" ] && PROXY_MODE="combined"
     WEB_ENABLED="true"
 
+    if web_is_mtdd; then mtdd_web_prepare_tls || return 1; fi
     _web_prepare_frontend || {
         _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
         return 1
@@ -1472,12 +1495,12 @@ web_disable() {
     load_secrets
     restart_proxy_container || true
 
+    if web_is_mtdd; then systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true; fi
     _web_reapply_geoblock
     log_success "WEB Proxy выключен"
 }
 
 web_set_proxy_mode() {
-    mtdd_mgr_active && [ "${1:-}" != mtproto ] && { mtdd_unsupported "WEB Proxy — это транспорт telemt"; return 1; }
     web_is_reanimator && { log_error "У цели обычный MTProto остаётся всегда: режим «Только WEB» — в менеджере"; return 1; }
     _superexpert_active && {
         log_error "В режиме супер эксперта transport задаётся в пользовательском конфиге"
@@ -1521,6 +1544,7 @@ _web_reapply_geoblock() {
 # панель и бот, читая их, показывали WEB выключенным при работающем WEB у цели
 # и наоборот. Отдаём то, что в конфиге цели, а раскладка портов там не наша.
 _web_status_json_target() {
+    if web_is_mtdd; then mtdd_web_target_status; return; fi
     local _en="false" _host="" _mode=""
     if web_target_enabled 2>/dev/null; then
         _en="true"
@@ -1584,7 +1608,7 @@ web_status_json() {
         "$(json_escape "$_problems")" "$(web_is_reanimator && echo true || echo false)" \
         "$(json_escape "$(web_engine_version)")" "$(front_server)" "$(front_title)" \
         "$(web_hostnames | jq -Rsc 'split("\n") | map(select(length > 0))')" \
-        "$(web_engine_at_least 3.5.15 && echo true || echo false)" "${WEB_DECOY_RESOLVE:-never}"
+        "$( { web_is_mtdd || web_engine_at_least 3.5.15; } && echo true || echo false)" "${WEB_DECOY_RESOLVE:-never}"
 }
 
 # ── Проверка предусловий ──────────────────────────────────────
@@ -1603,12 +1627,21 @@ _web_path_symlink() {
 web_preflight_problems() {
     local _p="" _d _ft _already="${1:-${WEB_ENABLED:-false}}"
     _d=$(web_domain 2>/dev/null)
+    if web_is_mtdd; then
+        local _mv; _mv=$(web_engine_version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+        if [ -n "$_mv" ] && ! _version_ge "$_mv" 1.0.1; then
+            _p+="WEB требует mtdd 1.0.1+: mtproxyl engine update main"$'\n'
+        fi
+        case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) _p+="mtdd поддерживает carrier https или websocket"$'\n' ;; esac
+        [ "${WEB_LISTEN_ADDR:-127.0.0.1}" = 127.0.0.1 ] || _p+="WEB listener mtdd должен быть на loopback"$'\n'
+        [ "${WEB_SECRET_MODE:-dd}" = dd ] || _p+="WEB mtdd использует секрет dd"$'\n'
+    fi
     _ft=$(web_faketls_domain 2>/dev/null)
     local _hosts_problems; _hosts_problems=$(web_hosts_problems)
     [ -z "$_hosts_problems" ] || _p+="${_hosts_problems}"$'\n'
-    _hosts_problems=$(web_new_settings_problems)
+    _hosts_problems=$(web_is_mtdd || web_new_settings_problems)
     [ -z "$_hosts_problems" ] || _p+="${_hosts_problems}"$'\n'
-    if [ "${WEB_DECOY_RESOLVE:-never}" = startup ] && ! web_engine_at_least 3.5.14; then
+    if ! web_is_mtdd && [ "${WEB_DECOY_RESOLVE:-never}" = startup ] && ! web_engine_at_least 3.5.14; then
         _p+="DNS origin требует telemt 3.5.14+"$'\n'
     fi
     [ -n "$_d" ] || _p+="не задан домен: нужен свой FQDN с сертификатом"$'\n'
@@ -1707,7 +1740,7 @@ web_preflight_problems() {
             _p+="пользователей ${_pn}, а web.limits.max_profiles = ${_pl} — движок откажется стартовать"$'\n'
         fi
     fi
-    local _lp; _lp=$(web_limits_check 2>/dev/null)
+    local _lp; _lp=$(web_is_mtdd || web_limits_check 2>/dev/null)
     [ -z "$_lp" ] || _p+="${_lp}"$'\n'
     # Свои процессы web_busy_ports пропускает. Чужой HAProxy при возврате к
     # nginx надо заметить и на повторном применении, пока мы ничего не сломали.
@@ -1719,6 +1752,7 @@ web_preflight_problems() {
 # До 3.5.1 движок ключей WEB не знает: он их молча игнорирует, и listener
 # с transport = "web" превращается во второй MTProxy-порт.
 web_engine_supports() {
+    web_is_mtdd && return 0
     web_is_reanimator && { _web_engine_at_least "$WEB_MIN_ENGINE_VERSION"; return; }
     local _v; _v=$(engine_current_version 2>/dev/null | tr -d ' \t\r\n')
     _v="${_v#v}"; _v="${_v%%-*}"
@@ -1734,6 +1768,9 @@ _web_listener_is_engine() {
     for _pid in $(grep -o 'pid=[0-9]*' <<< "$_who" | cut -d= -f2); do
         _exe=$(readlink "/proc/${_pid}/exe" 2>/dev/null) || continue
         [[ "${_exe% (deleted)}" == "${ENGINE_BIN_DIR:-/nonexistent}/"* ]] && return 0
+        if web_is_mtdd; then
+            [[ "${_exe% (deleted)}" == "${MTDD_MGR_BIN:-/nonexistent}" || "${_exe% (deleted)}" == "${MTDD_BIN_DEFAULT:-/nonexistent}" ]] && return 0
+        fi
     done
     return 1
 }
@@ -1950,6 +1987,7 @@ web_status_print() {
 }
 
 web_links_print() {
+    if web_is_mtdd; then mtdd_web_links; return; fi
     if web_is_reanimator; then
         web_target_enabled || { log_warn "У цели WEB Proxy не включён"; return 1; }
         local _u _m _l _host _k=0
@@ -1988,6 +2026,7 @@ handle_web_command() {
     local subcmd="${1:-status}"
     shift 2>/dev/null || true
     case "$subcmd" in
+        tls) check_root; mtdd_web_tls "$@" ;;
         status)  load_secrets 2>/dev/null; web_status_print ;;
         json)    load_secrets 2>/dev/null; web_status_json ;;
         enable)  check_root; load_secrets; web_enable ;;
@@ -2142,6 +2181,13 @@ web_settable_json() {
     printf '['
     for _e in "${_WEB_SETTABLE[@]}"; do
         IFS='|' read -r _k _v _d <<< "$_e"
+        if web_is_mtdd; then
+            case "$_k" in
+                WEB_CARRIERS|WEB_SECRET_MODE|WEB_DEBUG|WEB_DEBUG_SIDEBAND|WEB_DECOY_RESOLVE) continue ;;
+                WEB_CARRIER) _v="enum:websocket,https" ;;
+                WEB_LISTEN_ADDR) _v="enum:127.0.0.1" ;;
+            esac
+        fi
         web_is_reanimator && _web_target_key_fixed "$_k" && continue
         [ "$_first" -eq 1 ] || printf ','
         _first=0
@@ -2219,6 +2265,17 @@ web_set_frontend() {
 }
 
 web_set_param() {
+    if web_is_mtdd && [[ "${1:-}" == web.* ]]; then mtdd_expert_set "$@"; return; fi
+    if web_is_mtdd; then
+        case "${1:-}:${2:-}" in
+            WEB_CARRIER:https|WEB_CARRIER:websocket|WEB_SECRET_MODE:dd|WEB_CARRIERS:|WEB_DEBUG:false|WEB_DEBUG_SIDEBAND:false) ;;
+            WEB_CARRIER:*|WEB_CARRIERS:*|WEB_SECRET_MODE:*|WEB_DEBUG:true|WEB_DEBUG_SIDEBAND:true)
+                log_error "mtdd поддерживает carrier https/websocket и секрет dd; диагностику bridge задаёт движок"; return 1 ;;
+        esac
+        if [ "${1:-}" = WEB_LISTEN_ADDR ] && [ "${2:-}" != 127.0.0.1 ]; then
+            log_error "WEB listener mtdd должен быть на loopback"; return 1
+        fi
+    fi
     local _key="$1" _val="$2" _entry
     if [ -z "$_key" ]; then
         log_error "Использование: mtproxyl web set <ключ> <значение>"
@@ -2291,12 +2348,16 @@ web_status_line() {
 web_target_enabled() {
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 1
-    _target_is_mtdd && return 1
+    if _target_is_mtdd; then
+        jq -e 'if has("modes") then (.modes | index("web") != null) else .web.enabled == true end' "$_f" >/dev/null
+        return
+    fi
     [ "$(_toml_get_string_in_section "web" "enabled" "$_f" 2>/dev/null)" = "true" ]
 }
 
 # Первый vhost: host лежит в [[web.vhosts]], до вложенных таблиц decoy/profiles.
 web_target_hosts() {
+    if web_is_mtdd; then jq -r '(.web.hosts // [.tls_domain])[]' "$DETECTED_CONFIG_PATH"; return; fi
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 1
     awk '
@@ -2341,6 +2402,7 @@ web_target_profiles() {
 # secret_mode берём у уже заведённых профилей, чтобы не смешивать представления.
 # base_path первого vhost цели: ссылка под путём кодируется иначе.
 web_target_base_path() {
+    if web_is_mtdd; then jq -r '.web.base_path // empty' "$DETECTED_CONFIG_PATH"; return; fi
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 0
     awk '
@@ -2480,6 +2542,7 @@ web_target_rename_profile() {
 # пользователя завели мимо нас — например панель в реаниматоре создаёт его
 # через /v1/users движка, а тот профиль WEB не заводит.
 web_target_sync_profiles() {
+    web_is_mtdd && return 0
     web_target_enabled 2>/dev/null || { log_info "У цели WEB Proxy не включён — синхронизировать нечего"; return 0; }
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || { log_error "Конфиг цели не найден"; return 1; }
@@ -2533,7 +2596,7 @@ web_target_link() {
 WEB_TARGET_BEGIN="# >>> mtproxyl-web: блок ведёт MTProxyL, ручные правки в нём пропадут"
 WEB_TARGET_END="# <<< mtproxyl-web"
 
-web_target_managed() { web_is_reanimator && ! _target_is_mtdd && [ "${WEB_TARGET_ENABLED:-false}" = "true" ]; }
+web_target_managed() { web_is_reanimator && [ "${WEB_TARGET_ENABLED:-false}" = "true" ]; }
 
 # Публичный порт цели. На время WEB он сохранён: в shared сама цель уходит
 # на приватный порт.
@@ -2546,6 +2609,7 @@ web_target_public_port() {
 }
 
 _web_target_has_block() {
+    if web_is_mtdd; then [ -f "$(mtdd_web_target_snapshot_path)" ]; return; fi
     [ -f "${DETECTED_CONFIG_PATH:-}" ] && grep -qF "$WEB_TARGET_BEGIN" "$DETECTED_CONFIG_PATH"
 }
 
@@ -2561,6 +2625,7 @@ _web_target_outside_block() {
 # WEB, который завёл хозяин цели: таблицы [web…] вне нашего блока. Профили
 # пользователей при нашем WEB тоже лежат снаружи — их не считаем.
 web_target_foreign_web() {
+    if web_is_mtdd; then web_target_enabled && ! _web_target_has_block; return; fi
     _web_target_outside_block | awk '
         { t = $0; sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]*#.*$/, "", t) }
         t ~ /^\[\[web\.vhosts\.profiles\]\]$/ { next }
@@ -2804,6 +2869,11 @@ _web_target_users() {
 
 # Почему MTProxyL не может поднять WEB у этой цели. Пусто — может.
 web_target_problems() {
+    if web_is_mtdd; then
+        [ -f "${DETECTED_CONFIG_PATH:-}" ] || echo 'Конфиг mtdd не найден'
+        web_target_foreign_web && echo 'WEB цели настроен её владельцем'
+        return 0
+    fi
     local _p=""
     case "${DETECTED_MODE:-unknown}" in
         mtproxymax) _p+="цель ведёт mtproxymax — WEB включают в нём самом"$'\n' ;;
@@ -2945,9 +3015,9 @@ _web_target_in_copy() {
 }
 
 # Пишет блок заново. Секции, которых у цели нет, уходят внутрь блока.
-_web_target_write() { _target_toml_guard || return 1; _web_target_in_copy _web_target_write_now; }
+_web_target_write() { if web_is_mtdd; then mtdd_web_target_write; return; fi; _target_toml_guard || return 1; _web_target_in_copy _web_target_write_now; }
 
-_web_target_unwrite_now() { _web_target_strip && _web_target_restore_keys; }
+_web_target_unwrite_now() { if web_is_mtdd; then mtdd_web_target_unwrite; return; fi; _web_target_strip && _web_target_restore_keys; }
 
 _web_target_write_now() {
     local _f="$DETECTED_CONFIG_PATH"
@@ -2973,6 +3043,11 @@ _web_target_write_now() {
 }
 
 _web_target_logs_hint() {
+    if web_is_mtdd; then
+        log_info "Логи цели: journalctl -u ${MTDD_UNIT:-mtdd.service} -n 50"
+        journalctl -u "${MTDD_UNIT:-mtdd.service}" -n 10 --no-pager 2>/dev/null | sed 's/^/    /'
+        return
+    fi
     if [ "${DETECTED_MODE:-}" = "docker" ] && [ -n "${DETECTED_CONTAINER:-}" ]; then
         log_info "Логи цели: docker logs --tail 50 ${DETECTED_CONTAINER}"
         docker logs --tail 10 "$DETECTED_CONTAINER" 2>&1 | sed 's/^/    /'
@@ -2990,9 +3065,13 @@ _web_target_rollback() {
         cat "$_backup" > "$DETECTED_CONFIG_PATH"
         [ "$_was" = "true" ] || { WEB_TARGET_PREV_SAVED="false"; WEB_TARGET_PREV_PUBLIC_PORT=""; WEB_TARGET_PREV_PP_CIDRS=""; }
     else
-        _web_target_in_copy _web_target_unwrite_now; WEB_TARGET_ENABLED="false"
+        if web_is_mtdd; then mtdd_web_target_unwrite; else _web_target_in_copy _web_target_unwrite_now; fi
+        WEB_TARGET_ENABLED="false"
     fi
-    [ "${WEB_TARGET_ENABLED}" = "true" ] || WEB_TARGET_PORT=""
+    if [ "${WEB_TARGET_ENABLED}" != "true" ]; then
+        WEB_TARGET_PORT=""
+        web_is_mtdd && rm -f "$(mtdd_web_target_snapshot_path)"
+    fi
     save_settings || true
     if [ "${SELFMASK_ENABLED:-false}" = "true" ] || [ "${WEB_TARGET_ENABLED}" = "true" ]; then
         _selfmask_configure_nginx >/dev/null 2>&1 && systemctl restart "$(front_service)" >/dev/null 2>&1 || true
@@ -3005,7 +3084,6 @@ _web_target_rollback() {
 # Порядок как в менеджере: сертификат, цель уходит с :443 на приватные порты,
 # затем nginx занимает публичный. Любой сбой возвращает цель как было.
 web_target_enable() {
-    engine_is_mtdd && { mtdd_unsupported "WEB Proxy — это транспорт telemt"; return 1; }
     if web_target_foreign_web && ! _web_target_has_block; then
         log_error "WEB в конфиге цели уже настроил её хозяин — MTProxyL его только показывает"
         log_info "Ссылки: mtproxyl web links"
@@ -3023,6 +3101,7 @@ web_target_enable() {
         WEB_TARGET_ENABLED="$_was"
         return 1
     fi
+    if web_is_mtdd; then mtdd_web_prepare_tls || { WEB_TARGET_ENABLED="$_was"; return 1; }; fi
     _web_prepare_frontend || { WEB_TARGET_ENABLED="$_was"; return 1; }
 
     log_info "Выпуск сертификата с WEB-доменом $(web_domain)..."
@@ -3093,6 +3172,27 @@ web_target_disable() {
             return 1
         }
     fi
+    if web_is_mtdd; then
+        local _copy; _copy=$(mktemp) || return 1
+        cp -p "$DETECTED_CONFIG_PATH" "$_copy" || { rm -f "$_copy"; return 1; }
+        if ! mtdd_web_target_unwrite; then rm -f "$_copy"; return 1; fi
+        WEB_TARGET_ENABLED=false
+        save_settings || { _web_target_rollback "$_copy" true; rm -f "$_copy"; return 1; }
+        if [ "${SELFMASK_ENABLED:-false}" = true ]; then
+            if ! _selfmask_configure_nginx || ! systemctl restart "$(front_service)"; then
+                _web_target_rollback "$_copy" true; rm -f "$_copy"; return 1
+            fi
+        else front_stop; fi
+        if ! restart_target; then
+            _web_target_rollback "$_copy" true; rm -f "$_copy"; return 1
+        fi
+        rm -f "$_copy" "$(mtdd_web_target_snapshot_path)"
+        WEB_TARGET_PORT=""; save_settings || true
+        systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true
+        _web_reapply_geoblock
+        log_success 'WEB Proxy у цели выключен'
+        return 0
+    fi
     WEB_TARGET_ENABLED="false"
     save_settings || return 1
 
@@ -3105,7 +3205,7 @@ web_target_disable() {
     fi
 
     backup_target_config "web-off" "true" || true
-    _web_target_in_copy _web_target_unwrite_now
+    _web_target_in_copy _web_target_unwrite_now || return 1
     WEB_TARGET_PORT=""
     save_settings || true
     log_info "Цель возвращается на порт $(web_target_public_port)..."

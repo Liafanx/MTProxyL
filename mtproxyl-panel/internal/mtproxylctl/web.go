@@ -179,3 +179,18 @@ func (c *Client) WebSet(ctx context.Context, key, value string) (string, error) 
 	out, err := c.run(ctx, "web", "set", key, value)
 	return stripANSI(out), err
 }
+
+// WebTLS updates the certificate pair together, so mtdd validates a complete configuration.
+func (c *Client) WebTLS(ctx context.Context, cert, key string, off bool) (string, error) {
+	if off {
+		out, err := c.run(ctx, "web", "tls", "off")
+		return stripANSI(out), err
+	}
+	for _, p := range []string{cert, key} {
+		if !strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsAny(p, "\x00\n\r") {
+			return "", fmt.Errorf("укажите абсолютные пути к PEM-файлам")
+		}
+	}
+	out, err := c.run(ctx, "web", "tls", cert, key)
+	return stripANSI(out), err
+}

@@ -247,14 +247,6 @@ settings_set_param() {
         mtdd_unsupported "перезапуск при падении DC (покрытие ME у mtdd на простое бывает нулевым)"
         return 1
     fi
-    # Ключи конфига telemt, которых у mtdd нет: молча не действовать хуже отказа.
-    if mtdd_mgr_active; then
-        case "$_key" in
-            PROXY_MODE)
-                [ "$_val" = mtproto ] || { mtdd_unsupported "WEB Proxy"; return 1; } ;;
-        esac
-    fi
-
     local _prev="${!_key:-}"
     printf -v "$_key" '%s' "$_val"
     save_settings

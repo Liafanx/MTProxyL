@@ -33,7 +33,7 @@ mtdd_unsupported() {
 #   7 — проверка конфига не прошла.
 _mtdd_py_src() {
     cat <<'PY'
-import json, os, sys, time, shutil, subprocess, tempfile, urllib.request, urllib.error
+import base64, json, os, sys, time, shutil, subprocess, tempfile, urllib.request, urllib.error, urllib.parse
 
 CFG = os.environ.get("MTDD_CONFIG") or "/etc/mtdd/config.json"
 ENVF = os.environ.get("MTDD_ENV_FILE") or "/etc/mtdd/credentials.env"
@@ -204,6 +204,8 @@ def users(cfg):
     return users_doc(cfg)[0]
 
 def local_links(cfg, rows, revision):
+    if cfg.get("web", {}).get("enabled") or "modes" in cfg or any(u.get("modes") for u in rows):
+        return {}
     # Секрет есть в API только в ссылке — по запросу на пользователя. Под
     # root его можно взять из users.json, если ревизия файла та же, что у API,
     # и ссылка, собранная по нему, совпала с настоящей у первого пользователя.
@@ -246,7 +248,11 @@ def links(cfg, name):
     # Остальное, включая 429 после повторов, — ошибка: пустой секрет в
     # экспорте или переносе молча потерял бы пользователя.
     try:
-        return (call(cfg, "GET", "/v1/users/%s/links" % name).get("links") or {})
+        result = call(cfg, "GET", "/v1/users/%s/links" % name).get("links") or {}
+        if not result.get("native"):
+            first = result.get("ee") or result.get("dd") or next(iter(result.get("web") or []), {})
+            result = dict(result, native=first.get("native", ""))
+        return result
     except ApiError as e:
         if e.status == 404 and e.rc == 6:
             return {}
@@ -254,10 +260,21 @@ def links(cfg, name):
 
 def secret_of(link):
     # ee<32 hex секрет><hex домена> или dd<32 hex> — секрет в ссылке.
-    q = link.split("secret=", 1)[-1].split("&", 1)[0].lower()
-    if q[:2] in ("ee", "dd") and len(q) >= 34:
-        return q[2:34]
-    return q[:32] if len(q) >= 32 else ""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query).get("secret", [""])[0]
+    if q[:2].lower() in ("ee", "dd") and len(q) >= 34:
+        return q[2:34].lower()
+    if len(q) == 32 and all(c in "0123456789abcdefABCDEF" for c in q):
+        return q.lower()
+    try:
+        raw = base64.urlsafe_b64decode(q + "=" * (-len(q) % 4))
+        if raw[:2] == b"\x70\xdd" and len(raw) == 18:
+            return raw[2:].hex()
+        if raw[:1] == b"\x70" and len(raw) == 17:
+            return raw[1:].hex()
+    except (ValueError, TypeError):
+        pass
+    return ""
+
 
 def devices_ips(cfg, name):
     try:
@@ -562,8 +579,16 @@ def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None):
         if u.get("ad_tag"):
             row["user_ad_tag"] = u["ad_tag"]
         if want_links:
-            native = fast.get(name) or (links(cfg, name).get("native") or "")
-            row["links"] = {"tls": [native] if native else [], "classic": [], "secure": []}
+            native = fast.get(name)
+            all_links = {} if native else links(cfg, name)
+            ee = (all_links.get("ee") or {}).get("native")
+            dd = (all_links.get("dd") or {}).get("native")
+            legacy = all_links.get("native") or ""
+            if not ee and legacy.startswith("tg://proxy?") and "secret=ee" in legacy:
+                ee = legacy
+            row["links"] = {"tls": [ee or native] if ee or native else [], "classic": [],
+                            "secure": [dd] if dd else [],
+                            "web": [v["native"] for v in all_links.get("web", []) if v.get("native")]}
         if want_ips and full:
             # Устройства — запрос на пользователя; у кого нет активных IP, их
             # и спрашивать незачем.
@@ -747,14 +772,20 @@ def cmd_cfg_set(cfg, backup_dir, pairs):
         if "=" not in p:
             die(6, "ожидалось ключ=значение: " + p)
         k, v = p.split("=", 1)
+        target = cfg
+        parts = k.split(".")
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+            if not isinstance(target, dict):
+                die(6, "Объект ожидается в " + k)
         if v == "@unset":
-            cfg.pop(k, None)
+            target.pop(parts[-1], None)
             continue
         try:
             val = json.loads(v)
         except ValueError:
             val = v
-        cfg[k] = val
+        target[parts[-1]] = val
     replace_config(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", backup_dir)
 
 def cmd_cfg_write(src, backup_dir):
@@ -1073,7 +1104,7 @@ mtdd_config_write_file() {
 # Ключи, которые применяются без рестарта (SIGHUP, main.cpp).
 _mtdd_hot_key() {
     case "$1" in
-        me_clients_per_writer|me_connections_per_dc|media_user_rate_kbps|media_total_rate_kbps) return 0 ;;
+        me_clients_per_writer|me_connections_per_dc|me_connections_per_dc_total|shaping|shaping.*|media_user_rate_kbps|media_total_rate_kbps) return 0 ;;
     esac
     return 1
 }
@@ -1511,7 +1542,7 @@ _mtdd_fail() {
 mtdd_user_link() {
     local _l
     _mtdd_label_ok "${1:-}" || return 1
-    _l=$(_mtdd_call GET "/v1/users/${1}/links" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print((d.get("links") or {}).get("native") or "")' 2>/dev/null)
+    _l=$(_mtdd_call GET "/v1/users/${1}/links" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); l=d.get("links") or {}; first=l.get("ee") or l.get("dd") or next(iter(l.get("web") or []), {}); print(l.get("native") or first.get("native") or "")' 2>/dev/null)
     [ -n "$_l" ] || return 1
     echo "$_l"
 }

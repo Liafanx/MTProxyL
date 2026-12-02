@@ -47,6 +47,7 @@ export interface TlsDomainLink {
 }
 
 export interface UserLinks {
+  web?: string[];
   classic?: string[];
   secure?: string[];
   tls?: string[];
@@ -103,10 +104,14 @@ export function buildProxyLinks(
     addGroup('Classic', (links.classic ?? []).map((url) => makeLink(url, getServer(url), true)));
   }
 
-  // WEB движок в links не отдаёт: у него нет ресурса /v1/web, а user links
-  // покрывают только classic, secure и tls. Собираем сами из секрета.
-  const webUrl = buildWebLink(links, web);
-  if (webUrl) addGroup('WEB', [makeLink(webUrl, getServer(webUrl), true)]);
+  // mtdd отдаёт готовые WEB-ссылки с учётом личных режимов.
+  // Для telemt собираем их из секрета и статуса WEB.
+  if (links.web !== undefined) {
+    addGroup('WEB', links.web.map((url) => makeLink(url, getServer(url), true)));
+  } else {
+    const webUrl = buildWebLink(links, web);
+    if (webUrl) addGroup('WEB', [makeLink(webUrl, getServer(webUrl), true)]);
+  }
 
   return result;
 }
@@ -180,7 +185,7 @@ export function buildWebLink(
  * или secure: там секрет лежит без обвеса.
  */
 export function extractSecret(links: UserLinks | undefined): string | undefined {
-  const raw = links?.classic?.[0] ?? links?.secure?.[0] ?? links?.tls?.[0];
+  const raw = links?.classic?.[0] ?? links?.secure?.[0] ?? links?.tls?.[0] ?? links?.web?.[0];
   if (!raw) return undefined;
   const secret = (() => {
     try {
@@ -191,6 +196,16 @@ export function extractSecret(links: UserLinks | undefined): string | undefined 
   })();
   // secure несёт тот же секрет с префиксом dd, ee-ссылка — с префиксом ee и
   // доменом в hex на хвосте. Для показа нужен только сам секрет.
+  if (raw.startsWith('tg://webproxy') && !/^(?:dd)?[0-9a-fA-F]{32}$/.test(secret)) {
+    try {
+      const encoded = secret.replace(/-/g, '+').replace(/_/g, '/');
+      const decoded = atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '='));
+      const prefix = decoded.charCodeAt(1) === 0xdd ? 2 : 1;
+      if (decoded.charCodeAt(0) === 0x70 && decoded.length - prefix === 16) {
+        return Array.from(decoded.slice(prefix), (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+      }
+    } catch { return undefined; }
+  }
   let bare = secret.replace(/^dd/, '');
   if (/^ee[0-9a-fA-F]{32}/.test(secret)) bare = secret.slice(2, 34);
   return /^[0-9a-fA-F]{32}$/.test(bare) ? bare : undefined;

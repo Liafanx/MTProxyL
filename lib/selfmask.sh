@@ -2787,6 +2787,7 @@ _selfmask_cleanup_for_uninstall() {
         save_settings 2>/dev/null || true
     fi
 
+    declare -F mtdd_web_cleanup >/dev/null && mtdd_web_cleanup
     front_remove_alt
     declare -F api_uninstall >/dev/null && api_uninstall >/dev/null 2>&1
     # Останавливаем и удаляем PQ nginx сервис

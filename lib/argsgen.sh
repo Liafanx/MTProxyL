@@ -50,7 +50,7 @@ _argsgen_defaults_mtdd() {
         *) _ch="main"; _guess=" (канал неизвестен, взяли main)" ;;
     esac
     _AG_ON[engine]="yes"; _AG_VAL[engine]="mtdd:${_ch}"; _AG_VAL[engine_note]="$_guess"
-    _AG_ON[proxy_mode]="no"; _AG_VAL[proxy_mode]="у mtdd только MTProto"
+    _AG_ON[proxy_mode]="no"; _AG_VAL[proxy_mode]="режим цели сохраняется её настройками WEB"
     _AG_ON[port]="yes";     _AG_VAL[port]="$(mtdd_cfg_get proxy_port 2>/dev/null || echo "${PROXY_PORT:-443}")"
     _AG_ON[ports]="no";     _AG_VAL[ports]="у mtdd свои, не переносятся"
     _AG_ON[sni]="yes";      _AG_VAL[sni]="$(mtdd_cfg_get tls_domain 2>/dev/null)"
@@ -84,7 +84,8 @@ _argsgen_defaults_mtdd() {
     _AG_ON[adtag]="yes"; _AG_VAL[adtag]="${_tag:-нет}"
     _mask=$(mtdd_cfg_get masking 2>/dev/null)
     _AG_ON[mask]="yes"; _AG_VAL[mask]="$([ "$_mask" = "false" ] && echo "выкл" || echo "вкл")"
-    _AG_ON[web]="no"; _AG_VAL[web]="у mtdd нет"
+    _AG_ON[web]="no"; _AG_VAL[web]="WEB цели настроен отдельно"
+    if web_target_managed; then _AG_ON[web]="yes"; _AG_VAL[web]="WEB mtdd"; fi
     _AG_ON[dcrestart]="no"; _AG_VAL[dcrestart]="у mtdd нет"
 }
 
@@ -322,7 +323,7 @@ _argsgen_build() {
         [ "${FRONT_SERVER:-nginx}" != "nginx" ] && _a+=(--front "$FRONT_SERVER")
     fi
 
-    if [ "$_mtdd" = false ] && [ "$_mgrmtdd" = false ] && [ "${_AG_ON[web]}" = "yes" ]; then
+    if [ "${_AG_ON[web]}" = "yes" ]; then
         _a+=(--web yes --web-layout "${WEB_LAYOUT:-shared}")
         _a+=(--web-frontend "${WEB_FRONTEND:-nginx}")
         [ "${WEB_DNS_CHECK:-true}" = "false" ] && _a+=(--web-dns-check no)
@@ -449,7 +450,7 @@ _argsgen_edit() {
                 return 0 ;;
             ports)
                 _argsgen_is_mtdd && { log_info "У mtdd этот пункт не переносится или обязателен"; return 0; } ;;
-            proxy_mode|web|dcrestart|adtag)
+            proxy_mode|dcrestart|adtag)
                 log_info "У mtdd этот пункт не переносится или обязателен"; return 0 ;;
         esac
     fi

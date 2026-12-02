@@ -77,6 +77,8 @@ _tui_web_carrier_title() {
 }
 
 _tui_web_carrier_main_menu() {
+    local WEB_CARRIER_ALL="$WEB_CARRIER_ALL"
+    web_is_mtdd && WEB_CARRIER_ALL="websocket https"
     echo ""
     echo -e "  ${BOLD}Основной carrier${NC}"
     echo -e "  ${DIM}Им пользуются клиенты без перебора, и он же — последний запасной.${NC}"
@@ -98,6 +100,7 @@ _tui_web_carrier_main_menu() {
 # Пункт перебора включается в конец очереди и выключается с места: порядок
 # перебора — порядок включения. Точная перестановка — в панели или web set.
 _tui_web_carrier_menu() {
+    if web_is_mtdd; then _tui_web_carrier_main_menu; return; fi
     while true; do
         clear_screen
         draw_header "ТРАНСПОРТ CARRIER"
@@ -209,7 +212,7 @@ tui_web_menu() {
         [ "$_rean" = false ] && echo -e "  ${CYAN}[5]${NC}  Frontend  ${DIM}$(web_frontend_title)${NC}"
         echo -e "  ${CYAN}[6]${NC}  Домен  ${DIM}$(web_domain 2>/dev/null || echo '—')${NC}"
         echo -e "  ${CYAN}[7]${NC}  Ссылки tg://webproxy"
-        echo -e "  ${CYAN}[8]${NC}  Диагностика /web-status  ${DIM}$([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена")${NC}"
+        ! web_is_mtdd && echo -e "  ${CYAN}[8]${NC}  Диагностика /web-status  ${DIM}$([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена")${NC}"
         if web_frontend_has_haproxy; then
             echo -e "  ${CYAN}[9]${NC}  Конфигурация HAProxy"
         else
@@ -223,9 +226,13 @@ tui_web_menu() {
         echo -e "  ${CYAN}[10]${NC} Заглушка  ${DIM}${_decoy_label}${NC}"
         echo -e "  ${CYAN}[11]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал запросов nginx")"
         echo -e "  ${CYAN}[12]${NC} Путь WEB  ${DIM}$([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /")${NC}"
-        echo -e "  ${CYAN}[13]${NC} Отчёты bridge в /web-status  ${DIM}$([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены")${NC}"
+        ! web_is_mtdd && echo -e "  ${CYAN}[13]${NC} Отчёты bridge в /web-status  ${DIM}$([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены")${NC}"
         [ "$_rean" = false ] && echo -e "  ${CYAN}[14]${NC} Проверка A-записи домена  ${DIM}$(web_dns_check_disabled && echo "выключена (CDN/балансировщик)" || echo "включена")${NC}"
         web_is_enabled && web_can_disable && echo -e "  ${CYAN}[15]${NC} Применить заново  ${DIM}пересобрать конфиг движка и держателя без выключения WEB${NC}"
+        if web_is_mtdd; then
+            echo -e "  ${CYAN}[17]${NC} Экспертные параметры WEB mtdd"
+            echo -e "  ${CYAN}[18]${NC} Встроенный TLS mtdd (PEM-файлы)"
+        fi
         echo -e "  ${CYAN}[16]${NC} Дополнительные WEB-домены  ${DIM}${WEB_HOSTS:-нет}${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -233,6 +240,17 @@ tui_web_menu() {
         local _c; _c=$(read_choice "выбор" "0")
 
         case "$_c" in
+            17) web_is_mtdd && tui_mtdd_expert_menu web ;;
+            18)
+                web_is_mtdd || continue
+                local _cert _key
+                read_line _cert "  PEM-сертификат (off — отключить TLS mtdd): "
+                if [ "$_cert" = off ]; then mtdd_web_tls off
+                elif [ -n "$_cert" ]; then
+                    read_line _key "  PEM-ключ: "
+                    mtdd_web_tls "$_cert" "$_key"
+                fi
+                press_any_key ;;
             16)
                 local _hosts
                 read_line _hosts "  ${BOLD}Домены через запятую, пусто — убрать дополнительные:${NC} "

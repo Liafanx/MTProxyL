@@ -244,7 +244,7 @@ show_main_menu() {
             echo -e "  ${BRIGHT_CYAN}[11]${NC}  Редактировать конфиг цели"
             echo -e "  ${BRIGHT_CYAN}[12]${NC}  Информация"
             if _target_is_mtdd; then
-                echo -e "  ${BRIGHT_CYAN}[13]${NC}  Медиа-лимиты mtdd ${DIM}(скорость скачивания файлов)${NC}"
+                echo -e "  ${BRIGHT_CYAN}[13]${NC}  WEB Proxy mtdd ${DIM}(настройки и ссылки)${NC}"
             else
                 echo -e "  ${BRIGHT_CYAN}[13]${NC}  WEB Proxy  ${DIM}$(web_status_line)${NC}"
             fi
@@ -269,7 +269,7 @@ show_main_menu() {
                 10) tui_target_menu ;;
                 11) edit_target_config || true; press_any_key ;;
                 12) show_server_info; press_any_key ;;
-                13) if _target_is_mtdd; then tui_mtdd_media_menu; else tui_web_menu; fi ;;
+                13) tui_web_menu ;;
                 "$_n_telemt")    offer_install_original_telemt true || true; press_any_key ;;
                 "$_n_setup")     run_installer ;;
                 "$_n_uninstall") uninstall; exit 0 ;;
@@ -280,11 +280,11 @@ show_main_menu() {
             echo -e "  ${BRIGHT_CYAN}[2]${NC}   Управление секретами (пользователями)"
             echo -e "  ${BRIGHT_CYAN}[3]${NC}   Ссылки на прокси"
             echo -e "  ${BRIGHT_CYAN}[4]${NC}   Настройки"
-            # У mtdd нет WEB, каталога ключей telemt и своего конфига telemt:
+            # У mtdd собственный каталог ключей и формат конфигурации:
             # те же номера ведут к его медиа-лимитам, тюнингу и смене движка.
             local _mm=false; mtdd_mgr_active && _mm=true
             if [ "$_mm" = true ]; then
-                echo -e "  ${BRIGHT_CYAN}[5]${NC}   Медиа-лимиты mtdd ${DIM}(скорость скачивания файлов)${NC}"
+                echo -e "  ${BRIGHT_CYAN}[5]${NC}   WEB Proxy  ${DIM}$(web_status_line)${NC}"
             else
                 echo -e "  ${BRIGHT_CYAN}[5]${NC}   WEB Proxy  ${DIM}$(web_status_line)${NC}"
             fi
@@ -319,7 +319,7 @@ show_main_menu() {
                 2)  tui_secrets_menu ;;
                 3)  tui_links_menu ;;
                 4)  tui_settings_menu ;;
-                5)  if [ "$_mm" = true ]; then tui_mtdd_media_menu; else tui_web_menu; fi ;;
+                5)  tui_web_menu ;;
                 6)  tui_security_menu ;;
                 7)  tui_traffic_menu ;;
                 8)  tui_nft_menu ;;

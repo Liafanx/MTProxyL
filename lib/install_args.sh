@@ -68,7 +68,7 @@ install_args_help() {
     --engine mtdd              движок mtdd вместо telemt: бинарник из релизов
                                ugDeDe/mtdd под systemd; --ad-tag по желанию
     --mtdd-channel main|dev    сборка mtdd (по умолчанию main)
-                               У mtdd нет: --engine-version/url/sha256, WEB,
+                               У mtdd нет: --engine-version/url/sha256,
                                --sni-policy, --dc-restart*; скорость --user
                                от 8192 бит/с; свой тег пользователя поддержан
     --mtdd-media-user-mbps N   скачивание медиа на профиль, Мбит/с (все IP вместе)
@@ -176,8 +176,8 @@ install_args_help() {
     Подходят: --port, --sni, --host, --ad-tag, --secret, --user,
     --mask, --cpus, --memory, --server-ips, --selfmask*, --front, фиксы
     (--zapret2, --syn-limiter, --limiter-action, --meko), шейпинг, --geoip,
-    --api*, --block*, --tgbot-*.
-    У mtdd нет: --engine*, --service-name, --web*, --proxy-mode web|combined,
+    --api*, --block*, --tgbot-*, --web*.
+    У mtdd нет: --engine*, --service-name, --proxy-mode web|combined,
     --sni-policy, --dc-restart*, --api-port, --metrics-port.
     Если mtdd уже стоит, его не переставляем: заводим пользователей и фиксы.
 
@@ -1239,10 +1239,10 @@ _install_args_web() {
 }
 
 # ── Реаниматор с mtdd аргументами ──────────────────────────────
-# У mtdd нет WEB, upstream'ов, SNI-политики и своих портов API/метрик в
+# У mtdd собственные upstream, SNI-политика и порты API/метрик в
 # MTProxyL — такие ключи отклоняем явно, а не пропускаем молча.
 # Manager на mtdd: то, чего у mtdd нет, — ошибка, а не тихо пропущенный флаг.
-_IA_MGR_MTDD_DENY_RE='^--(engine-version|engine-url|engine-sha256|web-.*|sni-policy|dc-restart|dc-restart-cooldown)$'
+_IA_MGR_MTDD_DENY_RE='^--(engine-version|engine-url|engine-sha256|sni-policy|dc-restart|dc-restart-cooldown)$'
 
 _install_args_validate_mgr_mtdd() {
     if [ "$_IA_ENGINE_KIND" != "mtdd" ]; then
@@ -1255,7 +1255,6 @@ _install_args_validate_mgr_mtdd() {
     for _k in "${_IA_SEEN[@]}"; do
         [[ "$_k" =~ $_IA_MGR_MTDD_DENY_RE ]] && { log_error "${_k}: у mtdd этого нет"; _ok=false; }
     done
-    [ "$_IA_WEB" = "yes" ] && { log_error "--web: у mtdd нет WEB Proxy"; _ok=false; }
     # Тег необязателен: без него mtdd работает без спонсорского канала.
     local _tag="${_IA_AD_TAG:-${AD_TAG:-}}"
     if [ -n "$_tag" ] && { ! [[ "$_tag" =~ ^[0-9a-fA-F]{32}$ ]] || [ "$_tag" = "00000000000000000000000000000000" ]; }; then
@@ -1304,7 +1303,7 @@ _install_args_engine_mtdd() {
     mtdd_mgr_fetch "$_ch"
 }
 
-_IA_MTDD_DENY_RE='^--(engine|engine-version|engine-url|engine-sha256|service-name|web-.*|sni-policy|dc-restart|dc-restart-cooldown|api-port|metrics-port)$'
+_IA_MTDD_DENY_RE='^--(engine|engine-version|engine-url|engine-sha256|service-name|sni-policy|dc-restart|dc-restart-cooldown|api-port|metrics-port)$'
 
 _install_args_validate_mtdd() {
     local _ok=true _k _s _l
@@ -1312,7 +1311,6 @@ _install_args_validate_mtdd() {
     for _k in "${_IA_SEEN[@]}"; do
         [[ "$_k" =~ $_IA_MTDD_DENY_RE ]] && { log_error "${_k}: у mtdd этого нет"; _ok=false; }
     done
-    [ "$_IA_WEB" = "yes" ] && { log_error "--web: у mtdd нет WEB Proxy"; _ok=false; }
     case "${_IA_PROXY_MODE:-mtproto}" in
         mtproto) ;;
         *) log_error "--proxy-mode ${_IA_PROXY_MODE}: у mtdd только MTProto"; _ok=false ;;
@@ -1464,6 +1462,9 @@ run_installer_args_mtdd() {
         esac
     fi
     _install_args_apply_mtdd_options || return 1
+    if [ "$_IA_WEB" = yes ]; then
+        _install_args_web || return 1
+    fi
     { [ -n "$_IA_CPUS" ] || [ -n "$_IA_MEMORY" ]; } && mtdd_apply_limits
 
     ln -sf "${INSTALL_DIR}/mtproxyl.sh" /usr/local/bin/mtproxyl

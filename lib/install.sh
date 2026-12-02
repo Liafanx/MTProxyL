@@ -430,11 +430,6 @@ run_installer() {
 installer_pick_proxy_transport() {
     WEB_ENABLED="false"
     WEB_PUBLIC_PORT="443"
-    if [ "${ENGINE_KIND:-telemt}" = "mtdd" ]; then
-        PROXY_MODE="mtproto"
-        log_info "Транспорт: MTProto (у mtdd WEB Proxy нет)"
-        return 0
-    fi
     echo -e "  ${BOLD}Транспорт прокси${NC}"
     echo -e "  ${BOLD}[1]${NC} Только MTProto  ${DIM}— обычный прокси без WEB${NC}"
     echo -e "  ${BOLD}[2]${NC} Только WEB      ${DIM}— сайт и WEB Proxy на 443${NC}"
@@ -579,7 +574,7 @@ installer_pick_engine_backend() {
     echo -e "  ${BOLD}[2]${NC} Docker-образ ${DIM}— контейнер mtproxyl${_mark2}${NC}"
     echo -e "  ${BOLD}[3]${NC} Свой бинарник telemt по ссылке ${DIM}— тоже служба systemd${NC}"
     [ "$_mtdd_ok" = true ] && \
-        echo -e "  ${BOLD}[4]${NC} mtdd ${DIM}— другой движок (ugDeDe/mtdd), служба systemd; без WEB-режима${_mark4}${NC}"
+        echo -e "  ${BOLD}[4]${NC} mtdd ${DIM}— другой движок (ugDeDe/mtdd), служба systemd, MTProto и WEB${_mark4}${NC}"
     echo ""
     echo -e "  ${DIM}Бинарник ставится за секунды и не тянет за собой Docker: на${NC}"
     echo -e "  ${DIM}свежей машине это минус несколько минут и сотни мегабайт.${NC}"

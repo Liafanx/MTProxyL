@@ -15,7 +15,9 @@ import { mtproxylExpertApi, type ExpertParam, type SuperExpertStatus } from '@/l
  * («без лимита», «авто» у mtdd) в числовое поле не кладём — поле пустое.
  */
 function baseValue(p: ExpertParam): string {
+  if (p.managed) return p.current ?? '';
   if (p.has_override) return p.override;
+  if (p.type === 'json') { try { JSON.parse(p.default); } catch { return ''; } }
   if (p.validator.startsWith('range:') && !/^\d+$/.test(p.default)) return '';
   return p.default;
 }
@@ -31,7 +33,7 @@ function matches(p: ExpertParam, q: string): boolean {
   );
 }
 
-export function ExpertPage() {
+export function ExpertPage({ sectionPrefix = '' }: { sectionPrefix?: string } = {}) {
   const [params, setParams] = useState<ExpertParam[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -44,9 +46,10 @@ export function ExpertPage() {
   // его правки всё равно были бы затёрты файлом супер эксперта.
   const [superExpert, setSuperExpert] = useState<SuperExpertStatus | null>(null);
 
-  const { allowed, loading: modeLoading } = useManagerOnly();
+  const { allowed: managerAllowed, loading: modeLoading } = useManagerOnly();
   const { engineKind } = useMtproxyl();
   const isMtdd = engineKind === 'mtdd';
+  const allowed = managerAllowed || isMtdd;
 
   const load = useCallback(async () => {
     // Экспертные параметры правят собственный конфиг движка, которого в
@@ -63,7 +66,7 @@ export function ExpertPage() {
         // эксперта, а вот запись — нет.
         mtproxylExpertApi.superExpert().catch(() => null),
       ]);
-      setParams(catalog);
+      setParams(sectionPrefix ? catalog.filter((p) => p.section === sectionPrefix) : catalog);
       setSuperExpert(se);
       setEdits({});
       setError(null);
@@ -72,7 +75,7 @@ export function ExpertPage() {
     } finally {
       setLoading(false);
     }
-  }, [allowed]);
+  }, [allowed, sectionPrefix]);
 
   useEffect(() => {
     void load();
@@ -155,11 +158,11 @@ export function ExpertPage() {
   return (
     <div className="p-4 lg:p-6 space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary">Экспертные параметры</h1>
+        <h1 className="text-xl font-semibold text-text-primary">{sectionPrefix ? "Параметры WEB mtdd" : "Экспертные параметры"}</h1>
         <p className="text-sm text-text-secondary mt-1">
           {isMtdd
             ? 'Ключи JSON-конфига mtdd: умолчания и допустимые значения — как у самого mtdd. ' +
-              'Значения хранятся отдельно (tune.json) и переживают переустановку и смену настроек. ' +
+              'В Manager значения хранятся отдельно (tune.json), у цели — в её конфиге. ' +
               '«На лету» — без обрыва клиентов, остальное применяется перезапуском mtdd. ' +
               'Порт, домен, маскировку и рекламный тег задают «Настройки прокси».'
             : 'Точечная правка конфигурации движка telemt. Значения накладываются поверх ' +
@@ -232,7 +235,7 @@ export function ExpertPage() {
                   key={section}
                   title={section}
                   badge={String(list.length)}
-                  defaultOpen={Boolean(search) || onlyOverridden}
+                  defaultOpen={Boolean(sectionPrefix) || Boolean(search) || onlyOverridden}
                 >
                   <div className="space-y-4">
                     {list.map((p) => (
@@ -255,7 +258,7 @@ export function ExpertPage() {
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-text-secondary mt-0.5">{p.description}</div>
+                          <div className="text-xs text-text-secondary mt-0.5">{p.description}{p.managed && " · Задаётся настройками MTProxyL"}</div>
                           {p.hint && (
                             <div className="text-xs text-text-secondary/70 mt-0.5">{p.hint}</div>
                           )}
@@ -267,10 +270,10 @@ export function ExpertPage() {
                           <ParamField
                             param={p}
                             value={valueOf(p)}
-                            disabled={readOnly}
+                            disabled={readOnly || p.managed}
                             onChange={(v) => setEdits((prev) => ({ ...prev, [idOf(p)]: v }))}
                           />
-                          {p.has_override && !readOnly && (
+                          {p.has_override && !readOnly && !p.managed && (
                             <Button
                               size="sm"
                               variant="outline"

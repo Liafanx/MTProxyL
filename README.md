@@ -750,7 +750,7 @@ mtproxyl install --mode reanimator --target mtdd --mtdd-channel main \
 ```
 
 `--ad-tag` по желанию: mtdd 1.0.0+ работает и без рекламного тега. Ключи, которых у mtdd нет
-(`--engine*`, `--web-*`, `--sni-policy`, `--dc-restart*`, `--api-port`,
+(`--engine*`, `--sni-policy`, `--dc-restart*`, `--api-port`,
 `--metrics-port`, `--service-name`), отклоняются до запуска установщика.
 Пользователи из `--secret`/`--user` заводятся со своими ключами; служебный
 пользователь установщика удаляется, только когда заведены все. Если mtdd уже
@@ -867,7 +867,8 @@ NAPI: `napi_defer_hard_irqs=2` и `gro_flush_timeout=1000000` нс (1 мс), т�
 | Шейпинг (tc), гео-блокировка, NFT, Zapret2, iOS-фиксы, By-MEKO, Selfmask, Telegram-бот, «Перенос аргументами» | да |
 | `tune set`, `edit-config`, экспертные параметры | да, по ключам JSON-конфига mtdd |
 | Donor/AWG/WARP, upstream-маршруты | у цели нет, в Manager — есть: пункты скрыты, команды отвечают, что маршруты mtdd есть в Manager |
-| WEB Proxy, TLS-отпечатки, SNI-политика, автоперезапуск DC | нет — пункты скрыты, команды отвечают «У mtdd этого нет» |
+| WEB Proxy | да, HTTPS и WebSocket, параметры в разделе WEB и экспертном каталоге |
+| TLS-отпечатки, SNI-политика, автоперезапуск DC | команды отвечают «У mtdd этого нет» |
 
 **Панель.** С целью mtdd панель берёт данные у MTProxyL
 (`mtproxyl target-api snapshot`), а не из API telemt. Пользователи, обзор,
@@ -909,7 +910,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 ```
 
 С mtdd отклоняются `--engine-version`, `--engine-url`, `--engine-sha256`,
-`--web*`, `--proxy-mode web|combined`, `--sni-policy` и `--dc-restart*`.
+`--sni-policy` и `--dc-restart*`. WEB доступен через `--proxy-mode web|combined` и обычные аргументы `--web-*`.
 Скорость в `--user` — не ниже 8192 бит/с. «Перенос аргументами» и «Переезд
 на другой сервер» собирают такую же команду.
 
@@ -923,8 +924,9 @@ mtproxyl engine kind mtdd     # telemt → mtdd
 mtproxyl engine kind telemt   # mtdd → telemt
 ```
 
-Переход на mtdd отклоняется, пока включено то, чего у mtdd нет: WEB,
-upstream типов socks4 и shadowsocks (у mtdd только direct и socks5), Супер
+Перед сменой движка терминал и панель показывают необходимые изменения WEB.
+Настройки каждого движка сохраняются для возврата и входят в бэкап и перенос. Переход на mtdd отклоняется
+при включённых upstream типов socks4 и shadowsocks (у mtdd только direct и socks5), Супер
 эксперт, свой mask backend на порту прокси (у mtdd порт маскировки должен
 отличаться). Переход отклоняется и при скорости пользователя ниже 8192 бит/с.
 Рекламный тег на пользователя (`secret adtag <имя> <тег>`) mtdd 1.0.0+ выполняет сам.
@@ -942,10 +944,46 @@ upstream типов socks4 и shadowsocks (у mtdd только direct и socks5
 задаются. Ключей telemt, которых у mtdd нет (`UNKNOWN_SNI_ACTION`,
 `FAKE_CERT_LEN`, `PROXY_CONCURRENCY`, `PROXY_LOG_LEVEL`), `settings set`
 не принимает, панель их не показывает. Конфиг, который сборка не приняла, не
-записывается. `me_*` и `media_*` применяются без обрыва клиентов (SIGHUP),
+записывается. Параметры пула ME и правила `shaping`/`media_*`, помеченные в каталоге, применяются без обрыва клиентов (SIGHUP),
 остальное — перезапуском. Сборка без полного API (старый `main`) SIGHUP не
 ловит, поэтому у неё любое изменение применяется перезапуском. Пользователи
 mtdd при перезапуске сохраняются.
+
+**WEB mtdd (1.0.1+).** В меню WEB, CLI и панели настраиваются домены, путь, заглушка,
+пользователи, ограничения сессий, ротация и параметры транспорта. По умолчанию
+TLS завершает выбранный frontend. mtdd поддерживает `websocket` и `https`,
+до 16 точных доменов и ссылки `tg://webproxy` с секретом `dd`.
+Ссылки выдаёт API движка с учётом доступных пользователю режимов.
+
+```bash
+mtproxyl web mode combined
+mtproxyl web set WEB_DOMAIN web.example.org
+mtproxyl web set web.long_poll_seconds 30
+mtproxyl expert set media shaping.media_upload.user_kbps 2000
+mtproxyl expert set media shaping.media_download.dcs '[-2,-4]'
+mtproxyl engine kind mtdd --plan
+```
+
+Вложенные параметры доступны и при установке через `--mtdd-tune`, например
+`--mtdd-tune shaping.media_upload.user_kbps=2000`. В экспертном каталоге
+указаны значения, диапазоны и применение. Параметры, которыми управляет
+MTProxyL, показаны для чтения и меняются в профильных разделах.
+Если правила шейпинга переопределены через API mtdd, переопределение действует
+до его снятия через `DELETE /v1/shaping`.
+
+Для собственного TLS/kTLS mtdd включите маскировку и укажите PEM-пару,
+доступную пользователю службы. Файлы перечитываются при продлении.
+В панели для пары есть отдельная форма в разделе WEB.
+
+```bash
+mtproxyl web tls /etc/mtdd/web-tls/cert.pem /etc/mtdd/web-tls/key.pem
+mtproxyl web tls off
+```
+
+Для статической и пустой заглушки mtdd используется локальная служба
+`mtproxyl-web-decoy` на `127.0.0.1:15081`. HTTP-origin задаётся адресом
+`http://IP:порт` без подпути. При переключении старого WEB-профиля mtdd
+использует поддерживаемый carrier, а исходные настройки telemt сохраняются.
 
 **Маршруты.** WARP, донор, свой AWG и upstream работают с mtdd 1.0.0+, MTProxyL
 переводит их в ключи mtdd сам (в экспертных параметрах они не задаются).

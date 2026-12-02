@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# Изолированный WEB, ссылки и TLS настоящего mtdd на временных loopback-портах.
+import ssl, sys, base64, hashlib, hmac, http.server, json, os, pathlib, secrets, socket, subprocess, tempfile, threading, time, urllib.request
+binary=os.environ.get('MTPROXYL_TEST_MTDD_BIN')
+if not binary:
+ print('SKIP mtdd_web_live: задайте MTPROXYL_TEST_MTDD_BIN');sys.exit(0)
+root=pathlib.Path(tempfile.mkdtemp(prefix='mtdd-web-live-'))
+def port():
+ with socket.socket() as s:
+  s.bind(('127.0.0.1',0));return s.getsockname()[1]
+api,proxy,web,decoy=[port() for _ in range(4)]
+token=secrets.token_hex(32);secret=secrets.token_hex(16)
+class Decoy(http.server.BaseHTTPRequestHandler):
+ def do_GET(self):
+  body=b'mtproxyl test decoy';self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+ def log_message(self,*a):pass
+site=http.server.ThreadingHTTPServer(('127.0.0.1',decoy),Decoy)
+threading.Thread(target=site.serve_forever,daemon=True).start()
+config={'proxy_host':'127.0.0.1','proxy_port':proxy,'public_host':'example.org','control_host':'127.0.0.1','control_port':api,'api_token_env':'MTDD_TEST_TOKEN','tls_domain':'example.org','users_path':str(root/'users.json'),'workers':1,'masking':False,'modes':['ee','web'],'web':{'enabled':True,'listen':'127.0.0.1:'+str(web),'hosts':['web.example.org'],'decoy':'127.0.0.1:'+str(decoy),'base_path':'app/sync'}}
+config['metrics_port']=0;config['global_buffer_bytes']=67108864
+if 'native' in sys.argv:
+ config['masking']=True
+ subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',str(root/'key.pem'),'-out',str(root/'cert.pem'),'-subj','/CN=web.example.org','-days','1'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ config['web']['tls_cert_path']=str(root/'cert.pem');config['web']['tls_key_path']=str(root/'key.pem')
+if 'proxy-protocol' in sys.argv:
+ config['proxy_protocol']=True;config['proxy_protocol_allow']=['127.0.0.1/32']
+path=root/'config.json';path.write_text(json.dumps(config))
+log=open(root/'engine.log','w')
+p=subprocess.Popen([binary,'--config',str(path)],env=dict(os.environ,MTDD_TEST_TOKEN=token),stdout=log,stderr=log)
+def call(method,path,body=None):
+ req=urllib.request.Request('http://127.0.0.1:'+str(api)+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method=method)
+ with urllib.request.urlopen(req,timeout=5) as r:
+  d=json.load(r);return d.get('data',d)
+try:
+ for _ in range(100):
+  if p.poll() is not None:raise RuntimeError('mtdd stopped; log '+str(root/'engine.log'))
+  try:call('GET','/v1/users');break
+  except OSError:time.sleep(.2)
+ else:raise RuntimeError('API not ready')
+ call('POST','/v1/users',{'name':'alice','secret':secret,'modes':['web']})
+ result=call('GET','/v1/users/alice/links')['links']
+ assert 'native' not in result and result['web'][0]['native'].startswith('tg://webproxy?')
+ ctx=b'tdesktop-web-proxy-bridge-v2\nweb.example.org\napp/sync'
+ cap=base64.urlsafe_b64encode(hmac.new(bytes.fromhex('dd'+secret),ctx,hashlib.sha256).digest()).decode().rstrip('=')
+ req=urllib.request.Request(f'http://127.0.0.1:{web}/app/sync/?bridge={cap}',headers={'Host':'web.example.org'})
+ with urllib.request.urlopen(req,timeout=5) as r:
+  bridge=r.read();assert r.status==200 and len(bridge)>500
+ req=urllib.request.Request(f'http://127.0.0.1:{web}/',headers={'Host':'web.example.org'})
+ with urllib.request.urlopen(req,timeout=5) as r:assert r.read()==b'mtproxyl test decoy'
+ if 'native' in sys.argv:
+  ctx_tls=ssl._create_unverified_context();ctx_tls.minimum_version=ssl.TLSVersion.TLSv1_3
+  with socket.create_connection(('127.0.0.1',proxy),timeout=5) as raw:
+   if 'proxy-protocol' in sys.argv:raw.sendall(b'PROXY TCP4 192.0.2.1 198.51.100.1 45000 443\r\n')
+   with ctx_tls.wrap_socket(raw,server_hostname='web.example.org') as conn:
+    conn.sendall(f'GET /app/sync/?bridge={cap} HTTP/1.1\r\nHost: web.example.org\r\nConnection: close\r\n\r\n'.encode())
+    answer=b''
+    while True:
+     part=conn.recv(65536)
+     if not part:break
+     answer+=part
+    assert answer.startswith(b'HTTP/1.1 200') and len(answer)>500
+ print('OK real mtdd WEB bridge, decoy, WEB-only links and user modes'+(' and native TLS' if 'native' in sys.argv else ''))
+
+finally:
+ p.terminate()
+ try:p.wait(timeout=10)
+ except subprocess.TimeoutExpired:p.kill();p.wait()
+ site.shutdown();log.close()
+ import shutil;shutil.rmtree(root)

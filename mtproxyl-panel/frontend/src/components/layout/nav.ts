@@ -13,6 +13,7 @@ export interface NavItem {
   mtddManager?: boolean;
   /** Раздел только для движка mtdd. */
   mtddOnly?: boolean;
+  mtddAny?: boolean;
   /** Показывается в нижних табах и на рельсе. */
   primary?: boolean;
 }
@@ -35,7 +36,7 @@ export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
   { to: '/selfmask', icon: Globe, label: 'Selfmask' },
-  { to: '/web', icon: Globe2, label: 'WEB Proxy', telemtOnly: true },
+  { to: '/web', icon: Globe2, label: 'WEB Proxy' },
   { to: '/traffic', icon: Gauge, label: 'Трафик', primary: true },
   { to: '/mtdd-ips', icon: Fingerprint, label: 'Уникальные IP (mtdd)', mtddOnly: true },
   { to: '/mtdd-suspects', icon: ScanSearch, label: 'Подозрительные адреса (mtdd)', mtddOnly: true },
@@ -50,7 +51,7 @@ export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/awg', icon: Router, label: 'Telegram через свой AWG', telemtOnly: true, mtddManager: true },
   { to: '/backups', icon: Archive, label: 'Бэкапы', managerOnly: true },
   { to: '/routes', icon: Route, label: 'Маршруты', managerOnly: true, telemtOnly: true, mtddManager: true },
-  { to: '/expert', icon: SlidersHorizontal, label: 'Экспертные параметры', managerOnly: true, telemtOnly: true, mtddManager: true },
+  { to: '/expert', icon: SlidersHorizontal, label: 'Экспертные параметры', managerOnly: true, telemtOnly: true, mtddAny: true },
   { to: '/superexpert', icon: FileCode, label: 'Супер эксперт', managerOnly: true, telemtOnly: true },
   { to: '/maintenance', icon: Wrench, label: 'Обслуживание' },
   { to: '/control-api', icon: KeyRound, label: 'API управления' },
@@ -65,7 +66,7 @@ export function isNavItemActive(to: string, pathname: string): boolean {
 
 /** Есть ли раздел у движка: telemtOnly скрыт при mtdd (кроме mtddManager в Manager), mtddOnly — при telemt. */
 export function engineHasItem(i: NavItem, engineKind: string = 'telemt', mode: string = ''): boolean {
-  if (engineKind === 'mtdd') return !i.telemtOnly || (!!i.mtddManager && mode === 'manager');
+  if (engineKind === 'mtdd') return !i.telemtOnly || !!i.mtddAny || (!!i.mtddManager && mode === 'manager');
   return !i.mtddOnly;
 }
 
@@ -82,7 +83,7 @@ export function isTelemtOnlyPath(pathname: string, engineKind: string = 'mtdd', 
 /** Видимые пункты MTProxyL с учётом режима и движка. */
 export function mtproxylItems(enabled: boolean, mode: string, engineKind: string = 'telemt'): NavItem[] {
   if (!enabled) return [];
-  return MTPROXYL_NAV_ITEMS.filter((i) => (!i.managerOnly || mode === 'manager') && engineHasItem(i, engineKind, mode));
+  return MTPROXYL_NAV_ITEMS.filter((i) => (!i.managerOnly || mode === 'manager' || (engineKind === 'mtdd' && !!i.mtddAny)) && engineHasItem(i, engineKind, mode));
 }
 
 /** Первичные пункты для табов и рельсы: до четырёх, «Трафик» только при мосте. */

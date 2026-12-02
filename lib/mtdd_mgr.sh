@@ -147,6 +147,11 @@ _mtdd_mgr_route_state() {
 # сборка до квот (старый main) такой ключ не знает и не стартует.
 _mtdd_mgr_render() {
     local _out="$1" _usage="${2:-1}" _pub="" _fb_host="" _fb_port=""
+    local _web_json='{}' _web_split=false
+    if [ "${WEB_ENABLED:-false}" = true ]; then
+        _web_json=$(mtdd_web_defaults_json) || return 1
+        web_layout_is_split && _web_split=true
+    fi
     # Адрес в ссылках mtdd. Без CUSTOM_IP — прежний из конфига: иначе каждая
     # правка пользователя ходила бы в сеть, а сменившийся ответ давал бы
     # перезапуск. Заново спрашиваем при запуске (MTDD_MGR_REFRESH_IP=1).
@@ -168,6 +173,9 @@ _mtdd_mgr_render() {
     MG_DOMAIN="$_dom" MG_TAG="${AD_TAG:-}" MG_MASK="${MASKING_ENABLED:-true}" \
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
     MG_UPSTREAMS="$(_mtdd_mgr_upstream_rows)" MG_ROUTE="$(_mtdd_mgr_route_state)" \
+    MG_WEB_ENABLED="${WEB_ENABLED:-false}" MG_PROXY_MODE="${PROXY_MODE:-mtproto}" \
+    MG_WEB_SPLIT="$_web_split" \
+    MG_WEB_JSON="$_web_json" MG_WEB_MTPORT="${WEB_MTPROXY_PORT:-15443}" \
     MG_MANAGED="$MTDD_MGR_MANAGED_KEYS" \
     MG_PP="${PROXY_PROTOCOL:-false}" MG_PP_ALLOW="${PROXY_PROTOCOL_TRUSTED_CIDRS:-}" \
         python3 -I - "$_out" "$MTDD_MGR_TUNE" <<'PY'
@@ -261,6 +269,24 @@ if direct == "1":
     # Рекламный тег на нём не передаётся.
     c["direct_fallback_enabled"] = True
     c["direct_fallback_dcs"] = [1, 2, 3, 4, 5, -1, -2, -3, -4, -5]
+if e["MG_WEB_ENABLED"] == "true":
+    web = dict(c.get("web") or {})
+    web.update(json.loads(e["MG_WEB_JSON"]))
+    web["enabled"] = True
+    c["web"] = web
+    modes = [m for m in c.get("modes", ["ee"]) if m != "web"]
+    c["modes"] = (["web"] if e["MG_PROXY_MODE"] == "web" else modes + ["web"])
+    if e["MG_WEB_SPLIT"] != "true" or e["MG_PROXY_MODE"] == "web":
+        c["proxy_host"] = "127.0.0.1"
+        c["proxy_port"] = int(e["MG_WEB_MTPORT"])
+        c["public_port"] = port
+        c["proxy_protocol"] = e["MG_PROXY_MODE"] != "web" or bool(web.get("tls_cert_path"))
+        if c["proxy_protocol"]:
+            c["proxy_protocol_allow"] = ["127.0.0.1/32", "::1/128"]
+elif "web" in c:
+    c["web"]["enabled"] = False
+    if "modes" in c:
+        c["modes"] = [m for m in c["modes"] if m != "web"] or ["ee"]
 with open(sys.argv[1], "w") as f:
     f.write(json.dumps(c, indent=2, ensure_ascii=False) + "\n")
 PY
@@ -276,7 +302,7 @@ try:
 except (OSError, ValueError):
     print("restart"); sys.exit(0)
 new = json.load(open(sys.argv[2]))
-hot = {"me_clients_per_writer", "me_connections_per_dc", "media_user_rate_kbps", "media_total_rate_kbps"}
+hot = {"shaping", "me_connections_per_dc_total", "me_clients_per_writer", "me_connections_per_dc", "media_user_rate_kbps", "media_total_rate_kbps"}
 changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
 print("same" if not changed else ("hot" if changed <= hot else "restart"))
 PY
@@ -687,7 +713,7 @@ mtdd_mgr_tune_pairs() {
     local _pair _key
     for _pair in "$@"; do
         _key="${_pair%%=*}"
-        if _mtdd_mgr_is_managed_key "$_key"; then
+        if _mtdd_mgr_is_managed_key "${_key%%.*}"; then
             log_error "${_key} — настройка MTProxyL, а не тюнинг mtdd (порт, домен, маскировка, ad-tag — mtproxyl settings)"
             return 1
         fi
@@ -704,10 +730,16 @@ except FileNotFoundError:
     tune = {}
 for pair in sys.argv[2:]:
     k, v = pair.split("=", 1)
+    target = tune
+    parts = k.split(".")
+    for part in parts[:-1]:
+        target = target.setdefault(part, {})
+        if not isinstance(target, dict):
+            raise ValueError("Объект ожидается в " + k)
     if v == "@unset":
-        tune.pop(k, None)
+        target.pop(parts[-1], None)
     else:
-        tune[k] = json.loads(v)
+        target[parts[-1]] = json.loads(v)
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     f.write(json.dumps(tune, indent=2, ensure_ascii=False) + "\n")
@@ -729,8 +761,6 @@ PY
 mtdd_mgr_switch_blockers() {
     local _why; _why=$(mtdd_mgr_unsupported_reason)
     [ -n "$_why" ] && echo "$_why"
-    { [ "${WEB_ENABLED:-false}" = true ] || [ "${PROXY_MODE:-mtproto}" != mtproto ]; } \
-        && echo "включён WEB-режим — у mtdd его нет"
     [ "${SUPEREXPERT_ENABLED:-false}" = true ] && echo "включён Супер эксперт — это конфиг telemt"
     [ -n "${MASKING_HOST:-}" ] && [ "$MASKING_HOST" != "${PROXY_DOMAIN:-}" ] && [ "${MASKING_PORT:-443}" = "${PROXY_PORT:-443}" ] \
         && echo "mask backend ${MASKING_HOST}:${MASKING_PORT:-443} на порту прокси — у mtdd порт маскировки должен отличаться от порта прокси"
@@ -790,15 +820,23 @@ engine_switch_kind() {
     check_root
     [ "${ENGINE_KIND:-telemt}" = "$_to" ] && { log_info "Движок уже ${_to}"; return 0; }
     load_secrets
-    if [ "$_to" = mtdd ]; then
-        local _b; _b=$(mtdd_mgr_switch_blockers)
-        if [ -n "$_b" ]; then
-            log_error "Перейти на mtdd сейчас нельзя:"
-            sed 's/^/    • /' <<< "$_b"
-            return 1
-        fi
+    if [ "$_yes" = --plan ]; then
+        local _blockers="" _changes
+        _blockers=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
+        _changes=$(engine_web_changes "$_to")
+        jq -nc --arg from "${ENGINE_KIND:-telemt}" --arg to "$_to" --arg blockers "$_blockers" --arg changes "$_changes" \
+            '{from:$from,to:$to,blockers:($blockers|split("\n")|map(select(length>0))),changes:($changes|split("\n")|map(select(length>0)))}'
+        return
+    fi
+    local _b; _b=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
+    if [ -n "$_b" ]; then
+        log_error "Перейти на ${_to} сейчас нельзя:"
+        sed 's/^/    • /' <<< "$_b"
+        return 1
     fi
     local _from="${ENGINE_KIND:-telemt}"
+    local _changes; _changes=$(engine_web_changes "$_to")
+    [ -z "$_changes" ] || printf '%s\n' "$_changes" | sed 's/^/    • /'
     if [ "$_yes" != "--yes" ]; then
         echo ""
         echo -e "  ${BOLD}Смена движка: ${_from} → ${_to}${NC}"
@@ -832,10 +870,20 @@ engine_switch_kind() {
             return 1
         fi
     fi
+    engine_web_snapshot "$_from" || return 1
+    engine_web_restore "$_to"
+    _engine_kind_set "$_to"
+    if ! generate_telemt_config; then
+        _engine_kind_set "$_from"
+        engine_web_restore "$_from"
+        log_error "Новый движок не принял настройки, текущая служба продолжает работать"
+        return 1
+    fi
+    _engine_kind_set "$_from"
     local _net_was_enabled=false
     if [ "$_to" = telemt ] && { [ -f "$MTDD_NET_UNIT" ] || [ -d "$MTDD_NET_STATE" ]; }; then
         mtdd_net_is_enabled && _net_was_enabled=true
-        mtdd_net_disable || return 1
+        mtdd_net_disable || { engine_web_restore "$_from"; return 1; }
     fi
     remove_own_container || true
     # Счётчики сессии у нового движка начнутся с нуля.
@@ -845,7 +893,7 @@ engine_switch_kind() {
     # Автозапуск — до запуска, как при установке: снятие mtproxyl.service
     # зовёт «mtproxyl stop», и после старта оно остановило бы новый движок.
     install_autostart_unit >/dev/null 2>&1 || log_warn "Не удалось обновить автозапуск"
-    if run_proxy_container; then
+    if engine_web_prepare_start && run_proxy_container && { ! web_is_enabled || web_enable; }; then
         _selfmask_refresh_after_engine_switch
         shaping_restore 2>/dev/null || log_warn 'Не удалось восстановить ограничение скорости'
         log_success "Движок сменён: ${_from} → ${_to}"
@@ -854,9 +902,10 @@ engine_switch_kind() {
     log_error "${_to} не поднялся — возвращаем ${_from}"
     remove_own_container >/dev/null 2>&1 || true
     _engine_kind_set "$_from"
+    engine_web_restore "$_from"
     save_settings
     install_autostart_unit >/dev/null 2>&1 || true
-    if run_proxy_container; then
+    if engine_web_prepare_start && run_proxy_container && { ! web_is_enabled || web_enable; }; then
         _selfmask_refresh_after_engine_switch
         shaping_restore 2>/dev/null || true
         [ "$_net_was_enabled" != true ] || mtdd_net_enable || log_warn 'Не удалось вернуть сетевую оптимизацию mtdd'

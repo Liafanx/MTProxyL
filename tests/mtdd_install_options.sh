@@ -67,9 +67,11 @@ parse --engine mtdd --mtdd-tune=workers=04 --mtdd-tune watch_ips= || fail 'кл�
 # Все доступные ключи каталога принимаются тем же валидатором установки.
 for e in "${_MTDD_CATALOG[@]}"; do
     _expert_parse "$e"; key="$EXPERT_P_KEY"; value="$EXPERT_P_DEFAULT"
-    _mtdd_mgr_is_managed_key "$key" && continue
+    _mtdd_expert_managed "$key" && continue
     case "$EXPERT_P_VALIDATOR" in
         range:*) bounds="${EXPERT_P_VALIDATOR#range:}"; value="${bounds%%:*}" ;;
+        custom:_mtdd_valid_json) value='[]'; [ "$key" != shaping ] || value='{}' ;;
+        custom:_mtdd_valid_unsigned) value=0 ;;
         custom:_mtdd_valid_dcs) value='1,-1' ;;
         custom:_mtdd_valid_addrs) value='192.0.2.0/24,2001:db8::/32' ;;
     esac

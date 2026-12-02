@@ -46,7 +46,7 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 }));
 
 async function mock(page) {
-  const mtdd = process.argv.includes('--mtdd');
+  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web');
   const state = {
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
@@ -235,6 +235,11 @@ async function mock(page) {
       if (state.statsWait) await state.statsWait;
       data = users.map((user) => ({ label: user.username, total_bytes: 7e9, ip_history: [] }));
     }
+    else if (url.pathname.endsWith('/mtproxyl/expert')) data = [
+      {section:'web', key:'web.enabled', type:'bool', default:'false', validator:'bool', description:'Включение WEB', hint:'Настройка MTProxyL', managed:true, current:'true', override:'', has_override:false},
+      {section:'web', key:'web.long_poll_seconds', type:'int', default:'25', validator:'range:1:60', description:'Тайм-аут long poll', hint:'1–60', hot_reload:false, override:'', has_override:false},
+      {section:'web', key:'web.users', type:'json', default:'[]', validator:'custom:_mtdd_valid_json', description:'Пользователи WEB', hint:'JSON', hot_reload:false, override:'', has_override:false},
+    ];
     else if (url.pathname.endsWith('/mtproxyl/web')) data = {
       enabled: true, domain: 'web.example.com', hosts: ['web.example.com', 'alt.example.com'],
       hosts_supported: true, secret_mode: 'dd', mtproto_enabled: true,
@@ -851,6 +856,13 @@ async function checkZapret2(page, width) {
         const state = await mock(page);
         if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
+        else if (process.argv.includes('--mtdd-web')) {
+          await checkWeb(page, state, width);
+          await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();
+          await page.getByText('web.long_poll_seconds', {exact:true}).waitFor();
+          assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').locator('select').isDisabled());
+          await page.screenshot({path:path.join(output, `mtdd-web-${width}.png`), fullPage:true});
+        }
         else if (process.argv.includes('--mtdd')) { await checkMtdd(page, state, width); await checkVless(page, width); }
         else if (process.argv.includes('--warp-mtu')) await checkWarpMTU(page, state, width);
         else if (process.argv.includes('--web')) await checkWeb(page, state, width);

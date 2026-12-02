@@ -23,7 +23,7 @@ INSTALL_DIR="$t/install"; VERSION=test
 MTDD_NET_UNIT="$t/mtproxyl-mtdd-net.service"; MTDD_NET_STATE="$t/net-state"
 mkdir -p "$INSTALL_DIR/relay_stats"
 source "$repo/lib/colors.sh" || true
-for _lib in utils settings detect mtdd mtdd_mgr mtdd_net secrets config docker binengine traffic stats shaping settings_cli expert_catalog expert_mode mtdd_expert; do
+for _lib in utils settings detect mtdd mtdd_mgr mtdd_web mtdd_net secrets config docker binengine traffic stats shaping settings_cli expert_catalog expert_mode mtdd_expert; do
     source "$repo/lib/$_lib.sh" || fail "source $_lib"
 done
 SETTINGS_FILE="$INSTALL_DIR/settings.conf"; SECRETS_FILE="$INSTALL_DIR/secrets.conf"
@@ -381,7 +381,7 @@ EOF2
 ENGINE_KIND=telemt; mtdd_mgr_ctx
 WEB_ENABLED=true; PROXY_PROTOCOL=true
 out=$(engine_switch_kind mtdd --yes 2>&1) && fail "переход при WEB: $out"
-grep -q "WEB" <<< "$out" && grep -q "8192 бит/с у: bob" <<< "$out" || fail "причины отказа: $out"
+grep -q "скорость" <<< "$out" && grep -q "8192 бит/с у: bob" <<< "$out" || fail "причины отказа: $out"
 grep -q "PROXY protocol" <<< "$out" && fail "PROXY protocol всё ещё мешает переходу: $out"
 [ "$ENGINE_KIND" = telemt ] && [ ! -s "$t/switch.log" ] || fail "отказ всё же что-то сделал"
 WEB_ENABLED=false; PROXY_PROTOCOL=false
@@ -421,4 +421,34 @@ ENGINE_KIND=telemt; mtdd_mgr_ctx
 MTPROXYL_MODE=reanimator; engine_switch_kind mtdd --yes >/dev/null 2>&1 && fail "смена движка в Reanimator"
 MTPROXYL_MODE=manager
 
+# WEB-переход проверяет изменения до остановки и возвращает профиль при сбое.
+rm -f "$INSTALL_DIR/cache/engine-web-mtdd.conf" "$INSTALL_DIR/cache/engine-web-telemt.conf"
+source "$repo/lib/front.sh"
+source "$repo/lib/web.sh"
+WEB_ENABLED=true; PROXY_MODE=combined; WEB_CARRIER=stream; WEB_CARRIERS=stream,websocket; WEB_SECRET_MODE=plain
+WEB_DOMAIN=web.example.org; WEB_HOSTS=""
+ENGINE_KIND=telemt; mtdd_mgr_ctx
+plan=$(engine_switch_kind mtdd --plan) || fail "WEB preview"
+jq -e '.from == "telemt" and .to == "mtdd" and (.blockers|length)==0 and (.changes|length)>0' <<< "$plan" >/dev/null || fail "WEB plan"
+[ "$WEB_CARRIER" = stream ] || fail "preview изменил carrier"
+generate_telemt_config() { :; }
+_web_fail=""
+web_enable() { echo "web:$ENGINE_KIND:$WEB_CARRIER" >> "$t/switch.log"; [ "$_web_fail" != "$ENGINE_KIND" ]; }
+engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "WEB переход: $(cat "$t/out")"
+[ "$ENGINE_KIND" = mtdd ] && [ "$WEB_CARRIER" = websocket ] && [ "$WEB_SECRET_MODE" = dd ] || fail "mtdd WEB профиль"
+_web_fail=telemt
+engine_switch_kind telemt --yes > "$t/out" 2>&1 && fail "сбой WEB не откатил движок"
+[ "$ENGINE_KIND" = mtdd ] && [ "$WEB_CARRIER" = websocket ] || fail "WEB профиль после отката"
+grep -q '^web:mtdd:websocket$' "$t/switch.log" || fail "WEB не восстановлен"
+_web_fail=""
+engine_switch_kind telemt --yes > "$t/out" 2>&1 || fail "WEB возврат telemt: $(cat "$t/out")"
+[ "$WEB_CARRIER" = stream ] && [ "$WEB_CARRIERS" = stream,websocket ] && [ "$WEB_SECRET_MODE" = plain ] || fail "telemt WEB профиль потерян"
+# Возврат к профилю без WEB освобождает публичный порт до старта движка.
+WEB_ENABLED=false; PROXY_MODE=mtproto; engine_web_snapshot mtdd
+engine_web_restore telemt
+front_stop() { echo stop > "$t/front-stop"; }
+engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "WEB -> MTProto: $(cat "$t/out")"
+[ "$WEB_ENABLED" = false ] && [ -f "$t/front-stop" ] || fail "публичный frontend не снят"
+engine_switch_kind telemt --yes > "$t/out" 2>&1 || fail "MTProto -> WEB: $(cat "$t/out")"
+[ "$WEB_ENABLED" = true ] || fail "WEB не восстановлен"
 echo "OK mtdd_manager"

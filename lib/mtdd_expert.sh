@@ -1,7 +1,7 @@
 #!/bin/bash
 # MTProxyL — «Экспертные параметры» для движка mtdd.
 # Каталог ключей JSON-конфига mtdd (умолчания и диапазоны — по парсеру mtdd
-# 1.0.0, src/config.cpp) в той же форме, что каталог telemt: команды
+# main 4369f7a, src/config.cpp) в той же форме, что каталог telemt: команды
 # `mtproxyl expert …`, экран эксперта в меню и страница панели работают
 # одинаково для обоих движков. Значения пишутся туда же, куда писал `tune`:
 # в Manager — tune.json (конфиг собирает MTProxyL), у цели — её config.json.
@@ -10,40 +10,115 @@
 # hot_reload ✔ — применяется без обрыва клиентов (SIGHUP), ✘ — перезапуском.
 
 declare -a _MTDD_CATALOG=(
-"connections|workers|u32|0|✘|range:0:256|0–256, 0 — авто|Рабочие потоки (reactor); 0 — по числу ядер"
-"connections|max_connections|u32|без лимита|✘|range:1:1000000|1–1000000|Общий лимит одновременных подключений к прокси"
-"connections|max_handshakes|u32|без лимита|✘|range:1:1000000|1–1000000|Лимит одновременных рукопожатий"
-"timeouts|handshake_timeout_seconds|u32|15|✘|range:1:120|1–120 с|Сколько ждать рукопожатие клиента"
-"timeouts|idle_timeout_seconds|u32|1800|✘|range:30:86400|30–86400 с|Простой соединения до закрытия"
-"timeouts|client_keepalive_seconds|u32|60|✘|range:0:7200|0–7200 с, 0 — выкл|TCP keepalive клиентских сокетов"
-"timeouts|client_ack_timeout_seconds|u32|90|✘|custom:_mtdd_valid_ack_timeout|0 или 10–3600 с|TCP_USER_TIMEOUT: когда бросать клиента, который не подтверждает данные; 0 — выкл"
-"timeouts|shutdown_timeout_seconds|u32|10|✘|range:1:120|1–120 с|Предел плавной остановки"
-"middle_proxy|me_connections_per_dc|u32|16|✔|range:1:24|1–24|Потолок писателей (соединений к middle proxy) на один DC в потоке"
-"middle_proxy|me_clients_per_writer|u32|400|✔|range:1:1000000|1–1000000|Клиентов на писателя, после которых пул растёт"
-"middle_proxy|metadata_refresh_seconds|u32|3600|✘|range:60:86400|60–86400 с|Как часто обновлять адреса Telegram (getProxyConfig)"
-"buffers|global_buffer_bytes|u64|авто|✘|range:65536:68719476736|до 64 GiB|Общий бюджет буферов; MTProxyL ставит ¼ памяти, от 64 MiB до 1 GiB"
-"buffers|connection_queue_bytes|u32|262144|✘|range:4096:16777216|4096–16777216 байт|Очередь одного соединения"
-"buffers|max_frame_bytes|u32|2097152|✘|range:4096:16777216|4096–16777216 байт|Предел одного кадра"
-"buffers|cpu_affinity|bool|true|✘|bool|true / false|Привязывать потоки к ядрам"
-"routing|masking|bool|true|✘|bool|true / false|Пробы без ключа уходят на настоящий сайт (маскировка)"
-"routing|direct_fallback_enabled|bool|false|✘|bool|true / false|Ходить к выбранным DC напрямую, без middle proxy"
-"routing|direct_fallback_dcs|list||✘|custom:_mtdd_valid_dcs|±1…5 через запятую; в панели первым — положительный|DC для прямого маршрута (CDN 203 нельзя)"
+"access|proxy_host|string|127.0.0.1|✘|custom:_mtdd_valid_text|числовой IPv4/IPv6|Адрес клиентского порта. Установщик ставит 0.0.0.0"
+"access|proxy_port|u64|14443|✘|range:1:65535|1..65535|Клиентский порт"
+"access|public_host|string|пусто|✘|custom:_mtdd_valid_text|IP или DNS-имя, не 0.0.0.0/::|Адрес в ссылках t.me/proxy и tg://"
+"access|public_port|u64|proxy_port|✘|range:1:65535|1..65535|Порт в ссылках (например, снаружи 443 при локальном 14443 за NAT)"
+"access|control_host|string|127.0.0.1|✘|custom:_mtdd_valid_text|числовой IP|Адрес API управления"
+"access|control_port|u64|9090|✘|range:1:65535|1..65535, не пересекается с клиентским портом|Порт API"
+"access|allow_remote_control|bool|false|✘|bool|По правилам конфигурации mtdd|true разрешает control_host вне loopback. Включайте только в защищённой сети или через туннель: API — HTTP без TLS"
+"access|api_token_env|string|MTDD_API_TOKEN|✘|custom:_mtdd_valid_text|имя переменной [A-Za-z0-9_]|Переменная с admin-токеном (32–512 печатных символов без пробелов). Если переменная не задана или пуста, прокси стартует без API; заданное, но некорректное значение останавливает запуск"
+"routing|tls_domain|string|— (обязателен с ee)|✘|custom:_mtdd_valid_text|DNS-имя|Домен FakeTLS: SNI в ссылках и сайт, который видит активная проба. Без ee в modes необязателен"
+"routing|ad_tag|string|не задан|✘|custom:_mtdd_valid_text|32 hex, не все нули|Рекламный тег Telegram (спонсорский канал). Без него прокси работает без канала"
+"clients|users_path|string|users.json|✘|custom:_mtdd_valid_text|путь|Хранилище пользователей и их политик. Установщик: /var/lib/mtdd/users.json"
+"middle_proxy|me_config_path|string|не заданы|✘|custom:_mtdd_valid_text|пути, задаются вместе|Локальные метаданные ME вместо загрузки getProxyConfig по HTTPS"
+"middle_proxy|me_secret_path|string|не заданы|✘|custom:_mtdd_valid_text|пути, задаются вместе|Локальные метаданные ME вместо загрузки getProxyConfig по HTTPS"
+"buffers|workers|u64|0|✘|range:0:256|0..256|Число reactors; 0 — по числу доступных ядер с учётом бюджета памяти"
+"buffers|max_connections|u64|без лимита|✘|range:1:1000000|1..1000000|Общий предел клиентских соединений"
+"buffers|max_handshakes|u64|без лимита|✘|range:1:1000000|1..1000000|Общий предел одновременных рукопожатий"
+"buffers|max_frame_bytes|u64|2097152 (2 МиБ)|✘|range:4096:16777216|4096..16 МиБ|Предел собираемого кадра"
+"buffers|connection_queue_bytes|u64|262144 (256 КиБ)|✘|range:4096:16777216|4096..16 МиБ|Очередь одного соединения"
+"buffers|global_buffer_bytes|u64|авто|✘|range:65536:68719476736|от минимума до 64 ГиБ|Бюджет буферов пересылки, делится поровну между reactors"
+"timeouts|handshake_timeout_seconds|u64|15|✘|range:1:120|1..120|Тайм-аут рукопожатия"
+"routing|client_clock_skew_seconds|u64|120|✘|range:0:86400|0..86400|Допустимое расхождение часов клиента по метке времени в ClientHello"
+"timeouts|idle_timeout_seconds|u64|1800|✘|range:30:86400|30..86400|Тайм-аут простоя соединения. Соединение, которое прокси сам держит на паузе по лимиту скорости, простаивающим не считается"
+"timeouts|shutdown_timeout_seconds|u64|10|✘|range:1:120|1..120|Предел плавного завершения reactor"
+"routing|server_hello_delay_min_ms|u64|0, 0|✘|range:0:1000|0..1000, min ≤ max; max по умолчанию равен min|Ручная задержка ответа FakeTLS, случайно из [min, max] для каждого соединения"
+"routing|server_hello_delay_max_ms|u64|0, 0|✘|range:0:1000|0..1000, min ≤ max; max по умолчанию равен min|Ручная задержка ответа FakeTLS, случайно из [min, max] для каждого соединения"
+"routing|server_hello_delay_auto|bool|true|✘|bool|По правилам конфигурации mtdd|Автоматическая задержка по измерению настоящего сервера (если обе ручные границы равны 0)"
+"routing|s2c_padding_max_bytes|u64|15|✘|range:0:15|0..15|Верхняя граница случайного паддинга padded-intermediate на ответах клиенту через Middle-End. DC Telegram сами кладут 0–15 байт на зашифрованные кадры, поэтому клиенты это принимают; 3 возвращает прежние 0–3. Direct-маршрут передаёт кадры DC без изменений"
+"routing|hello_masking_timeout_ms|u64|5000|✘|range:0:60000|0..60000|При включённой маскировке ClientHello, не дочитанный за это время после accept (клиент молчит или прислал часть записи), уходит на настоящий сайт вместе с уже полученными байтами: дальше таймауты и закрытие — его, а не фиксированный handshake_timeout_seconds прокси, по которому пробу легко отличить. Telegram шлёт ClientHello сразу после подключения. 0 или значение не меньше handshake_timeout_seconds — выключено"
+"routing|hello_hold_min_ms|u64|0|✘|range:0:5000|0..5000|Пауза в середине ClientHello средствами TCP flow control. Listener получает минимальный приёмный буфер, поэтому SYN-ACK объявляет окно ~1,1 КБ: первые байты ClientHello его заполняют, клиент видит нулевое окно и ждёт. Каждое соединение не читается случайное время из [min, max], затем буфер увеличивается, окно открывается, клиент досылает остаток. ClientHello, влезающий в первое окно (запись 517 байт), просто задерживается. Цена: у всех соединений window scale 0 (окно клиент→прокси не больше 64 КиБ, upload ≤ 64 КиБ за RTT) и нетипичное окно в SYN-ACK. Тайм-ауты рукопожатия и маскировки отсчитываются от конца паузы. max по умолчанию равен min; 0 — выключено. Несовместимо с proxy_protocol"
+"routing|hello_hold_max_ms|u64|0|✘|range:0:5000|0..5000|Пауза в середине ClientHello средствами TCP flow control. Listener получает минимальный приёмный буфер, поэтому SYN-ACK объявляет окно ~1,1 КБ: первые байты ClientHello его заполняют, клиент видит нулевое окно и ждёт. Каждое соединение не читается случайное время из [min, max], затем буфер увеличивается, окно открывается, клиент досылает остаток. ClientHello, влезающий в первое окно (запись 517 байт), просто задерживается. Цена: у всех соединений window scale 0 (окно клиент→прокси не больше 64 КиБ, upload ≤ 64 КиБ за RTT) и нетипичное окно в SYN-ACK. Тайм-ауты рукопожатия и маскировки отсчитываются от конца паузы. max по умолчанию равен min; 0 — выключено. Несовместимо с proxy_protocol"
+"routing|relay_max_age_min_seconds|u64|0, 0|✘|range:0:604800|0..604800, min ≤ max; max по умолчанию равен min|Срок жизни relay-сессии: каждая получает свой случайный срок из [min, max]. После него сессия закрывается (FIN), как только простоит relay_max_age_idle_seconds без трафика, без ожидаемого ответа и с пустыми очередями — загрузку не обрывает. Закрытия одного IP разнесены на 30–90 с, поэтому соединения устройства уходят по одному; клиент переподключается. Многочасовые TLS-сессии с пингами для HTTPS нетипичны. max 0 — выключено. Метрика: mtdd_relay_closes_total{reason=max_age}"
+"routing|relay_max_age_max_seconds|u64|0, 0|✘|range:0:604800|0..604800, min ≤ max; max по умолчанию равен min|Срок жизни relay-сессии: каждая получает свой случайный срок из [min, max]. После него сессия закрывается (FIN), как только простоит relay_max_age_idle_seconds без трафика, без ожидаемого ответа и с пустыми очередями — загрузку не обрывает. Закрытия одного IP разнесены на 30–90 с, поэтому соединения устройства уходят по одному; клиент переподключается. Многочасовые TLS-сессии с пингами для HTTPS нетипичны. max 0 — выключено. Метрика: mtdd_relay_closes_total{reason=max_age}"
+"routing|relay_max_age_idle_seconds|u64|5|✘|range:1:3600|1..3600|Сколько секунд тишины нужно сессии с истёкшим сроком, чтобы её закрыть"
+"middle_proxy|metadata_refresh_seconds|u64|3600|✘|range:60:86400|60..86400|Интервал обновления метаданных ME"
+"routing|fallback_host|string|127.0.0.1|✘|custom:_mtdd_valid_text|IP или DNS-имя, не 0.0.0.0/::|Фиксированная цель маскировки (вместе с fallback_port)"
+"routing|fallback_port|u64|0|✘|range:0:65535|0..65535|Ненулевой порт фиксирует цель маскировки на fallback_host:fallback_port вместо SNI"
+"routing|fallback_proxy_protocol|bool|false|✘|bool|только при ненулевом fallback_port|Начинать каждое соединение маскировки к фиксированной цели заголовком PROXY v2 с адресом клиента: локальный сайт (например, TLS-фронт WEB-прокси с listener_wrappers { proxy_protocol } в Caddy) видит настоящие адреса. Цель обязана ждать заголовок"
+"routing|masking|bool|true|✘|bool|По правилам конфигурации mtdd|Релеить неаутентифицированные ClientHello на настоящий сайт"
+"clients|unique_ip_stats_path|string|не задан|✘|custom:_mtdd_valid_text|путь, отдельный файл|Контрольные точки HLL для статистики уникальных IP"
+"clients|usage_state_path|string|не задан|✘|custom:_mtdd_valid_text|путь, отдельный файл|Израсходованная квота пользователей. Без него расход живёт в памяти и обнуляется при перезапуске. Установщик: /var/lib/mtdd/usage.json"
+"middle_proxy|direct_fallback_enabled|bool|false|✘|bool|По правилам конфигурации mtdd|Включает маршрут Direct для DC из direct_fallback_dcs"
+"middle_proxy|direct_fallback_dcs|list|[]|✘|custom:_mtdd_valid_dcs|signed DC ±1..5 без повторов (без 203/CDN)|DC, которые идут напрямую к официальным адресам Telegram. Рекламный тег по этому маршруту не передаётся"
+"middle_proxy|me_connections_per_dc|u64|16|✔|range:1:24|1..24|Максимум активных ME writers на signed DC **в каждом reactor**. Это потолок, а не число соединений. Перечитывается по SIGHUP"
+"middle_proxy|me_clients_per_writer|u64|400|✔|range:1:1000000|1..1000000|Порог клиентов на writer для роста пула (не жёсткий лимит). Перечитывается по SIGHUP"
+"timeouts|client_keepalive_seconds|u64|60|✘|range:0:7200|0..7200|TCP keepalive клиентских сокетов: пробы после этой паузы; 0 выключает"
+"timeouts|client_ack_timeout_seconds|u32|90|✘|custom:_mtdd_valid_ack_timeout|0 или 10..3600|TCP_USER_TIMEOUT: сброс клиента, не подтверждающего данные; 0 — значение ядра"
 "media|media_user_rate_kbps|u64|0|✔|range:0:100000000|0–100000000 кбит/с, 0 — выкл|Скачивание медиа на пользователя (все его IP и устройства вместе)"
 "media|media_total_rate_kbps|u64|0|✔|range:0:100000000|0–100000000 кбит/с, 0 — выкл|Скачивание медиа на весь сервер"
-"clients|device_window_seconds|u32|900|✘|range:60:86400|60–86400 с|Сколько устройство числится после отключения (для лимита устройств)"
-"clients|unique_ip_min_bytes|u64|1048576|✘|range:0:1099511627776|0–2^40 байт|Сколько байт должен передать IP, чтобы считаться активным"
-"suspects|suspects|bool|false|✘|bool|true / false|Учёт подозрительных адресов (сканеры, зонды)"
-"suspects|fingerprint|bool|false|✘|bool|true / false|Отпечаток SYN и ClientHello в таблице подозрительных"
-"suspects|suspect_watch_score|u32|60|✘|range:0:100|0–100|С какого score адрес попадает под наблюдение"
-"suspects|suspect_ban_score|u32|0|✘|range:0:100|0–100, 0 — выкл|Теневой бан: с этого score соединения уходят на маскировку"
-"suspects|suspect_ttl_hours|u32|168|✘|range:1:720|1–720 ч|Сколько хранить неактивный адрес"
-"clients|watch_ips|list||✘|custom:_mtdd_valid_addrs|IP или CIDR через запятую, до 64|Подробный лог подключений с этих адресов"
-"access|control_allow|list||✘|custom:_mtdd_valid_addrs|IP или CIDR через запятую, до 64|Кому разрешён API управления вне loopback"
-"access|metrics_allow|list||✘|custom:_mtdd_valid_addrs|IP или CIDR через запятую, до 64|Кому открыт /metrics"
+"clients|device_window_seconds|u64|900|✘|range:60:86400|60..86400|Сколько ключ устройства без соединений ещё числится в счётчике устройств (никого не блокирует)"
+"suspects|watch_ips|list|[]|✘|custom:_mtdd_valid_addrs|до 64 IP или CIDR|Подробный журнал каждого этапа соединений с этих адресов (mtdd watch:)"
+"suspects|suspects|bool|false|✘|bool|По правилам конфигурации mtdd|Учёт подозрительных адресов (GET /v1/suspects)"
+"suspects|fingerprint|bool|false|✘|bool|По правилам конфигурации mtdd|Снимать SYN (TCP_SAVE_SYN) и разбирать ClientHello, чтобы определить платформу устройства (Android, Apple, Windows, Linux); без него платформа Undefined"
+"buffers|cpu_affinity|bool|true|✘|bool|По правилам конфигурации mtdd|Закрепить reactor *i* за *i*-м доступным ядром, если reactors не больше ядер"
+"suspects|suspect_watch_score|u64|60|✘|range:0:100|0..100|Счёт, с которого адрес получает журнал как у watch_ips; 0 — никогда"
+"suspects|suspect_ban_score|u64|0|✘|range:0:100|0..100|Счёт теневого бана: соединения с верным секретом уходят в маскировку; 0 — выключено"
+"suspects|suspect_ttl_hours|u64|168|✘|range:1:720|1..720|Через сколько часов без событий запись удаляется"
+"access|api_read_token_env|string|пусто|✘|custom:_mtdd_valid_text|имя переменной, отличное от остальных|Переменная с read-токеном: только GET, без ссылок с секретами. Пусто — read-токена нет"
+"access|control_allow|list|[]|✘|custom:_mtdd_valid_addrs|до 64 IP или CIDR|Кому разрешено обращаться к API. Пустой список — любому адресу с токеном"
+"access|metrics_host|string|127.0.0.1|✘|custom:_mtdd_valid_text|числовой IP|Адрес отдельного слушателя /metrics"
+"access|metrics_port|u64|9091|✘|range:0:65535|0..65535|Порт /metrics; 0 выключает слушатель"
+"access|metrics_token_env|string|пусто|✘|custom:_mtdd_valid_text|имя переменной, отличное от остальных|Переменная с токеном для /metrics"
+"access|metrics_allow|list|[127.0.0.0/8, ::1]|✘|custom:_mtdd_valid_addrs|до 64 IP или CIDR|Кому разрешено читать /metrics"
+"clients|unique_ip_min_bytes|u64|1048576|✘|range:0:1099511627776|0..2⁴⁰|Сколько байт полезной нагрузки должно передать соединение, чтобы его IP считался «активным» уникальным. 0 — активен сразу после рукопожатия"
+"access|proxy_protocol|bool|false|✘|bool|По правилам конфигурации mtdd|PROXY protocol v1/v2 (HAProxy) на клиентском порту, для доверенного фронта: SNI-роутера или балансировщика"
+"access|proxy_protocol_allow|json|[127.0.0.0/8, ::1]|✘|custom:_mtdd_valid_json|до 64 IP или CIDR, непустой при proxy_protocol|С каких адресов принимается заголовок PROXY"
+"routing|upstreams|json||✘|custom:_mtdd_valid_json|Формат mtdd|Маршруты исходящих соединений"
+"routing|masking_scope|string|пусто|✘|custom:_mtdd_valid_text|1..32 символа [A-Za-z0-9_.-], такая область должна быть у одного из upstreams|Через какие апстримы идёт маскировка (аналог tls_fetch_scope у telemt); пусто — общая область"
+"middle_proxy|me_nat_ip|string|пусто|✘|custom:_mtdd_valid_text|конкретный числовой IP|Адрес, с которого Telegram видит соединения к ME, если он не совпадает с адресом сокета (NAT, туннель с фиксированным выходом); аналог middle_proxy_nat_ip у telemt"
+"middle_proxy|me_connections_per_dc_total|u64|0|✔|range:0:1024|0..1024|Предел ME writers на signed DC **для всего процесса**; 0 — без общего предела. Перечитывается по SIGHUP"
+"middle_proxy|me_ipv6|string|auto|✘|enum:auto,on,off|auto, on, off|Использование IPv6-адресов ME из getProxyConfigV6"
+"middle_proxy|me_config_v6_path|string|не задан|✘|custom:_mtdd_valid_text|путь; требует me_ipv6 не off|Локальный IPv6-список ME вместо загрузки"
+"media|shaping|json||✔|custom:_mtdd_valid_json|Формат mtdd|Правила ограничения скачивания и отправки медиа"
+"web|web|json||✘|custom:_mtdd_valid_json|Формат mtdd|Настройки WEB-шлюза"
+"routing|modes|json|[ee], плюс web при web.enabled|✘|custom:_mtdd_valid_json|непустой список из ee, dd, web без повторов|Какие подключения принимает сервер. Если ключ задан, он же включает и выключает WEB: web.enabled тогда можно не писать, а противоречащее значение — ошибка"
+"web|web.enabled|bool|false|✘|bool|По правилам конфигурации mtdd|Включить WEB-шлюз. С ключом modes его решает modes (web в списке)"
+"web|web.listen|string|127.0.0.1:18080|✘|custom:_mtdd_valid_text|только loopback|Куда фронт шлёт HTTP"
+"web|web.trusted_proxies|json|[127.0.0.1/32, ::1/128]|✘|custom:_mtdd_valid_json|до 64 IP/CIDR|От кого принимать X-Forwarded-For (ровно один адрес)"
+"web|web.hosts|json|[tls_domain]|✘|custom:_mtdd_valid_json|до 16 DNS-имён|Публичные хосты WEB"
+"web|web.base_path|string|пусто|✘|custom:_mtdd_valid_text|сегменты [A-Za-z0-9][A-Za-z0-9_-]* через /, до 128 символов|Подпуть, на котором живёт шлюз (метка v2)"
+"web|web.carrier|string|websocket|✘|enum:websocket,https|websocket, https|Транспорт новых сессий; мост сам переходит на https, если WebSocket не открылся"
+"web|web.users|json|все|✘|custom:_mtdd_valid_json|имена|Кому доступен WEB (вдобавок к личным modes пользователей; новый способ — modes)"
+"web|web.decoy|string|— (обязателен)|✘|custom:_mtdd_valid_text|IP:порт|Сайт, который видят все без подлинной метки"
+"web|web.token_key_path|string|web-token.key рядом с users.json|✘|custom:_mtdd_valid_text|По правилам конфигурации mtdd|Ключ подписи токенов (создаётся с правами 0600)"
+"web|web.tls_cert_path|string|пусто|✘|custom:_mtdd_valid_text|задаются вместе, PEM|Свой TLS для WEB-хостов с переносом сессии в kTLS (см. ниже). Файлы перечитываются при изменении"
+"web|web.tls_key_path|string|пусто|✘|custom:_mtdd_valid_text|задаются вместе, PEM|Свой TLS для WEB-хостов с переносом сессии в kTLS (см. ниже). Файлы перечитываются при изменении"
+"web|web.long_poll_seconds|u64|25|✘|range:5:60|5..60|Удержание /down в транспорте https"
+"web|web.reconnect_grace_seconds|u64|120|✘|range:10:3600|10..3600|Сколько живёт сессия https без запросов, а сессия WebSocket — без WebSocket, пока мост переподключается"
+"web|web.batch_bytes|u64|2097152|✘|custom:_mtdd_valid_unsigned|64 КиБ..2 МиБ|Предел пакета кадров к клиенту"
+"web|web.max_sessions|u64|0|✘|range:0:1000000|0..1000000|Сессий всего; 0 — без лимита"
+"web|web.max_sessions_per_user|u64|0|✘|range:0:1000000|0..1000000|Сессий на пользователя (одна общая ссылка может обслуживать тысячи людей); 0 — без лимита"
+"web|web.max_streams_per_session|u64|64|✘|range:1:1024|1..1024|Потоков (соединений Telegram) в сессии"
+"web|web.rotate_kib_min|u64|0|✘|custom:_mtdd_valid_unsigned|0 или 64..16777216|Ротация WebSocket по объёму: мост меняет соединение после случайного объёма из диапазона (КиБ, в обе стороны); max по умолчанию равен min, 0 — выключено"
+"web|web.rotate_kib_max|u64|0|✘|custom:_mtdd_valid_unsigned|0 или 64..16777216|Ротация WebSocket по объёму: мост меняет соединение после случайного объёма из диапазона (КиБ, в обе стороны); max по умолчанию равен min, 0 — выключено"
+"web|web.rotate_seconds_min|u64|0|✘|range:0:86400|0..86400|Ротация WebSocket по возрасту, секунды; срабатывает то, что наступит раньше"
+"web|web.rotate_seconds_max|u64|0|✘|range:0:86400|0..86400|Ротация WebSocket по возрасту, секунды; срабатывает то, что наступит раньше"
+"web|web.pad_bucket_max_bytes|u64|0|✘|custom:_mtdd_valid_unsigned|0 или степень двойки 128..16384|Сообщения WebSocket короче предела дополняются до ближайшей степени двойки (в обе стороны), чтобы размеры TLS-записей не повторяли размеры сообщений Telegram; предлагается 4096"
+"web|web.coalesce_ms|u64|0|✘|range:0:50|0..50|Мелкие сообщения WebSocket (меньше 16 КиБ к отправке) ждут столько миллисекунд, чтобы уйти одной записью; столько же добавляется к задержке одиночных; предлагается 5–10"
+"media|shaping.media_download.user_kbps|u64|0|✔|range:0:100000000|0..100000000|Лимит на одного пользователя, кбит/с; 0 — нет"
+"media|shaping.media_download.total_kbps|u64|0|✔|range:0:100000000|0..100000000|Лимит на весь сервер, кбит/с; 0 — нет"
+"media|shaping.media_download.burst_kib|u64|0|✔|custom:_mtdd_valid_unsigned|0 или 16..1048576|Запас, который соединение после паузы передаёт на полной скорости, КиБ. 0 — одна секунда доли, не меньше 64 КиБ"
+"media|shaping.media_download.dcs|json|[]|✔|custom:_mtdd_valid_json|−1..−5 без повторов|Какие медиа-DC затрагивает правило; пусто — все"
+"media|shaping.media_upload.user_kbps|u64|0|✔|range:0:100000000|0..100000000|Лимит на одного пользователя, кбит/с; 0 — нет"
+"media|shaping.media_upload.total_kbps|u64|0|✔|range:0:100000000|0..100000000|Лимит на весь сервер, кбит/с; 0 — нет"
+"media|shaping.media_upload.burst_kib|u64|0|✔|custom:_mtdd_valid_unsigned|0 или 16..1048576|Запас, который соединение после паузы передаёт на полной скорости, КиБ. 0 — одна секунда доли, не меньше 64 КиБ"
+"media|shaping.media_upload.dcs|json|[]|✔|custom:_mtdd_valid_json|−1..−5 без повторов|Какие медиа-DC затрагивает правило; пусто — все"
 )
 
 # Порядок и подписи разделов в меню.
-_MTDD_SECTIONS="connections timeouts middle_proxy buffers routing media clients suspects access"
+_MTDD_SECTIONS="connections timeouts middle_proxy buffers routing media clients suspects access web"
 _mtdd_section_title() {
     case "$1" in
         connections)  echo "Подключения" ;;
@@ -54,9 +129,20 @@ _mtdd_section_title() {
         media)        echo "Медиа-лимиты" ;;
         clients)      echo "Устройства и IP" ;;
         suspects)     echo "Подозрительные адреса" ;;
+        web)          echo "WEB Proxy" ;;
         access)       echo "Доступ к API и метрикам" ;;
         *)            echo "$1" ;;
     esac
+}
+
+_mtdd_valid_json() {
+    jq -e 'type == "array" or type == "object"' >/dev/null 2>&1 <<< "$1" || echo "Введите JSON-массив или объект"
+}
+_mtdd_valid_text() {
+    [[ "$1" != *$'\n'* && "$1" != *$'\r'* ]] || echo "Значение должно занимать одну строку"
+}
+_mtdd_valid_unsigned() {
+    [[ "$1" =~ ^[0-9]+$ ]] || echo "Введите неотрицательное целое число"
 }
 
 _mtdd_valid_ack_timeout() {
@@ -101,7 +187,9 @@ _mtdd_expert_find() {
 # настроек прокси, Direct для всех DC — при WARP и AWG без middle proxy.
 _mtdd_expert_managed() {
     declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active || return 1
+    _mtdd_mgr_is_managed_key "${1%%.*}" && return 0
     case "$1" in
+        web|web.enabled|web.listen|web.trusted_proxies|web.hosts|web.base_path|web.carrier|web.decoy) return 0 ;;
         masking) return 0 ;;
         direct_fallback_enabled|direct_fallback_dcs)
             declare -F _mtdd_mgr_route_state >/dev/null \
@@ -122,15 +210,21 @@ _mtdd_expert_values() {
     else
         _cfg="${DETECTED_CONFIG_PATH:-}"
     fi
-    local _jq='to_entries[] | "\(.key)\t\(.value | if type == "array" then map(tostring) | join(",") else tostring end)"'
+    local _jq='paths as $p | select(($p[-1] | type) == "string") | {key: ($p | join(".")), value: getpath($p)} | "\(.key)\t\(.value | if type == "string" then . else tojson end)"'
     if [ -n "$_cfg" ] && [ -r "$_cfg" ]; then
         while IFS=$'\t' read -r _k _v; do
+            case "$_k" in direct_fallback_dcs|watch_ips|control_allow|metrics_allow)
+                _v=$(jq -r 'if type == "array" then map(tostring) | join(",") else . end' <<< "$_v" 2>/dev/null) ;;
+            esac
             [ -n "$_k" ] && _MTDD_EV_CUR[$_k]="$_v"
         done < <(jq -r "$_jq" "$_cfg" 2>/dev/null)
     fi
     if [ -n "$_tune" ]; then
         [ -r "$_tune" ] || return 0
         while IFS=$'\t' read -r _k _v; do
+            case "$_k" in direct_fallback_dcs|watch_ips|control_allow|metrics_allow)
+                _v=$(jq -r 'if type == "array" then map(tostring) | join(",") else . end' <<< "$_v" 2>/dev/null) ;;
+            esac
             [ -n "$_k" ] && _MTDD_EV_OVR[$_k]="$_v"
         done < <(jq -r "$_jq" "$_tune" 2>/dev/null)
     else
@@ -168,16 +262,17 @@ mtdd_expert_catalog_json() {
     printf '['
     for _e in "${_MTDD_CATALOG[@]}"; do
         _expert_parse "$_e"
-        _mtdd_expert_managed "$EXPERT_P_KEY" && continue
         _ovr="${_MTDD_EV_OVR[$EXPERT_P_KEY]:-}"
         _hot=false; [ "$EXPERT_P_HOT" = "✔" ] && _hot=true
         [ $_first -eq 1 ] || printf ','
         _first=0
-        printf '{"section":"%s","key":"%s","type":"%s","default":"%s","hot_reload":%s,"validator":"%s","hint":"%s","description":"%s","override":"%s","has_override":%s}' \
+        printf '{"section":"%s","key":"%s","type":"%s","default":"%s","hot_reload":%s,"validator":"%s","hint":"%s","description":"%s","override":"%s","has_override":%s,"managed":%s,"current":"%s"}' \
             "$(json_escape "$EXPERT_P_SECTION")" "$(json_escape "$EXPERT_P_KEY")" "$(json_escape "$EXPERT_P_TYPE")" \
             "$(json_escape "$EXPERT_P_DEFAULT")" "$_hot" "$(json_escape "$EXPERT_P_VALIDATOR")" \
             "$(json_escape "$EXPERT_P_HINT")" "$(json_escape "$EXPERT_P_DESC")" "$(json_escape "$_ovr")" \
-            "$([ -n "$_ovr" ] && echo true || echo false)"
+            "$([ -n "$_ovr" ] && echo true || echo false)" \
+            "$(_mtdd_expert_managed "$EXPERT_P_KEY" && echo true || echo false)" \
+            "$(json_escape "${_MTDD_EV_CUR[$EXPERT_P_KEY]:-}")"
     done
     printf ']\n'
 }
@@ -243,6 +338,7 @@ _mtdd_expert_json() {
                 else _res+="${_res:+,}\"${_item}\""; fi
             done
             echo "[${_res}]" ;;
+        json) printf '%s\n' "$_v" ;;
         bool) echo "$_v" ;;
         u32|u64) echo "$((10#$_v))" ;;
         *) python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$_v" ;;
@@ -264,7 +360,6 @@ mtdd_expert_apply() {
     if [ ! -s "$_f" ]; then log_info "Применять нечего — изменения уже действуют"; return 0; fi
     local _restart=false
     grep -qx restart "$_f" && _restart=true
-    rm -f "$_f"
     if [ "$_restart" = true ]; then
         _mtdd_mgr_stopped 2>/dev/null || mtdd_restart || return 1
         log_success "mtdd перезапущен с новыми параметрами"
@@ -272,6 +367,7 @@ mtdd_expert_apply() {
         mtdd_reload || return 1
         log_success "Применено без обрыва клиентов (reload)"
     fi
+    rm -f "$_f"
 }
 
 _mtdd_expert_apply_one() {
@@ -307,7 +403,8 @@ mtdd_expert_set() {
     if _mtdd_expert_managed "$_key"; then
         case "$_key" in
             masking) log_error "Маскировку задаёт MTProxyL: mtproxyl settings set MASKING_ENABLED true|false" ;;
-            *)       log_error "${_key} задаёт MTProxyL, пока включены WARP или свой AWG без middle proxy" ;;
+            web*) log_error "${_key} задаётся в разделе WEB: mtproxyl web" ;;
+            *) log_error "${_key} задаётся настройками MTProxyL или маршрута" ;;
         esac
         return 1
     fi
@@ -346,6 +443,7 @@ mtdd_expert_clear() {
     fi
     local _e; _e=$(_mtdd_expert_find "$_key") || { log_error "Параметра ${_key} нет в каталоге mtdd"; return 1; }
     _expert_parse "$_e"
+    _expert_parse "$_e"
     _mtdd_expert_managed "$_key" && { log_error "${_key} задаёт MTProxyL"; return 1; }
     mtdd_config_set "${_key}=@unset" || return 1
     log_success "${_key} снят (умолчание mtdd: ${EXPERT_P_DEFAULT:-нет})"
@@ -377,6 +475,7 @@ handle_mtdd_expert_command() {
 
 # Меню: список с номерами, выбор — карточка параметра и ввод.
 tui_mtdd_expert_menu() {
+    local _MTDD_SECTIONS="${1:-$_MTDD_SECTIONS}"
     while true; do
         clear_screen
         mtdd_expert_show

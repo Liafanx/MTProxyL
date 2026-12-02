@@ -21,6 +21,8 @@ type ExpertParam struct {
 	Description string `json:"description"`
 	Override    string `json:"override"`
 	HasOverride bool   `json:"has_override"`
+	Managed     bool   `json:"managed,omitempty"`
+	Current     string `json:"current,omitempty"`
 }
 
 // ExpertOverride is a value the user has set on top of the generated config.
@@ -48,7 +50,7 @@ func ValidateExpertParam(section, key, value string) error {
 	if !expertSectionRe.MatchString(section) || len(section) > 64 {
 		return fmt.Errorf("invalid section %q", section)
 	}
-	if !expertKeyRe.MatchString(key) || len(key) > 64 {
+	if (!expertKeyRe.MatchString(key) && !(expertSectionRe.MatchString(key) && (strings.HasPrefix(key, "web.") || strings.HasPrefix(key, "shaping.")))) || len(key) > 96 {
 		return fmt.Errorf("invalid key %q", key)
 	}
 	if section == "access" && key == "user_quota_periods" && value != "" {
@@ -62,6 +64,17 @@ func ValidateExpertParam(section, key, value string) error {
 			}
 		}
 		return nil
+	}
+	if strings.HasPrefix(key, "web.") || strings.HasPrefix(key, "shaping.") || key == "modes" || key == "web" || key == "shaping" || key == "upstreams" || key == "proxy_protocol_allow" {
+		if len(value) > 65536 {
+			return fmt.Errorf("value too long")
+		}
+		if strings.HasPrefix(value, "[") || strings.HasPrefix(value, "{") {
+			if !json.Valid([]byte(value)) {
+				return fmt.Errorf("invalid JSON")
+			}
+			return nil
+		}
 	}
 	if len(value) > 512 {
 		return fmt.Errorf("value too long")

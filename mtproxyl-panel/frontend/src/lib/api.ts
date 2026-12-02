@@ -647,6 +647,12 @@ export const mtproxylApi = {
   applyUpdate: () =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/update/apply', { method: 'POST' }),
 
+  webTLS: (cert: string, key: string, off = false) =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/web/tls', {method:'POST', body:JSON.stringify({cert,key,off})}),
+  engineKindPlan: (kind: 'mtdd' | 'telemt') =>
+    request<{ from: string; to: string; blockers: string[]; changes: string[] }>(MTPROXYL_BASE, `/engine/kind/plan?kind=${kind}`),
+  engineKindSwitch: (kind: 'mtdd' | 'telemt') =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/engine/kind', { method: 'POST', body: JSON.stringify({kind, confirm: true}) }),
   engineVersions: () =>
     request<MtproxylEngineVersions>(MTPROXYL_BASE, '/engine/versions'),
   engineCleanupPreview: () => request<MtproxylEngineCleanup>(MTPROXYL_BASE, '/engine/cleanup'),
@@ -1218,6 +1224,8 @@ export const mtproxylNetApi = {
 // ── MTProxyL: экспертный режим ──────────────────────────────────────────────
 
 export interface ExpertParam {
+  managed?: boolean;
+  current?: string;
   section: string;
   key: string;
   type: string;

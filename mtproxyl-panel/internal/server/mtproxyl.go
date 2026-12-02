@@ -1645,6 +1645,56 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 	// Управляет версией сам скрипт; панель показывает, что стоит и что есть,
 	// и нажимает кнопку. Установка и откат идут через runner: скачивание и
 	// перезапуск движка в один HTTP-запрос не укладываются.
+	mux.Handle("POST /api/mtproxyl/web/tls", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) || busy(w) {
+			return
+		}
+		var req struct {
+			Cert string `json:"cert"`
+			Key  string `json:"key"`
+			Off  bool   `json:"off"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
+			return
+		}
+		if !runner.Start("web:tls", func(ctx context.Context) (string, error) { return client.WebTLS(ctx, req.Cert, req.Key, req.Off) }) {
+			writeError(w, http.StatusConflict, "operation_busy", "Другая операция MTProxyL уже выполняется")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, jsonResponse{OK: true, Data: runner.Status()})
+	}))
+
+	mux.Handle("GET /api/mtproxyl/engine/kind/plan", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		plan, err := client.EngineKindPlan(r.Context(), r.URL.Query().Get("kind"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "engine_plan_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: plan})
+	}))
+	mux.Handle("POST /api/mtproxyl/engine/kind", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) || busy(w) {
+			return
+		}
+		var req struct {
+			Kind    string `json:"kind"`
+			Confirm bool   `json:"confirm"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm || (req.Kind != "telemt" && req.Kind != "mtdd") {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Укажите движок и подтвердите смену")
+			return
+		}
+		if !runner.Start("engine:kind", func(ctx context.Context) (string, error) { return client.EngineKindSwitch(ctx, req.Kind) }) {
+			writeError(w, http.StatusConflict, "operation_busy", "Другая операция MTProxyL уже выполняется")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, jsonResponse{OK: true, Data: runner.Status()})
+	}))
+
 	mux.Handle("GET /api/mtproxyl/engine/versions", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return
