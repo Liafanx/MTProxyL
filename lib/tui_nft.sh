@@ -875,7 +875,7 @@ tui_zapret2_menu() {
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (в v3 фрагментация ответа обязательна)"
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS}"
         else
             echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
         fi
@@ -986,6 +986,7 @@ tui_zapret2_menu() {
                         ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
                         ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
                         ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+                        ZAPRET2_V3_OTHER_FRAGMENT=on
                         ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
@@ -1052,11 +1053,11 @@ tui_zapret2_menu() {
             13)
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3 ]; then
-                    echo -e "  ${DIM}exclude/split — iOS мимо обработчика, только фрагментация ответа; normal — как обычный клиент.${NC}"
+                    echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
                 else
-                    echo -e "  ${DIM}exclude — не обрабатывать iOS, split — только дробление ServerHello, normal — как обычный клиент${NC}"
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
                 fi
-                read_line _ios "  Режим iOS (exclude/split/normal) [${ZAPRET2_IOS}]: "
+                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${ZAPRET2_IOS}]: "
                 if [ "$ZAPRET2_PROFILE" != v3 ]; then
                     read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
                 fi
@@ -1073,11 +1074,13 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             16)
-                local _hold _total _chop
+                local _hold _total _chop _other_fragment
                 read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
                 read_line _total "  Объём служебного потока, байт (0 или 4096-200000) [${ZAPRET2_V3_TOTAL}]: "
-                read_line _chop "  Фрагмент ответа, байт (0 или 32-1460) [${ZAPRET2_V3_CHOP}]: "
-                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" "${_chop:-$ZAPRET2_V3_CHOP}"
+                read_line _chop "  Размер фрагмента ответа, байт (0 — отключить для всех) [${ZAPRET2_V3_CHOP}]: "
+                read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
+                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
+                    "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
                 load_nft_settings
                 press_any_key ;;
             0|"") return ;;

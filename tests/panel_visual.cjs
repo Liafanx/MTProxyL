@@ -728,7 +728,7 @@ async function checkMtdd(page, state, width) {
 async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
-    v3_hold: '500', v3_total: '55296', v3_chop: '92' };
+    ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -752,6 +752,7 @@ async function checkZapret2(page, width) {
       zapret2.v3_hold = String(change.hold);
       zapret2.v3_total = String(change.total);
       zapret2.v3_chop = String(change.chop);
+      zapret2.v3_other_fragment = change.other_fragment;
     }
     if (change.action === 'add') entries = ['192.0.2.0/24'];
     if (change.action === 'remove') entries = [];
@@ -782,11 +783,19 @@ async function checkZapret2(page, width) {
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
   await page.getByLabel('Окно SYN+ACK, байт').fill('600');
   await page.getByLabel('Фрагмент ответа, байт').fill('96');
+  await page.getByLabel('Фрагментация ответа для остальных устройств').uncheck();
   await page.getByRole('button', { name: 'Сохранить параметры v3' }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v3', disabled: true }).waitFor();
   await page.getByLabel('Режим обработки').waitFor();
-  await page.getByText(/фрагментация ответа применяется ко всем клиентам/).waitFor();
+  await page.getByText(/exclude и split оставляют фрагментацию/).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3');
+  const iosMode = page.getByLabel('Режим обработки');
+  await iosMode.selectOption('bypass');
+  const saveMode = page.getByRole('button', { name: 'Сохранить режим iOS' });
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/api/mtproxyl/nft/zapret2') && response.status() === 202),
+    saveMode.click(),
+  ]);
   assert.deepEqual(changes, [
     { action: 'profile', profile: 'v2' },
     { action: 'settings', win: 768, len: 256, release_at: 1500 },
@@ -794,8 +803,16 @@ async function checkZapret2(page, width) {
     { action: 'add', entry: '192.0.2.7/24' },
     { action: 'remove', entry: '192.0.2.0/24' },
     { action: 'profile', profile: 'v3' },
-    { action: 'v3', hold: 600, total: 55296, chop: 96 },
+    { action: 'v3', hold: 600, total: 55296, chop: 96, other_fragment: 'off' },
+    { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
+  zapret2.ios = 'exclude';
+  delete zapret2.ios_bypass_supported;
+  delete zapret2.v3_other_fragment;
+  await page.reload();
+  await iosMode.waitFor();
+  assert.equal(await iosMode.locator('option[value="bypass"]').count(), 0, 'unsupported bypass hidden');
+  assert.equal(await page.getByLabel('Фрагментация ответа для остальных устройств').count(), 0, 'unsupported toggle hidden');
   old = true;
   await page.reload();
   await page.getByText('Для управления профилями и исключениями нужен MTProxyL 1.8.8 или новее.').waitFor();

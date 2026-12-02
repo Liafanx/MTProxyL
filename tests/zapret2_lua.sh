@@ -301,6 +301,13 @@ refute 'lets_resend' "$ZAPRET2_CONF"
 ZAPRET2_IOS=normal
 zapret2_write_instance_conf 0 443
 grep -qF -- ':ios=all' "$ZAPRET2_CONF"
+ZAPRET2_IOS=bypass
+zapret2_write_instance_conf 0 443
+grep -qF -- ':ios=bypass' "$ZAPRET2_CONF"
+ZAPRET2_V3_OTHER_FRAGMENT=off
+zapret2_write_instance_conf 0 443
+grep -qF -- ':other_fragment=off' "$ZAPRET2_CONF"
+ZAPRET2_V3_OTHER_FRAGMENT=on
 ZAPRET2_IOS=exclude
 zapret2_write_nft_script "$tmp/v3-start.sh"
 grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
@@ -327,6 +334,10 @@ grep -qxF 'IOS_MODE="exclude"' "$tmp/ios-exclude.sh"
 grep -qF 'ct mark set $IOS_MARK' "$tmp/ios-exclude.sh"
 grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-exclude.sh"
 grep -qF '@th,108,20 0x2ffff' "$tmp/ios-exclude.sh"
+ZAPRET2_IOS=bypass
+zapret2_write_nft_script "$tmp/ios-bypass.sh"
+grep -qxF 'IOS_MODE="bypass"' "$tmp/ios-bypass.sh"
+grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-bypass.sh"
 ZAPRET2_IOS=split
 zapret2_write_nft_script "$tmp/ios-split.sh"
 grep -qxF 'IOS_MODE="split"' "$tmp/ios-split.sh"
@@ -381,20 +392,31 @@ local plain_options = {
     { kind = 8, data = string.rep('\0', 8) }, { kind = 4 },
 }
 
-local function connection(options, ios_arg)
+local function connection(options, ios_arg, other_fragment)
     local state = {}
     local function send(outgoing, flags, win, payload, seq)
         local dis = { tcp = { th_flags = flags, th_win = win, th_seq = seq or 1000,
             th_ack = 200, options = options }, payload = payload or '', ip = {} }
-        local desync = { dis = dis, arg = { hold = '500', sh = '92', shlimit = '8192', ios = ios_arg },
+        local desync = { dis = dis, arg = { hold = '500', sh = '92', shlimit = '8192', ios = ios_arg,
+            other_fragment = other_fragment },
             track = { lua_state = state }, outgoing = outgoing }
         return paws(nil, desync), dis
     end
-    return send
+    return send, state
 end
 
--- split: iOS определяется по SYN, окно не меняется, ответ режется.
-local send = connection(ios_options, 'split')
+-- bypass: распознанный iOS проходит без изменения пакетов и дробления ответа.
+local bypass = connection(ios_options, 'bypass')
+sent = {}
+assert(bypass(false, TH_SYN, 65535, '') == VERDICT_PASS)
+local bypass_verdict, bypass_packet = bypass(true, TH_SYN + TH_ACK, 65535, '')
+assert(bypass_verdict == VERDICT_PASS and bypass_packet.tcp.th_win == 65535)
+assert(bypass(false, TH_ACK, 65535, string.rep('a', 1000), 200) == VERDICT_PASS)
+assert(bypass(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_PASS)
+assert(#sent == 0)
+
+-- Отключение фрагментации остальных не влияет на iOS в split.
+local send = connection(ios_options, 'split', 'off')
 sent = {}
 assert(send(false, TH_SYN, 65535, '') == VERDICT_PASS)
 local verdict, dis = send(true, TH_SYN + TH_ACK, 65535, '')
@@ -406,6 +428,21 @@ assert(#sent[1][1] == 92 and #sent[4][1] == 24 and sent[1][2] == 0)
 fail = true
 assert(send(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_PASS)
 fail = false
+-- Остальным устройствам ответ проходит без дробления.
+local other, other_state = connection(plain_options, 'split', 'off')
+sent = {}
+other_state.paws_sisn = 1000
+other_state.paws_ok = true
+other_state.paws_ready = true
+assert(other(true, TH_ACK, 64240, string.rep('r', 300), 1001) == VERDICT_PASS)
+assert(#sent == 0)
+local regular_ios, regular_ios_state = connection(ios_options, 'all', 'off')
+assert(regular_ios(false, TH_SYN, 65535, '') == VERDICT_PASS)
+regular_ios_state.paws_sisn = 1000
+regular_ios_state.paws_ok = true
+regular_ios_state.paws_ready = true
+assert(regular_ios(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_DROP)
+assert(#sent == 4)
 
 -- split: остальные клиенты обрабатываются окном.
 send = connection(plain_options, 'split')
@@ -513,4 +550,7 @@ case "$(zapret2_v3_command status)" in
     "Zapret2 v1 · параметры v3: окно=700 · поток=61000 · фрагмент=110") ;;
     *) echo "подпись статуса v3"; exit 1 ;;
 esac
+zapret2_v3_command set 700 61000 110 off >/dev/null
+zapret2_v3_command on >/dev/null
+grep -qF ':other_fragment=off' "$ZAPRET2_CONF"
 echo OK

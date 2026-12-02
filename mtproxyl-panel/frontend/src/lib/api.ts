@@ -993,8 +993,9 @@ export interface NftStatus {
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
-    /** exclude | split | normal; нет у скрипта до 1.8.9. */
-    ios?: 'exclude' | 'split' | 'normal';
+    /** Нет у скрипта до 1.8.9. */
+    ios?: 'bypass' | 'exclude' | 'split' | 'normal';
+    ios_bypass_supported?: boolean;
     ios_mss?: string;
     /** Прежние имена, скрипт до 1.8.9. */
     v2_ios?: boolean;
@@ -1003,6 +1004,7 @@ export interface NftStatus {
     v3_hold?: string;
     v3_total?: string;
     v3_chop?: string;
+    v3_other_fragment?: 'on' | 'off';
   };
   meko_opt: { applied: boolean };
   /** Нет у MTProxyL до 1.7.8. */
@@ -1032,8 +1034,8 @@ export type NftAction =
 export type Zapret2Change =
   | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' }
   | { action: 'settings'; win: number; len: number; release_at: number }
-  | { action: 'ios'; ios: 'exclude' | 'split' | 'normal' | 'on' | 'off'; mss: number }
-  | { action: 'v3'; hold: number; total: number; chop: number }
+  | { action: 'ios'; ios: NonNullable<NftStatus['zapret2']['ios']> | 'on' | 'off'; mss: number }
+  | { action: 'v3'; hold: number; total: number; chop: number; other_fragment?: NftStatus['zapret2']['v3_other_fragment'] }
   | { action: 'add' | 'remove'; entry: string };
 
 export interface Upstream {

@@ -41,14 +41,16 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
               </p>
             </div>
             {v3Ready && (
-              <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop])}
-                hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''} busy={busy} onChange={onChange} />
+              <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop, status.v3_other_fragment])}
+                hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''}
+                otherFragment={status.v3_other_fragment} busy={busy} onChange={onChange} />
             )}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             {ios ? (
               <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
-                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} onChange={onChange} />
+                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'}
+                bypassSupported={status.ios_bypass_supported === true} onChange={onChange} />
             ) : (
               <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
                 ios={v2_ios ?? false} mss={v2_ios_mss ?? '92'} busy={busy} onChange={onChange} />
@@ -63,18 +65,19 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
   );
 }
 
-function V3Options({ hold, total, chop, busy, onChange }: {
-  hold: string; total: string; chop: string; busy: boolean; onChange: Change;
+function V3Options({ hold, total, chop, otherFragment, busy, onChange }: {
+  hold: string; total: string; chop: string; otherFragment: Status['v3_other_fragment']; busy: boolean; onChange: Change;
 }) {
   const [v3Hold, setV3Hold] = useState(hold);
   const [v3Total, setV3Total] = useState(total);
   const [v3Chop, setV3Chop] = useState(chop);
-  const changed = hold !== v3Hold || total !== v3Total || chop !== v3Chop;
+  const [v3OtherFragment, setV3OtherFragment] = useState(otherFragment);
+  const changed = hold !== v3Hold || total !== v3Total || chop !== v3Chop || otherFragment !== v3OtherFragment;
 
   return (
     <form className="border-t border-border pt-4" onSubmit={(event) => {
         event.preventDefault();
-        void onChange({ action: 'v3', hold: Number(v3Hold), total: Number(v3Total), chop: Number(v3Chop) });
+        void onChange({ action: 'v3', hold: Number(v3Hold), total: Number(v3Total), chop: Number(v3Chop), other_fragment: v3OtherFragment });
       }}>
         <fieldset disabled={busy} className="min-w-0 space-y-3">
           <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v3</legend>
@@ -86,6 +89,13 @@ function V3Options({ hold, total, chop, busy, onChange }: {
             <NumberField label="Объём служебного потока, байт" value={v3Total} onChange={setV3Total} min={0} max={200000} />
             <NumberField label="Фрагмент ответа, байт" value={v3Chop} onChange={setV3Chop} min={0} max={1460} />
           </div>
+          {otherFragment !== undefined && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={v3OtherFragment === 'on'}
+                onChange={(event) => setV3OtherFragment(event.target.checked ? 'on' : 'off')} />
+              Фрагментация ответа для остальных устройств
+            </label>
+          )}
           <Button type="submit" variant="outline" disabled={busy || !changed}>Сохранить параметры v3</Button>
         </fieldset>
     </form>
@@ -164,16 +174,17 @@ function IOSOptions({ ios, mss, busy, onChange }: {
   );
 }
 
-type IOSMode = 'exclude' | 'split' | 'normal';
+type IOSMode = NonNullable<Status['ios']>;
 
 const IOS_MODE_LABELS: Record<IOSMode, string> = {
+  bypass: 'Полный пропуск iOS',
   exclude: 'Исключить из обработки',
   split: 'Только дробление ServerHello',
   normal: 'Обрабатывать как обычный клиент',
 };
 
-function IOSModes({ mode, mss, busy, v3, onChange }: {
-  mode: IOSMode; mss: string; busy: boolean; v3: boolean; onChange: Change;
+function IOSModes({ mode, mss, busy, v3, bypassSupported, onChange }: {
+  mode: IOSMode; mss: string; busy: boolean; v3: boolean; bypassSupported: boolean; onChange: Change;
 }) {
   const [iosMode, setIOSMode] = useState(mode);
   const [iosMSS, setIOSMSS] = useState(mss);
@@ -188,9 +199,13 @@ function IOSModes({ mode, mss, busy, v3, onChange }: {
           <label className="block space-y-1.5 text-sm">
             <span>Режим обработки</span>
             <Select value={iosMode} onChange={(event) => setIOSMode(event.target.value as IOSMode)}>
-              {(Object.keys(IOS_MODE_LABELS) as IOSMode[]).map((value) => (
-                <option key={value} value={value}>{IOS_MODE_LABELS[value]}</option>
-              ))}
+              {(Object.keys(IOS_MODE_LABELS) as IOSMode[])
+                .filter((value) => value !== 'bypass' || bypassSupported || mode === 'bypass')
+                .map((value) => (
+                  <option key={value} value={value}>
+                    {v3 && value === 'exclude' ? 'Только дробление ServerHello (exclude)' : IOS_MODE_LABELS[value]}
+                  </option>
+                ))}
             </Select>
           </label>
           {!v3 && (
@@ -200,7 +215,7 @@ function IOSModes({ mode, mss, busy, v3, onChange }: {
           )}
           <p className="text-xs text-text-secondary">
             {v3
-              ? 'В профиле v3 фрагментация ответа применяется ко всем клиентам. «Исключить» и «дробление» пропускают iOS мимо остальной обработки, «как обычный клиент» — обрабатывают полностью.'
+              ? 'В профиле v3 режимы exclude и split оставляют фрагментацию ответа для iOS.'
               : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
           </p>
           <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && iosMSS === mss)}>

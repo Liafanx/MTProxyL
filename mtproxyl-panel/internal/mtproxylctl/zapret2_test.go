@@ -15,6 +15,8 @@ func TestZapret2ChangeArgs(t *testing.T) {
 		{Zapret2Change{Action: "profile", Profile: "v1"}, []string{"zapret2-v2", "off"}},
 		{Zapret2Change{Action: "settings", Win: 768, Len: 256, ReleaseAt: 1400}, []string{"zapret2-v2", "set", "768", "256", "1400"}},
 		{Zapret2Change{Action: "ios", IOS: "exclude", MSS: 92}, []string{"zapret2-ios", "set", "exclude", "92"}},
+		{Zapret2Change{Action: "ios", IOS: "bypass", MSS: 92}, []string{"zapret2-ios", "set", "bypass", "92"}},
+		{Zapret2Change{Action: "v3", Hold: 500, Total: 0, Chop: 92, OtherFragment: "off"}, []string{"zapret2-v3", "set", "500", "0", "92", "off"}},
 		{Zapret2Change{Action: "ios", IOS: "split", MSS: 128}, []string{"zapret2-ios", "set", "split", "128"}},
 		{Zapret2Change{Action: "ios", IOS: "normal", MSS: 92}, []string{"zapret2-ios", "set", "normal", "92"}},
 		{Zapret2Change{Action: "ios", IOS: "off", MSS: 92}, []string{"zapret2-ios", "set", "normal", "92"}},

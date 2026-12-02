@@ -53,6 +53,9 @@ type Zapret2Status struct {
 	V3Hold        string `json:"v3_hold,omitempty"`
 	V3Total       string `json:"v3_total,omitempty"`
 	V3Chop        string `json:"v3_chop,omitempty"`
+
+	IOSBypassSupported bool   `json:"ios_bypass_supported,omitempty"`
+	V3OtherFragment    string `json:"v3_other_fragment,omitempty"`
 }
 
 // NftServerIPs mirrors `mtproxyl ips --json`.

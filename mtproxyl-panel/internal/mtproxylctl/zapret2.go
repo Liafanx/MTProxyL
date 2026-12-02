@@ -20,6 +20,8 @@ type Zapret2Change struct {
 	Hold      int    `json:"hold"`
 	Total     int    `json:"total"`
 	Chop      int    `json:"chop"`
+
+	OtherFragment string `json:"other_fragment,omitempty"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -50,13 +52,13 @@ func (z Zapret2Change) args() ([]string, error) {
 		return []string{"zapret2-v2", "set", strconv.Itoa(z.Win), strconv.Itoa(z.Len), strconv.Itoa(z.ReleaseAt)}, nil
 	case "ios":
 		switch z.IOS {
-		case "exclude", "split", "normal":
+		case "bypass", "exclude", "split", "normal":
 		case "on":
 			z.IOS = "split"
 		case "off":
 			z.IOS = "normal"
 		default:
-			return nil, fmt.Errorf("Выберите режим iOS: exclude, split или normal")
+			return nil, fmt.Errorf("Выберите режим iOS: bypass, exclude, split или normal")
 		}
 		if z.MSS < 64 || z.MSS > 1460 {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
@@ -72,7 +74,15 @@ func (z Zapret2Change) args() ([]string, error) {
 		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
 			return nil, fmt.Errorf("Укажите фрагмент 0 или от 32 до 1460 байт")
 		}
-		return []string{"zapret2-v3", "set", strconv.Itoa(z.Hold), strconv.Itoa(z.Total), strconv.Itoa(z.Chop)}, nil
+		args := []string{"zapret2-v3", "set", strconv.Itoa(z.Hold), strconv.Itoa(z.Total), strconv.Itoa(z.Chop)}
+		switch z.OtherFragment {
+		case "on", "off":
+			args = append(args, z.OtherFragment)
+		case "":
+		default:
+			return nil, fmt.Errorf("Фрагментация ответа для остальных устройств: on или off")
+		}
+		return args, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {
