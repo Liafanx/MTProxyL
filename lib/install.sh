@@ -711,6 +711,11 @@ run_fix_arsenal_wizard() {
     echo ""
     echo -e "  ${BRIGHT_CYAN}${BOLD}Zapret2 MTProto fix ${ZAPRET2_PROFILE}${NC}"
     echo ""
+    if [ "$ZAPRET2_PROFILE" = v3 ] && [ "$ZAPRET2_V3_CHOP" != 0 ]; then
+        case "$ZAPRET2_IOS" in
+            exclude|split) echo -e "  ${DIM}Для распознанных iOS включена только фрагментация ответа.${NC}" ;;
+        esac
+    fi
     echo -e "  ${DIM}Серверный обход MTProto прокси на уровне TCP-пакетов.${NC}"
     echo -e "  ${DIM}Метод: disorder + badsum + TCP window control.${NC}"
     echo -e "  ${DIM}Работает на сервере — клиент ничего не устанавливает.${NC}"
