@@ -321,6 +321,40 @@ grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
 grep -qF 'ct original packets 1-40' "$tmp/v3-start.sh"
 grep -qF 'ct reply packets 1-40' "$tmp/v3-start.sh"
 grep -qF 'sysctl -w net.netfilter.nf_conntrack_acct=1' "$tmp/v3-start.sh"
+(
+    export boot_trace="$tmp/boot.trace" conntrack_loaded="$tmp/conntrack.loaded" modules_available=yes
+    modprobe() {
+        printf 'modprobe %s\n' "$1" >> "$boot_trace"
+        [ "$modules_available" = yes ] || return 1
+        [ "$1" != nf_conntrack ] || touch "$conntrack_loaded"
+    }
+    sysctl() {
+        [ "$*" = '-w net.netfilter.nf_conntrack_acct=1' ] || return 0
+        echo 'conntrack accounting' >> "$boot_trace"
+        [ -f "$conntrack_loaded" ]
+    }
+    nft() { echo nft >> "$boot_trace"; }
+    export -f modprobe sysctl nft
+    ZAPRET2_BIN=/bin/true
+    ZAPRET2_START_SCRIPT="$tmp/v3-boot.sh"
+    zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
+    zapret2_nft_profile_current v3
+    "$ZAPRET2_START_SCRIPT" >/dev/null
+    printf 'modprobe nf_conntrack\nmodprobe nfnetlink_queue\nconntrack accounting\nnft\n' |
+        cmp -s - <(head -n 4 "$boot_trace")
+    rm -f "$conntrack_loaded"
+    zapret2_conntrack_acct
+    [ -f "$conntrack_loaded" ]
+    modules_available=no
+    zapret2_conntrack_acct
+    rm -f "$conntrack_loaded"
+    : > "$boot_trace"
+    if "$ZAPRET2_START_SCRIPT" >"$tmp/boot-error" 2>&1; then exit 1; fi
+    grep -qF 'не удалось включить учёт пакетов conntrack' "$tmp/boot-error"
+    refute nft "$boot_trace"
+    sed -i 's/^V3_RULES_REV=.*/V3_RULES_REV=3/' "$ZAPRET2_START_SCRIPT"
+    if zapret2_nft_profile_current v3; then exit 1; fi
+)
 refute 'ct mark set $IOS_MARK' "$tmp/v3-start.sh"
 refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
 (

@@ -127,6 +127,7 @@ ZAPRET2_DEFAULT_PROFILE="v3"
 ZAPRET2_DEFAULT_V3_HOLD="500"
 ZAPRET2_DEFAULT_V3_TOTAL="55296"
 ZAPRET2_DEFAULT_V3_CHOP="92"
+ZAPRET2_V3_RULES_REV=4
 ZAPRET2_DEFAULT_PREV_PROFILE="v2"
 # nobody:nogroup — под них nfqws2 сбрасывает привилегии. Без явного --uid он
 # берёт своё значение по умолчанию и в LXC падает на setgroups.
@@ -2926,7 +2927,7 @@ zapret2_start_exec_lines() {
 
 zapret2_nft_profile_current() {
     [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
-    if [ "$1" = v3 ]; then grep -qxF 'V3_RULES_REV=3' "$ZAPRET2_START_SCRIPT" || return 1; fi
+    if [ "$1" = v3 ]; then grep -qxF "V3_RULES_REV=$ZAPRET2_V3_RULES_REV" "$ZAPRET2_START_SCRIPT" || return 1; fi
     grep -qxF "PROFILE=$1" "$ZAPRET2_START_SCRIPT" && return 0
     [ "$1" = v1 ] && ! grep -q '^PROFILE=' "$ZAPRET2_START_SCRIPT"
 }
@@ -2989,7 +2990,7 @@ FWMARK="${ZAPRET2_FWMARK}"
 PORT="$(zapret2_nft_port_spec)"
 QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
-V3_RULES_REV=3
+V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
 CT_MARK="${_ct_mark}"
 COMBINED_MARK="${_combined_mark}"
 # iOS: exclude — мимо очереди, split — только дробление ServerHello,
@@ -3029,8 +3030,9 @@ iface_accept() {
 # Файл в sysctl.d отрабатывает при загрузке, но параметр могли поменять
 # руками — задаём его на каждый старт.
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
+$(declare -f _zapret2_enable_conntrack_accounting)
 if [ "\$PROFILE" = v3 ]; then
-    sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null || {
+    _zapret2_enable_conntrack_accounting || {
         echo "Zapret2: не удалось включить учёт пакетов conntrack" >&2
         exit 1
     }
@@ -3731,9 +3733,15 @@ zapret2_update_config() {
 
 # Потолку пакетов (ct packets) нужен учёт conntrack: без него правило
 # молча не срабатывает. Новые ядра включают учёт сами, старые — нет.
+_zapret2_enable_conntrack_accounting() {
+    modprobe nf_conntrack 2>/dev/null || true
+    modprobe nfnetlink_queue 2>/dev/null || true
+    sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null
+}
+
 zapret2_conntrack_acct() {
     if [ "$ZAPRET2_PROFILE" = v3 ]; then
-        sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null ||
+        _zapret2_enable_conntrack_accounting ||
             { log_error "Zapret2: не удалось включить учёт пакетов conntrack"; return 1; }
         return 0
     fi
