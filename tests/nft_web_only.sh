@@ -41,7 +41,7 @@ NFT_ENABLED=false
 zapret2_apply_nft() { printf '%s\n' "$(zapret2_main_port)" > "$test_dir/zapret-port"; }
 zapret2_start
 zapret2_start_existing
-grep -qx 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+grep -qx "PROFILE=$ZAPRET2_DEFAULT_PROFILE" "$ZAPRET2_START_SCRIPT"
 grep -qx 8443 "$test_dir/zapret-port"
 grep -q -- '--filter-tcp=8443\|--filter-tcp 8443' "$ZAPRET2_CONF"
 grep -qx "restart $ZAPRET2_SERVICE" "$test_dir/systemctl"

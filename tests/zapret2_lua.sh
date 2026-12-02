@@ -306,8 +306,18 @@ zapret2_write_nft_script "$tmp/v3-start.sh"
 grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
 grep -qF 'ct original packets 1-40' "$tmp/v3-start.sh"
 grep -qF 'ct reply packets 1-40' "$tmp/v3-start.sh"
+grep -qF 'sysctl -w net.netfilter.nf_conntrack_acct=1' "$tmp/v3-start.sh"
 refute 'ct mark set $IOS_MARK' "$tmp/v3-start.sh"
 refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
+(
+    ZAPRET2_HOOK=forward DETECTED_CONTAINER=review-proxy
+    docker() { printf '%s\n' '443/tcp 18443' '443/tcp 18443' '53/udp 53' '8080/tcp 18080'; }
+    zapret2_write_instance_conf 0 443 "$tmp/v3-bridge.conf"
+    grep -qxF -- '--filter-tcp=443,18443' "$tmp/v3-bridge.conf"
+    grep -qF -- ':bridge=1' "$tmp/v3-bridge.conf"
+    zapret2_write_nft_script "$tmp/v3-bridge-start.sh"
+    grep -qF 'postrouting meta iif != 0' "$tmp/v3-bridge-start.sh"
+)
 
 # iOS: исключение из обработчика, только дробление или обычная обработка.
 ZAPRET2_PROFILE=v2
@@ -341,8 +351,9 @@ function bitand(n, mask)
     end
     return result
 end
-local sent = {}
+local sent, fail = {}, false
 function rawsend_payload_segmented(desync, payload, off)
+    if fail then return false end
     sent[#sent + 1] = { payload, off }
     return true
 end
@@ -392,12 +403,17 @@ assert(send(false, TH_ACK, 65535, 'hello') == VERDICT_PASS)
 verdict = send(true, TH_ACK, 65535, string.rep('r', 300), 1001)
 assert(verdict == VERDICT_DROP and #sent == 4)
 assert(#sent[1][1] == 92 and #sent[4][1] == 24 and sent[1][2] == 0)
+fail = true
+assert(send(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_PASS)
+fail = false
 
 -- split: остальные клиенты обрабатываются окном.
 send = connection(plain_options, 'split')
 assert(send(false, TH_SYN, 64240, '') == VERDICT_PASS)
 verdict, dis = send(true, TH_SYN + TH_ACK, 64240, '')
 assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
+assert(send(false, TH_ACK, 64240, string.rep('a', 1000), 200) == VERDICT_DROP)
+assert(send(false, TH_ACK, 64240, string.rep('b', 8192), 1200) == VERDICT_PASS)
 
 -- all: iOS обрабатывается как обычный клиент.
 send = connection(ios_options, 'all')
@@ -421,6 +437,19 @@ grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
 grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
 [ -f "$tmp/mtproto-1.conf" ]
 ZAPRET2_PROFILE=v2
+(
+    cp "$ZAPRET2_CONF" "$tmp/restore.conf"
+    cp "$tmp/mtproto-1.conf" "$tmp/restore-1.conf"
+    systemctl() {
+        if [ "$1" = restart ] && grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"; then return 1; fi
+        return 0
+    }
+    if zapret2_set_profile v3 768 256 1400 split 92 600 55296 96; then exit 1; fi
+    grep -qxF v2 "$tmp/profile"
+    grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+    cmp -s "$ZAPRET2_CONF" "$tmp/restore.conf"
+    cmp -s "$tmp/mtproto-1.conf" "$tmp/restore-1.conf"
+)
 zapret2_set_profile v3 768 256 1400 split 92 600 55296 96
 grep -qxF v3 "$tmp/profile"
 refute '--uid=' "$ZAPRET2_CONF"
