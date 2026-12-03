@@ -2354,7 +2354,7 @@ MTDD_PREV_LABEL="${MTDD_ENGINE_DIR}/mtdd.prev.label"
 # его дважды, а без токена у API GitHub 60 запросов в час на адрес.
 # Обновление движка берёт свежий (MTDD_CHANNELS_FRESH=1).
 mtdd_channels() {
-    local _cache="${INSTALL_DIR:-/opt/mtproxyl}/cache/mtdd_channels.v2" _rows
+    local _cache="${INSTALL_DIR:-/opt/mtproxyl}/cache/mtdd_channels.v3" _rows
     if [ "${MTDD_CHANNELS_FRESH:-0}" != 1 ] && [ -s "$_cache" ] \
         && [ $(( $(date +%s) - $(stat -c %Y "$_cache" 2>/dev/null || echo 0) )) -lt 600 ]; then
         cat "$_cache"; return 0
@@ -2378,6 +2378,14 @@ for ch, url in (("main", api + "latest"), ("dev", api + "tags/channel-dev")):
             rel = json.load(r)
     except Exception:
         continue
+    if ch == "main" and repo == "ugDeDe/mtdd" and rel.get("tag_name") in ("v1.0.0", "v1.0.1"):
+        try:
+            req = urllib.request.Request("https://api.github.com/repos/Liafanx/MTProxyL/releases/tags/mtdd-1.0.1-mtproxyl.1", headers={"User-Agent": "mtproxyl"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                rel = json.load(r)
+            rel["tag_name"] = "v1.0.1-mtproxyl.1"
+        except Exception:
+            continue
     bins = {a.get("name"): a for a in rel.get("assets") or []}
     b, s = bins.get(asset), bins.get("SHA256SUMS")
     if not b or not s:
