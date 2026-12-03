@@ -1152,6 +1152,9 @@ tui_zapret2_settings() {
         local _z_inst="${ZAPRET2_INSTANCES:-auto}"
         [ "$_z_inst" = "auto" ] && _z_inst="авто → $(zapret2_instance_count)"
         echo -e "  ${DIM}[17]${NC} Экземпляры nfqws2 [${_z_inst}]  ${DIM}— по одному на ядро, очереди $(zapret2_queue_spec)${NC}"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${DIM}[18]${NC} Бюджет очереди v3, байт [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— вход/выход${NC}"
+        fi
         local _z_bridge="false"
         if zapret2_is_bridge_target; then
             _z_bridge="true"
@@ -1275,6 +1278,25 @@ tui_zapret2_settings() {
                        log_success "Docker bridge: precise (фильтр по IP контейнера)"
                        zapret2_update_config ;;
                 esac
+                press_any_key ;;
+            18)
+                if [ "$ZAPRET2_PROFILE" != v3 ]; then
+                    log_error "Бюджет в байтах доступен для v3"
+                    press_any_key; continue
+                fi
+                echo -e "  ${DIM}Учитываются заголовки, ACK и повторы. SYN/FIN/RST идут вне бюджета. 0 — без потолка.${NC}"
+                local _in_bytes _out_bytes
+                read_line _in_bytes "  Клиент → сервер, байт [${ZAPRET2_V3_IN_BYTES}]: "
+                read_line _out_bytes "  Сервер → клиент, байт [${ZAPRET2_V3_OUT_BYTES}]: "
+                _in_bytes="${_in_bytes:-$ZAPRET2_V3_IN_BYTES}"
+                _out_bytes="${_out_bytes:-$ZAPRET2_V3_OUT_BYTES}"
+                if zapret2_validate_v3_bytes "$_in_bytes" && zapret2_validate_v3_bytes "$_out_bytes"; then
+                    ZAPRET2_V3_IN_BYTES="$_in_bytes"; ZAPRET2_V3_OUT_BYTES="$_out_bytes"
+                    save_nft_settings
+                    zapret2_update_config
+                else
+                    log_error "Бюджет должен быть числом от 0 до 1048576 байт"
+                fi
                 press_any_key ;;
             17)
                 echo ""

@@ -789,6 +789,10 @@ async function checkMtdd(page, state, width) {
 }
 
 async function checkZapret2(page, width) {
+  const budgetParams = ['IN', 'OUT'].map((direction) => ({
+    key: `ZAPRET2_V3_${direction}_BYTES`, value: '12288', validator: 'range:0:1048576',
+    description: `Бюджет v3 ${direction === 'IN' ? 'клиент → сервер' : 'сервер → клиент'}, байт (0 — без потолка)`,
+  }));
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on' };
@@ -801,7 +805,7 @@ async function checkZapret2(page, width) {
     reply(route, { enabled: true, mode: width < 600 ? 'reanimator' : 'manager', operation }));
   await page.route('**/api/mtproxyl/nft', (route) => reply(route, {
     nft: { enabled: false, mode: 'classic', service_active: false }, ios_fix_v1: { enabled: false },
-    ios_fix_v2: { enabled: false }, meko_opt: { applied: false }, params: [],
+    ios_fix_v2: { enabled: false }, meko_opt: { applied: false }, params: budgetParams,
     zapret2: old ? { applied: true, service_active: true, profile: 'v2' } : zapret2,
   }));
   await page.route('**/api/mtproxyl/nft/zapret2/exclusions', (route) => reply(route, entries));
@@ -825,6 +829,15 @@ async function checkZapret2(page, width) {
   });
 
   await page.goto(`${base}/nft`);
+  const parameters = page.getByRole('button', { name: 'Настройки: Zapret2', exact: true });
+  await parameters.click();
+  for (const parameter of budgetParams) {
+    const row = page.getByText(parameter.key, { exact: true }).locator('../..');
+    assert.equal(await row.locator('input').inputValue(), '12288');
+  }
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `queue budgets overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `zapret2-budgets-${width}.png`), fullPage: true });
+  await parameters.click();
   await page.getByRole('button', { name: 'Zapret2 v2', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v2' }).waitFor();
   const release = page.getByLabel('Порог освобождения окна, байт');

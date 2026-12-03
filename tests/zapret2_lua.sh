@@ -318,8 +318,8 @@ ZAPRET2_V3_OTHER_FRAGMENT=on
 ZAPRET2_IOS=exclude
 zapret2_write_nft_script "$tmp/v3-start.sh"
 grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
-grep -qF 'ct original packets 1-40' "$tmp/v3-start.sh"
-grep -qF 'ct reply packets 1-40' "$tmp/v3-start.sh"
+grep -qxF 'V3_IN_MATCH="ct original bytes 0-12288"' "$tmp/v3-start.sh"
+grep -qxF 'V3_OUT_MATCH="ct reply bytes 0-12288"' "$tmp/v3-start.sh"
 grep -qF 'sysctl -w net.netfilter.nf_conntrack_acct=1' "$tmp/v3-start.sh"
 (
     export boot_trace="$tmp/boot.trace" conntrack_loaded="$tmp/conntrack.loaded" modules_available=yes
@@ -364,7 +364,7 @@ refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
     grep -qxF -- '--filter-tcp=443,18443' "$tmp/v3-bridge.conf"
     grep -qF -- ':bridge=1' "$tmp/v3-bridge.conf"
     zapret2_write_nft_script "$tmp/v3-bridge-start.sh"
-    grep -qF 'postrouting meta iif != 0' "$tmp/v3-bridge-start.sh"
+    grep -qF 'postrouting "meta iif != 0' "$tmp/v3-bridge-start.sh"
 )
 
 # iOS: исключение из обработчика, только дробление или обычная обработка.

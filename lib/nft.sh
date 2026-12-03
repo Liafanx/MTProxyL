@@ -127,7 +127,8 @@ ZAPRET2_DEFAULT_PROFILE="v3"
 ZAPRET2_DEFAULT_V3_HOLD="500"
 ZAPRET2_DEFAULT_V3_TOTAL="55296"
 ZAPRET2_DEFAULT_V3_CHOP="92"
-ZAPRET2_V3_RULES_REV=4
+ZAPRET2_V3_RULES_REV=5
+ZAPRET2_DEFAULT_V3_QUEUE_BYTES=12288
 ZAPRET2_DEFAULT_PREV_PROFILE="v2"
 # nobody:nogroup — под них nfqws2 сбрасывает привилегии. Без явного --uid он
 # берёт своё значение по умолчанию и в LXC падает на setgroups.
@@ -153,6 +154,8 @@ ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
 ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
 ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
 ZAPRET2_V3_OTHER_FRAGMENT=on
+ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
 ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
 ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
 ZAPRET2_GID="$ZAPRET2_DEFAULT_GID"
@@ -264,6 +267,8 @@ ZAPRET2_V3_HOLD='${ZAPRET2_V3_HOLD}'
 ZAPRET2_V3_TOTAL='${ZAPRET2_V3_TOTAL}'
 ZAPRET2_V3_CHOP='${ZAPRET2_V3_CHOP}'
 ZAPRET2_V3_OTHER_FRAGMENT='${ZAPRET2_V3_OTHER_FRAGMENT}'
+ZAPRET2_V3_IN_BYTES='${ZAPRET2_V3_IN_BYTES}'
+ZAPRET2_V3_OUT_BYTES='${ZAPRET2_V3_OUT_BYTES}'
 ZAPRET2_PREV_PROFILE='${ZAPRET2_PREV_PROFILE}'
 ZAPRET2_EXTRA_PORTS='${ZAPRET2_EXTRA_PORTS}'
 ZAPRET2_PORT='${ZAPRET2_PORT}'
@@ -297,6 +302,8 @@ load_nft_settings() {
     ZAPRET2_PROFILE="$ZAPRET2_DEFAULT_PROFILE"
     ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS" ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
     ZAPRET2_V3_OTHER_FRAGMENT=on
+    ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+    ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
     [ -f "$NFT_CONF" ] || return 0
     local _have_ios_detect="false" _have_zapret2_profile="false"
     local _have_ios="false" _legacy_v2_ios="" _legacy_v2_ios_mss=""
@@ -325,7 +332,7 @@ load_nft_settings() {
                 ZAPRET2_OUT_RANGE|ZAPRET2_IN_RANGE|ZAPRET2_SPLIT_LEN|\
                 ZAPRET2_WIN_SYNACK|ZAPRET2_WIN_ACK|ZAPRET2_EXTRA_PORTS|\
                 ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_IOS|ZAPRET2_IOS_MSS|\
-                ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_V3_OTHER_FRAGMENT|ZAPRET2_PREV_PROFILE|\
+                ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_V3_OTHER_FRAGMENT|ZAPRET2_V3_IN_BYTES|ZAPRET2_V3_OUT_BYTES|ZAPRET2_PREV_PROFILE|\
                 ZAPRET2_PORT|ZAPRET2_FILTER_IP_ENABLED|ZAPRET2_FILTER_IP|\
                 ZAPRET2_EXCLUDE_IFACES|\
                 ZAPRET2_QNUM|ZAPRET2_FWMARK|ZAPRET2_DEBUG|ZAPRET2_ORIG_TW_REUSE|\
@@ -408,6 +415,10 @@ load_nft_settings() {
         ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
     }
     [ "$ZAPRET2_V3_OTHER_FRAGMENT" = off ] || ZAPRET2_V3_OTHER_FRAGMENT=on
+    local _bytes_key
+    for _bytes_key in ZAPRET2_V3_IN_BYTES ZAPRET2_V3_OUT_BYTES; do
+        zapret2_validate_v3_bytes "${!_bytes_key}" || printf -v "$_bytes_key" '%s' "$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+    done
     case "$ZAPRET2_PREV_PROFILE" in
         v1|v2) ;;
         *) ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE" ;;
@@ -1493,9 +1504,35 @@ zapret2_instance_count() {
 
 # Правило потолка пакетов перед очередью; пусто — потолок выключен.
 zapret2_limit_match() {
+    [ "$ZAPRET2_PROFILE" != v3 ] || return 0
     local _l="${ZAPRET2_QUEUE_LIMIT:-64}"
     [[ "$_l" =~ ^[0-9]+$ ]] && [ "$_l" -gt 0 ] || return 0
     echo "tcp flags & (fin | syn | rst) == 0 ct packets > ${_l}"
+}
+
+zapret2_validate_v3_bytes() {
+    [[ "$1" =~ ^[0-9]{1,7}$ ]] && [ "$((10#$1))" -le 1048576 ]
+}
+
+# Бюджет v3 по направлению: ноль отключает потолок, старые конфиги получают 12 КиБ.
+zapret2_v3_bytes_match() {
+    local _direction="$1" _limit
+    case "$_direction" in
+        original) _limit="${ZAPRET2_V3_IN_BYTES:-$ZAPRET2_DEFAULT_V3_QUEUE_BYTES}" ;;
+        reply) _limit="${ZAPRET2_V3_OUT_BYTES:-$ZAPRET2_DEFAULT_V3_QUEUE_BYTES}" ;;
+        *) return 1 ;;
+    esac
+    zapret2_validate_v3_bytes "$_limit" || _limit="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+    _limit=$((10#$_limit))
+    [ "$_limit" -gt 0 ] || return 0
+    printf 'ct %s bytes 0-%s' "$_direction" "$_limit"
+}
+
+# Служебные флаги не ограничиваем бюджетом: nfqws2 должен видеть закрытие потока.
+_zapret2_v3_queue_rules() {
+    local _table="$1" _chain="$2" _base="$3" _direction="$4" _bytes="$5" _queue="$6"
+    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) != 0 counter queue num $_queue bypass" || return 1
+    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter queue num $_queue bypass"
 }
 
 # Очереди для nft: «200» или «200-203».
@@ -2927,7 +2964,11 @@ zapret2_start_exec_lines() {
 
 zapret2_nft_profile_current() {
     [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
-    if [ "$1" = v3 ]; then grep -qxF "V3_RULES_REV=$ZAPRET2_V3_RULES_REV" "$ZAPRET2_START_SCRIPT" || return 1; fi
+    if [ "$1" = v3 ]; then
+        grep -qxF "V3_RULES_REV=$ZAPRET2_V3_RULES_REV" "$ZAPRET2_START_SCRIPT" \
+            && grep -qxF "V3_IN_MATCH=\"$(zapret2_v3_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" \
+            && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v3_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+    fi
     grep -qxF "PROFILE=$1" "$ZAPRET2_START_SCRIPT" && return 0
     [ "$1" = v1 ] && ! grep -q '^PROFILE=' "$ZAPRET2_START_SCRIPT"
 }
@@ -2991,6 +3032,8 @@ PORT="$(zapret2_nft_port_spec)"
 QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
+V3_IN_MATCH="$(zapret2_v3_bytes_match original)"
+V3_OUT_MATCH="$(zapret2_v3_bytes_match reply)"
 CT_MARK="${_ct_mark}"
 COMBINED_MARK="${_combined_mark}"
 # iOS: exclude — мимо очереди, split — только дробление ServerHello,
@@ -3031,6 +3074,7 @@ iface_accept() {
 # руками — задаём его на каждый старт.
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
 $(declare -f _zapret2_enable_conntrack_accounting)
+$(declare -f _zapret2_v3_queue_rules)
 if [ "\$PROFILE" = v3 ]; then
     _zapret2_enable_conntrack_accounting || {
         echo "Zapret2: не удалось включить учёт пакетов conntrack" >&2
@@ -3084,11 +3128,11 @@ ${_fwd_ios}
     if [ "\$PROFILE" = v3 ]; then
         nft "add rule ip \$TABLE forward \${DADDR_MATCH}tcp dport \$PORT ct state invalid counter drop"
         nft "add rule ip \$TABLE forward \${SADDR_MATCH}tcp sport \$PORT ct state invalid counter drop"
-        nft "add rule ip \$TABLE forward \${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT ct direction original ct original packets 1-40 counter queue num \$QNUM bypass"
+        _zapret2_v3_queue_rules "\$TABLE" forward "\${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
         nft "add chain ip \$TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
         iface_accept postrouting iifname
         iface_accept postrouting oifname
-        nft "add rule ip \$TABLE postrouting meta iif != 0 meta mark and \$FWMARK == 0x00000000 meta l4proto tcp ct direction reply \${REPLY_ADDR}ct reply proto-src \$PORT ct reply packets 1-40 counter queue num \$QNUM bypass"
+        _zapret2_v3_queue_rules "\$TABLE" postrouting "meta iif != 0 meta mark and \$FWMARK == 0x00000000 meta l4proto tcp \${REPLY_ADDR}ct reply proto-src \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM"
     else
         [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE forward \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE forward \$LIMIT_MATCH counter accept"
@@ -3100,7 +3144,7 @@ else
     iface_accept postrouting oifname
 ${_post_ios}
     if [ "\$PROFILE" = v3 ]; then
-        nft "add rule ip \$TABLE postrouting meta mark and \$FWMARK == 0x00000000 \${SADDR}tcp sport \$PORT ct direction reply ct reply packets 1-40 counter queue num \$QNUM bypass"
+        _zapret2_v3_queue_rules "\$TABLE" postrouting "meta mark and \$FWMARK == 0x00000000 \${SADDR}tcp sport \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM"
     else
         [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE postrouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE postrouting \$LIMIT_MATCH counter accept"
@@ -3113,7 +3157,7 @@ ${_post_ios}
 ${_pre_ios}
     if [ "\$PROFILE" = v3 ]; then
         nft "add rule ip \$TABLE prerouting \${DADDR}tcp dport \$PORT ct state invalid counter drop"
-        nft "add rule ip \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT ct direction original ct original packets 1-40 counter queue num \$QNUM bypass"
+        _zapret2_v3_queue_rules "\$TABLE" prerouting "meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
     else
         [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE prerouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE prerouting \$LIMIT_MATCH counter accept"
@@ -3494,11 +3538,11 @@ _zapret2_apply_nft_now() {
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
             nft "add rule ip $_table forward ${_daddr_match}tcp dport ${_port} ct state invalid counter drop" || return 1
             nft "add rule ip $_table forward ${_saddr_match}tcp sport ${_port} ct state invalid counter drop" || return 1
-            nft "add rule ip $_table forward ${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} ct direction original ct original packets 1-40 counter queue num $(zapret2_queue_spec) bypass" || return 1
+            _zapret2_v3_queue_rules "$_table" forward "${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} " original "$(zapret2_v3_bytes_match original)" "$(zapret2_queue_spec)" || return 1
             nft "add chain ip $_table postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }" || return 1
             _zapret2_iface_accept "$_table" postrouting iifname
             _zapret2_iface_accept "$_table" postrouting oifname
-            nft "add rule ip $_table postrouting meta iif != 0 meta mark and $_fwmark == 0x00000000 meta l4proto tcp ct direction reply ${_reply_addr}ct reply proto-src ${_port} ct reply packets 1-40 counter queue num $(zapret2_queue_spec) bypass" || return 1
+            _zapret2_v3_queue_rules "$_table" postrouting "meta iif != 0 meta mark and $_fwmark == 0x00000000 meta l4proto tcp ${_reply_addr}ct reply proto-src ${_port} " reply "$(zapret2_v3_bytes_match reply)" "$(zapret2_queue_spec)" || return 1
         else
             [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table forward ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
             [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table forward $(zapret2_limit_match) counter accept"
@@ -3532,7 +3576,7 @@ _zapret2_apply_nft_now() {
     _zapret2_iface_accept "$_table" postrouting oifname
     for _r in "${_post_rules[@]}"; do nft "add rule ip $_table postrouting $_r"; done
     if [ "$ZAPRET2_PROFILE" = v3 ]; then
-        nft "add rule ip $_table postrouting meta mark and $_fwmark == 0x00000000 ${_sa}tcp sport ${_port} ct direction reply ct reply packets 1-40 counter queue num $(zapret2_queue_spec) bypass" || return 1
+        _zapret2_v3_queue_rules "$_table" postrouting "meta mark and $_fwmark == 0x00000000 ${_sa}tcp sport ${_port} " reply "$(zapret2_v3_bytes_match reply)" "$(zapret2_queue_spec)" || return 1
     else
         [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table postrouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
         [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table postrouting $(zapret2_limit_match) counter accept"
@@ -3545,7 +3589,7 @@ _zapret2_apply_nft_now() {
     for _r in "${_pre_rules[@]}"; do nft "add rule ip $_table prerouting $_r"; done
     if [ "$ZAPRET2_PROFILE" = v3 ]; then
         nft "add rule ip $_table prerouting ${_da}tcp dport ${_port} ct state invalid counter drop" || return 1
-        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} ct direction original ct original packets 1-40 counter queue num $(zapret2_queue_spec) bypass" || return 1
+        _zapret2_v3_queue_rules "$_table" prerouting "meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} " original "$(zapret2_v3_bytes_match original)" "$(zapret2_queue_spec)" || return 1
     else
         [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table prerouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
         [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table prerouting $(zapret2_limit_match) counter accept"
@@ -3731,7 +3775,7 @@ zapret2_update_config() {
     fi
 }
 
-# Потолку пакетов (ct packets) нужен учёт conntrack: без него правило
+# Потолку пакетов/байтов нужен учёт conntrack: без него правило
 # молча не срабатывает. Новые ядра включают учёт сами, старые — нет.
 _zapret2_enable_conntrack_accounting() {
     modprobe nf_conntrack 2>/dev/null || true
@@ -4221,7 +4265,9 @@ _NFT_SETTABLE=(
     "ZAPRET2_WIN_ACK|range:1:65535|Окно в ACK"
     "ZAPRET2_QNUM|range:0:65535|Номер первой очереди NFQUEUE"
     "ZAPRET2_INSTANCES|custom:_validate_zapret2_instances|Экземпляры nfqws2: auto (по ядрам) или 1..16"
-    "ZAPRET2_QUEUE_LIMIT|range:0:100000|Пакетов соединения в очереди (0 — без потолка)"
+    "ZAPRET2_QUEUE_LIMIT|range:0:100000|Пакетов соединения в очереди v1/v2 (0 — без потолка)"
+    "ZAPRET2_V3_IN_BYTES|range:0:1048576|Бюджет v3 клиент → сервер, байт (0 — без потолка)"
+    "ZAPRET2_V3_OUT_BYTES|range:0:1048576|Бюджет v3 сервер → клиент, байт (0 — без потолка)"
     "ZAPRET2_FWMARK|custom:_validate_nft_fwmark|fwmark для пропуска обработанных пакетов"
     "ZAPRET2_EXTRA_PORTS|custom:_validate_nft_ports|Дополнительные порты/диапазоны"
     "ZAPRET2_PORT|custom:_validate_nft_optional_port|Основной порт (пусто = порт прокси)"
@@ -4323,7 +4369,7 @@ nft_set_param() {
     log_success "${_key} = ${_val}"
     # Цепочка меняет саму раскладку правил, а не число внутри них — оставить
     # её только в файле значило бы соврать про применённую настройку.
-    if { [ "$_key" = "ZAPRET2_HOOK" ] || [ "$_key" = "ZAPRET2_INSTANCES" ] || [ "$_key" = "ZAPRET2_QUEUE_LIMIT" ]; } && zapret2_is_running; then
+    if { [ "$_key" = "ZAPRET2_HOOK" ] || [ "$_key" = "ZAPRET2_INSTANCES" ] || [ "$_key" = "ZAPRET2_QUEUE_LIMIT" ] || [ "$_key" = "ZAPRET2_V3_IN_BYTES" ] || [ "$_key" = "ZAPRET2_V3_OUT_BYTES" ]; } && zapret2_is_running; then
         zapret2_update_config
         return 0
     fi
