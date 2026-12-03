@@ -376,12 +376,14 @@ export interface MtproxylUpdateInfo {
 
 /** Ответ `mtproxyl engine versions`: чем движок носится и что доступно. */
 export interface MtproxylEngineRelease {
+  version?: string;
   tag: string;
   name: string;
   date: string;
 }
 
 export interface MtproxylEngineVersions {
+  current_version?: string;
   docker_available?: boolean;
   /** docker или binary. */
   backend: string;

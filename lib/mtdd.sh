@@ -2354,7 +2354,7 @@ MTDD_PREV_LABEL="${MTDD_ENGINE_DIR}/mtdd.prev.label"
 # его дважды, а без токена у API GitHub 60 запросов в час на адрес.
 # Обновление движка берёт свежий (MTDD_CHANNELS_FRESH=1).
 mtdd_channels() {
-    local _cache="${INSTALL_DIR:-/opt/mtproxyl}/cache/mtdd_channels.v3" _rows
+    local _cache="${INSTALL_DIR:-/opt/mtproxyl}/cache/mtdd_channels.v4" _rows
     if [ "${MTDD_CHANNELS_FRESH:-0}" != 1 ] && [ -s "$_cache" ] \
         && [ $(( $(date +%s) - $(stat -c %Y "$_cache" 2>/dev/null || echo 0) )) -lt 600 ]; then
         cat "$_cache"; return 0
@@ -2366,39 +2366,68 @@ mtdd_channels() {
     fi
 }
 
+_mtdd_valid_version() { [[ "$1" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-mtproxyl\.[0-9]+)?$ ]]; }
+
 _mtdd_channels_fetch() {
-    python3 -I - "$MTDD_REPO" "$MTDD_ASSET" <<'PY'
+    python3 -I - "$MTDD_REPO" "$MTDD_ASSET" "${1:-all}" <<'PY'
 import json, re, sys, urllib.request
-repo, asset = sys.argv[1], sys.argv[2]
+repo, asset = sys.argv[1:3]
+want = sys.argv[3] if len(sys.argv) > 3 else "all"
 api = "https://api.github.com/repos/%s/releases/" % repo
-for ch, url in (("main", api + "latest"), ("dev", api + "tags/channel-dev")):
-    try:
-        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "mtproxyl"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            rel = json.load(r)
-    except Exception:
-        continue
-    if ch == "main" and repo == "ugDeDe/mtdd" and rel.get("tag_name") in ("v1.0.0", "v1.0.1"):
-        try:
-            req = urllib.request.Request("https://api.github.com/repos/Liafanx/MTProxyL/releases/tags/mtdd-1.0.1-mtproxyl.1", headers={"User-Agent": "mtproxyl"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                rel = json.load(r)
-            rel["tag_name"] = "v1.0.1-mtproxyl.1"
-        except Exception:
-            continue
-    bins = {a.get("name"): a for a in rel.get("assets") or []}
-    b, s = bins.get(asset), bins.get("SHA256SUMS")
-    if not b or not s:
-        continue
-    if ch == "main":
-        ver = re.sub(r"^v", "", rel.get("tag_name") or "")
+pattern = r"v?([0-9]+\.[0-9]+\.[0-9]+(?:-mtproxyl\.[0-9]+)?)"
+def fetch(url):
+    req = urllib.request.Request(url, headers={"Accept":"application/vnd.github+json", "User-Agent":"mtproxyl"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+def row(tag, rel, version):
+    if rel.get("draft"):
+        return
+    bins = {a.get("name"):a for a in rel.get("assets") or []}
+    b, sums = bins.get(asset), bins.get("SHA256SUMS")
+    if b and sums:
+        print("%s|%s|%s|%s|%s|%s" % (tag, b.get("updated_at") or "", b.get("size") or 0,
+            b.get("browser_download_url") or "", sums.get("browser_download_url") or "", version))
+def pinned(version):
+    if "-mtproxyl." in version and repo == "ugDeDe/mtdd":
+        url="https://api.github.com/repos/Liafanx/MTProxyL/releases/tags/mtdd-"+version
     else:
-        m = re.search(r"build:\s*([^\s(]+)", rel.get("body") or "")
-        ver = m.group(1).rstrip(".") if m else ""
-    if not re.fullmatch(r"[0-9A-Za-z._-]{1,40}", ver):
-        ver = ""
-    print("%s|%s|%s|%s|%s|%s" % (ch, b.get("updated_at") or "", b.get("size") or 0,
-                                 b.get("browser_download_url") or "", s.get("browser_download_url") or "", ver))
+        url=api+"tags/v"+version
+    rel=fetch(url)
+    expected="mtdd-"+version if "Liafanx/MTProxyL" in url else "v"+version
+    if rel.get("tag_name") != expected:
+        raise ValueError("unexpected release tag")
+    row(version, rel, version)
+if want != "all":
+    match=re.fullmatch(pattern, want)
+    if match:
+        try:pinned(match[1])
+        except Exception:pass
+else:
+    fixed=None
+    for channel, url in (("main",api+"latest"),("dev",api+"tags/channel-dev")):
+        try:
+            rel=fetch(url)
+            if channel == "main":
+                version=re.sub(r"^v", "", rel.get("tag_name") or "")
+                if repo == "ugDeDe/mtdd" and version in ("1.0.0","1.0.1"):
+                    rel=fetch("https://api.github.com/repos/Liafanx/MTProxyL/releases/tags/mtdd-1.0.1-mtproxyl.1")
+                    version="1.0.1-mtproxyl.1"
+                    fixed=rel
+            else:
+                match=re.search(r"build:\s*([^\s(]+)",rel.get("body") or "")
+                version=match[1].rstrip(".") if match else ""
+            if not re.fullmatch(r"[0-9A-Za-z._-]{1,40}",version):version=""
+            row(channel,rel,version)
+        except Exception:continue
+    if fixed:row("1.0.1-mtproxyl.1",fixed,"1.0.1-mtproxyl.1")
+    for page in range(1,11):
+        try:releases=fetch(api.rstrip("/")+"?per_page=100&page="+str(page))
+        except Exception:break
+        if not isinstance(releases,list):break
+        for rel in releases:
+            match=re.fullmatch(pattern,rel.get("tag_name") or "")
+            if match and not rel.get("prerelease"):row(match[1],rel,match[1])
+        if len(releases)<100:break
 PY
 }
 
@@ -2427,13 +2456,14 @@ mtdd_print_channels() {
         _note=""
         if [ "$_ch" = "main" ]; then
             _note="основной"
-        else
+        elif [ "$_ch" = dev ]; then
             _note="тестовый"
             if [ -n "$_main_date" ] && [ -n "$_dev_date" ]; then
                 local _dd; _dd=$(_mtdd_days_between "$_main_date" "$_dev_date" 2>/dev/null)
                 [ -n "$_dd" ] && [ "$_dd" -gt 0 ] && _note+=", свежее main на ${_dd} дн."
             fi
         fi
+        [ -n "$_note" ] || _note="опубликованная версия"
         printf "  ${DIM}[%d]${NC} ${BOLD}%-5s${NC} %-14s бинарник от %s  %s МБ  ${DIM}(%s)${NC}\n" \
             "$_n" "$_ch" "${_ver:-}" "$(_mtdd_date_ru "$_date")" "$(awk -v b="$_size" 'BEGIN{printf "%.1f", b/1048576}')" "$_note"
     done <<< "$_rows"
@@ -2448,14 +2478,20 @@ mtdd_pick_channel() {
     fi
     {
         echo ""
-        echo -e "  ${BOLD}Канал сборки mtdd${NC}"
+        echo -e "  ${BOLD}Версия mtdd (main — последняя стабильная)${NC}"
         mtdd_print_channels "$_rows"
     } >&2
-    local _c; read_line _c "  ${BOLD}Выбор [1]:${NC} " >&2
-    case "${_c:-1}" in
-        2|dev) echo dev ;;
-        *)     echo main ;;
-    esac
+    local _c; read_line _c "  ${BOLD}Выбор [main — последняя]:${NC} " >&2
+    [ -n "$_c" ] || { echo main; return 0; }
+    if [[ "${_c:-1}" =~ ^[0-9]+$ ]]; then
+        local _picked; _picked=$(awk -F'|' -v n="${_c:-1}" 'NR == n {print $1}' <<< "$_rows")
+        [ -n "$_picked" ] || { log_error "Нет такой версии" >&2; return 1; }
+        echo "$_picked"
+    elif [ "$_c" = main ] || [ "$_c" = dev ] || _mtdd_valid_version "$_c"; then
+        echo "${_c#v}"
+    else
+        log_error "Укажите номер строки, main, dev или версию" >&2; return 1
+    fi
 }
 
 _mtdd_sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
@@ -2465,12 +2501,15 @@ mtdd_build_label() {
     local _bin="${1:-$(mtdd_bin)}" _sha _rows _ch _date _size _u _s _ver _sums
     [ -x "$_bin" ] || { echo "не установлен"; return; }
     _sha=$(_mtdd_sha "$_bin")
+    local _actual; _actual=$("$_bin" --version 2>/dev/null | sed -n "s/^mtdd //p" | head -n 1)
     _rows=$(mtdd_channels 2>/dev/null)
     while IFS='|' read -r _ch _date _size _u _s _ver; do
         [ -n "$_s" ] || continue
+        [ "$_ver" = "$_actual" ] || continue
         _sums=$(curl -fsSL --max-time 10 "$_s" 2>/dev/null) || continue
         if grep -q "^${_sha}[[:space:]]" <<< "$_sums"; then
-            echo "${_ch}${_ver:+ ${_ver}} от $(_mtdd_date_ru "$_date")"
+            if [ "$_ch" = "$_ver" ]; then echo "${_ver} от $(_mtdd_date_ru "$_date")"
+            else echo "${_ch}${_ver:+ ${_ver}} от $(_mtdd_date_ru "$_date")"; fi
             return
         fi
     done <<< "$_rows"
@@ -2529,6 +2568,8 @@ _mtdd_switch() {
     mtdd_mgr_active && _mgr=true
     mkdir -p "$MTDD_ENGINE_DIR" && chmod 700 "$MTDD_ENGINE_DIR"
     if [ "$_mgr" = true ]; then
+        declare -F load_secrets >/dev/null && load_secrets
+        declare -F load_upstreams >/dev/null && load_upstreams
         # Manager сам собирает конфиг — под набор ключей новой сборки (у main
         # нет метрик и квот). Прежний конфиг вернётся вместе с бинарником.
         cp -p "$MTDD_MGR_CONFIG" "${MTDD_ENGINE_DIR}/config.cur" 2>/dev/null || true
@@ -2570,7 +2611,16 @@ _mtdd_switch() {
 # Скачать свежий бинарник канала и сверить sha256 с SHA256SUMS релиза.
 _mtdd_fetch_channel() {
     local _ch="$1" _dir="$2" _rows _row _url _sums
-    _rows=$(MTDD_CHANNELS_FRESH=1 mtdd_channels) || true
+    case "$_ch" in
+        ""|latest) _ch=main ;;
+        main|dev) ;;
+        *) _mtdd_valid_version "$_ch" || { log_error "Некорректная версия mtdd: ${_ch}"; return 1; }; _ch="${_ch#v}" ;;
+    esac
+    if [ "$_ch" = main ] || [ "$_ch" = dev ]; then
+        _rows=$(MTDD_CHANNELS_FRESH=1 mtdd_channels) || true
+    else
+        _rows=$(_mtdd_channels_fetch "$_ch") || true
+    fi
     _row=$(awk -F'|' -v c="$_ch" '$1 == c' <<< "$_rows")
     [ -n "$_row" ] || { log_error "Канал ${_ch}: сборка не найдена в релизах ${MTDD_REPO}"; return 1; }
     IFS='|' read -r _ _ _ _url _sums _ <<< "$_row"
@@ -2582,6 +2632,10 @@ _mtdd_fetch_channel() {
     chmod 755 "${_dir}/${MTDD_ASSET}"
     "${_dir}/${MTDD_ASSET}" --version 2>/dev/null | grep -q '^mtdd ' \
         || { log_error "Скачанный mtdd не запускается на этом сервере"; return 1; }
+    if _mtdd_valid_version "$_ch"; then
+        local _actual; _actual=$("${_dir}/${MTDD_ASSET}" --version 2>/dev/null)
+        [ "$_actual" = "mtdd $_ch" ] || { log_error "Версия скачанного mtdd не совпала с ${_ch}"; return 1; }
+    fi
     MTDD_FETCH_DATE=$(awk -F'|' -v c="$_ch" '$1 == c { print $2 }' <<< "$_rows")
 }
 
@@ -2593,7 +2647,7 @@ mtdd_engine_update() {
     case "$_ch" in
         ""|latest) _ch=main ;;
         main|dev) ;;
-        *) log_error "У mtdd каналы main и dev, а не номера версий"; return 1 ;;
+        *) _mtdd_valid_version "$_ch" || { log_error "Версия mtdd: latest, main, dev или X.Y.Z"; return 1; }; _ch="${_ch#v}" ;;
     esac
     local _tmpd _date _rc=0
     # Не в /tmp: там бывает noexec, а новую сборку запускают для проверки.
@@ -2617,7 +2671,9 @@ mtdd_engine_rollback() {
     _reason=$(mtdd_engine_unsupported_reason)
     [ -z "$_reason" ] || { log_error "$_reason"; return 1; }
     check_root
-    case "$_want" in main|dev) mtdd_engine_update "$_want"; return ;; esac
+    if [ -n "$_want" ] && [ "$_want" != --yes ]; then
+        mtdd_engine_update "$_want"; return
+    fi
     [ -x "$MTDD_PREV_BIN" ] || { log_error "Предыдущей сборки на диске нет — откатывать не к чему"; return 1; }
     local _prev; _prev=$(cat "$MTDD_PREV_LABEL" 2>/dev/null)
     if [ "$_want" != "--yes" ]; then
@@ -2656,13 +2712,15 @@ mtdd_engine_status() {
 
 # Документ для панели — та же форма, что target_engine_versions_json.
 mtdd_engine_versions_json() {
-    local _reason _bin="" _cur="" _rows
+    local _reason _bin="" _cur="" _rows _version=""
     _reason=$(mtdd_engine_unsupported_reason)
     if [ -z "$_reason" ]; then _bin=$(mtdd_bin); _cur=$(mtdd_build_label "$_bin"); fi
+    [ -n "$_bin" ] && _version=$("$_bin" --version 2>/dev/null | sed -n "s/^mtdd //p" | head -n 1)
+    printf '{"current_version":"%s",' "$(json_escape "$_version")"
     # Manager: свой движок, не цель — панель показывает службу и смену движка.
     local _backend=target _target=true
     mtdd_mgr_active && { _backend=mtdd; _target=false; }
-    printf '{"backend":"%s","engine_kind":"mtdd","target":%s,"service":"%s","supported":%s,"reason":"%s","bin_path":"%s","config_path":"%s","current":"%s","binary":true,"docker_available":false,"custom":false,"custom_url":"",' \
+    printf '"backend":"%s","engine_kind":"mtdd","target":%s,"service":"%s","supported":%s,"reason":"%s","bin_path":"%s","config_path":"%s","current":"%s","binary":true,"docker_available":false,"custom":false,"custom_url":"",' \
         "$_backend" "$_target" "$(json_escape "${MTDD_UNIT%.service}")" \
         "$([ -z "$_reason" ] && echo true || echo false)" "$(json_escape "$_reason")" \
         "$(json_escape "$_bin")" "$(json_escape "${DETECTED_CONFIG_PATH:-}")" "$(json_escape "$_cur")"
@@ -2679,8 +2737,8 @@ mtdd_engine_versions_json() {
             [ -n "$_ch" ] || continue
             [ $_f -eq 1 ] || printf ','
             _f=0
-            printf '{"tag":"%s","name":"%s","date":"%s"}' "$_ch" \
-                "$([ "$_ch" = main ] && echo "main${_ver:+ ${_ver}} — основной канал" || echo "dev${_ver:+ ${_ver}} — тестовый канал")" "${_date%%T*}"
+            printf '{"tag":"%s","name":"%s","date":"%s","version":"%s"}' "$_ch" \
+                "$(case "$_ch" in main) echo "Последняя стабильная: ${_ver}" ;; dev) echo "dev ${_ver} — тестовый канал" ;; *) echo "mtdd ${_ver}" ;; esac)" "${_date%%T*}" "$_ver"
         done <<< "$_rows"
     fi
     printf ']}\n'
@@ -2699,9 +2757,9 @@ mtdd_handle_engine() {
             echo -e "  ${DIM}Сейчас: $(mtdd_build_label)${NC}"
             echo "" ;;
         update)
-            if [ -n "${1:-}" ]; then mtdd_engine_update "$1"; else mtdd_engine_update "$(mtdd_pick_channel)"; fi ;;
+            if [ -n "${1:-}" ]; then mtdd_engine_update "$1"; else local _pick; _pick=$(mtdd_pick_channel) || return 1; mtdd_engine_update "$_pick"; fi ;;
         rollback) mtdd_engine_rollback "${1:-}" ;;
-        *) log_error "Для mtdd: mtproxyl engine status|list|update [main|dev]|rollback$(mtdd_mgr_active && echo '|kind telemt')"; return 1 ;;
+        *) log_error "Для mtdd: mtproxyl engine status|list|update [latest|main|dev|X.Y.Z]|rollback [X.Y.Z]$(mtdd_mgr_active && echo '|kind telemt')"; return 1 ;;
     esac
 }
 
@@ -2778,16 +2836,21 @@ install_original_mtdd() {
         echo ""
     fi
     [ -n "$_ch" ] || { if [ "$_yes" = true ]; then _ch=main; else _ch=$(mtdd_pick_channel); fi; }
-    case "$_ch" in main|dev) ;; *) log_error "Канал: main или dev"; return 1 ;; esac
+    case "$_ch" in latest) _ch=main ;; main|dev) ;; *) _mtdd_valid_version "$_ch" || { log_error "Версия mtdd: main, dev или X.Y.Z"; return 1; }; _ch="${_ch#v}" ;; esac
     if [ "$_yes" != true ]; then
         local _yn; read_line _yn "  ${BOLD}Запустить установщик mtdd (канал ${_ch})? [y/N]:${NC} "
         [[ "$_yn" =~ ^[yY] ]] || { log_info "Отменено"; return 1; }
     fi
 
     local _script _rc=0
-    _script=$(_mtdd_fetch_installer "$_ch") || return 1
+    local _branch=main
+    [ "$_ch" = dev ] && _branch=dev
+    _script=$(_mtdd_fetch_installer "$_branch") || return 1
+    if _mtdd_valid_version "$_ch"; then
+        _args+=(--version "${_ch%%-mtproxyl.*}")
+    fi
     _mtdd_installer_skip_network "$_script" || { rm -f "$_script"; return 1; }
-    _mtdd_run_installer "$_script" --branch "$_ch" "${_args[@]}" || _rc=$?
+    _mtdd_run_installer "$_script" --branch "$_branch" "${_args[@]}" || _rc=$?
     rm -f "$_script"
     [ "$_rc" -eq 0 ] || { log_warn "Установщик mtdd завершился с кодом ${_rc}"; return 1; }
     echo "$_ch" > "$MTDD_CHANNEL_FILE" 2>/dev/null || true
@@ -2799,6 +2862,9 @@ install_original_mtdd() {
         return 1
     fi
     save_detect_settings
+    if [ "$_ch" = main ] || [[ "$_ch" == *-mtproxyl.* ]]; then
+        mtdd_engine_update "$_ch" || return 1
+    fi
     if [ "$_yes" != true ] && [ "$_skip_tune" != true ]; then
         mtdd_net_install_wizard || return 1
     fi

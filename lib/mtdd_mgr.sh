@@ -412,7 +412,7 @@ EOF
 # Свежий бинарник канала из ugDeDe/mtdd (sha256 по SHA256SUMS релиза).
 mtdd_mgr_fetch() {
     local _ch="${1:-main}" _current="${2:-}" _tmpd _rc=0 _old="" _label=""
-    case "$_ch" in main|dev) ;; *) log_error "У mtdd каналы main и dev"; return 1 ;; esac
+    case "$_ch" in latest) _ch=main ;; main|dev) ;; *) _mtdd_valid_version "$_ch" || { log_error "Версия mtdd: main, dev или X.Y.Z"; return 1; }; _ch="${_ch#v}" ;; esac
     mtdd_mgr_names
     # Не в /tmp: там бывает noexec, а скачанное запускается (--version).
     mkdir -p "$MTDD_MGR_DIR" || return 1
@@ -499,7 +499,7 @@ mtdd_mgr_ensure_installed() {
         log_info "Установленный mtdd несовместим с новым конфигом — обновление до совместимой сборки"
     fi
     local _ch; _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
-    case "$_ch" in main|dev) ;; *) _ch=main ;; esac
+    case "$_ch" in main|dev) ;; *) _mtdd_valid_version "$_ch" || _ch=main ;; esac
     local _why; _why=$(mtdd_mgr_unsupported_reason)
     [ -z "$_why" ] || { log_error "mtdd здесь не поставить: ${_why}"; return 1; }
     mtdd_mgr_fetch "$_ch" "$_current"

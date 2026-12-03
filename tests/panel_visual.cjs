@@ -46,10 +46,10 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 }));
 
 async function mock(page) {
-  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web') || process.argv.includes('--mtdd-direct');
+  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web') || process.argv.includes('--mtdd-direct') || process.argv.includes('--mtdd-versions');
   const engineSwitch = process.argv.includes('--engine-switch');
   const state = {
-  engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false,
+  engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false, engineVersionPosts: [],
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
@@ -167,11 +167,24 @@ async function mock(page) {
       state.engineOperation={phase:'done',name:'engine:kind',output:'Движок сменён'};
       data={...state.engineOperation,phase:'running'};
     }
+    else if (url.pathname.endsWith('/mtproxyl/engine/update')) {
+      state.engineVersionPosts.push(route.request().postDataJSON());
+      data={phase:'done',name:'engine:update',output:'Версия установлена'};
+    }
     else if (url.pathname.endsWith('/mtproxyl/engine/versions')) {
       if (state.engineVersionsUnavailable) {
         await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({ok:false,error:{message:'Не удалось получить версии движка'}})});return;
       }
-      data={current:state.engineKind==='mtdd'?'1.0.1':'3.5.17',backend:'binary',binary:true,releases:[],local:[],supported:false,reason:'Нет службы движка'};
+      data=process.argv.includes('--mtdd-versions') ? {
+        current:'main 1.0.1-mtproxyl.1 от 03.12.2026',current_version:'1.0.1-mtproxyl.1',backend:'mtdd',binary:true,supported:true,service:'mtproxyl-mtdd',
+        local:['main 1.0.1-mtproxyl.1 от 03.12.2026'],releases:[
+          {tag:'main',version:'1.0.1-mtproxyl.1',name:'Последняя стабильная: 1.0.1-mtproxyl.1',date:'2026-12-03'},
+          {tag:'dev',version:'dev-abcdef0',name:'Тестовый канал',date:'2026-12-02'},
+          {tag:'1.0.1-mtproxyl.1',version:'1.0.1-mtproxyl.1',name:'mtdd 1.0.1-mtproxyl.1',date:'2026-12-03'},
+          {tag:'1.0.1',version:'1.0.1',name:'mtdd 1.0.1',date:'2026-12-01'},
+          {tag:'1.0.0',version:'1.0.0',name:'mtdd 1.0.0',date:'2026-11-14'},
+        ],
+      } : {current:state.engineKind==='mtdd'?'1.0.1':'3.5.17',backend:'binary',binary:true,releases:[],local:[],supported:false,reason:'Нет службы движка'};
     }
     else if (url.pathname.endsWith('/mtproxyl/mtdd/suspects')) {
       if (route.request().method() === 'POST') {
@@ -511,6 +524,35 @@ async function checkWarpMTU(page, state, width) {
   await page.getByText('Где выходить и через что', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('MTU туннеля', { exact: true }).count(), 0, 'MTU shown for old CLI');
   console.log(`WARP MTU and panel badge ${width}: ok`);
+}
+
+async function checkMtddVersions(page,state,width) {
+  await page.goto(`${base}/update`);
+  await page.getByText(/^Последняя стабильная: 1\.0\.1-mtproxyl\.1/).waitFor();
+  await page.getByText('Установлена последняя опубликованная версия',{exact:true}).first().waitFor();
+  const row=page.getByText(/^mtdd 1\.0\.1 ·/).locator('../..');
+  assert.deepEqual(state.engineVersionPosts,[]);
+  page.once('dialog',dialog=>dialog.dismiss());
+  await row.getByRole('button',{name:'Поставить',exact:true}).click();
+  assert.deepEqual(state.engineVersionPosts,[],'cancel installed version');
+  page.once('dialog',dialog=>dialog.accept());
+  await row.getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.waitForTimeout(100);
+  assert.deepEqual(state.engineVersionPosts,[{tag:'1.0.1'}]);
+  const input=page.getByPlaceholder('Версия mtdd, например 1.0.1; пусто — последняя');
+  await input.fill('1.0.0');
+  page.once('dialog',dialog=>dialog.accept());
+  await input.locator('..').getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.waitForTimeout(100);
+  assert.deepEqual(state.engineVersionPosts.at(-1),{tag:'1.0.0'});
+  await input.fill('');
+  page.once('dialog',dialog=>dialog.accept());
+  await input.locator('..').getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.waitForTimeout(100);
+  assert.deepEqual(state.engineVersionPosts.at(-1),{tag:'latest'});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),`mtdd versions overflow ${width}`);
+  await page.screenshot({path:path.join(output,`mtdd-versions-${width}.png`),fullPage:true});
+  console.log(`mtdd versions ${width}: ok`);
 }
 
 async function checkEngineSwitch(page, state, width) {
@@ -1001,7 +1043,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
+        if (process.argv.includes('--mtdd-versions')) await checkMtddVersions(page,state,width);
+        else if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
         else if (process.argv.includes('--mtdd-direct')) await checkMtddDirect(page, width);
         else if (process.argv.includes('--selfmask')) await checkSelfmask(page, width);
         else if (process.argv.includes('--zapret2')) await checkZapret2(page, width);

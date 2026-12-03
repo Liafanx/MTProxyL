@@ -333,7 +333,7 @@ _mig_build_args() {
     if mtdd_mgr_active; then
         _mtdd=true
         local _ch; _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
-        case "$_ch" in main|dev) ;; *) _ch=main ;; esac
+        case "$_ch" in main|dev) ;; *) _mtdd_valid_version "$_ch" || _ch=main ;; esac
         _a+=(--engine mtdd --mtdd-channel "$_ch")
         _a+=(--service-name "$([ -n "${MTDD_SERVICE_NAME:-}" ] && echo random || echo standard)")
         _mtdd_install_export_args || return 1

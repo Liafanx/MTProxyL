@@ -15,13 +15,15 @@ var ErrEngineUnsupported = errors.New(
 
 // EngineRelease is one published telemt release.
 type EngineRelease struct {
-	Tag  string `json:"tag"`
-	Name string `json:"name"`
-	Date string `json:"date"`
+	Version string `json:"version,omitempty"`
+	Tag     string `json:"tag"`
+	Name    string `json:"name"`
+	Date    string `json:"date"`
 }
 
 // EngineVersions is `mtproxyl engine versions`.
 type EngineVersions struct {
+	CurrentVersion string `json:"current_version,omitempty"`
 	// Backend is docker or binary.
 	Backend         string `json:"backend"`
 	Current         string `json:"current"`

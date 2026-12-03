@@ -47,7 +47,7 @@ _argsgen_defaults_mtdd() {
     # нумерованный релиз с полным API (лимиты, сроки, выключенные переносятся).
     case "$_ch" in
         main|dev) ;;
-        *) _ch="main"; _guess=" (канал неизвестен, взяли main)" ;;
+        *) _mtdd_valid_version "$_ch" || { _ch="main"; _guess=" (версия неизвестна, взяли main)"; } ;;
     esac
     _AG_ON[engine]="yes"; _AG_VAL[engine]="mtdd:${_ch}"; _AG_VAL[engine_note]="$_guess"
     _AG_ON[proxy_mode]="no"; _AG_VAL[proxy_mode]="режим цели сохраняется её настройками WEB"
@@ -101,7 +101,7 @@ _argsgen_defaults() {
     elif mtdd_mgr_active; then
         # Движок Manager — mtdd: на новом сервере тот же канал сборки.
         local _mch; _mch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
-        case "$_mch" in main|dev) ;; *) _mch=main ;; esac
+        case "$_mch" in main|dev) ;; *) _mtdd_valid_version "$_mch" || _mch=main ;; esac
         _AG_VAL[engine]="mtdd:${_mch}"
     elif [ "$(engine_backend)" = "binary" ] && binengine_is_custom; then
         _AG_VAL[engine]="custom"
@@ -402,7 +402,7 @@ _argsgen_build() {
 # В значениях храним то, что уйдёт в аргументы; человеку показываем словами.
 _ag_engine_label() {
     case "$1" in
-        mtdd:*)   echo "mtdd, канал ${1#mtdd:}${_AG_VAL[engine_note]:-}" ;;
+        mtdd:*)   echo "mtdd, версия ${1#mtdd:}${_AG_VAL[engine_note]:-}" ;;
         custom)   echo "свой бинарник по той же ссылке" ;;
         binary:*) echo "бинарник ${1#binary:}" ;;
         binary)   echo "бинарник, последняя версия" ;;
@@ -439,13 +439,8 @@ _argsgen_edit() {
     if _argsgen_is_mtdd || mtdd_mgr_active; then
         case "$_key" in
             engine)
-                echo -e "  ${DIM}Какую сборку mtdd поставить на новом сервере.${NC}"
-                echo -e "  ${DIM}[1]${NC} main ${DIM}(основной канал)${NC}"
-                echo -e "  ${DIM}[2]${NC} dev  ${DIM}(свежее, полный API)${NC}"
-                case "$(read_choice "выбор" "1")" in
-                    2) _AG_VAL[engine]="mtdd:dev" ;;
-                    *) _AG_VAL[engine]="mtdd:main" ;;
-                esac
+                _v=$(mtdd_pick_channel) || return 1
+                _AG_VAL[engine]="mtdd:${_v}"
                 _AG_VAL[engine_note]=""
                 return 0 ;;
             ports)

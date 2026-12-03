@@ -42,7 +42,7 @@ export function MtproxylEngineCard() {
   // В реаниматоре меняется только бинарник цели под telemt.service; цель в
   // Docker обновляет её образ, и здесь ей предложить нечего.
   const isTarget = mode === 'reanimator';
-  // У mtdd вместо версий — каналы сборок main и dev.
+  // mtdd поддерживает стабильный канал, dev и номерные релизы.
   const isMtdd = engineKind === 'mtdd';
   if ((isTarget || isMtdd) && info && info.supported === false) {
     return (
@@ -94,6 +94,7 @@ export function MtproxylEngineCard() {
   };
 
   const current = info?.current ?? '';
+  const currentVersion = isMtdd ? info?.current_version || current : current;
   const previewCleanup = async () => {
     setCleanupLoading(true);
     setActionError(null);
@@ -106,8 +107,8 @@ export function MtproxylEngineCard() {
     try { start(await mtproxylApi.engineCleanup()); }
     catch (e) { setActionError(e instanceof Error ? e.message : 'Не удалось запустить очистку'); }
   };
-  const latest = info?.releases?.[0]?.tag ?? '';
-  const isLatest = Boolean(latest) && latest.replace(/^v/, '') === current.replace(/^v/, '');
+  const latest = (isMtdd ? info?.releases?.[0]?.version : '') || info?.releases?.[0]?.tag || '';
+  const isLatest = Boolean(latest) && latest.replace(/^v/, '') === currentVersion.replace(/^v/, '');
   // Откатываться есть куда, только если на диске лежит не только текущая.
   const rollbackTargets = (info?.local ?? []).filter(
     (v) => v.replace(/^v/, '') !== current.replace(/^v/, ''),
@@ -141,8 +142,8 @@ export function MtproxylEngineCard() {
       {actionError && <ErrorAlert message={actionError} />}
 
       <div className="space-y-3 lg:space-y-4">
-        <div className="grid grid-cols-2 gap-2 lg:gap-3">
-          <MetricCard label="Установлена" value={current || '—'} />
+        <div className={cn("grid gap-2 lg:gap-3", isMtdd ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2")}>
+          <MetricCard label="Установлена" value={(isMtdd ? currentVersion : current) || '—'} />
           {isTarget ? (
             <MetricCard label="Бинарник цели" value={info?.bin_path || '—'} />
           ) : isMtdd ? (
@@ -175,14 +176,14 @@ export function MtproxylEngineCard() {
             <p className="text-xs text-text-secondary mb-2">Опубликованные версии</p>
             <div className="space-y-1.5 max-h-64 overflow-y-auto">
               {info.releases.map((r) => {
-                const isCurrent = r.tag.replace(/^v/, '') === current.replace(/^v/, '');
+                const isCurrent = (isMtdd ? r.version || r.tag : r.tag).replace(/^v/, '') === currentVersion.replace(/^v/, '');
                 return (
                   <div
                     key={r.tag}
                     className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs lg:text-sm font-mono text-text-primary truncate">
+                      <p className="text-xs lg:text-sm font-mono text-text-primary break-words">
                         {r.tag}
                         {isCurrent && <span className="ml-2 text-success">— текущая</span>}
                       </p>
@@ -210,17 +211,16 @@ export function MtproxylEngineCard() {
           </div>
         )}
 
-        {!isMtdd && (
         <div className="flex flex-col sm:flex-row gap-2">
           <input
             value={tag}
             onChange={(e) => setTag(e.target.value)}
-            placeholder="Версия вручную, например v3.4.25"
+            placeholder={isMtdd ? "Версия mtdd, например 1.0.1; пусто — последняя" : "Версия вручную, например v3.4.25"}
             className="flex-1 px-3 py-2 rounded-md bg-background border border-border text-xs lg:text-sm text-text-primary font-mono"
           />
           <button
-            onClick={() => void update(tag)}
-            disabled={running || tag.trim() === ''}
+            onClick={() => void update(tag.trim() || 'latest')}
+            disabled={running || (!isMtdd && tag.trim() === '')}
             className={cn(
               'flex items-center justify-center gap-2 px-3 py-2 rounded-md text-xs lg:text-sm font-medium transition-colors',
               'bg-accent-strong text-accent-text hover:bg-accent-hover',
@@ -231,13 +231,12 @@ export function MtproxylEngineCard() {
             Поставить
           </button>
         </div>
-        )}
 
         <div className="rounded-md border border-border p-3">
           <p className="text-xs lg:text-sm font-medium text-text-primary mb-1">Откат</p>
           <p className="text-xs text-text-secondary mb-2">
             {isMtdd && !isTarget
-              ? 'Предыдущая сборка mtdd лежит рядом с текущей — откат идёт без сети. На другой канал — кнопкой «Поставить» в списке.'
+              ? 'Предыдущая сборка mtdd лежит рядом с текущей — откат идёт без сети. На другую версию — кнопкой «Поставить» в списке.'
               : isTarget
               ? 'Предыдущий бинарник цели MTProxyL хранит у себя — откат идёт без сети. На любую другую версию — кнопкой «Поставить» в списке.'
               : info?.binary

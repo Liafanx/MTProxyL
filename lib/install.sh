@@ -506,7 +506,7 @@ installer_pick_mtdd() {
     ENGINE_KIND="mtdd"
     ENGINE_BACKEND="binary"
     mtdd_mgr_names; local _old_svc="$MTDD_MGR_SERVICE"
-    _INSTALLER_MTDD_CHANNEL=$(mtdd_pick_channel)
+    _INSTALLER_MTDD_CHANNEL=$(mtdd_pick_channel) || return 1
     log_success "Движок: mtdd (${_INSTALLER_MTDD_CHANNEL}) из релизов ${MTDD_REPO}"
     echo ""
     echo -e "  ${BOLD}Рекламный тег${NC}"

@@ -57,7 +57,7 @@ install_args_help() {
   Движок
     --engine binary|docker     чем держать telemt: бинарник MTProxyL-Telemt
                                под systemd (по умолчанию) или контейнер
-    --engine-version <тег>     версия telemt для бинарника (по умолчанию
+    --engine-version <тег>     версия telemt или mtdd для бинарника (по умолчанию
                                последняя), например 3.5.5
     --engine-url <ссылка>      свой бинарник telemt или архив .tar.gz по https,
                                ставится бинарным движком
@@ -67,8 +67,8 @@ install_args_help() {
                                (по умолчанию) или mtproxyl-telemt
     --engine mtdd              движок mtdd вместо telemt: бинарник из релизов
                                ugDeDe/mtdd под systemd; --ad-tag по желанию
-    --mtdd-channel main|dev    сборка mtdd (по умолчанию main)
-                               У mtdd нет: --engine-version/url/sha256,
+    --mtdd-channel main|dev|X.Y.Z  сборка mtdd (по умолчанию последняя)
+                               У mtdd нет: --engine-url/sha256,
                                --sni-policy, --dc-restart*; скорость --user
                                от 8192 бит/с; свой тег пользователя поддержан
     --mtdd-media-user-mbps N   скачивание медиа на профиль, Мбит/с (все IP вместе)
@@ -172,7 +172,7 @@ install_args_help() {
 
   Реаниматор с mtdd (ставится официальным установщиком mtdd)
     mtproxyl install --mode reanimator --target mtdd [--ad-tag <32 hex>] [параметры]
-    --mtdd-channel main|dev    сборка mtdd (по умолчанию main)
+    --mtdd-channel main|dev|X.Y.Z  сборка mtdd (по умолчанию последняя)
     Подходят: --port, --sni, --host, --ad-tag, --secret, --user,
     --mask, --cpus, --memory, --server-ips, --selfmask*, --front, фиксы
     (--zapret2, --syn-limiter, --limiter-action, --meko), шейпинг, --geoip,
@@ -236,8 +236,8 @@ _install_args_parse() {
                 esac ;;
             --mtdd-channel)
                 case "${_v,,}" in
-                    main|dev) _IA_MTDD_CHANNEL="${_v,,}" ;;
-                    *) log_error "--mtdd-channel: main или dev"; return 1 ;;
+                    main|dev|latest) _IA_MTDD_CHANNEL="${_v,,}" ;;
+                    *) _mtdd_valid_version "$_v" || { log_error "--mtdd-channel: main, dev или X.Y.Z"; return 1; }; _IA_MTDD_CHANNEL="${_v#v}" ;;
                 esac ;;
             --mtdd-media-user-mbps) _IA_MTDD_MEDIA_USER="$_v" ;;
             --mtdd-media-total-mbps) _IA_MTDD_MEDIA_TOTAL="$_v" ;;
@@ -1242,7 +1242,14 @@ _install_args_web() {
 # У mtdd собственные upstream, SNI-политика и порты API/метрик в
 # MTProxyL — такие ключи отклоняем явно, а не пропускаем молча.
 # Manager на mtdd: то, чего у mtdd нет, — ошибка, а не тихо пропущенный флаг.
-_IA_MGR_MTDD_DENY_RE='^--(engine-version|engine-url|engine-sha256|sni-policy|dc-restart|dc-restart-cooldown)$'
+_IA_MGR_MTDD_DENY_RE='^--(engine-url|engine-sha256|sni-policy|dc-restart|dc-restart-cooldown)$'
+
+_ia_mtdd_version_validate() {
+    local _v="${_IA_ENGINE_VERSION:-}"
+    [ -n "$_v" ] || return 0
+    case "$_v" in latest|main|dev) ;; *) _mtdd_valid_version "$_v" || { log_error "--engine-version: latest, main, dev или X.Y.Z"; return 1; } ;; esac
+    [ -z "$_IA_MTDD_CHANNEL" ] || [ "${_IA_MTDD_CHANNEL#v}" = "${_v#v}" ] || { log_error "--engine-version и --mtdd-channel задают разные сборки"; return 1; }
+}
 
 _install_args_validate_mgr_mtdd() {
     if [ "$_IA_ENGINE_KIND" != "mtdd" ]; then
@@ -1250,6 +1257,7 @@ _install_args_validate_mgr_mtdd() {
         [ "$_IA_MODE" = reanimator ] || [ -z "$_IA_MTDD_CHANNEL" ] || { log_error "--mtdd-channel без --engine mtdd"; return 1; }
         return 0
     fi
+    _ia_mtdd_version_validate || return 1
     local _ok=true _k _s _r _a _b _why
     [ -z "$_IA_ENGINE" ] || { log_error "--engine задан дважды: ${_IA_ENGINE} и mtdd"; _ok=false; }
     for _k in "${_IA_SEEN[@]}"; do
@@ -1277,9 +1285,9 @@ _install_args_validate_mgr_mtdd() {
 
 # Бинарник mtdd из релизов ugDeDe/mtdd и имя его службы.
 _install_args_engine_mtdd() {
-    local _ch="${_IA_MTDD_CHANNEL:-}"
+    local _ch="${_IA_ENGINE_VERSION:-${_IA_MTDD_CHANNEL:-main}}"
     [ -n "$_ch" ] || _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
-    case "$_ch" in main|dev) ;; *) _ch=main ;; esac
+    case "$_ch" in latest) _ch=main ;; main|dev) ;; *) _mtdd_valid_version "$_ch" || return 1; _ch="${_ch#v}" ;; esac
     ENGINE_KIND="mtdd"
     # Docker не ставится: носитель telemt на случай возврата — бинарник.
     ENGINE_BACKEND="binary"
@@ -1303,9 +1311,10 @@ _install_args_engine_mtdd() {
     mtdd_mgr_fetch "$_ch"
 }
 
-_IA_MTDD_DENY_RE='^--(engine|engine-version|engine-url|engine-sha256|service-name|sni-policy|dc-restart|dc-restart-cooldown|api-port|metrics-port)$'
+_IA_MTDD_DENY_RE='^--(engine|engine-url|engine-sha256|service-name|sni-policy|dc-restart|dc-restart-cooldown|api-port|metrics-port)$'
 
 _install_args_validate_mtdd() {
+    _ia_mtdd_version_validate || return 1
     local _ok=true _k _s _l
     [ "$_IA_TARGET" = "mtdd" ] || { log_error "Реаниматор аргументами ставит только mtdd: добавьте --target mtdd"; return 1; }
     for _k in "${_IA_SEEN[@]}"; do
@@ -1410,7 +1419,7 @@ run_installer_args_mtdd() {
         log_info "mtdd уже установлен — не переставляем: заводим пользователей и фиксы"
         local _k
         for _k in "${_IA_SEEN[@]}"; do
-            case "$_k" in --port|--sni|--domain|--host|--ip|--ad-tag|--tag|--mtdd-channel)
+            case "$_k" in --port|--sni|--domain|--host|--ip|--ad-tag|--tag|--mtdd-channel|--engine-version)
                 log_warn "${_k}: у стоящего mtdd не меняется (mtproxyl tune / engine update)" ;; esac
         done
         run_target_detection >/dev/null 2>&1 || true
@@ -1422,7 +1431,7 @@ run_installer_args_mtdd() {
                         --port "${_IA_PORT:-443}" --user "$_first" --yes)
         [ -n "$_IA_AD_TAG" ] && _inst+=(--ad-tag "${_IA_AD_TAG,,}")
         [ -n "$_IA_HOST" ] && _inst+=(--public-host "$_IA_HOST")
-        install_original_mtdd --yes --channel "${_IA_MTDD_CHANNEL:-main}" -- "${_inst[@]}" || return 1
+        install_original_mtdd --yes --channel "${_IA_ENGINE_VERSION:-${_IA_MTDD_CHANNEL:-main}}" -- "${_inst[@]}" || return 1
     fi
     # Порт фиксов — тот, что слушает найденный mtdd, а не значение по умолчанию.
     PROXY_PORT="${DETECTED_PORT:-${_IA_PORT:-${PROXY_PORT:-443}}}"

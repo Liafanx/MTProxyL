@@ -28,7 +28,11 @@ source lib/install_args.sh >/dev/null 2>&1; _install_args_parse --engine mtdd --
 [ "$_IA_ENGINE_KIND" = mtdd ] && [ -z "$_IA_ENGINE" ] || fail "--engine mtdd разобран как носитель"
 out=$(ia --mode manager --engine mtdd) || fail "без --ad-tag отвергнуто: $out"
 out=$(ia --mode manager --engine mtdd --ad-tag 00000000000000000000000000000000) && fail "нулевой тег принят"
-for bad in "--engine-version 3.5.5" "--sni-policy drop" "--dc-restart 50" "--engine-url https://example.org/t"; do
+out=$(ia --mode manager --engine mtdd --engine-version 1.0.1) || fail "номерная версия отклонена: $out"
+out=$(ia --mode manager --engine mtdd --engine-version latest) || fail "latest отклонён: $out"
+out=$(ia --mode manager --engine mtdd --engine-version 1.0.1 --mtdd-channel dev) && fail "конфликт версии и канала принят"
+out=$(ia --mode manager --engine mtdd --engine-version bad) && fail "неверная версия принята"
+for bad in "--sni-policy drop" "--dc-restart 50" "--engine-url https://example.org/t"; do
     # shellcheck disable=SC2086
     out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" $bad) && fail "принят ${bad}"
     [[ "$out" == *"у mtdd этого нет"* ]] || fail "${bad}: нет причины: $out"
@@ -106,10 +110,17 @@ _argsgen_defaults >/dev/null 2>&1
 [[ "$(_argsgen_build)" != *"--mtdd-net-opt"* ]] || fail "argsgen: выключенная оптимизация включилась"
 
 # telemt не задет: та же команда без mtdd.
+echo 1.0.1 > "$MTDD_CHANNEL_FILE"
+_argsgen_defaults >/dev/null 2>&1
+[[ "$(_argsgen_build)" == *"--mtdd-channel 1.0.1"* ]] || fail "argsgen потерял номер версии"
+[[ "$(_mig_build_args | tr '\n' ' ')" == *"--mtdd-channel 1.0.1"* ]] || fail "migrate потерял номер версии"
 ENGINE_KIND=telemt; mtdd_mgr_ctx
 engine_backend() { echo docker; }
 _argsgen_defaults >/dev/null 2>&1
 cmd=$(_argsgen_build)
 [[ "$cmd" != *"mtdd"* ]] || fail "argsgen telemt: $cmd"
 
+_install_args_parse --engine mtdd --engine-version v1.0.1 >/dev/null 2>&1
+_install_args_engine_mtdd || fail "установка номерной версии"
+[ "$(cat "$test_dir/fetched")" = 1.0.1 ] || fail "номер заменён каналом"
 echo "OK mtdd_manager_install"
