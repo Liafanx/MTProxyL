@@ -788,6 +788,60 @@ async function checkMtdd(page, state, width) {
   console.log(`panel mtdd ${width}: ok`);
 }
 
+async function checkSelfmask(page, width) {
+  const writes = [];
+  let operation = { phase: 'idle' };
+  let failVerification = false;
+  const status = { enabled: false, domain: 'old.example.org', site_source: 'stub',
+    site_dir: '/var/www/example-mask', backend_port: 8444, cert_mode: 'letsencrypt',
+    auto_renew: false, nginx_conf: '/opt/example/nginx.conf', nginx_conf_exists: false,
+    nginx_custom_enabled: false, nginx_custom_active: false, cert_found: false,
+    pq_nginx_active: false, front: 'nginx', front_title: 'nginx' };
+  const params = [
+    { key: 'SELFMASK_DOMAIN', value: status.domain, validator: 'custom:domain', description: 'Домен сайта-заглушки' },
+    { key: 'SELFMASK_CERT_MODE', value: 'letsencrypt', validator: 'enum:letsencrypt,selfsigned', description: 'Тип сертификата' },
+    { key: 'SELFMASK_SITE_SOURCE', value: 'stub', validator: 'custom:template', description: 'Источник сайта' },
+  ];
+  const reply = (route, data, code = 200) => route.fulfill({ status: code, json: { ok: true, data } });
+  await page.route('**/api/mtproxyl/status', route => reply(route, { enabled: true, mode: 'manager', operation }));
+  await page.route('**/api/mtproxyl/selfmask', route => reply(route, status));
+  await page.route('**/api/mtproxyl/selfmask/params', route => {
+    if (route.request().method() === 'POST') {
+      const change = route.request().postDataJSON();
+      writes.push(change.key);
+      params.find(p => p.key === change.key).value = change.value;
+      if (change.key === 'SELFMASK_DOMAIN') status.domain = change.value;
+      if (change.key === 'SELFMASK_CERT_MODE') status.cert_mode = change.value;
+      return reply(route, { output: 'Сохранено' });
+    }
+    return reply(route, params);
+  });
+  await page.route('**/api/mtproxyl/selfmask/apply', route => {
+    writes.push('apply');
+    const name = 'selfmask:apply';
+    status.enabled = true;
+    status.nginx_conf_exists = true;
+    status.cert_found = true;
+    status.pq_nginx_active = !failVerification;
+    operation = failVerification
+      ? { phase: 'failed', name, error: 'Selfmask не прошёл проверку', output: 'Локальная заглушка недоступна' }
+      : { phase: 'done', name, output: 'Selfmask настроен' };
+    return reply(route, { phase: 'running', name }, 202);
+  });
+  await page.goto(`${base}/selfmask`);
+  await page.getByText('SELFMASK_DOMAIN', { exact: true }).locator('../..').locator('input').fill('mask.example.org');
+  await page.getByText('SELFMASK_CERT_MODE', { exact: true }).locator('../..').locator('select').selectOption('selfsigned');
+  await page.getByRole('button', { name: 'Сохранить и применить', exact: true }).click();
+  await page.getByText('Selfmask настроен', { exact: true }).waitFor();
+  assert.deepEqual(writes, ['SELFMASK_DOMAIN', 'SELFMASK_CERT_MODE', 'apply']);
+  failVerification = true;
+  await page.getByRole('button', { name: 'Применить', exact: true }).click();
+  await page.getByText('Selfmask не прошёл проверку', { exact: true }).waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Selfmask overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `selfmask-${width}.png`), fullPage: true });
+  console.log(`panel Selfmask ${width}: ok`);
+}
+
 async function checkZapret2(page, width) {
   const budgetParams = ['IN', 'OUT'].map((direction) => ({
     key: `ZAPRET2_V3_${direction}_BYTES`, value: '12288', validator: 'range:0:1048576',
@@ -926,6 +980,7 @@ async function checkZapret2(page, width) {
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
         if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
+        else if (process.argv.includes('--selfmask')) await checkSelfmask(page, width);
         else if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
         else if (process.argv.includes('--mtdd-web')) {
