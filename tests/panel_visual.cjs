@@ -47,7 +47,9 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 
 async function mock(page) {
   const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web');
+  const engineSwitch = process.argv.includes('--engine-switch');
   const state = {
+  engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false,
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
@@ -142,7 +144,7 @@ async function mock(page) {
       data = { output: 'Конфиг сохранён' };
     }
     else if (url.pathname.endsWith('/mtproxyl/status')) {
-      data = mtdd ? { enabled: true, mode: 'manager', engine_kind: 'mtdd' } : { enabled: false };
+      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : mtdd ? { enabled: true, mode: 'manager', engine_kind: 'mtdd' } : { enabled: false };
       if (state.vlessOperation?.phase === 'running') {
         if (!state.vlessStatusInterrupted) {
           state.vlessStatusInterrupted = true;
@@ -151,7 +153,24 @@ async function mock(page) {
         state.vlessEnabled = state.vlessOperation.name === 'vless:on';
         state.vlessOperation = { ...state.vlessOperation, phase: 'done', output: 'Выход переключён' };
       }
-      data.operation = state.vlessOperation ?? { phase: 'idle' };
+      data.operation = state.engineOperation ?? state.vlessOperation ?? { phase: 'idle' };
+    }
+    else if (url.pathname.endsWith('/mtproxyl/engine/kind/plan')) data = {
+      from:state.engineKind, to:url.searchParams.get('kind'), blockers:state.engineBlockers,
+      changes:['Смена carrier на websocket'],
+    };
+    else if (url.pathname.endsWith('/mtproxyl/engine/kind')) {
+      const body=route.request().postDataJSON();
+      state.engineSwitchPosts.push(body);
+      state.engineKind=body.kind;
+      state.engineOperation={phase:'done',name:'engine:kind',output:'Движок сменён'};
+      data={...state.engineOperation,phase:'running'};
+    }
+    else if (url.pathname.endsWith('/mtproxyl/engine/versions')) {
+      if (state.engineVersionsUnavailable) {
+        await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({ok:false,error:{message:'Не удалось получить версии движка'}})});return;
+      }
+      data={current:state.engineKind==='mtdd'?'1.0.1':'3.5.17',backend:'binary',binary:true,releases:[],local:[],supported:false,reason:'Нет службы движка'};
     }
     else if (url.pathname.endsWith('/mtproxyl/mtdd/suspects')) {
       if (route.request().method() === 'POST') {
@@ -491,6 +510,45 @@ async function checkWarpMTU(page, state, width) {
   await page.getByText('Где выходить и через что', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('MTU туннеля', { exact: true }).count(), 0, 'MTU shown for old CLI');
   console.log(`WARP MTU and panel badge ${width}: ok`);
+}
+
+async function checkEngineSwitch(page, state, width) {
+  await page.goto(`${base}/update`);
+  const card=page.getByRole('region',{name:'Смена движка'});
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByText('Смена carrier на websocket',{exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[], 'preview submitted a switch');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), `engine dialog overflow ${width}`);
+  await page.screenshot({path:path.join(output, `engine-switch-dialog-${width}.png`)});
+  await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+  assert.deepEqual(state.engineSwitchPosts,[], 'cancel submitted a switch');
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).click();
+  await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true}]);
+  state.engineBlockers=['Включён режим супер эксперта'];
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
+  await dialog.getByText(state.engineBlockers[0],{exact:true}).waitFor();
+  assert(await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).isDisabled());
+  assert.equal(state.engineSwitchPosts.length,1);
+  await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+  state.engineBlockers=[];
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
+  await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true},{kind:'telemt',confirm:true}]);
+  state.engineVersionsUnavailable=true;
+  await page.reload();
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
+  await page.getByText(/Не удалось получить версии движка/).waitFor();
+  await card.screenshot({path:path.join(output, `engine-switch-${width}.png`)});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), `engine card overflow ${width}`);
+  state.engineMode='reanimator';
+  await page.reload();
+  await page.getByRole('heading',{name:'Версия движка',exact:true}).waitFor();
+  assert.equal(await card.count(),0,'engine switch shown in Reanimator');
+  console.log(`panel engine switch ${width}: ok`);
 }
 
 async function checkWeb(page, state, width) {
@@ -854,7 +912,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
+        if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
+        else if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
         else if (process.argv.includes('--mtdd-web')) {
           await checkWeb(page, state, width);

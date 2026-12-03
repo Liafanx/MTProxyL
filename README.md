@@ -924,6 +924,7 @@ mtproxyl engine kind mtdd     # telemt → mtdd
 mtproxyl engine kind telemt   # mtdd → telemt
 ```
 
+В панели: «Обновление → Движок прокси → Сменить на mtdd/telemt».
 Перед сменой движка терминал и панель показывают необходимые изменения WEB.
 Настройки каждого движка сохраняются для возврата и входят в бэкап и перенос. Переход на mtdd отклоняется
 при включённых upstream типов socks4 и shadowsocks (у mtdd только direct и socks5), Супер
