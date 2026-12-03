@@ -442,8 +442,10 @@ nft_default_port() {
 
 # ── Генерация NFT скрипта ─────────────────────────────────────
 generate_nft_script() {
-    local _ip=""
-    if server_ips_dynamic "${NFT_SERVER_IP:-}"; then
+    local _ip="${PROXY_BIND_IP:-}"
+    if [ -n "$_ip" ]; then
+        :
+    elif server_ips_dynamic "${NFT_SERVER_IP:-}"; then
         _ip='$SERVER_SET'
     elif [ -n "${NFT_SERVER_IP:-}" ] && ! _ip=$(nft_addr_spec "$NFT_SERVER_IP"); then
         _ip=""
@@ -475,7 +477,7 @@ NFTEOF
 
     # SERVER_IPS=all: адреса — при запуске скрипта, а не на момент записи.
     # Пусто и при запуске — правило без привязки к адресу.
-    if server_ips_dynamic "${NFT_SERVER_IP:-}"; then
+    if [ -z "${PROXY_BIND_IP:-}" ] && server_ips_dynamic "${NFT_SERVER_IP:-}"; then
         server_ips_sh SERVER_SET >> "$NFT_SCRIPT_FILE"
         _ip_match='${SERVER_SET:+ip daddr $SERVER_SET }'
     fi
@@ -1770,6 +1772,7 @@ zapret2_main_port() {
 # строки правила, дальше подставляется остальное условие.
 zapret2_ip_match() {
     local _dir="$1" _set
+    if [ -n "${PROXY_BIND_IP:-}" ]; then printf 'ip %s %s ' "$_dir" "$PROXY_BIND_IP"; return 0; fi
     [ "${ZAPRET2_FILTER_IP_ENABLED:-false}" = "true" ] || return 0
     _set=$(nft_addr_spec "${ZAPRET2_FILTER_IP:-}") || return 0
     printf 'ip %s %s ' "$_dir" "$_set"
@@ -1781,6 +1784,7 @@ zapret2_ip_match() {
 # «работать» вхолостую.
 zapret2_detect_local_ip() {
     local _ip
+    [ -n "${PROXY_BIND_IP:-}" ] && { echo "$PROXY_BIND_IP"; return 0; }
     _ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]\+\).*/\1/p' | head -1)
     [ -n "$_ip" ] || _ip=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -1)
     zapret2_validate_ipv4 "${_ip:-}" || return 1

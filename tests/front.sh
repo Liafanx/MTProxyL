@@ -16,7 +16,7 @@ exec </dev/null
 
 # shellcheck source=/dev/null
 source "$repo/lib/colors.sh" || true
-for _lib in utils settings detect secrets selfmask front web; do source "$repo/lib/$_lib.sh"; done
+for _lib in utils settings detect secrets selfmask mtdd_web front web; do source "$repo/lib/$_lib.sh"; done
 _mktemp() { mktemp "${1:-$test_dir}/.tmp.XXXXXX"; }
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
@@ -40,6 +40,7 @@ for _b in /opt/mtproxyl-haproxy/sbin/haproxy "$(command -v haproxy 2>/dev/null |
 done
 
 MTPROXYL_MODE=manager
+PROXY_BIND_IP="${MTPROXYL_TEST_BIND_IP:-}"
 SELFMASK_DOMAIN=site.test
 SELFMASK_SITE_DIR="$test_dir/site"
 SELFMASK_NGINX_BACKEND_PORT=8444
@@ -154,9 +155,9 @@ has mtdd_native.Caddyfile 'upstream 127.0.0.1:15443'
 has mtdd_native.cfg 'server web_tls 127.0.0.1:15443 send-proxy'
 WEB_LAYOUT=split PROXY_PORT=8443 PROXY_PROTOCOL=false
 check mtdd_native_split
-has mtdd_native_split.Caddyfile 'upstream 127.0.0.1:8443'
+has mtdd_native_split.Caddyfile "upstream ${PROXY_BIND_IP:-127.0.0.1}:8443"
 hasnt mtdd_native_split.Caddyfile 'proxy_protocol v1'
-has mtdd_native_split.cfg 'server web_tls 127.0.0.1:8443'
+has mtdd_native_split.cfg "server web_tls ${PROXY_BIND_IP:-127.0.0.1}:8443"
 hasnt mtdd_native_split.cfg 'send-proxy'
 
 echo "front: ok (caddy: ${caddy_bin:-нет}, haproxy: ${haproxy_bin:-нет})"

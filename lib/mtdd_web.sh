@@ -259,8 +259,16 @@ mtdd_web_tls() {
     return "$_rc"
 }
 
+mtdd_web_tls_host() {
+    if web_layout_is_split && ! web_is_only_mode && [ -n "${PROXY_BIND_IP:-}" ]; then
+        echo "$PROXY_BIND_IP"
+    else
+        echo 127.0.0.1
+    fi
+}
+
 mtdd_web_tls_port() {
-    if web_layout_is_split; then
+    if web_layout_is_split && ! web_is_only_mode; then
         web_is_reanimator && web_target_public_port || echo "${PROXY_PORT:-443}"
     else
         echo "${WEB_MTPROXY_PORT:-15443}"
@@ -269,10 +277,10 @@ mtdd_web_tls_port() {
 
 mtdd_web_tls_haproxy_config() {
     local _pp=send-proxy
-    web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=""
+    web_layout_is_split && ! web_is_only_mode && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=""
     cat <<EOF
 frontend mtproxyl_native_web
-    bind :443
+    bind $(proxy_listen_endpoint 443)
     mode tcp
     timeout client 300s
     default_backend mtproxyl_native_web
@@ -281,7 +289,7 @@ backend mtproxyl_native_web
     mode tcp
     timeout connect 5s
     timeout server 300s
-    server mtdd 127.0.0.1:$(mtdd_web_tls_port) ${_pp}
+    server mtdd $(mtdd_web_tls_host):$(mtdd_web_tls_port) ${_pp}
 EOF
 }
 

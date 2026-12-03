@@ -10,6 +10,7 @@ _SETTINGS_SETTABLE=(
     "HTTPS_PERMISSIONS_ENABLED|bool|Запрет камеры, микрофона и геолокации для Selfmask и WEB"
     "NGINX_ACCESS_LOG|bool|Журнал запросов nginx Selfmask и WEB (/var/log/mtproxyl-nginx/access.log)"
     "PROXY_PORT|range:1:65535|Порт прокси"
+    "PROXY_BIND_IP|custom:_validate_proxy_bind_ip|Локальный IPv4 для MTProto, WEB и сертификата (80/443); пусто — все IP"
     "PROXY_DOMAIN|custom:_validate_settings_domain|Домен FakeTLS (SNI)"
     "CUSTOM_IP|custom:_validate_settings_ip|IP или домен для ссылок (пусто — автоопределение)"
     "SERVER_IPS|custom:_validate_server_ips|Публичные IPv4 прокси: all — все с интерфейсов, список через запятую или пусто — один адрес"
@@ -202,6 +203,10 @@ settings_set_param() {
             save_settings
             return $?
             ;;
+        PROXY_BIND_IP)
+            proxy_bind_ip_set "$_val"
+            return $?
+            ;;
         PROXY_PORT)
             # Переносит гео-блокировку на новый порт и перезапускает контейнер.
             handle_port_command "$_val"
@@ -308,6 +313,103 @@ settings_set_param() {
     return 0
 }
 
+# Смена listener'ов с проверкой свободных портов и восстановлением прежнего адреса.
+proxy_bind_ip_set() {
+    local _new="$1" _err _old="${PROXY_BIND_IP:-}"
+    _require_manager_mode && _require_no_superexpert || return 1
+    check_root
+    _err=$(_validate_proxy_bind_ip "$_new") || { log_error "$_err"; return 1; }
+    [ "$_old" != "$_new" ] || return 0
+    if [ "${NGINX_CUSTOM_ENABLED:-false}" = true ]; then
+        log_error "Сначала отключите свой конфиг фронтенда или измените его listener вручную"
+        return 1
+    fi
+    local _running=false _front=false _managed=false
+    is_proxy_running && _running=true
+    if { [ "${SELFMASK_ENABLED:-false}" = true ] || web_is_enabled; } && web_uses_managed_nginx; then
+        _managed=true
+        front_is_active && _front=true
+    fi
+    load_secrets
+    load_upstreams
+    PROXY_BIND_IP="$_new"
+    if [ -n "$_new" ] && web_is_enabled && web_dns_must_point_to_this_server && ! web_dns_check_disabled; then
+        local _dips; _dips=$(web_domain_ips 2>/dev/null)
+        if ! grep -Fxq "$_new" <<< "$_dips"; then
+            PROXY_BIND_IP="$_old"
+            log_error "A-запись $(web_domain) должна вести на ${_new}; сначала измените DNS"
+            return 1
+        fi
+    fi
+    if [ "$_managed" = true ] && [ -n "$_new" ] && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then
+        local -a _names=()
+        [ "${SELFMASK_ENABLED:-false}" != true ] || _names+=("$SELFMASK_DOMAIN")
+        if web_is_enabled; then
+            local _name
+            while IFS= read -r _name; do _names+=("$_name"); done < <(web_exact_hostnames)
+        fi
+        if ! _selfmask_cert_bind_dns "${_names[@]}"; then PROXY_BIND_IP="$_old"; return 1; fi
+    fi
+    if mtdd_mgr_active && ! mtdd_mgr_config_check; then
+        PROXY_BIND_IP="$_old"
+        return 1
+    fi
+    # Освобождаем только собственные listener'ы; соседние службы не останавливаем.
+    if [ "$_front" = true ] && ! front_stop; then PROXY_BIND_IP="$_old"; return 1; fi
+    local _ok=true _p
+    if [ "$_running" = true ] && ! stop_proxy_container; then _ok=false; fi
+    if [ "$_ok" = true ]; then
+        local _ports=""
+        if mtproto_is_enabled && { ! web_is_enabled || web_layout_is_split; }; then _ports="${PROXY_PORT:-443}"; fi
+        if web_is_enabled && ! web_frontend_has_haproxy; then _ports+=" $(web_public_port)"; fi
+        if [ "$_managed" = true ] && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then _ports+=" 80"; fi
+        for _p in $_ports; do
+            if ! is_port_available "$_p" "$_new"; then
+                log_error "Порт $(proxy_listen_endpoint "$_p") занят: проверьте привязку соседней службы к IP"
+                show_port_listener "$_p"
+                _ok=false; break
+            fi
+        done
+    fi
+    if [ "$_ok" = true ]; then
+        save_settings && generate_telemt_config || _ok=false
+    fi
+    if [ "$_ok" = true ] && [ "$_running" = true ]; then restart_proxy_container || _ok=false; fi
+    if [ "$_ok" = true ] && [ "$_managed" = true ]; then
+        _selfmask_configure_nginx || _ok=false
+        [ "$_front" = true ] || front_stop || _ok=false
+    fi
+    if [ "$_ok" != true ]; then
+        [ "$_managed" = true ] && front_stop >/dev/null 2>&1 || true
+        [ "$_running" = true ] && stop_proxy_container >/dev/null 2>&1 || true
+        PROXY_BIND_IP="$_old"
+        save_settings
+        local _restored=true
+        generate_telemt_config || _restored=false
+        if [ "$_running" = true ]; then restart_proxy_container || _restored=false; fi
+        if [ "$_managed" = true ]; then
+            _selfmask_configure_nginx || _restored=false
+            [ "$_front" = true ] || front_stop || _restored=false
+        fi
+        log_error "IPv4 не изменён: восстановлен прежний адрес ${_old:-все IP}"
+        [ "$_restored" = true ] || log_error "Не удалось восстановить службу — проверьте mtproxyl status и журнал движка"
+        return 1
+    fi
+    load_nft_settings 2>/dev/null || true
+    if [ "${NFT_ENABLED:-false}" = true ]; then
+        apply_nft_rules && install_nft_service || log_warn "Проверьте правила: mtproxyl nft apply"
+    fi
+    if zapret2_in_effect 2>/dev/null; then
+        zapret2_update_config || log_warn "Не удалось обновить правила zapret2"
+    fi
+    if [ -n "${BLOCKLIST_COUNTRIES:-}" ]; then
+        geoblock_remove_all && geoblock_reapply_all || log_warn "Проверьте правила гео-блокировки"
+    fi
+    log_success "IPv4 MTProto, WEB и HTTP-01: ${PROXY_BIND_IP:-все IP}"
+    web_frontend_has_haproxy && log_info "Примените обновлённый фрагмент: mtproxyl web haproxy-config"
+    return 0
+}
+
 # ── Несколько публичных IP ────────────────────────────────────
 # Сохраняет SERVER_IPS и переприменяет правила, которые на него ссылаются.
 server_ips_set() {
@@ -372,7 +474,7 @@ server_ips_show() {
     esac
     echo -e "  На интерфейсах:   ${_det:-${DIM}публичных IPv4 нет (NAT)${NC}}"
     echo ""
-    echo -e "  MTProto и WEB:    все адреса сервера, порт $(web_public_port 2>/dev/null || echo "${PROXY_PORT:-443}")"
+    echo -e "  MTProto и WEB:    ${PROXY_BIND_IP:-все адреса сервера}, порт $(web_public_port 2>/dev/null || echo "${PROXY_PORT:-443}")"
     echo -e "  SYN-лимитер:      ${_nft}"
     echo -e "  Zapret2:          ${_z}"
     if web_is_enabled 2>/dev/null; then

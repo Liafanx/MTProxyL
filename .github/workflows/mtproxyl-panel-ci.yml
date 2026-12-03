@@ -143,3 +143,6 @@ jobs:
 
       - name: Availability target regression
         run: bash tests/availability_target.sh
+
+      - name: Public IPv4 and HTTP-01 regression
+        run: bash tests/listen_ip.sh

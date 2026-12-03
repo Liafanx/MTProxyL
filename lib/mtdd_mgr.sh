@@ -168,7 +168,7 @@ _mtdd_mgr_render() {
     if [ -n "${MASKING_HOST:-}" ] && { [ "$MASKING_HOST" != "$_dom" ] || [ "${MASKING_PORT:-443}" != 443 ]; }; then
         _fb_host="$MASKING_HOST"; _fb_port="${MASKING_PORT:-443}"
     fi
-    MG_PORT="${PROXY_PORT:-443}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
+    MG_PORT="${PROXY_PORT:-443}" MG_BIND="${PROXY_BIND_IP:-0.0.0.0}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
     MG_API_PORT="${PROXY_API_PORT:-9091}" MG_METRICS_PORT="${PROXY_METRICS_PORT:-9090}" \
     MG_DOMAIN="$_dom" MG_TAG="${AD_TAG:-}" MG_MASK="${MASKING_ENABLED:-true}" \
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
@@ -183,7 +183,7 @@ import json, os, sys
 e = os.environ
 port = int(e["MG_PORT"])
 c = {
-    "proxy_host": "0.0.0.0", "proxy_port": port,
+    "proxy_host": e["MG_BIND"], "proxy_port": port,
     "control_host": "127.0.0.1", "control_port": int(e["MG_API_PORT"]),
     "api_token_env": "MTDD_API_TOKEN",
     "metrics_host": "127.0.0.1", "metrics_port": int(e["MG_METRICS_PORT"]),
@@ -284,6 +284,11 @@ if e["MG_WEB_ENABLED"] == "true":
         c["proxy_protocol"] = e["MG_PROXY_MODE"] != "web" or bool(web.get("tls_cert_path"))
         if c["proxy_protocol"]:
             c["proxy_protocol_allow"] = ["127.0.0.1/32", "::1/128"]
+    if c.get("proxy_protocol") and e["MG_WEB_SPLIT"] == "true" and e["MG_BIND"] != "0.0.0.0":
+        trusted = c.setdefault("proxy_protocol_allow", ["127.0.0.1/32", "::1/128"])
+        own = e["MG_BIND"] + "/32"
+        if own not in trusted:
+            trusted.append(own)
 elif "web" in c:
     c["web"]["enabled"] = False
     if "modes" in c:

@@ -364,6 +364,9 @@ get_public_ip() {
     if [ -n "${CUSTOM_IP}" ]; then
         echo "${CUSTOM_IP}"; return 0
     fi
+    if [ -n "${PROXY_BIND_IP:-}" ]; then
+        echo "$PROXY_BIND_IP"; return 0
+    fi
     local _svc _ip=""
     for _svc in https://api.ipify.org https://ifconfig.me https://icanhazip.com; do
         _ip=$(curl -4 -s --max-time 3 "$_svc" 2>/dev/null | tr -d '[:space:]')
@@ -384,8 +387,8 @@ get_public_ip() {
 # ── Несколько публичных IP ────────────────────────────────────
 # SERVER_IPS — адреса, на которых работает прокси: пусто — один, как раньше;
 # all — все публичные IPv4 с интерфейсов; иначе список через запятую.
-# Слушают MTProto и WEB на всех адресах сразу, список сужает только правила
-# (NFT, Zapret2) и сверку A-записи WEB. Ссылки остаются на одном адресе.
+# SERVER_IPS сужает правила и сверку A-записи; PROXY_BIND_IP задаёт listener
+# и имеет приоритет над этим списком.
 
 # Публичные IPv4 на интерфейсах сервера, мимо туннелей и мостов: адрес
 # VPN или docker-сети прокси не обслуживает.
@@ -412,10 +415,11 @@ server_ips_sh() {
 }
 
 # Правила берут адреса при запуске: «server» при SERVER_IPS=all.
-server_ips_dynamic() { [ "${1:-}" = "server" ] && [ "${SERVER_IPS:-}" = "all" ]; }
+server_ips_dynamic() { [ -z "${PROXY_BIND_IP:-}" ] && [ "${1:-}" = "server" ] && [ "${SERVER_IPS:-}" = "all" ]; }
 
 # Выбранные адреса, по одному в строке; пусто — список не задан.
 server_ips() {
+    [ -n "${PROXY_BIND_IP:-}" ] && { printf '%s\n' "$PROXY_BIND_IP"; return 0; }
     case "${SERVER_IPS:-}" in
         "") return 0 ;;
         all) server_detect_public_ips ;;
@@ -481,6 +485,7 @@ proxy_link_host() {
 # поэтому при пустой настройке определяем публичный адрес сами.
 proxy_public_host() {
     local _v="${CUSTOM_IP:-}"
+    [ -n "$_v" ] || _v="${PROXY_BIND_IP:-}"
     if [ -z "$_v" ] && web_is_enabled 2>/dev/null && ! web_layout_is_split 2>/dev/null; then
         _v=$(get_public_ip)
     fi
@@ -1234,8 +1239,46 @@ show_cli_help() {
 }
 
 # ── Проверка доступности порта ────────────────────────────────
+# Локальный IPv4 для публичных listener'ов. Пусто — все адреса.
+_validate_proxy_bind_ip() {
+    [ -z "$1" ] && return 0
+    if ! validate_ip_literal "$1" || [[ "$1" = *:* ]] || [ "$1" = 0.0.0.0 ]; then
+        echo "Локальный IPv4 либо пусто для всех адресов"; return 1
+    fi
+    local _addr
+    _addr=$(ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}')
+    grep -Fxq "$1" <<< "$_addr" && return 0
+    echo "IPv4 $1 не назначен интерфейсу сервера"; return 1
+}
+
+proxy_listen_endpoint() {
+    printf '%s%s%s' "${PROXY_BIND_IP:-}" "${PROXY_BIND_IP:+:}" "$1"
+}
+
+# Конфликтующие сокеты: выбранный IPv4, wildcard и dual stack.
+proxy_port_listeners() {
+    local _port="$1" _ip="${2:-}" _out
+    _out=$(ss -lntp "sport = :${_port}" 2>/dev/null) || return 0
+    awk -v ip="$_ip" 'NR > 1 {a=$4; sub(/:[^:]*$/, "", a); gsub(/[\[\]]/, "", a);
+        if (ip == "" || a == ip || a == "*" || a == "0.0.0.0" || a == "::" || a == "::ffff:" ip) print}' <<< "$_out"
+}
+
 is_port_available() {
-    local port="$1"
+    local port="$1" _ip="${2:-}"
+    if [ -n "$_ip" ]; then
+        python3 -I - "$_ip" "$port" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    s.bind((sys.argv[1], int(sys.argv[2])))
+except OSError:
+    sys.exit(1)
+finally:
+    s.close()
+PY
+        return $?
+    fi
     if command -v ss &>/dev/null; then
         ! ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"
     elif command -v netstat &>/dev/null; then

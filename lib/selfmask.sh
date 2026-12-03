@@ -267,6 +267,7 @@ _selfmask_real_public_ip() {
 # Каждый печатаем отдельным printf: источники не гарантируют перевод строки,
 # и без этого адреса склеиваются в одну строку.
 _selfmask_own_addresses() {
+    if [ -n "${PROXY_BIND_IP:-}" ]; then printf '%s\n' "$PROXY_BIND_IP"; return 0; fi
     local _pub="${1:-}" _ip
     [ -n "$_pub" ] && printf '%s\n' "$_pub"
     for _ip in $(hostname -I 2>/dev/null); do
@@ -937,6 +938,13 @@ _selfmask_free_ports() {
         return 0
     fi
 
+    if [ -n "${PROXY_BIND_IP:-}" ]; then
+        is_port_available 80 "$PROXY_BIND_IP" && return 0
+        log_error "Порт ${PROXY_BIND_IP}:80 занят: привяжите соседнюю службу к её IP вместо 0.0.0.0"
+        show_port_listener 80
+        return 1
+    fi
+
     # 2. Проверяем занят ли порт 80 кем-то ещё.
     # Вывод в переменную, а не пайп в grep -q: grep закрывает пайп, источник
     # ловит SIGPIPE и под pipefail пайплайн ненулевой при найденном совпадении.
@@ -1480,6 +1488,26 @@ _selfmask_explain_cert_error() {
 # Отдельный сертификат только на WEB-домен, своим cert-name. Нужен, когда общий
 # набор отвергнут из-за домена маскировки: у другого домена своя квота, и WEB
 # поднимется, даже пока Selfmask ждёт.
+# HTTP-01 должен попадать на выбранный IPv4, в том числе при продлении.
+_selfmask_cert_bind_dns() {
+    [ -n "${PROXY_BIND_IP:-}" ] || return 0
+    web_dns_check_disabled 2>/dev/null && return 0
+    python3 -I - "$PROXY_BIND_IP" "$@" <<'PY'
+import socket, sys
+expected = sys.argv[1]
+for domain in sys.argv[2:]:
+    try:
+        answers = {r[4][0] for r in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
+    except socket.gaierror:
+        answers = set()
+    if answers != {expected}:
+        print(f"HTTP-01: A-запись {domain} должна вести только на {expected}; "
+              "уберите AAAA и другие A-записи либо настройте передачу challenge через CDN "
+              "и WEB_DNS_CHECK=false.", file=sys.stderr)
+        sys.exit(1)
+PY
+}
+
 _selfmask_obtain_web_cert() {
     local _wd _dir
     web_is_enabled 2>/dev/null || return 1
@@ -1497,6 +1525,7 @@ _selfmask_obtain_web_cert() {
     fi
 
     log_info "Пробуем отдельный сертификат только на ${_wd}..."
+    _selfmask_cert_bind_dns "${_names[@]}" || return 1
     local -a _mail2=(--register-unsafely-without-email)
     [ -n "${SELFMASK_CERT_EMAIL:-}" ] && _mail2=(-m "$SELFMASK_CERT_EMAIL")
 
@@ -1540,6 +1569,7 @@ _selfmask_obtain_cert() {
         log_warn "Найден сертификат, но он истёк или выдан на другой домен — выпускаем заново"
     fi
 
+    _selfmask_cert_bind_dns "${_need[@]}" || return 1
     mkdir -p "${SELFMASK_SITE_DIR}/.well-known/acme-challenge"
     if ! front_is nginx; then
         _selfmask_open_public_ports
@@ -1565,7 +1595,7 @@ _selfmask_obtain_cert() {
         server_names_hash_bucket_size 128;
 
         server {
-            listen 80;
+            listen $(proxy_listen_endpoint 80);
             server_name ${SELFMASK_DOMAIN};
             root ${SELFMASK_SITE_DIR};
 
@@ -1815,7 +1845,7 @@ _selfmask_configure_nginx() {
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != "selfsigned" ]; then
         _http80=$(cat << EOF
     server {
-        listen 80 default_server;
+        listen $(proxy_listen_endpoint 80) default_server;
         server_name _;
 
         # HTTP-01 для любого домена, смотрящего на этот сервер: порт 80 занят
@@ -1831,7 +1861,7 @@ _selfmask_configure_nginx() {
     }
 
     server {
-        listen 80;
+        listen $(proxy_listen_endpoint 80);
         server_name ${_frontend_domain};
         root ${SELFMASK_SITE_DIR};
 

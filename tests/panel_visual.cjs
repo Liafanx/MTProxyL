@@ -48,9 +48,11 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 async function mock(page) {
   const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web') || process.argv.includes('--mtdd-direct') || process.argv.includes('--mtdd-versions');
   const engineSwitch = process.argv.includes('--engine-switch');
+  const listenIp = process.argv.includes('--listen-ip');
   const state = {
   engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false, engineVersionPosts: [],
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
+    bindIp: '', bindPosts: [],
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
       mtu: 1280, installed: true, version: '0.16.1-mtproxyl.1', socks_active: false, redirect_active: false, iface_active: false, nft_applied: false,
@@ -145,7 +147,7 @@ async function mock(page) {
       data = { output: 'Конфиг сохранён' };
     }
     else if (url.pathname.endsWith('/mtproxyl/status')) {
-      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : mtdd ? { enabled: true, mode: 'manager', engine_kind: 'mtdd' } : { enabled: false };
+      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : (mtdd || listenIp) ? { enabled: true, mode: 'manager', engine_kind: mtdd ? 'mtdd' : 'telemt' } : { enabled: false };
       if (state.vlessOperation?.phase === 'running') {
         if (!state.vlessStatusInterrupted) {
           state.vlessStatusInterrupted = true;
@@ -286,7 +288,18 @@ async function mock(page) {
       { key: 'WEB_DECOY_RESOLVE', validator: 'enum:never,startup', desc: 'DNS для HTTP-origin', value: 'never' },
     ];
     else if (url.pathname.endsWith('/mtproxyl/mode')) data = { mode: 'manager' };
-    else if (url.pathname.endsWith('/mtproxyl/settings')) data = [];
+    else if (url.pathname.endsWith('/mtproxyl/settings')) {
+      if (process.argv.includes('--listen-ip')) {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON();
+          state.bindPosts.push(body); state.bindIp = body.value;
+          data = { output: 'IPv4 сохранён' };
+        } else data = [
+          { key: 'PROXY_PORT', validator: 'range:1:65535', description: 'Порт прокси', value: '443', supported: true },
+          { key: 'PROXY_BIND_IP', validator: 'custom:_validate_proxy_bind_ip', description: 'Локальный IPv4 для MTProto, WEB и сертификата (80/443); пусто — все IP', value: state.bindIp, supported: true },
+        ];
+      } else data = [];
+    }
     else if (url.pathname.endsWith('/availability/status')) data = { supported: false };
     else if (url.pathname.endsWith('/availability/details')) data = {
       enabled: true, auto_check: true, interval: 15, probes: 5, threshold: 50, history_limit: 100,
@@ -831,6 +844,34 @@ async function checkMtdd(page, state, width) {
   console.log(`panel mtdd ${width}: ok`);
 }
 
+async function checkListenIp(page, state, width) {
+  await page.goto(`${base}/proxy-settings`);
+  const row = page.getByText('PROXY_BIND_IP', { exact: true }).locator('../..');
+  await row.getByRole('textbox').waitFor();
+  assert.deepEqual(state.writes, [], 'loading settings changed bind IP');
+  await row.getByRole('textbox').fill('203.0.113.12');
+  await page.getByText(/DNS доменов должен вести на выбранный IPv4/).waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `listen IP overflow ${width}`);
+  if (width < 1024) {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const save = await page.getByRole('button', {name: /Сохранить/}).boundingBox();
+    const nav = await page.getByRole('navigation', {name:'Основные разделы'}).boundingBox();
+    assert(save && nav && (nav.width > width / 2 ? save.y + save.height <= nav.y + 1 : save.x >= nav.x + nav.width), `save button under navigation ${width}`);
+  }
+  await page.screenshot({path: path.join(output, `listen-ip-${width}.png`), fullPage:true});
+  await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByText(/Сохранено настроек: 1/).waitFor();
+  assert.deepEqual(state.bindPosts, [{key:'PROXY_BIND_IP',value:'203.0.113.12'}]);
+  await page.reload();
+  await row.getByRole('textbox').waitFor();
+  assert.equal(await row.getByRole('textbox').inputValue(), '203.0.113.12');
+  await row.getByRole('textbox').fill('');
+  await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByText(/Сохранено настроек: 1/).waitFor();
+  assert.deepEqual(state.bindPosts.at(-1), {key:'PROXY_BIND_IP',value:''});
+  console.log(`panel listen IP ${width}: ok`);
+}
+
 async function checkMtddDirect(page, width) {
   const endpoint = '/v1/stats/dcs';
   const previous = wsData[endpoint];
@@ -1043,7 +1084,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--mtdd-versions')) await checkMtddVersions(page,state,width);
+        if (process.argv.includes('--listen-ip')) await checkListenIp(page,state,width);
+        else if (process.argv.includes('--mtdd-versions')) await checkMtddVersions(page,state,width);
         else if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
         else if (process.argv.includes('--mtdd-direct')) await checkMtddDirect(page, width);
         else if (process.argv.includes('--selfmask')) await checkSelfmask(page, width);

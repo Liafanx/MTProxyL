@@ -27,6 +27,7 @@ tui_settings_menu() {
         else
             echo -e "  ${BOLD}Порт:${NC}              ${PROXY_PORT}"
         fi
+        echo -e "  ${BOLD}Слушать IPv4:${NC}     ${PROXY_BIND_IP:-все IP}"
         echo -e "  ${BOLD}IP/домен сервера:${NC}  ${CUSTOM_IP:-$(get_public_ip 2>/dev/null) ${DIM}(авто)${NC}}"
         echo -e "  ${BOLD}Домен(SNI):${NC}        ${PROXY_DOMAIN}$([ "${PROXY_MODE:-mtproto}" = "web" ] && echo " ${DIM}(резерв)${NC}")"
         echo -e "  ${BOLD}CPU:${NC}               ${PROXY_CPUS:-без ограничений}"
@@ -57,6 +58,7 @@ tui_settings_menu() {
         echo -e "  ${DIM}[15]${NC} Selfmask (заглушка + сертификат)"
         echo -e "  ${DIM}[16]${NC} Изменить порт API движка [$(api_port_current 2>/dev/null)]"
         echo -e "  ${DIM}[17]${NC} Уровень логирования [$(proxy_log_level)]"
+        echo -e "  ${DIM}[18]${NC} IPv4 для MTProto, WEB и сертификата [${PROXY_BIND_IP:-все IP}]"
         echo -e "  ${DIM}[0]${NC} Назад"
         local choice; choice=$(read_choice "выбор" "0")
         # У mtdd нет SNI-политики, своих URL Telegram и уровня логов.
@@ -67,6 +69,11 @@ tui_settings_menu() {
             esac
         fi
         case "$choice" in
+            18)
+                echo "  Локальный IPv4 сервера. Enter — оставить, all — слушать все IP."
+                local _bind; read_line _bind "  IPv4 [${PROXY_BIND_IP:-all}]: "
+                case "$_bind" in "") ;; all) settings_set_param PROXY_BIND_IP "" ;; *) settings_set_param PROXY_BIND_IP "$_bind" ;; esac
+                press_any_key ;;
             16)
                 echo ""
                 echo -e "  ${DIM}REST API движка (только localhost). Через него работает веб-панель.${NC}"

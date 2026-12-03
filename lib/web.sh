@@ -196,6 +196,7 @@ _web_ip_is_routable() {
 # A-запись домена с ней же — тавтология, которая никогда не срабатывает.
 web_server_ip() {
     local _ip
+    [ -n "${PROXY_BIND_IP:-}" ] && { echo "$PROXY_BIND_IP"; return 0; }
     _ip="${CUSTOM_IP:-}"
     _web_ip_is_routable "$_ip" && { echo "$_ip"; return 0; }
     # CUSTOM_IP бывает доменом прокси — он указывает на этот же сервер.
@@ -288,7 +289,7 @@ web_public_addr() {
 _WEB_IP_CACHE="${INSTALL_DIR}/.web-public-ip"
 web_public_ip_cached() {
     local _key _t _k _ip
-    _key="$(web_domain 2>/dev/null)|${CUSTOM_IP:-}|${WEB_DNS_CHECK:-}|${SERVER_IPS:-}"
+    _key="$(web_domain 2>/dev/null)|${CUSTOM_IP:-}|${WEB_DNS_CHECK:-}|${SERVER_IPS:-}|${PROXY_BIND_IP:-}"
     if IFS=' ' read -r _t _k _ip 2>/dev/null < "$_WEB_IP_CACHE" \
        && [ "$_k" = "$_key" ] && [[ "$_t" =~ ^[0-9]+$ ]] \
        && [ $(( ${EPOCHSECONDS:-0} - _t )) -ge 0 ] && [ $(( ${EPOCHSECONDS:-0} - _t )) -lt 600 ] \
@@ -357,7 +358,7 @@ web_listeners_toml() {
         cat << TOML
 
 [[server.listeners]]
-ip = "0.0.0.0"
+ip = "${PROXY_BIND_IP:-0.0.0.0}"
 port = ${PROXY_PORT:-443}
 transport = "mtproxy"
 proxy_protocol = ${PROXY_PROTOCOL:-false}
@@ -544,11 +545,12 @@ web_nginx_stream_block() {
     local _mtproto_port="${WEB_MTPROXY_PORT:-15443}" _pp=on
     if web_is_mtdd && web_mtdd_native_tls; then
         _mtproto_port=$(mtdd_web_tls_port)
-        web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=off
+        web_layout_is_split && ! web_is_only_mode && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=off
     fi
-    local _web_tls_port="${WEB_TLS_PORT:-15444}"
+    local _web_tls_port="${WEB_TLS_PORT:-15444}" _tls_host=127.0.0.1
+    if web_is_mtdd && web_mtdd_native_tls; then _tls_host=$(mtdd_web_tls_host); _connect="$_tls_host"; fi
     web_is_mtdd && web_mtdd_native_tls && _web_tls_port="$(mtdd_web_tls_port)"
-    web_nginx_ipv6_available && _listen6="        listen [::]:${_port};"
+    [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available && _listen6="        listen [::]:${_port};"
     cat << NGX
 stream {
     map_hash_bucket_size 128;
@@ -557,11 +559,11 @@ $(web_hostnames | sed 's/$/ mtproxyl_web;/')
         default     mtproxyl_faketls;
     }
 
-    upstream mtproxyl_web     { server 127.0.0.1:${_web_tls_port}; }
+    upstream mtproxyl_web     { server ${_tls_host}:${_web_tls_port}; }
     upstream mtproxyl_faketls { server ${_connect}:${_mtproto_port}; }
 
     server {
-        listen ${_port};
+        listen $(proxy_listen_endpoint "$_port");
 ${_listen6}
         ssl_preread on;
         proxy_pass \$mtproxyl_upstream;
@@ -656,8 +658,8 @@ web_nginx_http_server() {
     [ -n "$_cert_dir" ] || _cert_dir="$1"
     if web_frontend_is_direct; then
         # Клиент приходит прямо в nginx, адрес виден и без PROXY-заголовка.
-        _listen="listen ${WEB_PUBLIC_PORT:-443} ssl;"
-        if web_nginx_ipv6_available; then
+        _listen="listen $(proxy_listen_endpoint "${WEB_PUBLIC_PORT:-443}") ssl;"
+        if [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available; then
             _listen="${_listen}
         listen [::]:${WEB_PUBLIC_PORT:-443} ssl;"
         fi
@@ -785,7 +787,7 @@ _web_haproxy_nginx_config() {
 # Если frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а backend'ы добавьте целиком.
 frontend mtproxyl_public
-    bind :443
+    bind $(proxy_listen_endpoint 443)
     mode tcp
     no log
     timeout client 65s
@@ -815,7 +817,7 @@ HAP
     cat <<HAP
 # WEB приходит на публичный :443 и уходит в nginx MTProxyL как есть.
 frontend mtproxyl_web_public
-    bind :443
+    bind $(proxy_listen_endpoint 443)
     mode tcp
     no log
     timeout client 65s
@@ -834,7 +836,7 @@ HAP
 
 # MTProto в раскладке split ходит своим портом — движок ждёт его от HAProxy.
 frontend mtproxyl_mtproto_public
-    bind :${PROXY_PORT:-443}
+    bind $(proxy_listen_endpoint "${PROXY_PORT:-443}")
     mode tcp
     no log
     timeout client 65s
@@ -869,7 +871,7 @@ web_haproxy_config() {
 # Если TCP frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а backend и внутренний TLS frontend добавьте целиком.
 frontend mtproxyl_public
-    bind :443
+    bind $(proxy_listen_endpoint 443)
     mode tcp
     timeout client 65s
     tcp-request inspect-delay 5s
@@ -926,7 +928,7 @@ HAP
 # Если frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а секцию backend добавьте целиком.
 frontend mtproxyl_web_public
-    bind :443 ssl crt ${_cert} alpn h2,http/1.1
+    bind $(proxy_listen_endpoint 443) ssl crt ${_cert} alpn h2,http/1.1
     mode http
     no log
     timeout client 65s
@@ -1666,6 +1668,7 @@ web_preflight_problems() {
         _sip=$(web_server_ip 2>/dev/null)
         # Любой из выбранных адресов сервера годится.
         _sips=$( { printf '%s\n' "$_sip"; server_ips; } | sed '/^$/d' | awk '!s[$0]++')
+        [ -n "${PROXY_BIND_IP:-}" ] && _sips="$PROXY_BIND_IP"
         if [ -z "$_dips" ]; then
             if web_dns_must_point_to_this_server; then
                 _p+="у домена ${_d} нет A-записи — заведите её у регистратора на ${_sip:-IP этого сервера}"$'\n'
@@ -1791,8 +1794,13 @@ web_busy_ports() {
     else
         _ports="${WEB_MTPROXY_PORT:-15443} ${WEB_LISTEN_PORT:-15080} ${WEB_TLS_PORT:-15444}"
     fi
+    if web_is_mtdd && web_mtdd_native_tls; then _ports="$(mtdd_web_tls_port) ${WEB_LISTEN_PORT:-15080} $(web_public_port)"; fi
     for _p in $_ports; do
-        local _who; _who=$(ss -lntp "sport = :${_p}" 2>/dev/null | grep LISTEN)
+        local _who _addr="${WEB_LISTEN_ADDR:-127.0.0.1}"
+        if { web_frontend_is_direct || { web_is_mtdd && web_mtdd_native_tls; }; } && [ "$_p" = "$(web_public_port)" ]; then _addr="${PROXY_BIND_IP:-}"; fi
+        if web_is_mtdd && web_mtdd_native_tls && [ "$_p" = "$(mtdd_web_tls_port)" ]; then _addr=$(mtdd_web_tls_host); fi
+        if [ -n "$_addr" ] && is_port_available "$_p" "$_addr"; then continue; fi
+        _who=$(proxy_port_listeners "$_p" "$_addr")
         [ -n "$_who" ] || continue
         # Свои же процессы помехой не считаем: после неудачного включения
         # nginx или движок могли остаться на приватном порту, и порт числился

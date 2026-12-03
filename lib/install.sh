@@ -90,6 +90,16 @@ run_installer() {
 
     installer_pick_proxy_transport
 
+    if [ -z "${PROXY_BIND_IP:-}" ] && [ "$(server_detect_public_ips | wc -l)" -gt 1 ]; then
+        echo "  На сервере несколько IPv4. Enter — слушать все адреса."
+        local _bind _bind_err
+        while true; do
+            read_line _bind "  IPv4 для MTProto, WEB и сертификата (80/443): "
+            _bind_err=$(_validate_proxy_bind_ip "$_bind") && { PROXY_BIND_IP="$_bind"; break; }
+            log_error "$_bind_err"
+        done
+    fi
+
     # Порт
     if mtproto_is_enabled; then
     echo -e "  ${BOLD}Порт прокси${NC} ${DIM}(по умолчанию: ${PROXY_PORT:-443})${NC}"
@@ -104,7 +114,7 @@ run_installer() {
             log_error "Некорректный порт (допустимо 1..65535)"
             continue
         fi
-        if ! is_port_available "$port_input"; then
+        if ! is_port_available "$port_input" "${PROXY_BIND_IP:-}"; then
             log_warn "Порт ${port_input} уже занят"
             show_port_listener "$port_input"
             echo -e "  ${DIM}Контейнер не сможет занять этот порт и упадёт при запуске.${NC}"
@@ -218,7 +228,7 @@ run_installer() {
     # Несколько публичных адресов: слушаем на всех, а правила NFT и Zapret2
     # сужаем до выбранных — тогда прочие адреса (VPN и т.п.) они не трогают.
     local _pubs; _pubs=$(server_detect_public_ips)
-    if [ "$(grep -c . <<< "$_pubs")" -gt 1 ]; then
+    if [ -z "${PROXY_BIND_IP:-}" ] && [ "$(grep -c . <<< "$_pubs")" -gt 1 ]; then
         echo ""
         echo -e "  ${BOLD}Найдено несколько публичных IPv4:${NC} $(paste -sd, - <<< "$_pubs" | sed 's/,/, /g')"
         echo -e "  ${DIM}Enter — прокси на всех, или перечислите нужные через запятую.${NC}"

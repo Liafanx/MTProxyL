@@ -19,6 +19,12 @@ _ipt() {
     if [ "$_IPT_WAIT" = "wait" ]; then iptables -w 5 "$@"; else iptables "$@"; fi
 }
 
+_geoblock_ipt() {
+    local -a _dest=()
+    [ -z "${PROXY_BIND_IP:-}" ] || _dest=(-d "$PROXY_BIND_IP")
+    _ipt "$@" "${_dest[@]}"
+}
+
 # Дамп забираем в переменную, а не в конвейер: iptables-save большой, а
 # `| grep -q` обрывает его на первом совпадении. При включённом pipefail
 # SIGPIPE у iptables-save становится статусом всего конвейера, и найденное
@@ -110,7 +116,7 @@ _apply_country_rules() {
     local _port
     while IFS= read -r _port; do
         if ! _geoblock_rule_present "$setname" "$_target" "$_port"; then
-            _ipt -I INPUT -m set --match-set "$setname" src \
+            _geoblock_ipt -I INPUT -m set --match-set "$setname" src \
                 -p tcp --dport "$_port" \
                 -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" || {
                 log_error "iptables: правило для ${code^^} на порту ${_port} добавить не удалось"
@@ -126,7 +132,7 @@ _apply_country_rules() {
 # не зависит от того, как iptables-save печатает комментарий.
 _geoblock_rule_present() {
     local _set="$1" _target="$2" _port="$3"
-    _ipt -C INPUT -m set --match-set "$_set" src \
+    _geoblock_ipt -C INPUT -m set --match-set "$_set" src \
         -p tcp --dport "$_port" \
         -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" 2>/dev/null
 }
@@ -136,10 +142,10 @@ _remove_country_rules() {
     local setname="${GEOBLOCK_IPSET_PREFIX}${code}"
     local _port
     while IFS= read -r _port; do
-        _ipt -D INPUT -m set --match-set "$setname" src \
+        _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
             -p tcp --dport "$_port" \
             -m comment --comment "$GEOBLOCK_COMMENT" -j DROP 2>/dev/null || true
-        _ipt -D INPUT -m set --match-set "$setname" src \
+        _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
             -p tcp --dport "$_port" \
             -m comment --comment "$GEOBLOCK_COMMENT" -j ACCEPT 2>/dev/null || true
     done < <({ geoblock_ports; geoblock_rules_ports; } | sort -nu)
@@ -149,10 +155,10 @@ _remove_country_rules() {
 _remove_default_drop() {
     local _port _cidr
     while IFS= read -r _port; do
-        _ipt -D INPUT -p tcp --dport "$_port" \
+        _geoblock_ipt -D INPUT -p tcp --dport "$_port" \
             -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || true
         for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-            _ipt -D INPUT -s "$_cidr" -p tcp --dport "$_port" \
+            _geoblock_ipt -D INPUT -s "$_cidr" -p tcp --dport "$_port" \
                 -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || true
         done
     done < <({ geoblock_ports; geoblock_rules_ports; } | sort -nu)
@@ -162,9 +168,9 @@ _ensure_local_accepts() {
     local _port _cidr
     while IFS= read -r _port; do
         for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-            if ! _ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
+            if ! _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
                 -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null; then
-                _ipt -I INPUT 1 -s "$_cidr" -p tcp --dport "$_port" \
+                _geoblock_ipt -I INPUT 1 -s "$_cidr" -p tcp --dport "$_port" \
                     -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT || {
                     log_error "iptables: исключение ${_cidr} на порту ${_port} добавить не удалось"
                     return 1
@@ -180,12 +186,12 @@ _ensure_default_drop() {
     _ensure_local_accepts || return 1
     local _port
     while IFS= read -r _port; do
-        if ! _ipt -C INPUT -p tcp --dport "$_port" \
+        if ! _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
             -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null; then
             local _allows _position
             _allows=$(_ipt_dump | grep -E -- "^-A INPUT .*--comment \"?${GEOBLOCK_COMMENT}(-local)?\"?.*-j ACCEPT" | wc -l)
             _position=$((_allows + 1))
-            _ipt -I INPUT "$_position" -p tcp --dport "$_port" \
+            _geoblock_ipt -I INPUT "$_position" -p tcp --dport "$_port" \
                 -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP || {
                 log_error "iptables: запрещающее правило на порту ${_port} добавить не удалось"
                 return 1
@@ -203,10 +209,10 @@ geoblock_rules_active() {
     if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ]; then
         local _port _cidr
         while IFS= read -r _port; do
-            _ipt -C INPUT -p tcp --dport "$_port" \
+            _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
                 -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || return 1
             for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-                _ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
                     -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || return 1
             done
         done < <(geoblock_ports)

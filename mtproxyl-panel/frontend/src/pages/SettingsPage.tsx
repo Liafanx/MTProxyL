@@ -17,7 +17,7 @@ const GROUPS: { title: string; description: string; keys: string[] }[] = [
   {
     title: 'Подключение',
     description: 'Куда подключаются клиенты и какой адрес попадает в ссылки.',
-    keys: ['PROXY_PORT', 'CUSTOM_IP', 'PROXY_DOMAIN', 'AD_TAG'],
+    keys: ['PROXY_PORT', 'PROXY_BIND_IP', 'CUSTOM_IP', 'PROXY_DOMAIN', 'AD_TAG'],
   },
   {
     title: 'Маскировка',
@@ -50,6 +50,7 @@ const GROUPED_KEYS = new Set([...GROUPS.flatMap((g) => g.keys), ...MAINTENANCE_K
 
 /** Ключи, смена которых рвёт активные соединения или требует действий от вас. */
 const WARNINGS: Record<string, string> = {
+  PROXY_BIND_IP: 'Прокси и WEB перезапустятся. DNS доменов должен вести на выбранный IPv4; порты 80/443 должны быть свободны на нём. При ошибке вернётся прежний адрес.',
   PROXY_PORT: 'Прокси перезапустится, ссылки изменятся, правила гео-блокировки переедут на новый порт.',
   PROXY_DOMAIN: 'Ссылки изменятся — старые перестанут работать.',
   PROXY_METRICS_PORT: 'Применится только после перезапуска прокси.',
@@ -244,7 +245,7 @@ export function SettingsPage() {
           )}
 
           {dirty.length > 0 && (
-            <div className="sticky bottom-4 bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg">
+            <div className="md:sticky md:bottom-4 bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg">
               {dirtyWarnings.length > 0 && (
                 <ul className="text-xs text-warning space-y-0.5">
                   {dirtyWarnings.map((wtext) => (

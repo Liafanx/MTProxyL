@@ -473,6 +473,14 @@ generate_telemt_config() {
     local web_listeners=""
     if web_is_enabled; then
         web_listeners=$(web_listeners_toml)
+    elif [ -n "${PROXY_BIND_IP:-}" ]; then
+        web_listeners="
+[[server.listeners]]
+ip = \"${PROXY_BIND_IP}\"
+port = ${port}
+transport = \"mtproxy\"
+proxy_protocol = ${PROXY_PROTOCOL:-false}
+"
     fi
 
     local _quota_state; _quota_state=$(_quota_state_toml) || return 1

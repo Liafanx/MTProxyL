@@ -369,10 +369,13 @@ _front_context() {
         _FC_WEB_TLS_BACKEND_PORT="${WEB_TLS_PORT:-15444}"
         _FC_MTPROTO_BACKEND_PORT="${WEB_MTPROXY_PORT:-15443}"
         _FC_WEB_SEND_PROXY=send-proxy
+        _FC_WEB_TLS_HOST=127.0.0.1
         if web_mtdd_native_tls 2>/dev/null; then
+            _FC_WEB_TLS_HOST=$(mtdd_web_tls_host)
+            _FC_WEB_CONNECT="$_FC_WEB_TLS_HOST"
             _FC_WEB_TLS_BACKEND_PORT=$(mtdd_web_tls_port)
             _FC_MTPROTO_BACKEND_PORT="$_FC_WEB_TLS_BACKEND_PORT"
-            if web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ]; then _FC_WEB_SEND_PROXY=""; fi
+            if web_layout_is_split && ! web_is_only_mode && [ "${PROXY_PROTOCOL:-false}" != true ]; then _FC_WEB_SEND_PROXY=""; fi
         fi
     fi
     return 0
@@ -457,12 +460,12 @@ _front_caddy_conf() {
 		}
 	}
 	layer4 {
-		:${_pub} {
+		${PROXY_BIND_IP:-}:${_pub} {
 			@web tls sni ${_FC_WEB_DOMAINS:-$_FC_WEB_DOMAIN}
 			route @web {
 				proxy {
 					$( [ -z "$_FC_WEB_SEND_PROXY" ] || echo 'proxy_protocol v1')
-					upstream 127.0.0.1:${_FC_WEB_TLS_BACKEND_PORT}
+					upstream ${_FC_WEB_TLS_HOST:-127.0.0.1}:${_FC_WEB_TLS_BACKEND_PORT}
 				}
 			}
 			route {
@@ -481,6 +484,7 @@ EOF
         cat << EOF
 
 http://:80 {
+$( [ -z "${PROXY_BIND_IP:-}" ] || printf '\tbind %s\n' "$PROXY_BIND_IP")
 	handle /.well-known/acme-challenge/* {
 		root * ${SELFMASK_SITE_DIR}
 		file_server
@@ -532,6 +536,7 @@ EOF
         local _addr _bind
         if [ "$_direct" = "true" ]; then
             _addr="${WEB_PUBLIC_PORT:-443}"; _bind=""
+            [ -z "${PROXY_BIND_IP:-}" ] || _bind="	bind ${PROXY_BIND_IP}"
         else
             _addr="$_web_port"; _bind="	bind 127.0.0.1"
         fi
@@ -585,6 +590,10 @@ EOF
 
 _front_haproxy_binds() {
     local _port="$1" _extra="${2:-}"
+    if [ -n "${PROXY_BIND_IP:-}" ]; then
+        echo "    bind $(proxy_listen_endpoint "$_port") ${_extra}"
+        return 0
+    fi
     echo "    bind :${_port} ${_extra}"
     web_nginx_ipv6_available 2>/dev/null && echo "    bind :::${_port} v6only ${_extra}"
 }
@@ -691,7 +700,7 @@ $(_front_haproxy_binds "$_pub")
 backend mtproxyl_web_tls
     mode tcp
     retries 0
-    server web_tls 127.0.0.1:${_FC_WEB_TLS_BACKEND_PORT} ${_FC_WEB_SEND_PROXY}
+    server web_tls ${_FC_WEB_TLS_HOST:-127.0.0.1}:${_FC_WEB_TLS_BACKEND_PORT} ${_FC_WEB_SEND_PROXY}
 
 backend mtproxyl_mtproto
     mode tcp
@@ -783,6 +792,7 @@ _front_activate() {
         haproxy) _front_haproxy_units "$_conf" ;;
     esac
     front_stop_others
+    front_stop
     _selfmask_free_ports || { _selfmask_restore_port80_holders; return 1; }
     local _u
     for _u in $(front_units); do
@@ -829,6 +839,7 @@ front_start_acme() {
 }
 
 http://:80 {
+$( [ -z "${PROXY_BIND_IP:-}" ] || printf '\tbind %s\n' "$PROXY_BIND_IP")
 	root * ${SELFMASK_SITE_DIR}
 	file_server
 }

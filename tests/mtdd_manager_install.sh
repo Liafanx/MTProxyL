@@ -52,6 +52,15 @@ AD_TAG="$TAG"
 out=$(ia --mode manager --engine mtdd) || fail "тег из настроек не засчитан: $out"
 AD_TAG=""
 
+# Привязка входящих портов доступна обоим движкам Manager.
+for engine in binary mtdd; do
+    out=$(ia --mode manager --engine "$engine" --listen-ip 127.0.0.1) || fail "--listen-ip $engine: $out"
+    out=$(ia --mode manager --engine "$engine" --listen-ip all) || fail "--listen-ip all $engine: $out"
+    out=$(ia --mode manager --engine "$engine" --listen-ip 192.0.2.254) && fail "принят неназначенный IP"
+    out=$(ia --mode manager --engine "$engine" --listen-ip example.org) && fail "принят домен вместо IP"
+done
+out=$(ia --mode reanimator --target mtdd --listen-ip 127.0.0.1) && fail "listener принят в Reanimator"
+
 # ── Бинарник и имя службы ───────────────────────────────────
 mtdd_mgr_fetch() { echo "$1" > "$test_dir/fetched"; }
 binengine_random_name() { echo netrelayd; }

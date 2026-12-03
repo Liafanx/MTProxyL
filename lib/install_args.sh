@@ -16,6 +16,7 @@ _IA_PORT=""; _IA_METRICS_PORT=""; _IA_API_PORT=""
 _IA_PROXY_MODE=""
 _IA_HOST=""; _IA_SNI=""; _IA_AD_TAG=""
 _IA_SERVER_IPS=""
+_IA_LISTEN_IP=""
 _IA_MASK=""; _IA_SNI_POLICY=""
 _IA_CPUS=""; _IA_MEMORY=""
 _IA_SECRETS=()
@@ -85,6 +86,7 @@ install_args_help() {
     --metrics-port N           порт метрик Prometheus (по умолчанию свободный)
     --api-port N               порт REST API движка (по умолчанию свободный)
     --host <ip|домен>          что подставлять в ссылки (по умолчанию свой IP)
+    --listen-ip <IPv4>|all   локальный IPv4 для MTProto, WEB и HTTP-01 (80); all — все IP
     --server-ips all|<ip,ip>   публичные IPv4 прокси: правила NFT только для них
     --sni <домен>              FakeTLS домен (по умолчанию autoscout24.ru)
     --secret [метка:]<32 hex>  секрет; можно повторять; без него сгенерируем
@@ -270,6 +272,7 @@ _install_args_parse() {
             --api-port)      _IA_API_PORT="$_v" ;;
             --host|--ip)     _IA_HOST="$_v" ;;
             --server-ips)    _IA_SERVER_IPS="$_v" ;;
+            --listen-ip)     _IA_LISTEN_IP="$_v" ;;
             --sni|--domain)  _IA_SNI="$_v" ;;
             --ad-tag|--tag)  _IA_AD_TAG="$_v" ;;
             --mask)          _IA_MASK="$_v" ;;
@@ -482,6 +485,13 @@ _install_args_validate() {
         validate_port "$_p" || { log_error "Порт '${_p}': 1..65535"; _ok=false; }
     done
 
+    if [ -n "$_IA_LISTEN_IP" ]; then
+        local _bind_err
+        [ "$_IA_LISTEN_IP" = all ] || { _bind_err=$(_validate_proxy_bind_ip "$_IA_LISTEN_IP") || { log_error "--listen-ip: $_bind_err"; _ok=false; }; }
+        if [ "${_IA_MODE:-manager}" = reanimator ]; then
+            log_error "--listen-ip доступен в режиме manager: reanimator не управляет listener движка"; _ok=false
+        fi
+    fi
     if [ -n "$_IA_SERVER_IPS" ] && ! _validate_server_ips "$_IA_SERVER_IPS" >/dev/null; then
         log_error "--server-ips: all или IPv4 через запятую, получили '${_IA_SERVER_IPS}'"; _ok=false
     fi
@@ -879,7 +889,12 @@ run_installer_args() {
     fi
 
     PROXY_PORT="${_IA_PORT:-${PROXY_PORT:-443}}"
-    if ! is_port_available "$PROXY_PORT" 2>/dev/null; then
+    case "$_IA_LISTEN_IP" in
+        all) PROXY_BIND_IP="" ;;
+        "") [ -f "$SETTINGS_FILE" ] || PROXY_BIND_IP="" ;;
+        *) PROXY_BIND_IP="$_IA_LISTEN_IP" ;;
+    esac
+    if ! is_port_available "$PROXY_PORT" "${PROXY_BIND_IP:-}" 2>/dev/null; then
         log_warn "Порт ${PROXY_PORT} уже занят — движок может не подняться"
         show_port_listener "$PROXY_PORT" 2>/dev/null || true
     fi
