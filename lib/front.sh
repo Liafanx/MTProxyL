@@ -105,7 +105,7 @@ _front_arch() {
 # его нет. Системный годится, только если его собрали с этим модулем.
 _front_system_caddy_ok() {
     local _bin; _bin=$(command -v caddy 2>/dev/null) || return 1
-    "$_bin" list-modules 2>/dev/null | grep -q '^layer4$' || return 1
+    "$_bin" list-modules 2>/dev/null | grep '^layer4$' >/dev/null || return 1
     local _v; _v=$("$_bin" version 2>/dev/null | grep -oE '^v[0-9]+\.[0-9]+\.[0-9]+' | tr -d v)
     # X25519MLKEM768 включён по умолчанию с 2.10 (Go 1.24).
     [ -n "$_v" ] && _version_ge "$_v" "2.10.0"
@@ -366,6 +366,14 @@ _front_context() {
         _FC_WEB_CERT_DIR=$(web_cert_dir 2>/dev/null)
         [ -n "$_FC_WEB_CERT_DIR" ] || _FC_WEB_CERT_DIR="$_FC_CERT_DIR"
         _FC_WEB_CONNECT=$(web_listener_connect_addr)
+        _FC_WEB_TLS_BACKEND_PORT="${WEB_TLS_PORT:-15444}"
+        _FC_MTPROTO_BACKEND_PORT="${WEB_MTPROXY_PORT:-15443}"
+        _FC_WEB_SEND_PROXY=send-proxy
+        if web_mtdd_native_tls 2>/dev/null; then
+            _FC_WEB_TLS_BACKEND_PORT=$(mtdd_web_tls_port)
+            _FC_MTPROTO_BACKEND_PORT="$_FC_WEB_TLS_BACKEND_PORT"
+            if web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ]; then _FC_WEB_SEND_PROXY=""; fi
+        fi
     fi
     return 0
 }
@@ -419,6 +427,7 @@ EOF
 
 _front_caddy_conf() {
     local _web_port="${WEB_TLS_PORT:-15444}" _pub="${PROXY_PORT:-443}"
+    if web_mtdd_native_tls 2>/dev/null; then _pub=$(web_public_port); fi
     local _shared="false" _direct="false"
     if [ "$_FC_WEB" = "true" ]; then
         if web_frontend_is_direct; then _direct="true"; else _shared="true"; fi
@@ -452,14 +461,14 @@ _front_caddy_conf() {
 			@web tls sni ${_FC_WEB_DOMAINS:-$_FC_WEB_DOMAIN}
 			route @web {
 				proxy {
-					proxy_protocol v1
-					upstream 127.0.0.1:${_web_port}
+					$( [ -z "$_FC_WEB_SEND_PROXY" ] || echo 'proxy_protocol v1')
+					upstream 127.0.0.1:${_FC_WEB_TLS_BACKEND_PORT}
 				}
 			}
 			route {
 				proxy {
-					proxy_protocol v1
-					upstream ${_FC_WEB_CONNECT}:${WEB_MTPROXY_PORT:-15443}
+					$( [ -z "$_FC_WEB_SEND_PROXY" ] || echo 'proxy_protocol v1')
+					upstream ${_FC_WEB_CONNECT}:${_FC_MTPROTO_BACKEND_PORT}
 				}
 			}
 		}
@@ -620,6 +629,7 @@ EOF
 
 _front_haproxy_conf() {
     local _web_port="${WEB_TLS_PORT:-15444}" _pub="${PROXY_PORT:-443}"
+    if web_mtdd_native_tls 2>/dev/null; then _pub=$(web_public_port); fi
     local _shared="false" _direct="false"
     if [ "$_FC_WEB" = "true" ]; then
         if web_frontend_is_direct; then _direct="true"; else _shared="true"; fi
@@ -681,13 +691,13 @@ $(_front_haproxy_binds "$_pub")
 backend mtproxyl_web_tls
     mode tcp
     retries 0
-    server web_tls 127.0.0.1:${_web_port} send-proxy
+    server web_tls 127.0.0.1:${_FC_WEB_TLS_BACKEND_PORT} ${_FC_WEB_SEND_PROXY}
 
 backend mtproxyl_mtproto
     mode tcp
     retries 0
     timeout server 300s
-    server mtproto ${_FC_WEB_CONNECT}:${WEB_MTPROXY_PORT:-15443} send-proxy
+    server mtproto ${_FC_WEB_CONNECT}:${_FC_MTPROTO_BACKEND_PORT} ${_FC_WEB_SEND_PROXY}
 EOF
     fi
 

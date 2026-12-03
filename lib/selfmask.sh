@@ -2084,6 +2084,7 @@ _selfmask_apply_mtproxyl_settings() {
     if is_proxy_running; then
         log_info "Перезапуск прокси..."
         load_secrets
+        load_upstreams
         restart_proxy_container || return 1
         if web_is_enabled 2>/dev/null; then
             _web_ensure_static_snapshot || return 1
@@ -2600,7 +2601,7 @@ selfmask_setup() {
     # Возвращаем всех, кого останавливали ради выпуска сертификата.
     # Раньше это делалось только на путях с ошибкой.
     _selfmask_restore_port80_holders
-    selfmask_verify
+    selfmask_verify || return 1
 
     echo ""
     log_success "Selfmask настроен"
@@ -2787,6 +2788,7 @@ _selfmask_cleanup_for_uninstall() {
         save_settings 2>/dev/null || true
     fi
 
+    declare -F mtdd_web_cleanup >/dev/null && mtdd_web_cleanup
     front_remove_alt
     declare -F api_uninstall >/dev/null && api_uninstall >/dev/null 2>&1
     # Останавливаем и удаляем PQ nginx сервис
@@ -3268,6 +3270,11 @@ selfmask_apply() {
         return 1
     fi
 
+    if web_is_enabled && ! web_layout_is_split && [ "${SELFMASK_DOMAIN:-}" = "$(web_domain)" ]; then
+        log_error "В shared домены Selfmask и WEB должны различаться; используйте другой домен или split"
+        return 1
+    fi
+
     # Мастер подставляет email сам, здесь делаем то же явно.
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ] && [ -z "${SELFMASK_CERT_EMAIL:-}" ]; then
         SELFMASK_CERT_EMAIL="admin@${SELFMASK_DOMAIN}"
@@ -3285,13 +3292,14 @@ selfmask_apply() {
     else
         _selfmask_obtain_cert      || { _selfmask_restore_port80_holders; return 1; }
     fi
-    _selfmask_configure_nginx      || { _selfmask_restore_port80_holders; return 1; }
+    SELFMASK_CONFIGURE_ACTIVE="true" _selfmask_configure_nginx || { _selfmask_restore_port80_holders; return 1; }
     _selfmask_apply_mtproxyl_settings || { _selfmask_restore_port80_holders; return 1; }
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ]; then
         _selfmask_setup_renewal || true
         _selfmask_handoff_cert_to_panel || true
     fi
     _selfmask_restore_port80_holders
+    selfmask_verify || return 1
 
     echo ""
     log_success "Selfmask настроен"

@@ -8,6 +8,8 @@ const OPERATION_LABELS: Record<string, string> = {
   'selfmask:nginx-custom-on': 'Включение своего конфига держателя',
   'selfmask:nginx-custom-off': 'Возврат стандартного конфига держателя',
   'selfmask:nginx-custom-reset': 'Перезапись своего конфига держателя актуальным',
+  'engine:kind': 'Смена движка прокси',
+  'web:tls': 'Настройка TLS WEB mtdd',
   'web:enable': 'Включение WEB Proxy',
   'front:nginx': 'Перенос заглушки на nginx',
   'front:caddy': 'Перенос заглушки на Caddy',

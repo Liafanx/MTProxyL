@@ -13,6 +13,13 @@ ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3 ]
 [ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
+(
+    ZAPRET2_CONF="$tmp/fresh-v3.conf"
+    ZAPRET2_LUA_DIR="$tmp"
+    zapret2_write_instance_conf 0 443
+    grep -Eq -- ':sh=[1-9][0-9]*:.*:ios=split(:|$)' "$ZAPRET2_CONF"
+    refute ':other_fragment=off' "$ZAPRET2_CONF"
+)
 if command -v jq >/dev/null; then
     _fresh=$(nft_status_json)
     [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3 ] || { echo "статус: профиль по умолчанию"; exit 1; }
@@ -301,13 +308,64 @@ refute 'lets_resend' "$ZAPRET2_CONF"
 ZAPRET2_IOS=normal
 zapret2_write_instance_conf 0 443
 grep -qF -- ':ios=all' "$ZAPRET2_CONF"
+ZAPRET2_IOS=bypass
+zapret2_write_instance_conf 0 443
+grep -qF -- ':ios=bypass' "$ZAPRET2_CONF"
+ZAPRET2_V3_OTHER_FRAGMENT=off
+zapret2_write_instance_conf 0 443
+grep -qF -- ':other_fragment=off' "$ZAPRET2_CONF"
+ZAPRET2_V3_OTHER_FRAGMENT=on
 ZAPRET2_IOS=exclude
 zapret2_write_nft_script "$tmp/v3-start.sh"
 grep -qxF 'PROFILE=v3' "$tmp/v3-start.sh"
-grep -qF 'ct original packets 1-40' "$tmp/v3-start.sh"
-grep -qF 'ct reply packets 1-40' "$tmp/v3-start.sh"
+grep -qxF 'V3_IN_MATCH="ct original bytes 0-12288"' "$tmp/v3-start.sh"
+grep -qxF 'V3_OUT_MATCH="ct reply bytes 0-12288"' "$tmp/v3-start.sh"
+grep -qF 'sysctl -w net.netfilter.nf_conntrack_acct=1' "$tmp/v3-start.sh"
+(
+    export boot_trace="$tmp/boot.trace" conntrack_loaded="$tmp/conntrack.loaded" modules_available=yes
+    modprobe() {
+        printf 'modprobe %s\n' "$1" >> "$boot_trace"
+        [ "$modules_available" = yes ] || return 1
+        [ "$1" != nf_conntrack ] || touch "$conntrack_loaded"
+    }
+    sysctl() {
+        [ "$*" = '-w net.netfilter.nf_conntrack_acct=1' ] || return 0
+        echo 'conntrack accounting' >> "$boot_trace"
+        [ -f "$conntrack_loaded" ]
+    }
+    nft() { echo nft >> "$boot_trace"; }
+    export -f modprobe sysctl nft
+    ZAPRET2_BIN=/bin/true
+    ZAPRET2_START_SCRIPT="$tmp/v3-boot.sh"
+    zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
+    zapret2_nft_profile_current v3
+    "$ZAPRET2_START_SCRIPT" >/dev/null
+    printf 'modprobe nf_conntrack\nmodprobe nfnetlink_queue\nconntrack accounting\nnft\n' |
+        cmp -s - <(head -n 4 "$boot_trace")
+    rm -f "$conntrack_loaded"
+    zapret2_conntrack_acct
+    [ -f "$conntrack_loaded" ]
+    modules_available=no
+    zapret2_conntrack_acct
+    rm -f "$conntrack_loaded"
+    : > "$boot_trace"
+    if "$ZAPRET2_START_SCRIPT" >"$tmp/boot-error" 2>&1; then exit 1; fi
+    grep -qF 'не удалось включить учёт пакетов conntrack' "$tmp/boot-error"
+    refute nft "$boot_trace"
+    sed -i 's/^V3_RULES_REV=.*/V3_RULES_REV=3/' "$ZAPRET2_START_SCRIPT"
+    if zapret2_nft_profile_current v3; then exit 1; fi
+)
 refute 'ct mark set $IOS_MARK' "$tmp/v3-start.sh"
 refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
+(
+    ZAPRET2_HOOK=forward DETECTED_CONTAINER=review-proxy
+    docker() { printf '%s\n' '443/tcp 18443' '443/tcp 18443' '53/udp 53' '8080/tcp 18080'; }
+    zapret2_write_instance_conf 0 443 "$tmp/v3-bridge.conf"
+    grep -qxF -- '--filter-tcp=443,18443' "$tmp/v3-bridge.conf"
+    grep -qF -- ':bridge=1' "$tmp/v3-bridge.conf"
+    zapret2_write_nft_script "$tmp/v3-bridge-start.sh"
+    grep -qF 'postrouting "meta iif != 0' "$tmp/v3-bridge-start.sh"
+)
 
 # iOS: исключение из обработчика, только дробление или обычная обработка.
 ZAPRET2_PROFILE=v2
@@ -317,6 +375,10 @@ grep -qxF 'IOS_MODE="exclude"' "$tmp/ios-exclude.sh"
 grep -qF 'ct mark set $IOS_MARK' "$tmp/ios-exclude.sh"
 grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-exclude.sh"
 grep -qF '@th,108,20 0x2ffff' "$tmp/ios-exclude.sh"
+ZAPRET2_IOS=bypass
+zapret2_write_nft_script "$tmp/ios-bypass.sh"
+grep -qxF 'IOS_MODE="bypass"' "$tmp/ios-bypass.sh"
+grep -qF 'prerouting ct mark $IOS_MARK counter accept' "$tmp/ios-bypass.sh"
 ZAPRET2_IOS=split
 zapret2_write_nft_script "$tmp/ios-split.sh"
 grep -qxF 'IOS_MODE="split"' "$tmp/ios-split.sh"
@@ -341,8 +403,9 @@ function bitand(n, mask)
     end
     return result
 end
-local sent = {}
+local sent, fail = {}, false
 function rawsend_payload_segmented(desync, payload, off)
+    if fail then return false end
     sent[#sent + 1] = { payload, off }
     return true
 end
@@ -370,20 +433,31 @@ local plain_options = {
     { kind = 8, data = string.rep('\0', 8) }, { kind = 4 },
 }
 
-local function connection(options, ios_arg)
+local function connection(options, ios_arg, other_fragment)
     local state = {}
     local function send(outgoing, flags, win, payload, seq)
         local dis = { tcp = { th_flags = flags, th_win = win, th_seq = seq or 1000,
             th_ack = 200, options = options }, payload = payload or '', ip = {} }
-        local desync = { dis = dis, arg = { hold = '500', sh = '92', shlimit = '8192', ios = ios_arg },
+        local desync = { dis = dis, arg = { hold = '500', sh = '92', shlimit = '8192', ios = ios_arg,
+            other_fragment = other_fragment },
             track = { lua_state = state }, outgoing = outgoing }
         return paws(nil, desync), dis
     end
-    return send
+    return send, state
 end
 
--- split: iOS определяется по SYN, окно не меняется, ответ режется.
-local send = connection(ios_options, 'split')
+-- bypass: распознанный iOS проходит без изменения пакетов и дробления ответа.
+local bypass = connection(ios_options, 'bypass')
+sent = {}
+assert(bypass(false, TH_SYN, 65535, '') == VERDICT_PASS)
+local bypass_verdict, bypass_packet = bypass(true, TH_SYN + TH_ACK, 65535, '')
+assert(bypass_verdict == VERDICT_PASS and bypass_packet.tcp.th_win == 65535)
+assert(bypass(false, TH_ACK, 65535, string.rep('a', 1000), 200) == VERDICT_PASS)
+assert(bypass(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_PASS)
+assert(#sent == 0)
+
+-- Отключение фрагментации остальных не влияет на iOS в split.
+local send = connection(ios_options, 'split', 'off')
 sent = {}
 assert(send(false, TH_SYN, 65535, '') == VERDICT_PASS)
 local verdict, dis = send(true, TH_SYN + TH_ACK, 65535, '')
@@ -392,12 +466,32 @@ assert(send(false, TH_ACK, 65535, 'hello') == VERDICT_PASS)
 verdict = send(true, TH_ACK, 65535, string.rep('r', 300), 1001)
 assert(verdict == VERDICT_DROP and #sent == 4)
 assert(#sent[1][1] == 92 and #sent[4][1] == 24 and sent[1][2] == 0)
+fail = true
+assert(send(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_PASS)
+fail = false
+-- Остальным устройствам ответ проходит без дробления.
+local other, other_state = connection(plain_options, 'split', 'off')
+sent = {}
+other_state.paws_sisn = 1000
+other_state.paws_ok = true
+other_state.paws_ready = true
+assert(other(true, TH_ACK, 64240, string.rep('r', 300), 1001) == VERDICT_PASS)
+assert(#sent == 0)
+local regular_ios, regular_ios_state = connection(ios_options, 'all', 'off')
+assert(regular_ios(false, TH_SYN, 65535, '') == VERDICT_PASS)
+regular_ios_state.paws_sisn = 1000
+regular_ios_state.paws_ok = true
+regular_ios_state.paws_ready = true
+assert(regular_ios(true, TH_ACK, 65535, string.rep('r', 300), 1001) == VERDICT_DROP)
+assert(#sent == 4)
 
 -- split: остальные клиенты обрабатываются окном.
 send = connection(plain_options, 'split')
 assert(send(false, TH_SYN, 64240, '') == VERDICT_PASS)
 verdict, dis = send(true, TH_SYN + TH_ACK, 64240, '')
 assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
+assert(send(false, TH_ACK, 64240, string.rep('a', 1000), 200) == VERDICT_DROP)
+assert(send(false, TH_ACK, 64240, string.rep('b', 8192), 1200) == VERDICT_PASS)
 
 -- all: iOS обрабатывается как обычный клиент.
 send = connection(ios_options, 'all')
@@ -421,6 +515,19 @@ grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
 grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
 [ -f "$tmp/mtproto-1.conf" ]
 ZAPRET2_PROFILE=v2
+(
+    cp "$ZAPRET2_CONF" "$tmp/restore.conf"
+    cp "$tmp/mtproto-1.conf" "$tmp/restore-1.conf"
+    systemctl() {
+        if [ "$1" = restart ] && grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"; then return 1; fi
+        return 0
+    }
+    if zapret2_set_profile v3 768 256 1400 split 92 600 55296 96; then exit 1; fi
+    grep -qxF v2 "$tmp/profile"
+    grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
+    cmp -s "$ZAPRET2_CONF" "$tmp/restore.conf"
+    cmp -s "$tmp/mtproto-1.conf" "$tmp/restore-1.conf"
+)
 zapret2_set_profile v3 768 256 1400 split 92 600 55296 96
 grep -qxF v3 "$tmp/profile"
 refute '--uid=' "$ZAPRET2_CONF"
@@ -484,4 +591,7 @@ case "$(zapret2_v3_command status)" in
     "Zapret2 v1 · параметры v3: окно=700 · поток=61000 · фрагмент=110") ;;
     *) echo "подпись статуса v3"; exit 1 ;;
 esac
+zapret2_v3_command set 700 61000 110 off >/dev/null
+zapret2_v3_command on >/dev/null
+grep -qF ':other_fragment=off' "$ZAPRET2_CONF"
 echo OK

@@ -46,3 +46,18 @@ mkdir -p "$test_dir/src/quota-state"
 printf '{"checkpoint":"retained"}\n' > "$test_dir/src/quota-state/telemt.limit.json"
 tar czf "$test_dir/quota.tar.gz" -C "$test_dir/src" settings.conf quota-state/telemt.limit.json
 _backup_allowed_members "$test_dir/quota.tar.gz" | grep -qx quota-state/telemt.limit.json || fail 'checkpoint квоты пропущен'
+
+# Профили WEB и конфиг тюнинга входят в бэкап и перенос.
+mkdir -p "$INSTALL_DIR/mtdd" "$INSTALL_DIR/cache"
+printf "PROXY_PORT='443'\n" > "$INSTALL_DIR/settings.conf"
+for f in mtdd/tune.json cache/engine-web-telemt.conf cache/engine-web-mtdd.conf cache/mtdd-web-target-before.json; do
+    printf '{}\n' > "$INSTALL_DIR/$f"
+done
+GEOBLOCK_CACHE_DIR="$test_dir/no-geoblock"; VERSION=test
+log_success() { :; }
+migrate_export "$test_dir/mtdd-migrate.tar.gz" || fail 'экспорт профилей WEB'
+allowed=$(_backup_allowed_members "$test_dir/mtdd-migrate.tar.gz")
+for f in mtdd/tune.json cache/engine-web-telemt.conf cache/engine-web-mtdd.conf cache/mtdd-web-target-before.json; do
+    grep -qx "\./$f" <<< "$allowed" || grep -qx "$f" <<< "$allowed" || fail "нет $f в переносе"
+done
+printf 'backup mtdd WEB profiles: ok\n'

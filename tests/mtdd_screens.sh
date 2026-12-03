@@ -42,7 +42,7 @@ echo '{"me_connections_per_dc":16}' > "$MTDD_MGR_TUNE"
 out=$(mtdd_handle_tune list)
 grep -qF '\033' <<< "$out" && fail "сырой escape в списке тюнинга: $(grep -F '\033' <<< "$out" | head -2)"
 grep -E ' masking +true' <<< "$out" | grep -q "задаёт MTProxyL" || fail "masking не помечен: $(grep masking <<< "$out")"
-grep -E ' workers ' <<< "$out" | grep -q "0–256" || fail "нет умолчания и диапазона: $(grep workers <<< "$out")"
+grep -E ' workers ' <<< "$out" | grep -q "0..256" || fail "нет умолчания и диапазона: $(grep workers <<< "$out")"
 grep -E ' me_connections_per_dc ' <<< "$out" | grep -q "умолч. 16" || fail "заданное значение: $(grep me_conn <<< "$out")"
 
 # ── Медиа: на пользователя (все его IP), не на IP ─────────────
@@ -155,8 +155,8 @@ _AG_ON=(); _AG_VAL=(); _argsgen_defaults_mtdd >/dev/null 2>&1
 grep -B2 -A6 'install_availability_timer$' "$repo/lib/install.sh" | grep -q 'availability_enabled' \
     || fail "install.sh пишет о проверке доступности без учёта AVAILABILITY_ENABLED"
 
-# ── Мастер установки: у mtdd нет только WEB, WARP и upstream есть ──
-grep -q 'служба systemd; без WEB-режима' "$repo/lib/install.sh" || fail "строка mtdd в мастере установки"
+# ── Мастер установки: mtdd поддерживает WEB, WARP и upstream ──
+grep -q 'служба systemd, MTProto и WEB' "$repo/lib/install.sh" || fail "строка mtdd в мастере установки"
 grep -Eq 'mtdd .*без (WEB, )?WARP|mtdd .*без .*upstream' "$repo/lib/install.sh" && fail "мастер всё ещё пишет, что у mtdd нет WARP/upstream"
 
 echo "OK mtdd_screens"

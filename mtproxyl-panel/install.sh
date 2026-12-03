@@ -543,6 +543,8 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script web settable
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web links
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web haproxy-config
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web set WEB_[A-Z_]* *
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script web tls /* /*
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script web tls off
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web enable
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web disable
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script web mode web
@@ -732,6 +734,10 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script update-check
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update --no-restart
 # Версия движка: список, установка и откат. Откат без аргумента — на
 # предыдущую, с аргументом — на образ, который уже лежит на диске.
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script engine kind mtdd --plan
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script engine kind telemt --plan
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script engine kind mtdd --yes
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script engine kind telemt --yes
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script engine versions
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script engine cleanup --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script engine cleanup --yes

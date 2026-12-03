@@ -1,0 +1,292 @@
+#!/bin/bash
+# WEB mtdd использует общий frontend и отдельный HTTP backend заглушки.
+
+mtdd_web_defaults_json() {
+    local _decoy="127.0.0.1:15081"
+    if [ "${WEB_DECOY_MODE:-empty}" = http_upstream ]; then
+        _decoy=$(python3 -I - "${WEB_DECOY_UPSTREAM:-}" <<'PY'
+import sys, urllib.parse
+u = urllib.parse.urlsplit(sys.argv[1])
+if u.scheme != 'http' or not u.hostname or u.username or u.password or u.path not in ('', '/') or u.query or u.fragment:
+    raise SystemExit('mtdd: HTTP-origin должен иметь вид http://IP:порт без пути')
+host = u.hostname
+import ipaddress, socket
+try:
+    ipaddress.ip_address(host)
+except ValueError:
+    addresses = sorted({row[4][0] for row in socket.getaddrinfo(host, u.port or 80, type=socket.SOCK_STREAM)})
+    if not addresses or any(not ipaddress.ip_address(a).is_private for a in addresses):
+        raise SystemExit('mtdd: HTTP-origin должен разрешаться в частные адреса')
+    host = addresses[0]
+print(('[%s]' % host if ':' in host else host) + ':' + str(u.port or 80))
+PY
+        ) || return 1
+    fi
+    jq -nc --arg listen "${WEB_LISTEN_ADDR:-127.0.0.1}:${WEB_LISTEN_PORT:-15080}" \
+        --argjson hosts "$(web_hostnames | jq -Rsc 'split("\n") | map(select(length > 0))')" \
+        --arg path "${WEB_BASE_PATH:-}" --arg carrier "${WEB_CARRIER:-websocket}" \
+        --arg trusted "${WEB_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}" --arg decoy "$_decoy" \
+        '{listen:$listen,hosts:$hosts,carrier:$carrier,trusted_proxies:($trusted|split(",")),decoy:$decoy}
+        + (if $path == "" then {} else {base_path:$path} end)'
+}
+
+mtdd_web_prepare_decoy() {
+    [ "${WEB_DECOY_MODE:-empty}" != http_upstream ] || return 0
+    local _arch _bin _root
+    _arch=$(_front_arch) || return 1
+    _bin=$(_front_static_bin)
+    if [ ! -x "$_bin" ]; then
+        mkdir -p "${_bin%/*}" || return 1
+        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$_bin" \
+            && chmod 755 "$_bin" || return 1
+    fi
+    _root=$(web_effective_decoy_dir)
+    # Пути проверяются WEB-валидатором до записи unit.
+    [[ "$_root" != *$'\n'* && "$_root" != *'"'* && "$_root" != *'%'* && "$_root" != *'\\'* ]] || return 1
+    cat > /etc/systemd/system/mtproxyl-web-decoy.service <<EOF
+[Unit]
+Description=MTProxyL WEB decoy
+After=network.target
+
+[Service]
+ExecStart=${_bin} -listen 127.0.0.1:15081 -root "${_root}"
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload && systemctl enable mtproxyl-web-decoy.service >/dev/null 2>&1 \
+        && systemctl restart mtproxyl-web-decoy.service
+}
+
+mtdd_web_links() {
+    local _name="${1:-}" _url
+    _url=/v1/users
+    [ -z "$_name" ] || _url="/v1/users/${_name}/links"
+    if [ -n "$_name" ]; then
+        _mtdd_call GET "$_url" | jq -r '.links.web[]?.native'
+        return "${PIPESTATUS[0]}"
+    fi
+    local _names _n _doc
+    _names=$(_mtdd_call GET /v1/users) || return 1
+    while IFS= read -r _n; do
+        [ -n "$_n" ] || continue
+        _doc=$(_mtdd_call GET "/v1/users/${_n}/links") || return 1
+        jq -r --arg name "$_n" '.links.web[]? | "\($name): \(.native)"' <<< "$_doc"
+    done < <(jq -r '.users[]?.name' <<< "$_names")
+}
+
+engine_web_snapshot() {
+    local _to="$1" _file="${INSTALL_DIR}/cache/engine-web-${1}.conf" _entry _key _tmp
+    mkdir -p "${_file%/*}" || return 1
+    _tmp=$(mktemp "${_file}.XXXXXX") || return 1
+    chmod 600 "$_tmp"
+    for _key in WEB_ENABLED PROXY_MODE; do printf '%s=%q\n' "$_key" "${!_key:-}"; done > "$_tmp"
+    for _entry in "${_WEB_SETTABLE[@]}"; do
+        _key="${_entry%%|*}"
+        printf '%s=%q\n' "$_key" "${!_key:-}"
+    done >> "$_tmp"
+    mv -f "$_tmp" "$_file"
+}
+
+engine_web_changes() {
+    local _to="$1"
+    if [ -f "${INSTALL_DIR}/cache/engine-web-${_to}.conf" ]; then
+        echo "Восстановление сохранённых WEB-настроек ${_to}"
+    elif [ "$_to" = mtdd ] && [ "${WEB_ENABLED:-false}" = true ]; then
+        case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) echo 'Смена carrier на websocket' ;; esac
+        [ -z "${WEB_CARRIERS:-}" ] || echo 'Отключение списка перебора carrier'
+        [ "${WEB_SECRET_MODE:-dd}" = dd ] || echo 'WEB-ссылки с представлением секрета dd'
+        [[ "${WEB_HOSTS:-}" != *'*'* ]] || echo 'Удаление шаблонов из списка дополнительных WEB-доменов'
+    fi
+}
+
+engine_web_restore() {
+    local _to="$1" _file="${INSTALL_DIR}/cache/engine-web-${1}.conf"
+    if [ -f "$_file" ]; then
+        # Файл создаётся только root, значения записываются через printf %q.
+        source "$_file"
+    elif [ "$_to" = mtdd ]; then
+        case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) WEB_CARRIER=websocket ;; esac
+        WEB_CARRIERS=""; WEB_SECRET_MODE=dd
+        WEB_DEBUG=false; WEB_DEBUG_SIDEBAND=false
+        WEB_HOSTS=$(printf '%s' "${WEB_HOSTS:-}" | tr ',' '\n' | awk 'NF && index($0,"*")==0' | paste -sd, -)
+    fi
+}
+
+engine_web_switch_blockers() {
+    declare -F web_is_enabled >/dev/null && web_is_enabled || return 0
+    declare -F web_can_disable >/dev/null && ! web_can_disable || return 0
+    if ! (engine_web_restore "$1"; web_is_enabled); then
+        echo 'Возврат к профилю без WEB требует сначала освободить общий порт внешнего HAProxy'
+    fi
+    return 0
+}
+
+engine_web_prepare_start() {
+    if declare -F web_is_enabled >/dev/null && web_is_enabled; then return 0; fi
+    if [ "${SELFMASK_ENABLED:-false}" = true ]; then
+        _selfmask_configure_nginx && systemctl restart "$(front_service)" || return 1
+    elif declare -F front_stop >/dev/null; then
+        front_stop || return 1
+    fi
+    return 0
+}
+
+mtdd_web_target_snapshot_path() { echo "${INSTALL_DIR}/cache/mtdd-web-target-before.json"; }
+
+mtdd_web_target_write() {
+    local _snapshot _defaults _tmp _created=false
+    _snapshot=$(mtdd_web_target_snapshot_path)
+    _defaults=$(mtdd_web_defaults_json) || return 1
+    mkdir -p "${_snapshot%/*}" || return 1
+    if [ ! -f "$_snapshot" ]; then
+        _created=true
+        (umask 077; jq '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' \
+            "$DETECTED_CONFIG_PATH" > "$_snapshot") || return 1
+    fi
+    _tmp=$(mktemp "${DETECTED_CONFIG_PATH}.web.XXXXXX") || return 1
+    jq --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
+        --argjson private "${WEB_MTPROXY_PORT:-15443}" \
+        --argjson shared "$(web_layout_is_split && echo false || echo true)" '
+        .web = ((.web // {} | del(.base_path)) + $defaults + {enabled:true}) |
+        .modes = (((.modes // ["ee"]) | map(select(. != "web"))) + ["web"]) |
+        if $shared then .proxy_host="127.0.0.1" | .proxy_port=$private | .public_port=$port |
+            .proxy_protocol=true | .proxy_protocol_allow=["127.0.0.1/32","::1/128"] else . end' \
+        "$DETECTED_CONFIG_PATH" > "$_tmp" && mtdd_config_write_file "$_tmp"
+    local _rc=$?
+    rm -f "$_tmp"
+    if [ "$_rc" -ne 0 ] && [ "$_created" = true ]; then rm -f "$_snapshot"; fi
+    return $_rc
+}
+
+mtdd_web_target_unwrite() {
+    local _snapshot _tmp
+    _snapshot=$(mtdd_web_target_snapshot_path)
+    [ -s "$_snapshot" ] || { log_error "Нет сохранённых настроек цели до WEB"; return 1; }
+    _tmp=$(mktemp "${DETECTED_CONFIG_PATH}.web.XXXXXX") || return 1
+    jq --slurpfile before "$_snapshot" 'reduce ($before[0] | to_entries[]) as $p (.;
+        if $p.value == null then del(.[$p.key]) else .[$p.key]=$p.value end)' \
+        "$DETECTED_CONFIG_PATH" > "$_tmp" && mtdd_config_write_file "$_tmp"
+    local _rc=$?
+    rm -f "$_tmp"
+    return $_rc
+}
+
+mtdd_web_target_status() {
+    jq --arg version "$(web_engine_version)" '{enabled:(if has("modes") then (.modes|index("web")!=null) else (.web.enabled//false) end),
+        engine_kind:"mtdd",engine_version:$version,proxy_mode:"target",mtproto_enabled:((.modes//["ee"])|any(.!="web")),
+        frontend:"target",owner:"target",reanimator:true,hosts:(.web.hosts//[.tls_domain]),
+        domain:(.web.hosts[0]//.tls_domain//""),carrier:(.web.carrier//"websocket"),carriers:"",carriers_supported:false,
+        secret_mode:"dd",base_path:(.web.base_path//""),base_path_saved:(.web.base_path//""),path_supported:true,
+        hosts_supported:true,public_port:(.public_port//.proxy_port),proxy_port:.proxy_port,
+        listen_port:0,tls_port:0,mtproxy_port:0,layout:"target",decoy_mode:"http_upstream",decoy_dir:"",
+        debug:false,sideband:false,problems:"",haproxy_ready:false,haproxy_cert:"",public_addr:(.public_host//"")}' "$DETECTED_CONFIG_PATH"
+}
+
+web_mtdd_native_tls() {
+    web_is_mtdd || return 1
+    local _config="${DETECTED_CONFIG_PATH:-}"
+    if mtdd_mgr_active; then _config="$MTDD_MGR_TUNE"; fi
+    [ -s "$_config" ] && jq -e '(.web.tls_cert_path // "") != "" and (.web.tls_key_path // "") != ""' "$_config" >/dev/null 2>&1
+}
+
+mtdd_web_tls_validate() {
+    local _cert="$1" _key="$2" _user _mask=true
+    [[ "$_cert" = /* && "$_key" = /* && "$_cert" != *$'\n'* && "$_key" != *$'\n'* ]] \
+        && [ -r "$_cert" ] && [ -r "$_key" ] || { log_error 'Укажите абсолютные пути читаемых PEM-файлов'; return 1; }
+    if web_is_reanimator; then _mask=$(mtdd_cfg_get masking); else _mask="${MASKING_ENABLED:-true}"; fi
+    [ "$_mask" != false ] || { log_error 'Встроенный TLS mtdd требует включённой маскировки'; return 1; }
+    openssl x509 -in "$_cert" -noout -checkend 0 >/dev/null 2>&1 && openssl pkey -in "$_key" -noout >/dev/null 2>&1 \
+        || { log_error 'Проверьте PEM-файлы и срок действия сертификата'; return 1; }
+    local _cert_pub _key_pub
+    _cert_pub=$(openssl x509 -in "$_cert" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)
+    _key_pub=$(openssl pkey -in "$_key" -pubout -outform DER 2>/dev/null | sha256sum)
+    [ "$_cert_pub" = "$_key_pub" ] || { log_error 'Сертификат и приватный ключ не совпадают'; return 1; }
+    _user="${MTDD_MGR_USER:-root}"
+    if web_is_reanimator; then _user=$(systemctl show "${MTDD_UNIT:-mtdd.service}" -p User --value 2>/dev/null); _user="${_user:-root}"; fi
+    runuser -u "$_user" -- test -r "$_cert" && runuser -u "$_user" -- test -r "$_key" \
+        || { log_error "Пользователь ${_user} должен читать оба PEM-файла"; return 1; }
+    { [ -d /sys/module/tls ] || modprobe tls 2>/dev/null; } || { log_error 'Ядро не поддерживает TLS/kTLS'; return 1; }
+}
+
+mtdd_web_prepare_tls() {
+    web_mtdd_native_tls || return 0
+    local _config="${DETECTED_CONFIG_PATH:-}" _cert _key
+    mtdd_mgr_active && _config="$MTDD_MGR_TUNE"
+    _cert=$(jq -r '.web.tls_cert_path' "$_config"); _key=$(jq -r '.web.tls_key_path' "$_config")
+    mtdd_web_tls_validate "$_cert" "$_key" || return 1
+    mkdir -p /etc/modules-load.d && printf 'tls\n' > /etc/modules-load.d/mtproxyl-web-tls.conf
+}
+
+_mtdd_web_tls_apply() {
+    local _cert="${1:-}" _key="${2:-}"
+    if [ "$_cert" = off ]; then
+        mtdd_config_set 'web.tls_cert_path=@unset' 'web.tls_key_path=@unset' || return 1
+    else
+        mtdd_config_set "web.tls_cert_path=$(jq -nc --arg v "$_cert" '$v')" \
+            "web.tls_key_path=$(jq -nc --arg v "$_key" '$v')" || return 1
+    fi
+    if web_is_enabled; then web_enable; else log_info 'Настройки TLS сохранены; применятся при включении WEB'; fi
+}
+
+mtdd_web_tls() {
+    if web_is_reanimator && web_target_foreign_web && ! _web_target_has_block; then
+        log_error 'WEB цели настроен отдельно; управляйте TLS в конфиге цели'
+        return 1
+    fi
+    web_is_mtdd || { log_error 'Встроенный TLS доступен у mtdd'; return 1; }
+    [ "${1:-}" = off ] || mtdd_web_tls_validate "${1:-}" "${2:-}" || return 1
+    local _backup _config="${DETECTED_CONFIG_PATH:-}" _rc
+    mtdd_mgr_active && _config="$MTDD_MGR_CONFIG"
+    _backup=$(mktemp -d) || return 1
+    cp -p "$_config" "${_backup}/config" || { rm -rf "$_backup"; return 1; }
+    if mtdd_mgr_active && [ -f "$MTDD_MGR_TUNE" ]; then cp -p "$MTDD_MGR_TUNE" "${_backup}/tune"; fi
+    _mtdd_web_tls_apply "$@"; _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+        cp -p "${_backup}/config" "$_config"
+        if mtdd_mgr_active; then
+            if [ -f "${_backup}/tune" ]; then cp -p "${_backup}/tune" "$MTDD_MGR_TUNE"; else rm -f "$MTDD_MGR_TUNE"; fi
+        fi
+        if web_is_enabled; then web_enable >/dev/null 2>&1 || log_error 'Не удалось восстановить WEB после ошибки TLS'; fi
+    fi
+    rm -rf "$_backup"
+    return "$_rc"
+}
+
+mtdd_web_tls_port() {
+    if web_layout_is_split; then
+        web_is_reanimator && web_target_public_port || echo "${PROXY_PORT:-443}"
+    else
+        echo "${WEB_MTPROXY_PORT:-15443}"
+    fi
+}
+
+mtdd_web_tls_haproxy_config() {
+    local _pp=send-proxy
+    web_layout_is_split && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=""
+    cat <<EOF
+frontend mtproxyl_native_web
+    bind :443
+    mode tcp
+    timeout client 300s
+    default_backend mtproxyl_native_web
+
+backend mtproxyl_native_web
+    mode tcp
+    timeout connect 5s
+    timeout server 300s
+    server mtdd 127.0.0.1:$(mtdd_web_tls_port) ${_pp}
+EOF
+}
+
+mtdd_web_cleanup() {
+    systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/mtproxyl-web-decoy.service /etc/modules-load.d/mtproxyl-web-tls.conf
+    systemctl daemon-reload >/dev/null 2>&1 || true
+}

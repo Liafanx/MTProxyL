@@ -1,0 +1,104 @@
+#!/bin/bash
+# WEB-конфиг, вложенные параметры и ссылки, включая установленный бинарник mtdd.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+export INSTALL_DIR="$t/install"
+mkdir -p "$INSTALL_DIR"
+VERSION=test
+for lib in colors utils settings detect mtdd mtdd_mgr mtdd_web config docker binengine selfmask front api web expert_catalog expert_mode mtdd_expert; do
+    source "$repo/lib/$lib.sh" || true
+done
+MTPROXYL_MODE=manager; ENGINE_KIND=mtdd
+PROXY_PORT=443; PROXY_API_PORT=29091; PROXY_METRICS_PORT=29090
+PROXY_DOMAIN=example.org; CUSTOM_IP=203.0.113.10
+PROXY_MODE=combined; WEB_ENABLED=true
+WEB_DOMAIN=web.example.org; WEB_HOSTS=second.example.org
+WEB_CARRIER=websocket; WEB_SECRET_MODE=dd; WEB_BASE_PATH=app/sync
+WEB_LISTEN_PORT=25080; WEB_MTPROXY_PORT=25443; WEB_LAYOUT=shared
+MTDD_MGR_DIR="$t/mtdd"; MTDD_MGR_CONFIG="$t/mtdd/config.json"
+MTDD_MGR_TUNE="$t/mtdd/tune.json"; MTDD_MGR_ENV="$t/mtdd/credentials.env"
+MTDD_MGR_STATE="$t/state"
+mkdir -p "$MTDD_MGR_DIR" "$MTDD_MGR_STATE"
+_mtdd_mgr_prepare_dirs() { :; }
+chown() { :; }
+proxy_public_host() { echo 203.0.113.10; }
+get_public_ip() { echo 203.0.113.10; }
+proxy_link_port() { echo 443; }
+_mtdd_mgr_upstream_rows() { :; }
+_mtdd_mgr_route_state() { echo '0|'; }
+mtdd_mgr_names() { :; }
+mtdd_mgr_ctx() { :; }
+if [ -n "${MTPROXYL_TEST_MTDD_BIN:-}" ]; then
+    MTDD_MGR_BIN="$MTPROXYL_TEST_MTDD_BIN"
+else
+    MTDD_MGR_BIN="$t/bin"
+    printf '#!/bin/sh\nexit 0\n' > "$MTDD_MGR_BIN"
+    chmod +x "$MTDD_MGR_BIN"
+fi
+printf 'MTDD_API_TOKEN=%064d\n' 1 > "$MTDD_MGR_ENV"
+generate_mtdd_config
+jq -e '.modes == ["ee","web"] and .proxy_host == "127.0.0.1" and .proxy_port == 25443 and .public_port == 443 and .proxy_protocol == true and .web.hosts == ["web.example.org","second.example.org"] and .web.base_path == "app/sync" and .web.decoy == "127.0.0.1:15081"' "$MTDD_MGR_CONFIG" >/dev/null
+mtdd_config_set 'web.long_poll_seconds=30' 'shaping.media_upload.user_kbps=2000'
+jq -e '.web.long_poll_seconds == 30 and .web.carrier == "websocket" and .shaping.media_upload.user_kbps == 2000' "$MTDD_MGR_CONFIG" >/dev/null
+mtdd_config_set 'shaping.media_download.total_kbps=16000'
+mtdd_config_set 'shaping.media_upload.user_kbps=@unset'
+jq -e '.shaping.media_download.total_kbps == 16000 and (.shaping.media_upload|has("user_kbps")|not)' "$MTDD_MGR_CONFIG" >/dev/null
+PROXY_MODE=web
+generate_mtdd_config
+jq -e '.modes == ["web"] and .proxy_protocol == false and .web.enabled == true' "$MTDD_MGR_CONFIG" >/dev/null
+PROXY_MODE=combined; WEB_LAYOUT=split; PROXY_PORT=8443
+generate_mtdd_config
+jq -e '.proxy_port == 8443 and .modes == ["ee","web"] and (.proxy_protocol//false) == false' "$MTDD_MGR_CONFIG" >/dev/null
+# Корень WEB и подпуть должны приниматься до переключения движка.
+for WEB_BASE_PATH in '' app/sync; do
+    for PROXY_MODE in combined web; do
+        for WEB_LAYOUT in shared split; do
+            generate_mtdd_config
+            jq -e --arg path "$WEB_BASE_PATH" 'if $path == "" then (.web|has("base_path")|not) else .web.base_path == $path end' "$MTDD_MGR_CONFIG" >/dev/null
+        done
+    done
+done
+WEB_LAYOUT=split
+WEB_ENABLED=false; PROXY_MODE=mtproto
+generate_mtdd_config
+jq -e '(.web.enabled//false) == false and (.modes//["ee"]) == ["ee"]' "$MTDD_MGR_CONFIG" >/dev/null
+if [ -n "${MTPROXYL_TEST_MTDD_BIN:-}" ]; then
+    if mtdd_config_set 'web.long_poll_seconds=61' >/dev/null 2>&1; then echo 'FAIL invalid WEB limit accepted'; exit 1; fi
+    jq -e '.web.long_poll_seconds == 30' "$MTDD_MGR_CONFIG" >/dev/null
+fi
+_MTDD_SECTIONS=web
+catalog=$(mtdd_expert_catalog_json)
+jq -e 'any(.[]; .key == "web.long_poll_seconds") and any(.[]; .key == "web.hosts" and .managed == true)' <<< "$catalog" >/dev/null
+# Родной WEB цели: возврат прежних полей сохраняет независимые изменения.
+MTPROXYL_MODE=reanimator; DETECTED_MODE=mtdd
+DETECTED_CONFIG_PATH="$t/target.json"; BACKUP_DIR="$t/backups"
+MTDD_BIN_DEFAULT="$MTDD_MGR_BIN"; MTDD_ENV_DEFAULT="$MTDD_MGR_ENV"
+systemctl() { return 1; }
+cp "$MTDD_MGR_CONFIG" "$DETECTED_CONFIG_PATH"
+web_target_public_port() { echo 443; }
+WEB_LAYOUT=shared
+before=$(jq -Sc '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' "$DETECTED_CONFIG_PATH")
+mtdd_web_target_write >/dev/null
+jq -e '.modes == ["ee","web"] and .proxy_port == 25443 and .public_port == 443 and .web.enabled == true' "$DETECTED_CONFIG_PATH" >/dev/null
+# Очистка прежнего подпути цели включает WEB в корне и сохраняет прочий tuning.
+WEB_BASE_PATH=''
+mtdd_web_target_write >/dev/null
+jq -e '(.web|has("base_path")|not) and .web.long_poll_seconds == 30' "$DETECTED_CONFIG_PATH" >/dev/null
+WEB_BASE_PATH=app/sync
+mtdd_web_target_write >/dev/null
+jq -e '.web.base_path == "app/sync"' "$DETECTED_CONFIG_PATH" >/dev/null
+mtdd_config_set workers=2 >/dev/null
+mtdd_web_target_unwrite >/dev/null
+after=$(jq -Sc '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' "$DETECTED_CONFIG_PATH")
+[ "$before" = "$after" ]
+jq -e '.workers == 2' "$DETECTED_CONFIG_PATH" >/dev/null
+# Частные WEB-профили возвращают исходные значения каждого движка.
+WEB_ENABLED=true; WEB_CARRIER=stream; WEB_CARRIERS=stream,websocket; WEB_SECRET_MODE=plain
+engine_web_snapshot telemt
+engine_web_restore mtdd
+[ "$WEB_CARRIER" = websocket ] && [ -z "$WEB_CARRIERS" ] && [ "$WEB_SECRET_MODE" = dd ]
+engine_web_restore telemt
+[ "$WEB_CARRIER" = stream ] && [ "$WEB_CARRIERS" = stream,websocket ] && [ "$WEB_SECRET_MODE" = plain ]
+printf 'OK mtdd_web%s\n' "${MTPROXYL_TEST_MTDD_BIN:+ (real binary)}"

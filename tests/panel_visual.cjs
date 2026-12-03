@@ -46,8 +46,10 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 }));
 
 async function mock(page) {
-  const mtdd = process.argv.includes('--mtdd');
+  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web');
+  const engineSwitch = process.argv.includes('--engine-switch');
   const state = {
+  engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false,
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
@@ -142,7 +144,7 @@ async function mock(page) {
       data = { output: 'Конфиг сохранён' };
     }
     else if (url.pathname.endsWith('/mtproxyl/status')) {
-      data = mtdd ? { enabled: true, mode: 'manager', engine_kind: 'mtdd' } : { enabled: false };
+      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : mtdd ? { enabled: true, mode: 'manager', engine_kind: 'mtdd' } : { enabled: false };
       if (state.vlessOperation?.phase === 'running') {
         if (!state.vlessStatusInterrupted) {
           state.vlessStatusInterrupted = true;
@@ -151,7 +153,24 @@ async function mock(page) {
         state.vlessEnabled = state.vlessOperation.name === 'vless:on';
         state.vlessOperation = { ...state.vlessOperation, phase: 'done', output: 'Выход переключён' };
       }
-      data.operation = state.vlessOperation ?? { phase: 'idle' };
+      data.operation = state.engineOperation ?? state.vlessOperation ?? { phase: 'idle' };
+    }
+    else if (url.pathname.endsWith('/mtproxyl/engine/kind/plan')) data = {
+      from:state.engineKind, to:url.searchParams.get('kind'), blockers:state.engineBlockers,
+      changes:['Смена carrier на websocket'],
+    };
+    else if (url.pathname.endsWith('/mtproxyl/engine/kind')) {
+      const body=route.request().postDataJSON();
+      state.engineSwitchPosts.push(body);
+      state.engineKind=body.kind;
+      state.engineOperation={phase:'done',name:'engine:kind',output:'Движок сменён'};
+      data={...state.engineOperation,phase:'running'};
+    }
+    else if (url.pathname.endsWith('/mtproxyl/engine/versions')) {
+      if (state.engineVersionsUnavailable) {
+        await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({ok:false,error:{message:'Не удалось получить версии движка'}})});return;
+      }
+      data={current:state.engineKind==='mtdd'?'1.0.1':'3.5.17',backend:'binary',binary:true,releases:[],local:[],supported:false,reason:'Нет службы движка'};
     }
     else if (url.pathname.endsWith('/mtproxyl/mtdd/suspects')) {
       if (route.request().method() === 'POST') {
@@ -235,6 +254,11 @@ async function mock(page) {
       if (state.statsWait) await state.statsWait;
       data = users.map((user) => ({ label: user.username, total_bytes: 7e9, ip_history: [] }));
     }
+    else if (url.pathname.endsWith('/mtproxyl/expert')) data = [
+      {section:'web', key:'web.enabled', type:'bool', default:'false', validator:'bool', description:'Включение WEB', hint:'Настройка MTProxyL', managed:true, current:'true', override:'', has_override:false},
+      {section:'web', key:'web.long_poll_seconds', type:'int', default:'25', validator:'range:1:60', description:'Тайм-аут long poll', hint:'1–60', hot_reload:false, override:'', has_override:false},
+      {section:'web', key:'web.users', type:'json', default:'[]', validator:'custom:_mtdd_valid_json', description:'Пользователи WEB', hint:'JSON', hot_reload:false, override:'', has_override:false},
+    ];
     else if (url.pathname.endsWith('/mtproxyl/web')) data = {
       enabled: true, domain: 'web.example.com', hosts: ['web.example.com', 'alt.example.com'],
       hosts_supported: true, secret_mode: 'dd', mtproto_enabled: true,
@@ -488,6 +512,45 @@ async function checkWarpMTU(page, state, width) {
   console.log(`WARP MTU and panel badge ${width}: ok`);
 }
 
+async function checkEngineSwitch(page, state, width) {
+  await page.goto(`${base}/update`);
+  const card=page.getByRole('region',{name:'Смена движка'});
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByText('Смена carrier на websocket',{exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[], 'preview submitted a switch');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), `engine dialog overflow ${width}`);
+  await page.screenshot({path:path.join(output, `engine-switch-dialog-${width}.png`)});
+  await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+  assert.deepEqual(state.engineSwitchPosts,[], 'cancel submitted a switch');
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).click();
+  await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true}]);
+  state.engineBlockers=['Включён режим супер эксперта'];
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
+  await dialog.getByText(state.engineBlockers[0],{exact:true}).waitFor();
+  assert(await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).isDisabled());
+  assert.equal(state.engineSwitchPosts.length,1);
+  await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
+  state.engineBlockers=[];
+  await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
+  await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
+  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true},{kind:'telemt',confirm:true}]);
+  state.engineVersionsUnavailable=true;
+  await page.reload();
+  await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
+  await page.getByText(/Не удалось получить версии движка/).waitFor();
+  await card.screenshot({path:path.join(output, `engine-switch-${width}.png`)});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), `engine card overflow ${width}`);
+  state.engineMode='reanimator';
+  await page.reload();
+  await page.getByRole('heading',{name:'Версия движка',exact:true}).waitFor();
+  assert.equal(await card.count(),0,'engine switch shown in Reanimator');
+  console.log(`panel engine switch ${width}: ok`);
+}
+
 async function checkWeb(page, state, width) {
   await page.goto(`${base}/web`);
   await page.getByText('web.example.com, alt.example.com', { exact: true }).waitFor();
@@ -725,10 +788,68 @@ async function checkMtdd(page, state, width) {
   console.log(`panel mtdd ${width}: ok`);
 }
 
+async function checkSelfmask(page, width) {
+  const writes = [];
+  let operation = { phase: 'idle' };
+  let failVerification = false;
+  const status = { enabled: false, domain: 'old.example.org', site_source: 'stub',
+    site_dir: '/var/www/example-mask', backend_port: 8444, cert_mode: 'letsencrypt',
+    auto_renew: false, nginx_conf: '/opt/example/nginx.conf', nginx_conf_exists: false,
+    nginx_custom_enabled: false, nginx_custom_active: false, cert_found: false,
+    pq_nginx_active: false, front: 'nginx', front_title: 'nginx' };
+  const params = [
+    { key: 'SELFMASK_DOMAIN', value: status.domain, validator: 'custom:domain', description: 'Домен сайта-заглушки' },
+    { key: 'SELFMASK_CERT_MODE', value: 'letsencrypt', validator: 'enum:letsencrypt,selfsigned', description: 'Тип сертификата' },
+    { key: 'SELFMASK_SITE_SOURCE', value: 'stub', validator: 'custom:template', description: 'Источник сайта' },
+  ];
+  const reply = (route, data, code = 200) => route.fulfill({ status: code, json: { ok: true, data } });
+  await page.route('**/api/mtproxyl/status', route => reply(route, { enabled: true, mode: 'manager', operation }));
+  await page.route('**/api/mtproxyl/selfmask', route => reply(route, status));
+  await page.route('**/api/mtproxyl/selfmask/params', route => {
+    if (route.request().method() === 'POST') {
+      const change = route.request().postDataJSON();
+      writes.push(change.key);
+      params.find(p => p.key === change.key).value = change.value;
+      if (change.key === 'SELFMASK_DOMAIN') status.domain = change.value;
+      if (change.key === 'SELFMASK_CERT_MODE') status.cert_mode = change.value;
+      return reply(route, { output: 'Сохранено' });
+    }
+    return reply(route, params);
+  });
+  await page.route('**/api/mtproxyl/selfmask/apply', route => {
+    writes.push('apply');
+    const name = 'selfmask:apply';
+    status.enabled = true;
+    status.nginx_conf_exists = true;
+    status.cert_found = true;
+    status.pq_nginx_active = !failVerification;
+    operation = failVerification
+      ? { phase: 'failed', name, error: 'Selfmask не прошёл проверку', output: 'Локальная заглушка недоступна' }
+      : { phase: 'done', name, output: 'Selfmask настроен' };
+    return reply(route, { phase: 'running', name }, 202);
+  });
+  await page.goto(`${base}/selfmask`);
+  await page.getByText('SELFMASK_DOMAIN', { exact: true }).locator('../..').locator('input').fill('mask.example.org');
+  await page.getByText('SELFMASK_CERT_MODE', { exact: true }).locator('../..').locator('select').selectOption('selfsigned');
+  await page.getByRole('button', { name: 'Сохранить и применить', exact: true }).click();
+  await page.getByText('Selfmask настроен', { exact: true }).waitFor();
+  assert.deepEqual(writes, ['SELFMASK_DOMAIN', 'SELFMASK_CERT_MODE', 'apply']);
+  failVerification = true;
+  await page.getByRole('button', { name: 'Применить', exact: true }).click();
+  await page.getByText('Selfmask не прошёл проверку', { exact: true }).waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Selfmask overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `selfmask-${width}.png`), fullPage: true });
+  console.log(`panel Selfmask ${width}: ok`);
+}
+
 async function checkZapret2(page, width) {
+  const budgetParams = ['IN', 'OUT'].map((direction) => ({
+    key: `ZAPRET2_V3_${direction}_BYTES`, value: '12288', validator: 'range:0:1048576',
+    description: `Бюджет v3 ${direction === 'IN' ? 'клиент → сервер' : 'сервер → клиент'}, байт (0 — без потолка)`,
+  }));
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
-    v3_hold: '500', v3_total: '55296', v3_chop: '92' };
+    ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -738,7 +859,7 @@ async function checkZapret2(page, width) {
     reply(route, { enabled: true, mode: width < 600 ? 'reanimator' : 'manager', operation }));
   await page.route('**/api/mtproxyl/nft', (route) => reply(route, {
     nft: { enabled: false, mode: 'classic', service_active: false }, ios_fix_v1: { enabled: false },
-    ios_fix_v2: { enabled: false }, meko_opt: { applied: false }, params: [],
+    ios_fix_v2: { enabled: false }, meko_opt: { applied: false }, params: budgetParams,
     zapret2: old ? { applied: true, service_active: true, profile: 'v2' } : zapret2,
   }));
   await page.route('**/api/mtproxyl/nft/zapret2/exclusions', (route) => reply(route, entries));
@@ -752,6 +873,7 @@ async function checkZapret2(page, width) {
       zapret2.v3_hold = String(change.hold);
       zapret2.v3_total = String(change.total);
       zapret2.v3_chop = String(change.chop);
+      zapret2.v3_other_fragment = change.other_fragment;
     }
     if (change.action === 'add') entries = ['192.0.2.0/24'];
     if (change.action === 'remove') entries = [];
@@ -761,6 +883,15 @@ async function checkZapret2(page, width) {
   });
 
   await page.goto(`${base}/nft`);
+  const parameters = page.getByRole('button', { name: 'Настройки: Zapret2', exact: true });
+  await parameters.click();
+  for (const parameter of budgetParams) {
+    const row = page.getByText(parameter.key, { exact: true }).locator('../..');
+    assert.equal(await row.locator('input').inputValue(), '12288');
+  }
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `queue budgets overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `zapret2-budgets-${width}.png`), fullPage: true });
+  await parameters.click();
   await page.getByRole('button', { name: 'Zapret2 v2', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v2' }).waitFor();
   const release = page.getByLabel('Порог освобождения окна, байт');
@@ -782,11 +913,19 @@ async function checkZapret2(page, width) {
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
   await page.getByLabel('Окно SYN+ACK, байт').fill('600');
   await page.getByLabel('Фрагмент ответа, байт').fill('96');
+  await page.getByLabel('Фрагментация ответа для остальных устройств').uncheck();
   await page.getByRole('button', { name: 'Сохранить параметры v3' }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v3', disabled: true }).waitFor();
   await page.getByLabel('Режим обработки').waitFor();
-  await page.getByText(/фрагментация ответа применяется ко всем клиентам/).waitFor();
+  await page.getByText(/exclude и split оставляют фрагментацию/).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3');
+  const iosMode = page.getByLabel('Режим обработки');
+  await iosMode.selectOption('bypass');
+  const saveMode = page.getByRole('button', { name: 'Сохранить режим iOS' });
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/api/mtproxyl/nft/zapret2') && response.status() === 202),
+    saveMode.click(),
+  ]);
   assert.deepEqual(changes, [
     { action: 'profile', profile: 'v2' },
     { action: 'settings', win: 768, len: 256, release_at: 1500 },
@@ -794,8 +933,16 @@ async function checkZapret2(page, width) {
     { action: 'add', entry: '192.0.2.7/24' },
     { action: 'remove', entry: '192.0.2.0/24' },
     { action: 'profile', profile: 'v3' },
-    { action: 'v3', hold: 600, total: 55296, chop: 96 },
+    { action: 'v3', hold: 600, total: 55296, chop: 96, other_fragment: 'off' },
+    { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
+  zapret2.ios = 'exclude';
+  delete zapret2.ios_bypass_supported;
+  delete zapret2.v3_other_fragment;
+  await page.reload();
+  await iosMode.waitFor();
+  assert.equal(await iosMode.locator('option[value="bypass"]').count(), 0, 'unsupported bypass hidden');
+  assert.equal(await page.getByLabel('Фрагментация ответа для остальных устройств').count(), 0, 'unsupported toggle hidden');
   old = true;
   await page.reload();
   await page.getByText('Для управления профилями и исключениями нужен MTProxyL 1.8.8 или новее.').waitFor();
@@ -832,8 +979,17 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
+        if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
+        else if (process.argv.includes('--selfmask')) await checkSelfmask(page, width);
+        else if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
+        else if (process.argv.includes('--mtdd-web')) {
+          await checkWeb(page, state, width);
+          await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();
+          await page.getByText('web.long_poll_seconds', {exact:true}).waitFor();
+          assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').locator('select').isDisabled());
+          await page.screenshot({path:path.join(output, `mtdd-web-${width}.png`), fullPage:true});
+        }
         else if (process.argv.includes('--mtdd')) { await checkMtdd(page, state, width); await checkVless(page, width); }
         else if (process.argv.includes('--warp-mtu')) await checkWarpMTU(page, state, width);
         else if (process.argv.includes('--web')) await checkWeb(page, state, width);

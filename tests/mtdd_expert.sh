@@ -13,7 +13,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 INSTALL_DIR="$t/install"; VERSION=test
 mkdir -p "$INSTALL_DIR"
 source "$repo/lib/colors.sh" || true
-for _lib in utils settings detect mtdd mtdd_mgr config docker binengine expert_catalog expert_mode mtdd_expert; do
+for _lib in utils settings detect mtdd mtdd_mgr mtdd_web config docker binengine expert_catalog expert_mode mtdd_expert; do
     source "$repo/lib/$_lib.sh" || fail "source $_lib"
 done
 SETTINGS_FILE="$INSTALL_DIR/settings.conf"; BACKUP_DIR="$t/backups"; mkdir -p "$BACKUP_DIR"
@@ -45,7 +45,7 @@ _mtdd_py() { [ "$1" = full ]; }
 generate_mtdd_config || fail "generate_mtdd_config"
 
 # ── Каталог: 27 ключей, без «|» внутри полей, все разделы известны ──
-[ "${#_MTDD_CATALOG[@]}" -eq 30 ] || fail "ключей в каталоге: ${#_MTDD_CATALOG[@]}"
+[ "${#_MTDD_CATALOG[@]}" -eq 105 ] || fail "ключей в каталоге: ${#_MTDD_CATALOG[@]}"
 for e in "${_MTDD_CATALOG[@]}"; do
     [ "$(tr -cd '|' <<< "$e" | wc -c)" -eq 7 ] || fail "лишний | в записи: $e"
     [[ " $_MTDD_SECTIONS " == *" ${e%%|*} "* ]] || fail "раздел вне списка: $e"
@@ -56,7 +56,7 @@ cat_json=$(handle_expert_command list --catalog)
 jq -e 'type == "array" and length > 0 and (.[0] | has("section") and has("key") and has("default") and has("hot_reload") and has("validator") and has("hint") and has("description") and has("override") and has("has_override"))' <<< "$cat_json" >/dev/null \
     || fail "каталог: $(head -c 300 <<< "$cat_json")"
 # masking в Manager задаёт MTProxyL — в каталоге панели его нет.
-jq -e 'map(.key) | index("masking") == null' <<< "$cat_json" >/dev/null || fail "masking в каталоге Manager"
+jq -e '.[] | select(.key == "masking") | .managed == true' <<< "$cat_json" >/dev/null || fail "masking в каталоге Manager"
 jq -e '.[] | select(.key == "me_connections_per_dc") | .hot_reload == true and .default == "16" and .validator == "range:1:24"' <<< "$cat_json" >/dev/null \
     || fail "me_connections_per_dc: $(jq -c '.[] | select(.key == "me_connections_per_dc")' <<< "$cat_json")"
 [ "$(handle_expert_command list --json)" = "[]" ] || fail "оверрайдов нет, а list --json: $(handle_expert_command list --json)"
@@ -122,7 +122,7 @@ handle_expert_command clear all >/dev/null 2>&1 || fail "clear all"
 out=$(handle_expert_command list)
 grep -qF '\033' <<< "$out" && fail "сырой escape в списке"
 grep -E ' masking ' <<< "$out" | grep -q "задаёт MTProxyL" || fail "masking не помечен: $(grep masking <<< "$out")"
-grep -E ' workers ' <<< "$out" | grep -q "0–256" || fail "нет диапазона у workers: $(grep workers <<< "$out")"
+grep -E ' workers ' <<< "$out" | grep -Eq "0–256|0\.\.256" || fail "нет диапазона у workers: $(grep workers <<< "$out")"
 # Значения читаются одним jq, а не python на каждый ключ.
 mtdd_cfg_get() { echo "mtdd_cfg_get вызван" >> "$t/calls"; }
 handle_expert_command list >/dev/null
@@ -131,7 +131,7 @@ handle_expert_command list >/dev/null
 # ── WARP: direct_fallback задаёт MTProxyL ──
 WARP_ENABLED=true
 handle_expert_command set routing direct_fallback_enabled true >/dev/null 2>&1 && fail "direct_fallback при WARP пропущен"
-handle_expert_command list --catalog | jq -e 'map(.key) | index("direct_fallback_dcs") == null' >/dev/null || fail "direct_fallback_dcs в каталоге при WARP"
+handle_expert_command list --catalog | jq -e '.[] | select(.key == "direct_fallback_dcs") | .managed == true' >/dev/null || fail "direct_fallback_dcs в каталоге при WARP"
 WARP_ENABLED=false
 
 echo "OK mtdd_expert"

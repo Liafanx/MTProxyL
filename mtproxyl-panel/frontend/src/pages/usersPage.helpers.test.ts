@@ -191,3 +191,12 @@ if (loadWebLinkConfig() !== null) throw new Error('битый JSON принят'
 store.set('mtproxyl.webLinkConfig', '{"enabled":"yes"}');
 if (loadWebLinkConfig() !== null) throw new Error('чужой формат принят');
 console.log('usersPage.helpers: память статуса WEB — ок');
+
+// Нативный список mtdd учитывает разрешённые пользователю режимы и хосты.
+const rawSecret = '1234567890abcdef1234567890abcdef';
+const encodedSecret = btoa(String.fromCharCode(0x70, 0xdd) + rawSecret.match(/../g)!.map((v) => String.fromCharCode(parseInt(v,16))).join('')).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+const nativeWeb = `tg://webproxy?server=web.example.org&port=443&secret=${encodedSecret}`;
+assertDeepEqual(extractSecret({web:[nativeWeb]}), rawSecret);
+assertDeepEqual(buildProxyLinks({web:[nativeWeb]}).map((g) => [g.label, g.links.map((v) => v.url)]), [['WEB',[nativeWeb]]]);
+assertDeepEqual(buildProxyLinks({tls:[],web:[]}).length, 0);
+console.log('usersPage.helpers: нативные WEB-ссылки mtdd — ок');

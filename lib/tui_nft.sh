@@ -875,7 +875,7 @@ tui_zapret2_menu() {
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (в v3 фрагментация ответа обязательна)"
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS}"
         else
             echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
         fi
@@ -986,6 +986,7 @@ tui_zapret2_menu() {
                         ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
                         ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
                         ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+                        ZAPRET2_V3_OTHER_FRAGMENT=on
                         ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
@@ -1052,11 +1053,11 @@ tui_zapret2_menu() {
             13)
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3 ]; then
-                    echo -e "  ${DIM}exclude/split — iOS мимо обработчика, только фрагментация ответа; normal — как обычный клиент.${NC}"
+                    echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
                 else
-                    echo -e "  ${DIM}exclude — не обрабатывать iOS, split — только дробление ServerHello, normal — как обычный клиент${NC}"
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
                 fi
-                read_line _ios "  Режим iOS (exclude/split/normal) [${ZAPRET2_IOS}]: "
+                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${ZAPRET2_IOS}]: "
                 if [ "$ZAPRET2_PROFILE" != v3 ]; then
                     read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
                 fi
@@ -1073,11 +1074,13 @@ tui_zapret2_menu() {
                 load_nft_settings
                 press_any_key ;;
             16)
-                local _hold _total _chop
+                local _hold _total _chop _other_fragment
                 read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
                 read_line _total "  Объём служебного потока, байт (0 или 4096-200000) [${ZAPRET2_V3_TOTAL}]: "
-                read_line _chop "  Фрагмент ответа, байт (0 или 32-1460) [${ZAPRET2_V3_CHOP}]: "
-                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" "${_chop:-$ZAPRET2_V3_CHOP}"
+                read_line _chop "  Размер фрагмента ответа, байт (0 — отключить для всех) [${ZAPRET2_V3_CHOP}]: "
+                read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
+                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
+                    "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
                 load_nft_settings
                 press_any_key ;;
             0|"") return ;;
@@ -1149,6 +1152,9 @@ tui_zapret2_settings() {
         local _z_inst="${ZAPRET2_INSTANCES:-auto}"
         [ "$_z_inst" = "auto" ] && _z_inst="авто → $(zapret2_instance_count)"
         echo -e "  ${DIM}[17]${NC} Экземпляры nfqws2 [${_z_inst}]  ${DIM}— по одному на ядро, очереди $(zapret2_queue_spec)${NC}"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${DIM}[18]${NC} Бюджет очереди v3, байт [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— вход/выход${NC}"
+        fi
         local _z_bridge="false"
         if zapret2_is_bridge_target; then
             _z_bridge="true"
@@ -1272,6 +1278,25 @@ tui_zapret2_settings() {
                        log_success "Docker bridge: precise (фильтр по IP контейнера)"
                        zapret2_update_config ;;
                 esac
+                press_any_key ;;
+            18)
+                if [ "$ZAPRET2_PROFILE" != v3 ]; then
+                    log_error "Бюджет в байтах доступен для v3"
+                    press_any_key; continue
+                fi
+                echo -e "  ${DIM}Учитываются заголовки, ACK и повторы. SYN/FIN/RST идут вне бюджета. 0 — без потолка.${NC}"
+                local _in_bytes _out_bytes
+                read_line _in_bytes "  Клиент → сервер, байт [${ZAPRET2_V3_IN_BYTES}]: "
+                read_line _out_bytes "  Сервер → клиент, байт [${ZAPRET2_V3_OUT_BYTES}]: "
+                _in_bytes="${_in_bytes:-$ZAPRET2_V3_IN_BYTES}"
+                _out_bytes="${_out_bytes:-$ZAPRET2_V3_OUT_BYTES}"
+                if zapret2_validate_v3_bytes "$_in_bytes" && zapret2_validate_v3_bytes "$_out_bytes"; then
+                    ZAPRET2_V3_IN_BYTES="$_in_bytes"; ZAPRET2_V3_OUT_BYTES="$_out_bytes"
+                    save_nft_settings
+                    zapret2_update_config
+                else
+                    log_error "Бюджет должен быть числом от 0 до 1048576 байт"
+                fi
                 press_any_key ;;
             17)
                 echo ""

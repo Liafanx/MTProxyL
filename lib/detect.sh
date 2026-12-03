@@ -24,7 +24,7 @@ mtdd_mgr_active() {
 }
 
 # Движок, с которым работает MTProxyL, — mtdd: в Manager или целью Reanimator.
-# Этим проверяются функции, которых у mtdd нет в любом режиме (WEB, upstream,
+# Этим проверяются функции, которых у mtdd нет в любом режиме (отпечатки TLS,
 # WARP, ad-tag на пользователя…). Пользователи и конфиг цели реаниматора
 # остаются за _target_is_mtdd: в Manager источник истины — secrets.conf.
 engine_is_mtdd() {
@@ -2051,7 +2051,7 @@ offer_install_original_telemt() {
     echo -e "  ${DIM}Можно поставить один из них официальным установщиком проекта:${NC}"
     echo ""
     echo -e "  ${DIM}[1]${NC} telemt ${DIM}(Rust; WEB Proxy, upstream'ы, WARP/AWG/донор)${NC}"
-    echo -e "  ${DIM}[2]${NC} mtdd   ${DIM}(C++; без WEB и upstream, ad-tag обязателен, только x86-64)${NC}"
+    echo -e "  ${DIM}[2]${NC} mtdd   ${DIM}(C++; MTProto и WEB, только x86-64)${NC}"
     echo -e "  ${DIM}[0]${NC} Пропустить"
     local _c; _c=$(read_choice "выбор" "1")
     case "$_c" in

@@ -58,12 +58,17 @@ web_hosts_problems() {
     local _error _h _ft _n _lim
     _error=$(_validate_web_hosts "${WEB_HOSTS:-}" 2>&1) || { printf '%s\n' "$_error"; return; }
     [ -n "${WEB_HOSTS:-}" ] || return 0
-    web_engine_at_least 3.5.15 || echo 'Список hosts требует telemt 3.5.15+; обновите движок перед применением'
+    web_is_mtdd || web_engine_at_least 3.5.15 || echo 'Список hosts требует telemt 3.5.15+; обновите движок перед применением'
     if mtproto_is_enabled && ! web_layout_is_split; then
         _ft=$(web_faketls_domain 2>/dev/null)
         while IFS= read -r _h; do
             [[ "$_ft" == $_h ]] && echo "WEB-селектор ${_h} пересекается с SNI MTProto ${_ft}: выберите другой домен или split"
         done < <(web_hostnames)
+    fi
+    if web_is_mtdd; then
+        web_has_wildcard_hosts && echo 'mtdd принимает точные WEB-домены, без шаблонов'
+        [ "$(web_exact_hostnames | wc -l)" -le 16 ] || echo 'mtdd принимает не больше 16 WEB-доменов'
+        return 0
     fi
     if web_has_wildcard_hosts; then
         [ "$(get_expert_override_value web allow_wildcard_hosts)" = true ] || echo 'Для шаблонов нужен expert set web allow_wildcard_hosts true и перезапуск движка'

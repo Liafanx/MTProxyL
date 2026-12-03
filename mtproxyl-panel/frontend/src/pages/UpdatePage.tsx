@@ -6,6 +6,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { panelApi } from '@/lib/api';
 import { panelVersionLabel, usePanelUpdate } from '@/hooks/usePanelUpdate';
 import { MtproxylUpdateCard } from '@/components/MtproxylUpdateCard';
+import { EngineSwitchCard } from '@/components/EngineSwitchCard';
 import { MtproxylEngineCard } from '@/components/MtproxylEngineCard';
 import { cn } from '@/lib/utils';
 import { RefreshCw, Download, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
@@ -595,6 +596,7 @@ export function UpdatePage() {
 
         {/* Версия движка живёт отдельно от версии скрипта: их обновляют
             независимо, и путать их — терять час на «почему не изменилось». */}
+        <EngineSwitchCard />
         <MtproxylEngineCard />
 
         {/* Auto-update settings */}

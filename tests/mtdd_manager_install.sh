@@ -33,8 +33,8 @@ for bad in "--engine-version 3.5.5" "--sni-policy drop" "--dc-restart 50" "--eng
     out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" $bad) && fail "принят ${bad}"
     [[ "$out" == *"у mtdd этого нет"* ]] || fail "${bad}: нет причины: $out"
 done
-out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --web yes --web-domain w.example.org) && fail "--web принят"
-out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --proxy-mode combined --web-domain w.example.org) && fail "--proxy-mode combined принят"
+out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --web yes --web-domain w.example.org) || fail "--web отклонён: $out"
+out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --proxy-mode combined --web-domain w.example.org) || fail "--proxy-mode combined отклонён: $out"
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --user "slow|${TAG}|1700000000|true|0|0|0|0|||4000:0") && fail "скорость 4000 бит/с принята"
 [[ "$out" == *"8192"* ]] || fail "нет причины про скорость: $out"
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --user "ok|${TAG}|1700000000|true|0|0|0|0|||16384:0") || fail "скорость 16384 отвергнута: $out"

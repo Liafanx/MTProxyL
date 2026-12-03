@@ -3,7 +3,7 @@
 
 # Что входит в бэкап. Восстанавливается только это: архив распаковывается от
 # root прямо в каталог установки и иначе мог бы подменить сам скрипт.
-_BACKUP_FILES="settings.conf secrets.conf devices.conf upstreams.conf nft-rules.conf shaping.json expert.conf expert-target.conf tunings.conf superexpert.toml nginx-custom.conf selfmask-manager.conf selfmask-reanimator.conf backup_meta.txt availability/last.json availability/history.jsonl warp/account.json quota-state/telemt.limit.json mtdd/tune.json vless/links.conf vless/subscriptions.conf vless/state.json"
+_BACKUP_FILES="settings.conf secrets.conf devices.conf upstreams.conf nft-rules.conf shaping.json expert.conf expert-target.conf tunings.conf superexpert.toml nginx-custom.conf selfmask-manager.conf selfmask-reanimator.conf backup_meta.txt availability/last.json availability/history.jsonl warp/account.json quota-state/telemt.limit.json mtdd/tune.json cache/engine-web-telemt.conf cache/engine-web-mtdd.conf cache/mtdd-web-target-before.json vless/links.conf vless/subscriptions.conf vless/state.json"
 _BACKUP_DIRS="relay_stats geoblock"
 
 # Имена из архива, которые можно распаковать. Остальные — в stderr.
@@ -327,6 +327,12 @@ migrate_export() {
             cp "${INSTALL_DIR}/vless/$f" "$tmp/vless/$f" && chmod 600 "$tmp/vless/$f" && count=$((count + 1))
         fi
     done
+    for f in mtdd/tune.json cache/engine-web-telemt.conf cache/engine-web-mtdd.conf cache/mtdd-web-target-before.json; do
+        if [ -f "${INSTALL_DIR}/$f" ]; then
+            mkdir -p "$tmp/${f%/*}"
+            cp "${INSTALL_DIR}/$f" "$tmp/$f" && chmod 600 "$tmp/$f" && count=$((count + 1))
+        fi
+    done
     if [ -d "${GEOBLOCK_CACHE_DIR}" ]; then
         cp -a "${GEOBLOCK_CACHE_DIR}" "$tmp/geoblock" && count=$((count + 1))
     fi
@@ -375,6 +381,12 @@ migrate_import() {
         fi
     done
     [ ! -d "${INSTALL_DIR}/availability" ] || chmod 700 "${INSTALL_DIR}/availability"
+    for f in mtdd/tune.json cache/engine-web-telemt.conf cache/engine-web-mtdd.conf cache/mtdd-web-target-before.json; do
+        if [ -f "$tmp/$f" ]; then
+            mkdir -p "${INSTALL_DIR}/${f%/*}"
+            cp "$tmp/$f" "${INSTALL_DIR}/$f" && chmod 600 "${INSTALL_DIR}/$f" && restored=$((restored + 1))
+        fi
+    done
     if [ -d "${tmp}/geoblock" ]; then
         mkdir -p "$GEOBLOCK_CACHE_DIR"
         cp -a "${tmp}/geoblock/." "$GEOBLOCK_CACHE_DIR/"

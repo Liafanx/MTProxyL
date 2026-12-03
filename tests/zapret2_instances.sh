@@ -13,7 +13,7 @@ fail=0
 ok() { if eval "$2"; then echo "OK $1"; else echo "FAIL $1"; fail=1; fi; }
 
 nproc() { echo 4; }
-ZAPRET2_INSTANCES=auto; ZAPRET2_QNUM=200
+ZAPRET2_PROFILE=v2; ZAPRET2_INSTANCES=auto; ZAPRET2_QNUM=200
 ok "auto по ядрам" '[ "$(zapret2_instance_count)" = 4 ] && [ "$(zapret2_queue_spec)" = 200-203 ]'
 nproc() { echo 32; }
 ok "auto не больше 8" '[ "$(zapret2_instance_count)" = 8 ]'
@@ -29,6 +29,11 @@ ok "запуск всех в фоне" '[ "$(zapret2_start_exec_lines | grep -c 
 ZAPRET2_INSTANCES=2
 zapret2_write_conf
 ok "лишние конфиги убраны" '[ ! -e "$d/etc/mtproto-2.conf" ] && [ -f "$d/etc/mtproto-1.conf" ]'
+
+ZAPRET2_PROFILE=v3
+zapret2_write_conf
+ok "v3 использует одну очередь" '[ "$(zapret2_queue_spec)" = 200 ] && [ ! -e "$d/etc/mtproto-1.conf" ]'
+ZAPRET2_PROFILE=v2
 
 zapret2_queue_in_use() { [ "$1" = 251 ]; }
 ok "ряд очередей обходит занятую" '[ "$(zapret2_find_free_range 2)" = 252 ]'

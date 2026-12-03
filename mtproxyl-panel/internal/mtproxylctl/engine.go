@@ -140,3 +140,34 @@ func (c *Client) EngineRollback(ctx context.Context, tag string) (string, error)
 	out, err := c.run(ctx, "engine", "rollback", t)
 	return stripANSI(out), err
 }
+
+// EngineKindPlan describes configuration changes required by an engine switch.
+type EngineKindPlan struct {
+	From     string   `json:"from"`
+	To       string   `json:"to"`
+	Blockers []string `json:"blockers"`
+	Changes  []string `json:"changes"`
+}
+
+func (c *Client) EngineKindPlan(ctx context.Context, kind string) (*EngineKindPlan, error) {
+	if kind != "mtdd" && kind != "telemt" {
+		return nil, fmt.Errorf("неизвестный движок %q", kind)
+	}
+	out, err := c.run(ctx, "engine", "kind", kind, "--plan")
+	if err != nil {
+		return nil, err
+	}
+	var plan EngineKindPlan
+	if err := json.Unmarshal([]byte(firstJSONLine(out)), &plan); err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+func (c *Client) EngineKindSwitch(ctx context.Context, kind string) (string, error) {
+	if kind != "mtdd" && kind != "telemt" {
+		return "", fmt.Errorf("неизвестный движок %q", kind)
+	}
+	out, err := c.run(ctx, "engine", "kind", kind, "--yes")
+	return stripANSI(out), err
+}

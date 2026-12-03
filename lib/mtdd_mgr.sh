@@ -147,6 +147,11 @@ _mtdd_mgr_route_state() {
 # сборка до квот (старый main) такой ключ не знает и не стартует.
 _mtdd_mgr_render() {
     local _out="$1" _usage="${2:-1}" _pub="" _fb_host="" _fb_port=""
+    local _web_json='{}' _web_split=false
+    if [ "${WEB_ENABLED:-false}" = true ]; then
+        _web_json=$(mtdd_web_defaults_json) || return 1
+        web_layout_is_split && _web_split=true
+    fi
     # Адрес в ссылках mtdd. Без CUSTOM_IP — прежний из конфига: иначе каждая
     # правка пользователя ходила бы в сеть, а сменившийся ответ давал бы
     # перезапуск. Заново спрашиваем при запуске (MTDD_MGR_REFRESH_IP=1).
@@ -168,6 +173,9 @@ _mtdd_mgr_render() {
     MG_DOMAIN="$_dom" MG_TAG="${AD_TAG:-}" MG_MASK="${MASKING_ENABLED:-true}" \
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
     MG_UPSTREAMS="$(_mtdd_mgr_upstream_rows)" MG_ROUTE="$(_mtdd_mgr_route_state)" \
+    MG_WEB_ENABLED="${WEB_ENABLED:-false}" MG_PROXY_MODE="${PROXY_MODE:-mtproto}" \
+    MG_WEB_SPLIT="$_web_split" \
+    MG_WEB_JSON="$_web_json" MG_WEB_MTPORT="${WEB_MTPROXY_PORT:-15443}" \
     MG_MANAGED="$MTDD_MGR_MANAGED_KEYS" \
     MG_PP="${PROXY_PROTOCOL:-false}" MG_PP_ALLOW="${PROXY_PROTOCOL_TRUSTED_CIDRS:-}" \
         python3 -I - "$_out" "$MTDD_MGR_TUNE" <<'PY'
@@ -261,6 +269,25 @@ if direct == "1":
     # Рекламный тег на нём не передаётся.
     c["direct_fallback_enabled"] = True
     c["direct_fallback_dcs"] = [1, 2, 3, 4, 5, -1, -2, -3, -4, -5]
+if e["MG_WEB_ENABLED"] == "true":
+    web = dict(c.get("web") or {})
+    web.pop("base_path", None)
+    web.update(json.loads(e["MG_WEB_JSON"]))
+    web["enabled"] = True
+    c["web"] = web
+    modes = [m for m in c.get("modes", ["ee"]) if m != "web"]
+    c["modes"] = (["web"] if e["MG_PROXY_MODE"] == "web" else modes + ["web"])
+    if e["MG_WEB_SPLIT"] != "true" or e["MG_PROXY_MODE"] == "web":
+        c["proxy_host"] = "127.0.0.1"
+        c["proxy_port"] = int(e["MG_WEB_MTPORT"])
+        c["public_port"] = port
+        c["proxy_protocol"] = e["MG_PROXY_MODE"] != "web" or bool(web.get("tls_cert_path"))
+        if c["proxy_protocol"]:
+            c["proxy_protocol_allow"] = ["127.0.0.1/32", "::1/128"]
+elif "web" in c:
+    c["web"]["enabled"] = False
+    if "modes" in c:
+        c["modes"] = [m for m in c["modes"] if m != "web"] or ["ee"]
 with open(sys.argv[1], "w") as f:
     f.write(json.dumps(c, indent=2, ensure_ascii=False) + "\n")
 PY
@@ -276,7 +303,7 @@ try:
 except (OSError, ValueError):
     print("restart"); sys.exit(0)
 new = json.load(open(sys.argv[2]))
-hot = {"me_clients_per_writer", "me_connections_per_dc", "media_user_rate_kbps", "media_total_rate_kbps"}
+hot = {"shaping", "me_connections_per_dc_total", "me_clients_per_writer", "me_connections_per_dc", "media_user_rate_kbps", "media_total_rate_kbps"}
 changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
 print("same" if not changed else ("hot" if changed <= hot else "restart"))
 PY
@@ -384,7 +411,7 @@ EOF
 # ── Бинарник ───────────────────────────────────────────────────
 # Свежий бинарник канала из ugDeDe/mtdd (sha256 по SHA256SUMS релиза).
 mtdd_mgr_fetch() {
-    local _ch="${1:-main}" _tmpd _rc=0
+    local _ch="${1:-main}" _current="${2:-}" _tmpd _rc=0 _old="" _label=""
     case "$_ch" in main|dev) ;; *) log_error "У mtdd каналы main и dev"; return 1 ;; esac
     mtdd_mgr_names
     # Не в /tmp: там бывает noexec, а скачанное запускается (--version).
@@ -392,7 +419,22 @@ mtdd_mgr_fetch() {
     _tmpd=$(mktemp -d "${MTDD_MGR_DIR}/.dl.XXXXXX") || return 1
     MTDD_FETCH_DATE=""
     if _mtdd_fetch_channel "$_ch" "$_tmpd"; then
-        mkdir -p "$MTDD_MGR_DIR"
+        if [ "$_current" = --current ] && ! _mtdd_mgr_current_binary_ok "${_tmpd}/${MTDD_ASSET}"; then
+            log_error "Сборка канала ${_ch} не поддерживает текущий конфиг MTProxyL: нужен mtdd ${MTDD_MGR_CURRENT_MIN_VERSION}+ с WEB и modes"
+            rm -rf "$_tmpd"
+            return 1
+        fi
+        if [ "$_current" = --current ] && [ -x "$MTDD_MGR_BIN" ]; then
+            _old="${_tmpd}/mtdd.prev"
+            _label=$(mtdd_mgr_version)
+            mkdir -p "${MTDD_MGR_DIR}/prev" && chmod 700 "${MTDD_MGR_DIR}/prev" \
+                && cp -p "$MTDD_MGR_BIN" "$_old" || { rm -rf "$_tmpd"; log_error 'Не удалось сохранить прежний бинарник mtdd'; return 1; }
+        fi
+        if [ -n "$_old" ]; then
+            mv -f "$_old" "${MTDD_MGR_DIR}/prev/mtdd.prev" \
+                && printf '%s\n' "$_label" > "${MTDD_MGR_DIR}/prev/mtdd.prev.label" \
+                || { rm -rf "$_tmpd"; log_error 'Не удалось сохранить прежний бинарник mtdd'; return 1; }
+        fi
         install -m 0755 "${_tmpd}/${MTDD_ASSET}" "${MTDD_MGR_BIN}.mtproxyl-new" \
             && mv -f "${MTDD_MGR_BIN}.mtproxyl-new" "$MTDD_MGR_BIN" || _rc=1
         [ $_rc -eq 0 ] && echo "$_ch" > "$MTDD_CHANNEL_FILE" 2>/dev/null
@@ -427,14 +469,40 @@ mtdd_mgr_version() {
     echo "${_v:-unknown}${_ch:+ (${_ch})}"
 }
 
+MTDD_MGR_CURRENT_MIN_VERSION="1.0.1"
+
+# Версия и проверка схемы: метки main/dev могут не совпадать с возможностями файла.
+_mtdd_mgr_current_binary_ok() {
+    local _bin="$1" _v _probe _rc
+    _v=$("$_bin" --version 2>/dev/null | sed -nE 's/^mtdd ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1)
+    [ -n "$_v" ] && _version_ge "$_v" "$MTDD_MGR_CURRENT_MIN_VERSION" || return 1
+    _probe=$(mktemp "${MTDD_MGR_DIR}/.compat.XXXXXX") || return 1
+    jq -nc --arg users "${_probe}.users" '{tls_domain:"example.org",public_host:"127.0.0.1",proxy_host:"127.0.0.1",
+        proxy_port:14443,control_host:"127.0.0.1",control_port:19090,metrics_port:0,workers:1,users_path:$users,
+        api_token_env:"MTPROXYL_MTDD_COMPAT_TOKEN",modes:["ee","web"],me_ipv6:"auto",
+        web:{enabled:true,listen:"127.0.0.1:18080",hosts:["web.example.org"],decoy:"127.0.0.1:18081"},
+        shaping:{media_download:{user_kbps:0},media_upload:{user_kbps:0}}}' > "$_probe" \
+        || { rm -f "$_probe"; return 1; }
+    MTPROXYL_MTDD_COMPAT_TOKEN="" "$_bin" --config "$_probe" --check-config >/dev/null 2>&1
+    _rc=$?
+    rm -f "$_probe"
+    return "$_rc"
+}
+
 mtdd_mgr_ensure_installed() {
     mtdd_mgr_names
-    [ -x "$MTDD_MGR_BIN" ] && return 0
+    local _current="${1:-}"
+    [ "${WEB_ENABLED:-false}" != true ] || _current=--current
+    if [ -x "$MTDD_MGR_BIN" ]; then
+        [ "$_current" = --current ] || return 0
+        _mtdd_mgr_current_binary_ok "$MTDD_MGR_BIN" && return 0
+        log_info "Установленный mtdd несовместим с новым конфигом — обновление до совместимой сборки"
+    fi
     local _ch; _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
     case "$_ch" in main|dev) ;; *) _ch=main ;; esac
     local _why; _why=$(mtdd_mgr_unsupported_reason)
     [ -z "$_why" ] || { log_error "mtdd здесь не поставить: ${_why}"; return 1; }
-    mtdd_mgr_fetch "$_ch"
+    mtdd_mgr_fetch "$_ch" "$_current"
 }
 
 # Конфиг, служба, запуск, ожидание API, пользователи.
@@ -687,7 +755,7 @@ mtdd_mgr_tune_pairs() {
     local _pair _key
     for _pair in "$@"; do
         _key="${_pair%%=*}"
-        if _mtdd_mgr_is_managed_key "$_key"; then
+        if _mtdd_mgr_is_managed_key "${_key%%.*}"; then
             log_error "${_key} — настройка MTProxyL, а не тюнинг mtdd (порт, домен, маскировка, ad-tag — mtproxyl settings)"
             return 1
         fi
@@ -704,10 +772,16 @@ except FileNotFoundError:
     tune = {}
 for pair in sys.argv[2:]:
     k, v = pair.split("=", 1)
+    target = tune
+    parts = k.split(".")
+    for part in parts[:-1]:
+        target = target.setdefault(part, {})
+        if not isinstance(target, dict):
+            raise ValueError("Объект ожидается в " + k)
     if v == "@unset":
-        tune.pop(k, None)
+        target.pop(parts[-1], None)
     else:
-        tune[k] = json.loads(v)
+        target[parts[-1]] = json.loads(v)
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     f.write(json.dumps(tune, indent=2, ensure_ascii=False) + "\n")
@@ -729,8 +803,6 @@ PY
 mtdd_mgr_switch_blockers() {
     local _why; _why=$(mtdd_mgr_unsupported_reason)
     [ -n "$_why" ] && echo "$_why"
-    { [ "${WEB_ENABLED:-false}" = true ] || [ "${PROXY_MODE:-mtproto}" != mtproto ]; } \
-        && echo "включён WEB-режим — у mtdd его нет"
     [ "${SUPEREXPERT_ENABLED:-false}" = true ] && echo "включён Супер эксперт — это конфиг telemt"
     [ -n "${MASKING_HOST:-}" ] && [ "$MASKING_HOST" != "${PROXY_DOMAIN:-}" ] && [ "${MASKING_PORT:-443}" = "${PROXY_PORT:-443}" ] \
         && echo "mask backend ${MASKING_HOST}:${MASKING_PORT:-443} на порту прокси — у mtdd порт маскировки должен отличаться от порта прокси"
@@ -790,15 +862,23 @@ engine_switch_kind() {
     check_root
     [ "${ENGINE_KIND:-telemt}" = "$_to" ] && { log_info "Движок уже ${_to}"; return 0; }
     load_secrets
-    if [ "$_to" = mtdd ]; then
-        local _b; _b=$(mtdd_mgr_switch_blockers)
-        if [ -n "$_b" ]; then
-            log_error "Перейти на mtdd сейчас нельзя:"
-            sed 's/^/    • /' <<< "$_b"
-            return 1
-        fi
+    if [ "$_yes" = --plan ]; then
+        local _blockers="" _changes
+        _blockers=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
+        _changes=$(engine_web_changes "$_to")
+        jq -nc --arg from "${ENGINE_KIND:-telemt}" --arg to "$_to" --arg blockers "$_blockers" --arg changes "$_changes" \
+            '{from:$from,to:$to,blockers:($blockers|split("\n")|map(select(length>0))),changes:($changes|split("\n")|map(select(length>0)))}'
+        return
+    fi
+    local _b; _b=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
+    if [ -n "$_b" ]; then
+        log_error "Перейти на ${_to} сейчас нельзя:"
+        sed 's/^/    • /' <<< "$_b"
+        return 1
     fi
     local _from="${ENGINE_KIND:-telemt}"
+    local _changes; _changes=$(engine_web_changes "$_to")
+    [ -z "$_changes" ] || printf '%s\n' "$_changes" | sed 's/^/    • /'
     if [ "$_yes" != "--yes" ]; then
         echo ""
         echo -e "  ${BOLD}Смена движка: ${_from} → ${_to}${NC}"
@@ -813,9 +893,9 @@ engine_switch_kind() {
         [ "${ENGINE_SERVICE_NAMING:-}" = random ] && [ -z "${MTDD_SERVICE_NAME:-}" ] \
             && MTDD_SERVICE_NAME=$(binengine_random_name)
         _engine_kind_set mtdd
-        if ! mtdd_mgr_ensure_installed; then
+        if ! mtdd_mgr_ensure_installed --current; then
             _engine_kind_set "$_from"
-            log_error "Движок не сменён: mtdd не скачался"
+            log_error "Движок не сменён: совместимую сборку mtdd подготовить не удалось"
             return 1
         fi
         _engine_kind_set "$_from"
@@ -832,10 +912,20 @@ engine_switch_kind() {
             return 1
         fi
     fi
+    engine_web_snapshot "$_from" || return 1
+    engine_web_restore "$_to"
+    _engine_kind_set "$_to"
+    if ! generate_telemt_config; then
+        _engine_kind_set "$_from"
+        engine_web_restore "$_from"
+        log_error "Новый движок не принял настройки, текущая служба продолжает работать"
+        return 1
+    fi
+    _engine_kind_set "$_from"
     local _net_was_enabled=false
     if [ "$_to" = telemt ] && { [ -f "$MTDD_NET_UNIT" ] || [ -d "$MTDD_NET_STATE" ]; }; then
         mtdd_net_is_enabled && _net_was_enabled=true
-        mtdd_net_disable || return 1
+        mtdd_net_disable || { engine_web_restore "$_from"; return 1; }
     fi
     remove_own_container || true
     # Счётчики сессии у нового движка начнутся с нуля.
@@ -845,7 +935,7 @@ engine_switch_kind() {
     # Автозапуск — до запуска, как при установке: снятие mtproxyl.service
     # зовёт «mtproxyl stop», и после старта оно остановило бы новый движок.
     install_autostart_unit >/dev/null 2>&1 || log_warn "Не удалось обновить автозапуск"
-    if run_proxy_container; then
+    if engine_web_prepare_start && run_proxy_container && { ! web_is_enabled || web_enable; }; then
         _selfmask_refresh_after_engine_switch
         shaping_restore 2>/dev/null || log_warn 'Не удалось восстановить ограничение скорости'
         log_success "Движок сменён: ${_from} → ${_to}"
@@ -854,9 +944,10 @@ engine_switch_kind() {
     log_error "${_to} не поднялся — возвращаем ${_from}"
     remove_own_container >/dev/null 2>&1 || true
     _engine_kind_set "$_from"
+    engine_web_restore "$_from"
     save_settings
     install_autostart_unit >/dev/null 2>&1 || true
-    if run_proxy_container; then
+    if engine_web_prepare_start && run_proxy_container && { ! web_is_enabled || web_enable; }; then
         _selfmask_refresh_after_engine_switch
         shaping_restore 2>/dev/null || true
         [ "$_net_was_enabled" != true ] || mtdd_net_enable || log_warn 'Не удалось вернуть сетевую оптимизацию mtdd'

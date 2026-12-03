@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 /** Версии движка (telemt или mtdd): что стоит, что лежит на диске, что опубликовано. */
 export function MtproxylEngineCard() {
-  const { enabled, mode, engineKind } = useMtproxyl();
+  const { enabled, mode, engineKind, refresh } = useMtproxyl();
   const [info, setInfo] = useState<MtproxylEngineVersions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -30,9 +30,9 @@ export function MtproxylEngineCard() {
     } finally {
       setLoading(false);
     }
-  }, [enabled]);
+  }, [enabled, engineKind]);
 
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['engine:']);
+  const { operation, start, dismiss, running } = useMtproxylOperation(() => { void refresh?.(); void load(); }, ['engine:']);
 
   useEffect(() => {
     void load();
@@ -312,7 +312,7 @@ export function MtproxylEngineCard() {
           переподключатся сами.
         </p>
 
-        <OperationProgress operation={operation} onDismiss={dismiss} />
+        <OperationProgress operation={operation?.name === 'engine:kind' ? null : operation} onDismiss={dismiss} />
         {info && (info.docker_available ?? !info.binary) && (
           <div className="rounded-md border border-border p-3 space-y-2 text-xs">
             <p className="font-medium">Очистка Docker-образов</p>

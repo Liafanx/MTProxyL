@@ -59,3 +59,39 @@ func TestValidateEngineTag(t *testing.T) {
 		}
 	}
 }
+
+func TestEngineKindPreviewAndConfirmedSwitch(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "cli")
+	body := `#!/bin/sh
+case "$*" in
+ 'engine kind mtdd --plan') echo '{"from":"telemt","to":"mtdd","blockers":[],"changes":["carrier: websocket"]}' ;;
+ 'engine kind mtdd --yes') echo changed ;;
+ 'web tls /etc/mtdd/cert.pem /etc/mtdd/key.pem') echo tls ;;
+ 'web tls off') echo frontend ;;
+ *) exit 9 ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := New(config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	plan, err := c.EngineKindPlan(context.Background(), "mtdd")
+	if err != nil || plan.To != "mtdd" || len(plan.Changes) != 1 {
+		t.Fatalf("preview: %+v %v", plan, err)
+	}
+	if _, err := c.EngineKindSwitch(context.Background(), "mtdd"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.EngineKindSwitch(context.Background(), "--yes"); err == nil {
+		t.Fatal("invalid kind accepted")
+	}
+	if _, err := c.WebTLS(context.Background(), "/etc/mtdd/cert.pem", "/etc/mtdd/key.pem", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WebTLS(context.Background(), "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WebTLS(context.Background(), "relative", "/etc/mtdd/key.pem", false); err == nil {
+		t.Fatal("relative PEM path accepted")
+	}
+}

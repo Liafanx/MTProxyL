@@ -32,7 +32,7 @@ _selfmask_panel_proxy_params() { [ -n "$PANEL" ] && echo "$PANEL"; }
 
 caddy_bin=""
 for _b in /opt/mtproxyl-caddy/bin/caddy "$(command -v caddy 2>/dev/null || true)"; do
-    [ -x "$_b" ] && "$_b" list-modules 2>/dev/null | grep -q '^layer4$' && { caddy_bin="$_b"; break; }
+    [ -x "$_b" ] && "$_b" list-modules 2>/dev/null | grep '^layer4$' >/dev/null && { caddy_bin="$_b"; break; }
 done
 haproxy_bin=""
 for _b in /opt/mtproxyl-haproxy/sbin/haproxy "$(command -v haproxy 2>/dev/null || true)"; do
@@ -142,5 +142,21 @@ FRONT_SERVER=caddy
 [ "$(front_service)" = mtproxyl-caddy.service ]
 FRONT_SERVER=haproxy
 [ "$(front_units)" = "mtproxyl-haproxy.service mtproxyl-static.service" ]
+
+# Встроенный TLS mtdd: frontend передаёт исходный TLS на listener движка.
+web_is_mtdd() { return 0; }
+web_mtdd_native_tls() { return 0; }
+mtdd_web_tls_port() { web_layout_is_split && echo "$PROXY_PORT" || echo "${WEB_MTPROXY_PORT:-15443}"; }
+SELFMASK_ENABLED=false WEB_ENABLED=true PROXY_MODE=combined WEB_LAYOUT=shared PROXY_PORT=443
+PANEL=""
+check mtdd_native
+has mtdd_native.Caddyfile 'upstream 127.0.0.1:15443'
+has mtdd_native.cfg 'server web_tls 127.0.0.1:15443 send-proxy'
+WEB_LAYOUT=split PROXY_PORT=8443 PROXY_PROTOCOL=false
+check mtdd_native_split
+has mtdd_native_split.Caddyfile 'upstream 127.0.0.1:8443'
+hasnt mtdd_native_split.Caddyfile 'proxy_protocol v1'
+has mtdd_native_split.cfg 'server web_tls 127.0.0.1:8443'
+hasnt mtdd_native_split.cfg 'send-proxy'
 
 echo "front: ok (caddy: ${caddy_bin:-нет}, haproxy: ${haproxy_bin:-нет})"

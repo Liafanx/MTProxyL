@@ -1,3 +1,5 @@
+import { MtddWebTLSCard } from '@/components/MtddWebTLSCard';
+import { ExpertPage } from './ExpertPage';
 import { useCallback, useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -12,7 +14,7 @@ import { SiteSourcePicker, siteSourceLabel } from '@/components/SiteSourcePicker
 import { CopyButton } from '@/components/CopyButton';
 import { CarrierOrderPicker } from '@/components/CarrierOrderPicker';
 import { mtproxylApi, mtproxylFrontApi, type SelfmaskStatus, type WebFrontendChoice, type WebParam, type WebStatus } from '@/lib/api';
-import { useManagerOnly, useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useManagerOnly, useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
 
 const LAYOUT_LABELS: Record<string, string> = {
   web: 'WEB-only — без обычного MTProto',
@@ -37,6 +39,7 @@ const CARRIER_LABELS: Record<string, string> = {
 };
 
 export function WebPage() {
+  const { engineKind } = useMtproxyl();
   const [status, setStatus] = useState<WebStatus | null>(null);
   const [nginxStatus, setNginxStatus] = useState<SelfmaskStatus | null>(null);
   const [params, setParams] = useState<WebParam[]>([]);
@@ -209,9 +212,11 @@ export function WebPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">WEB Proxy</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Тип прокси WEB: MTProto внутри обычного HTTPS. TLS терминирует
-          {` ${fr} `}MTProxyL либо внешний HAProxy; движок получает простой HTTP
-          на приватном порту.
+          {engineKind === 'mtdd'
+            ? 'WEB Proxy mtdd: HTTPS или WebSocket. TLS завершает выбранный frontend либо сам mtdd с собственной PEM-парой.'
+            : <>Тип прокси WEB: MTProto внутри обычного HTTPS. TLS терминирует
+              {` ${fr} `}MTProxyL либо внешний HAProxy; движок получает простой HTTP
+              на приватном порту.</>}
         </p>
       </div>
 
@@ -393,11 +398,13 @@ export function WebPage() {
                   {status.hosts_supported === false && (
                     <p className="text-sm text-warning">Дополнительные домены требуют telemt 3.5.15+. Перед применением обновите движок.</p>
                   )}
-                  <p className="text-sm text-text-secondary">
+                  {engineKind === 'mtdd' ? <p className="text-sm text-text-secondary">
+                    Поддерживаются до 16 точных доменов. Расширенные настройки WEB находятся ниже.
+                  </p> : <p className="text-sm text-text-secondary">
                     Шаблоны *.example.org и * доступны через внешний HAProxy с вашим сертификатом
                     и экспертным allow_wildcard_hosts. Задержки HTTP-повторов настраиваются
                     в экспертном разделе web.retry_jitter (telemt 3.5.16+).
-                  </p>
+                  </p>}
                   {visibleParams.map((p) => (
                     <div key={p.key} className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
@@ -549,6 +556,7 @@ export function WebPage() {
         onConfirm={() => void changeFrontend()}
         onClose={() => setPendingFrontend(null)}
       />
+      {engineKind === 'mtdd' && <>{isManager && <MtddWebTLSCard />}<ExpertPage sectionPrefix="web" /></>}
     </div>
   );
 }
