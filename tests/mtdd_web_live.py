@@ -17,10 +17,13 @@ class Decoy(http.server.BaseHTTPRequestHandler):
 site=http.server.ThreadingHTTPServer(('127.0.0.1',decoy),Decoy)
 threading.Thread(target=site.serve_forever,daemon=True).start()
 config={'proxy_host':'127.0.0.1','proxy_port':proxy,'public_host':'example.org','control_host':'127.0.0.1','control_port':api,'api_token_env':'MTDD_TEST_TOKEN','tls_domain':'example.org','users_path':str(root/'users.json'),'workers':1,'masking':False,'modes':['ee','web'],'web':{'enabled':True,'listen':'127.0.0.1:'+str(web),'hosts':['web.example.org'],'decoy':'127.0.0.1:'+str(decoy),'base_path':'app/sync'}}
+if 'web-only' in sys.argv:config['modes']=['web']
 base_path='' if 'root' in sys.argv else 'app/sync'
 if not base_path:del config['web']['base_path']
 bridge_path='/'+base_path+'/' if base_path else '/'
 config['metrics_port']=0;config['global_buffer_bytes']=67108864
+if 'direct' in sys.argv:
+ config['direct_fallback_enabled']=True;config['direct_fallback_dcs']=list(range(1,6))+list(range(-5,0))
 if 'native' in sys.argv:
  config['masking']=True
  subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',str(root/'key.pem'),'-out',str(root/'cert.pem'),'-subj','/CN=web.example.org','-days','1'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -40,6 +43,15 @@ try:
   try:call('GET','/v1/users');break
   except OSError:time.sleep(.2)
  else:raise RuntimeError('API not ready')
+ if 'direct' in sys.argv:
+  repo=pathlib.Path(__file__).resolve().parents[1]
+  helper=subprocess.check_output(['bash','-c','INSTALL_DIR="$1"; source "$2/lib/mtdd.sh"; _mtdd_py_src','test',str(root),str(repo)],text=True)
+  env=dict(os.environ,MTDD_CONFIG=str(path),MTDD_ENV_FILE=str(root/'credentials.env'))
+  (root/'credentials.env').write_text('MTDD_TEST_TOKEN='+token+'\n')
+  snapshot=json.loads(subprocess.check_output([sys.executable,'-I','-c',helper,'snapshot'],env=env))
+  dcs=json.loads(subprocess.check_output([sys.executable,'-I','-c',helper,'dcs-telemt'],env=env))['data']
+  assert not snapshot['dcs']['middle_proxy_enabled'] and snapshot['dcs']==dcs
+  assert not any(abs(dc['dc']) in range(1,6) for dc in dcs['dcs'])
  call('POST','/v1/users',{'name':'alice','secret':secret,'modes':['web']})
  result=call('GET','/v1/users/alice/links')['links']
  assert 'native' not in result and result['web'][0]['native'].startswith('tg://webproxy?')
@@ -65,6 +77,27 @@ try:
      if not part:break
      answer+=part
     assert answer.startswith(b'HTTP/1.1 200') and len(answer)>500
+ if 'close-regression' in sys.argv:
+  import re,struct
+  bootstrap=re.search(rb'bootstrap:"([A-Za-z0-9_-]{43})"',bridge).group(1).decode()
+  def frame(kind,stream=0,payload=b''):
+   return struct.pack('!II',(kind<<24)|stream,len(payload))+payload
+  def carrier(endpoint,auth,body,seq=None):
+   headers={'Host':'web.example.org','Authorization':'Bearer '+auth,'Content-Type':'application/octet-stream'}
+   if seq:headers['X-Up-Seq']=str(seq)
+   req=urllib.request.Request(f'http://127.0.0.1:{web}/api/v1/'+endpoint,data=body,headers=headers,method='POST')
+   return urllib.request.urlopen(req,timeout=5)
+  with carrier('session',bootstrap,frame(0x10,payload=b'\x01')) as res:
+   session=res.headers['X-Session-Token'];res.read()
+  body=frame(1,1)+frame(2,1,b'\x00'*64)+frame(3,1)
+  try:
+   with carrier('up',session,body,1) as res:res.read()
+  except Exception as e:print('Carrier response:',type(e).__name__)
+  time.sleep(.5)
+  code=p.poll()
+  print('WEB-only OPEN + invalid DATA + CLOSE: engine returncode',code,flush=True)
+  assert code is None, 'mtdd crashed while closing WEB stream: '+str(code)
+  call('GET','/v1/status')
  print('OK real mtdd WEB bridge, decoy, WEB-only links and user modes'+(' and native TLS' if 'native' in sys.argv else ''))
 
 finally:

@@ -1,0 +1,84 @@
+name: Сборка mtdd с исправлением закрытия WEB
+
+on:
+  push:
+    tags: ['mtdd-1.0.1-mtproxyl.1']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REF: 4369f7a7fd9e331f7924e797b0fca611eb902dce
+  BUILD_VERSION: 1.0.1-mtproxyl.1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ugDeDe/mtdd
+          ref: ${{ env.SOURCE_REF }}
+          path: upstream
+      - name: Применить исправление upstream
+        working-directory: upstream
+        run: git apply --check ../.github/patches/mtdd-web-port-lifetime.patch && git apply ../.github/patches/mtdd-web-port-lifetime.patch
+      - name: Зависимости проверки
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake ninja-build libssl-dev libcurl4-openssl-dev libevent-dev nlohmann-json3-dev libgtest-dev
+      - name: Проверить закрытие WEB-потоков
+        working-directory: upstream
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target me_audit_tests -j2
+          ./build/me_audit_tests --gtest_filter='MeAudit.GatewayClose*'
+      - name: Заголовки JSON для статической сборки
+        run: |
+          curl -fsSL --retry 3 https://github.com/nlohmann/json/releases/download/v3.12.0/json.hpp -o /tmp/json.hpp
+          curl -fsSL --retry 3 https://github.com/nlohmann/json/releases/download/v3.12.0/json_fwd.hpp -o /tmp/json_fwd.hpp
+          echo 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63  /tmp/json.hpp' | sha256sum -c -
+          echo 'fb6aa70cbece087f37ab4685c182b287c53be54f785f981b9db9d30d2d028b37  /tmp/json_fwd.hpp' | sha256sum -c -
+          sudo install -m 644 /tmp/json.hpp /tmp/json_fwd.hpp /usr/include/nlohmann/
+      - name: Собрать переносимый бинарник
+        working-directory: upstream
+        env:
+          MTDD_BUILD_VERSION: ${{ env.BUILD_VERSION }}
+          MTDD_STATIC_MIRROR: https://github.com/ugDeDe/mtdd/releases/download/static-tools
+        run: tools/build-static.sh --jobs 2
+      - name: Проверить и упаковать
+        run: |
+          mkdir dist
+          cp upstream/build-static/mtdd dist/mtdd-linux-x86_64
+          test "$(dist/mtdd-linux-x86_64 --version)" = "mtdd $BUILD_VERSION"
+          MTPROXYL_TEST_MTDD_BIN="$PWD/dist/mtdd-linux-x86_64" python3 tests/mtdd_web_live.py root web-only close-regression
+          cd dist
+          sha256sum mtdd-linux-x86_64 > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtdd-web-fixed
+          path: dist/*
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mtdd-web-fixed
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mtdd-${{ env.BUILD_VERSION }}
+          name: mtdd ${{ env.BUILD_VERSION }}
+          body: |
+            mtdd 1.0.1 с исправлением закрытия WEB-потоков из upstream 8199d27.
+            Исходники: ugDeDe/mtdd, commit 4369f7a7fd9e331f7924e797b0fca611eb902dce.
+            Патч: .github/patches/mtdd-web-port-lifetime.patch.
+          files: dist/*
+          prerelease: true
+          make_latest: false

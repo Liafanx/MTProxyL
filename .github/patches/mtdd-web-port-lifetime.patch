@@ -1,0 +1,66 @@
+diff --git a/src/runtime/internal.hpp b/src/runtime/internal.hpp
+index 9f626dc..f82ba0b 100644
+--- a/src/runtime/internal.hpp
++++ b/src/runtime/internal.hpp
+@@ -2555,8 +2555,14 @@ struct Runtime::Impl::PipeStream final : WebStream {
+         if (!dead) impl->pipe_output(token);
+     }
+     void close() override {
+-        if (dead) return;
++        // The gateway is forgetting its port (it frees it right after this
++        // call), so the port must never be called again, even when the core
++        // ended the stream first and it still waits in dead_pipes_ to tell
++        // the port: deliver_web_events() would call a freed object. Both ends
++        // closing in one reactor iteration did exactly that (SIGSEGV in
++        // deliver_web_events).
+         closed_by_gateway = true;
++        if (dead) return;
+         impl->pipe_close(token);
+     }
+ 
+diff --git a/tests/unit/me_audit_test.cpp b/tests/unit/me_audit_test.cpp
+index 8cfebde..085cad7 100644
+--- a/tests/unit/me_audit_test.cpp
++++ b/tests/unit/me_audit_test.cpp
+@@ -2078,3 +2078,41 @@ TEST(MeIpv6, FailedIpv4DialsOfAPoolSwitchItsWritersToIpv6) {
+     EXPECT_TRUE(me->dialed_v6) << "the retry did not move to the IPv6 endpoint";
+     EXPECT_EQ(test.stats.snapshot().me_dcs.at("2").family_fallbacks_total, 1U);
+ }
++
++namespace {
++
++class CountingPort final : public mtdd::WebStreamPort {
++public:
++    std::size_t room() override { return 0; }
++    void push(std::span<const std::uint8_t>) override {}
++    void want_input() override { ++wakeups; }
++    void closed() override { ++closes; }
++    int wakeups{0};
++    int closes{0};
++};
++
++}  // namespace
++
++// The core ends a socketless WEB stream (the pipe waits in dead_pipes_ to tell
++// the port), and in the same reactor iteration the gateway drops the stream
++// and frees its port. The pipe must remember that, or deliver_web_events()
++// calls the freed port (the SIGSEGV seen in production).
++TEST(MeAudit, GatewayCloseOfAStreamTheCoreAlreadyEndedForgetsThePort) {
++    AuditReactor test("pipe-close");
++    CountingPort port;
++    mtdd::Runtime::Impl::PipeStream pipe(*test.reactor, 4242, port);
++    pipe.dead = true;  // what close_client() does when the core ends it
++    pipe.close();      // drop_stream(): the gateway frees the port next
++    EXPECT_TRUE(pipe.closed_by_gateway);
++    EXPECT_EQ(port.closes, 0);
++}
++
++TEST(MeAudit, GatewayCloseOfALiveStreamAlsoForgetsThePort) {
++    AuditReactor test("pipe-close-live");
++    CountingPort port;
++    // No client behind token 4243: pipe_close() finds nothing to close.
++    mtdd::Runtime::Impl::PipeStream pipe(*test.reactor, 4243, port);
++    pipe.close();
++    EXPECT_TRUE(pipe.closed_by_gateway);
++    EXPECT_EQ(port.closes, 0);
++}
