@@ -369,7 +369,12 @@ run_proxy_container() {
     echo "run:$ENGINE_KIND:$(mtdd_mgr_active && echo mgr || echo tm)" >> "$t/switch.log"
     [ "$_run_fail" = "$ENGINE_KIND" ] && return 1; return 0
 }
-mtdd_mgr_ensure_installed() { echo "fetch:$ENGINE_KIND" >> "$t/switch.log"; }
+_fetch_fail=false
+mtdd_mgr_ensure_installed() {
+    [ "${1:-}" = --current ] || fail 'переход без проверки совместимости mtdd'
+    echo "fetch:$ENGINE_KIND" >> "$t/switch.log"
+    [ "$_fetch_fail" != true ]
+}
 binengine_ensure_installed() { echo "fetch-telemt:$ENGINE_BACKEND" >> "$t/switch.log"; }
 binengine_arch() { echo x86_64; }; binengine_resolve_naming() { :; }
 install_autostart_unit() { echo "autostart:$ENGINE_KIND" >> "$t/switch.log"; }
@@ -387,6 +392,11 @@ grep -q "PROXY protocol" <<< "$out" && fail "PROXY protocol всё ещё меш
 WEB_ENABLED=false; PROXY_PROTOCOL=false
 sed -i 's/4000:0/16384:0/' "$SECRETS_FILE"
 grep -q "рекламный тег" <<< "$(AD_TAG="" mtdd_mgr_switch_blockers)" && fail "переход без ad-tag отклоняется"
+_fetch_fail=true
+engine_switch_kind mtdd --yes > "$t/out" 2>&1 && fail 'переход без совместимого бинарника'
+[ "$ENGINE_KIND" = telemt ] && [ "$(cat "$t/switch.log")" = fetch:mtdd ] \
+    && [ ! -s "$t/saved" ] || fail 'сбой загрузки остановил движок или сохранил настройки'
+_fetch_fail=false; : > "$t/switch.log"
 engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "переход на mtdd: $(cat "$t/out")"
 [ "$(tr '\n' ' ' < "$t/switch.log")" = "fetch:mtdd remove:telemt autostart:mtdd run:mtdd:mgr " ] || fail "порядок перехода: $(cat "$t/switch.log")"
 [ "$ENGINE_KIND" = mtdd ] && mtdd_mgr_active && [ "$(tail -1 "$t/saved")" = ENGINE_KIND=mtdd ] || fail "вид движка после перехода"

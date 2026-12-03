@@ -410,7 +410,7 @@ EOF
 # ── Бинарник ───────────────────────────────────────────────────
 # Свежий бинарник канала из ugDeDe/mtdd (sha256 по SHA256SUMS релиза).
 mtdd_mgr_fetch() {
-    local _ch="${1:-main}" _tmpd _rc=0
+    local _ch="${1:-main}" _current="${2:-}" _tmpd _rc=0 _old="" _label=""
     case "$_ch" in main|dev) ;; *) log_error "У mtdd каналы main и dev"; return 1 ;; esac
     mtdd_mgr_names
     # Не в /tmp: там бывает noexec, а скачанное запускается (--version).
@@ -418,7 +418,22 @@ mtdd_mgr_fetch() {
     _tmpd=$(mktemp -d "${MTDD_MGR_DIR}/.dl.XXXXXX") || return 1
     MTDD_FETCH_DATE=""
     if _mtdd_fetch_channel "$_ch" "$_tmpd"; then
-        mkdir -p "$MTDD_MGR_DIR"
+        if [ "$_current" = --current ] && ! _mtdd_mgr_current_binary_ok "${_tmpd}/${MTDD_ASSET}"; then
+            log_error "Сборка канала ${_ch} не поддерживает текущий конфиг MTProxyL: нужен mtdd ${MTDD_MGR_CURRENT_MIN_VERSION}+ с WEB и modes"
+            rm -rf "$_tmpd"
+            return 1
+        fi
+        if [ "$_current" = --current ] && [ -x "$MTDD_MGR_BIN" ]; then
+            _old="${_tmpd}/mtdd.prev"
+            _label=$(mtdd_mgr_version)
+            mkdir -p "${MTDD_MGR_DIR}/prev" && chmod 700 "${MTDD_MGR_DIR}/prev" \
+                && cp -p "$MTDD_MGR_BIN" "$_old" || { rm -rf "$_tmpd"; log_error 'Не удалось сохранить прежний бинарник mtdd'; return 1; }
+        fi
+        if [ -n "$_old" ]; then
+            mv -f "$_old" "${MTDD_MGR_DIR}/prev/mtdd.prev" \
+                && printf '%s\n' "$_label" > "${MTDD_MGR_DIR}/prev/mtdd.prev.label" \
+                || { rm -rf "$_tmpd"; log_error 'Не удалось сохранить прежний бинарник mtdd'; return 1; }
+        fi
         install -m 0755 "${_tmpd}/${MTDD_ASSET}" "${MTDD_MGR_BIN}.mtproxyl-new" \
             && mv -f "${MTDD_MGR_BIN}.mtproxyl-new" "$MTDD_MGR_BIN" || _rc=1
         [ $_rc -eq 0 ] && echo "$_ch" > "$MTDD_CHANNEL_FILE" 2>/dev/null
@@ -453,14 +468,40 @@ mtdd_mgr_version() {
     echo "${_v:-unknown}${_ch:+ (${_ch})}"
 }
 
+MTDD_MGR_CURRENT_MIN_VERSION="1.0.1"
+
+# Версия и проверка схемы: метки main/dev могут не совпадать с возможностями файла.
+_mtdd_mgr_current_binary_ok() {
+    local _bin="$1" _v _probe _rc
+    _v=$("$_bin" --version 2>/dev/null | sed -nE 's/^mtdd ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1)
+    [ -n "$_v" ] && _version_ge "$_v" "$MTDD_MGR_CURRENT_MIN_VERSION" || return 1
+    _probe=$(mktemp "${MTDD_MGR_DIR}/.compat.XXXXXX") || return 1
+    jq -nc --arg users "${_probe}.users" '{tls_domain:"example.org",public_host:"127.0.0.1",proxy_host:"127.0.0.1",
+        proxy_port:14443,control_host:"127.0.0.1",control_port:19090,metrics_port:0,workers:1,users_path:$users,
+        api_token_env:"MTPROXYL_MTDD_COMPAT_TOKEN",modes:["ee","web"],me_ipv6:"auto",
+        web:{enabled:true,listen:"127.0.0.1:18080",hosts:["web.example.org"],decoy:"127.0.0.1:18081"},
+        shaping:{media_download:{user_kbps:0},media_upload:{user_kbps:0}}}' > "$_probe" \
+        || { rm -f "$_probe"; return 1; }
+    MTPROXYL_MTDD_COMPAT_TOKEN="" "$_bin" --config "$_probe" --check-config >/dev/null 2>&1
+    _rc=$?
+    rm -f "$_probe"
+    return "$_rc"
+}
+
 mtdd_mgr_ensure_installed() {
     mtdd_mgr_names
-    [ -x "$MTDD_MGR_BIN" ] && return 0
+    local _current="${1:-}"
+    [ "${WEB_ENABLED:-false}" != true ] || _current=--current
+    if [ -x "$MTDD_MGR_BIN" ]; then
+        [ "$_current" = --current ] || return 0
+        _mtdd_mgr_current_binary_ok "$MTDD_MGR_BIN" && return 0
+        log_info "Установленный mtdd несовместим с новым конфигом — обновление до совместимой сборки"
+    fi
     local _ch; _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
     case "$_ch" in main|dev) ;; *) _ch=main ;; esac
     local _why; _why=$(mtdd_mgr_unsupported_reason)
     [ -z "$_why" ] || { log_error "mtdd здесь не поставить: ${_why}"; return 1; }
-    mtdd_mgr_fetch "$_ch"
+    mtdd_mgr_fetch "$_ch" "$_current"
 }
 
 # Конфиг, служба, запуск, ожидание API, пользователи.
@@ -851,9 +892,9 @@ engine_switch_kind() {
         [ "${ENGINE_SERVICE_NAMING:-}" = random ] && [ -z "${MTDD_SERVICE_NAME:-}" ] \
             && MTDD_SERVICE_NAME=$(binengine_random_name)
         _engine_kind_set mtdd
-        if ! mtdd_mgr_ensure_installed; then
+        if ! mtdd_mgr_ensure_installed --current; then
             _engine_kind_set "$_from"
-            log_error "Движок не сменён: mtdd не скачался"
+            log_error "Движок не сменён: совместимую сборку mtdd подготовить не удалось"
             return 1
         fi
         _engine_kind_set "$_from"
