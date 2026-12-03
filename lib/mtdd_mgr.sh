@@ -271,6 +271,7 @@ if direct == "1":
     c["direct_fallback_dcs"] = [1, 2, 3, 4, 5, -1, -2, -3, -4, -5]
 if e["MG_WEB_ENABLED"] == "true":
     web = dict(c.get("web") or {})
+    web.pop("base_path", None)
     web.update(json.loads(e["MG_WEB_JSON"]))
     web["enabled"] = True
     c["web"] = web

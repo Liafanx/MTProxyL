@@ -51,6 +51,16 @@ jq -e '.modes == ["web"] and .proxy_protocol == false and .web.enabled == true' 
 PROXY_MODE=combined; WEB_LAYOUT=split; PROXY_PORT=8443
 generate_mtdd_config
 jq -e '.proxy_port == 8443 and .modes == ["ee","web"] and (.proxy_protocol//false) == false' "$MTDD_MGR_CONFIG" >/dev/null
+# Корень WEB и подпуть должны приниматься до переключения движка.
+for WEB_BASE_PATH in '' app/sync; do
+    for PROXY_MODE in combined web; do
+        for WEB_LAYOUT in shared split; do
+            generate_mtdd_config
+            jq -e --arg path "$WEB_BASE_PATH" 'if $path == "" then (.web|has("base_path")|not) else .web.base_path == $path end' "$MTDD_MGR_CONFIG" >/dev/null
+        done
+    done
+done
+WEB_LAYOUT=split
 WEB_ENABLED=false; PROXY_MODE=mtproto
 generate_mtdd_config
 jq -e '(.web.enabled//false) == false and (.modes//["ee"]) == ["ee"]' "$MTDD_MGR_CONFIG" >/dev/null
@@ -72,6 +82,13 @@ WEB_LAYOUT=shared
 before=$(jq -Sc '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' "$DETECTED_CONFIG_PATH")
 mtdd_web_target_write >/dev/null
 jq -e '.modes == ["ee","web"] and .proxy_port == 25443 and .public_port == 443 and .web.enabled == true' "$DETECTED_CONFIG_PATH" >/dev/null
+# Очистка прежнего подпути цели включает WEB в корне и сохраняет прочий tuning.
+WEB_BASE_PATH=''
+mtdd_web_target_write >/dev/null
+jq -e '(.web|has("base_path")|not) and .web.long_poll_seconds == 30' "$DETECTED_CONFIG_PATH" >/dev/null
+WEB_BASE_PATH=app/sync
+mtdd_web_target_write >/dev/null
+jq -e '.web.base_path == "app/sync"' "$DETECTED_CONFIG_PATH" >/dev/null
 mtdd_config_set workers=2 >/dev/null
 mtdd_web_target_unwrite >/dev/null
 after=$(jq -Sc '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' "$DETECTED_CONFIG_PATH")

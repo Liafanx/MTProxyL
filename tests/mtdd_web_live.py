@@ -17,6 +17,9 @@ class Decoy(http.server.BaseHTTPRequestHandler):
 site=http.server.ThreadingHTTPServer(('127.0.0.1',decoy),Decoy)
 threading.Thread(target=site.serve_forever,daemon=True).start()
 config={'proxy_host':'127.0.0.1','proxy_port':proxy,'public_host':'example.org','control_host':'127.0.0.1','control_port':api,'api_token_env':'MTDD_TEST_TOKEN','tls_domain':'example.org','users_path':str(root/'users.json'),'workers':1,'masking':False,'modes':['ee','web'],'web':{'enabled':True,'listen':'127.0.0.1:'+str(web),'hosts':['web.example.org'],'decoy':'127.0.0.1:'+str(decoy),'base_path':'app/sync'}}
+base_path='' if 'root' in sys.argv else 'app/sync'
+if not base_path:del config['web']['base_path']
+bridge_path='/'+base_path+'/' if base_path else '/'
 config['metrics_port']=0;config['global_buffer_bytes']=67108864
 if 'native' in sys.argv:
  config['masking']=True
@@ -40,9 +43,12 @@ try:
  call('POST','/v1/users',{'name':'alice','secret':secret,'modes':['web']})
  result=call('GET','/v1/users/alice/links')['links']
  assert 'native' not in result and result['web'][0]['native'].startswith('tg://webproxy?')
- ctx=b'tdesktop-web-proxy-bridge-v2\nweb.example.org\napp/sync'
+ link=result['web'][0]['native']
+ if base_path:assert 'server=web.example.org%2Fapp%2Fsync' in link
+ else:assert 'server=web.example.org&secret=dd'+secret in link
+ ctx=(b'tdesktop-web-proxy-bridge-v2\nweb.example.org\n'+base_path.encode()) if base_path else b'tdesktop-web-proxy-bridge-v1\nweb.example.org'
  cap=base64.urlsafe_b64encode(hmac.new(bytes.fromhex('dd'+secret),ctx,hashlib.sha256).digest()).decode().rstrip('=')
- req=urllib.request.Request(f'http://127.0.0.1:{web}/app/sync/?bridge={cap}',headers={'Host':'web.example.org'})
+ req=urllib.request.Request(f'http://127.0.0.1:{web}{bridge_path}?bridge={cap}',headers={'Host':'web.example.org'})
  with urllib.request.urlopen(req,timeout=5) as r:
   bridge=r.read();assert r.status==200 and len(bridge)>500
  req=urllib.request.Request(f'http://127.0.0.1:{web}/',headers={'Host':'web.example.org'})
@@ -52,7 +58,7 @@ try:
   with socket.create_connection(('127.0.0.1',proxy),timeout=5) as raw:
    if 'proxy-protocol' in sys.argv:raw.sendall(b'PROXY TCP4 192.0.2.1 198.51.100.1 45000 443\r\n')
    with ctx_tls.wrap_socket(raw,server_hostname='web.example.org') as conn:
-    conn.sendall(f'GET /app/sync/?bridge={cap} HTTP/1.1\r\nHost: web.example.org\r\nConnection: close\r\n\r\n'.encode())
+    conn.sendall(f'GET {bridge_path}?bridge={cap} HTTP/1.1\r\nHost: web.example.org\r\nConnection: close\r\n\r\n'.encode())
     answer=b''
     while True:
      part=conn.recv(65536)

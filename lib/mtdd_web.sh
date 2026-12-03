@@ -26,7 +26,8 @@ PY
         --argjson hosts "$(web_hostnames | jq -Rsc 'split("\n") | map(select(length > 0))')" \
         --arg path "${WEB_BASE_PATH:-}" --arg carrier "${WEB_CARRIER:-websocket}" \
         --arg trusted "${WEB_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}" --arg decoy "$_decoy" \
-        '{listen:$listen,hosts:$hosts,base_path:$path,carrier:$carrier,trusted_proxies:($trusted|split(",")),decoy:$decoy}'
+        '{listen:$listen,hosts:$hosts,carrier:$carrier,trusted_proxies:($trusted|split(",")),decoy:$decoy}
+        + (if $path == "" then {} else {base_path:$path} end)'
 }
 
 mtdd_web_prepare_decoy() {
@@ -153,7 +154,7 @@ mtdd_web_target_write() {
     jq --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
         --argjson private "${WEB_MTPROXY_PORT:-15443}" \
         --argjson shared "$(web_layout_is_split && echo false || echo true)" '
-        .web = ((.web // {}) + $defaults + {enabled:true}) |
+        .web = ((.web // {} | del(.base_path)) + $defaults + {enabled:true}) |
         .modes = (((.modes // ["ee"]) | map(select(. != "web"))) + ["web"]) |
         if $shared then .proxy_host="127.0.0.1" | .proxy_port=$private | .public_port=$port |
             .proxy_protocol=true | .proxy_protocol_allow=["127.0.0.1/32","::1/128"] else . end' \

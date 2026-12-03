@@ -436,12 +436,15 @@ rm -f "$INSTALL_DIR/cache/engine-web-mtdd.conf" "$INSTALL_DIR/cache/engine-web-t
 source "$repo/lib/front.sh"
 source "$repo/lib/web.sh"
 WEB_ENABLED=true; PROXY_MODE=combined; WEB_CARRIER=stream; WEB_CARRIERS=stream,websocket; WEB_SECRET_MODE=plain
-WEB_DOMAIN=web.example.org; WEB_HOSTS=""
+WEB_DOMAIN=web.example.org; WEB_HOSTS=""; WEB_BASE_PATH=""
 ENGINE_KIND=telemt; mtdd_mgr_ctx
 plan=$(engine_switch_kind mtdd --plan) || fail "WEB preview"
 jq -e '.from == "telemt" and .to == "mtdd" and (.blockers|length)==0 and (.changes|length)>0' <<< "$plan" >/dev/null || fail "WEB plan"
 [ "$WEB_CARRIER" = stream ] || fail "preview изменил carrier"
-generate_telemt_config() { :; }
+generate_telemt_config() {
+    [ "$ENGINE_KIND" = mtdd ] || return 0
+    MTDD_MGR_CHECK_BIN="${MTPROXYL_TEST_MTDD_BIN:-$MTDD_MGR_BIN}" generate_mtdd_config
+}
 _web_fail=""
 web_enable() { echo "web:$ENGINE_KIND:$WEB_CARRIER" >> "$t/switch.log"; [ "$_web_fail" != "$ENGINE_KIND" ]; }
 engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "WEB переход: $(cat "$t/out")"
