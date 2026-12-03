@@ -46,7 +46,7 @@ const users = ['short', 'long_username_'.repeat(4), 'other'].map((username, inde
 }));
 
 async function mock(page) {
-  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web');
+  const mtdd = process.argv.includes('--mtdd') || process.argv.includes('--mtdd-web') || process.argv.includes('--mtdd-direct');
   const engineSwitch = process.argv.includes('--engine-switch');
   const state = {
   engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false,
@@ -131,6 +131,7 @@ async function mock(page) {
       data = { supported: true, status: state.warp };
     }
     else if (url.pathname.endsWith('/egress')) data = { supported: false };
+    else if (url.pathname.endsWith('/shaping')) data = { config: { enabled: false } };
     else if (url.pathname.endsWith('/awg/status')) data = { supported: true, status: {
       enabled: true, active: 'ipv6', mtu: 1280, iface: 'mtpawg', tunnel_up: true, awg_installed: true,
       rules: true, handshake_age: 2, rx_bytes: 1000, tx_bytes: 500, egress_ip: '203.0.113.7',
@@ -788,6 +789,27 @@ async function checkMtdd(page, state, width) {
   console.log(`panel mtdd ${width}: ok`);
 }
 
+async function checkMtddDirect(page, width) {
+  const endpoint = '/v1/stats/dcs';
+  const previous = wsData[endpoint];
+  wsData[endpoint] = { middle_proxy_enabled: false, dcs: [] };
+  try {
+    await page.goto(`${base}/`);
+    await page.getByText('mtdd работает', { exact: true }).waitFor();
+    assert.equal(await page.getByText(/Покрытие дата-центров/).count(), 0);
+    assert.equal(await page.getByText(/Без писателей:/).count(), 0);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `mtdd direct overflow ${width}`);
+    await page.screenshot({ path: path.join(output, `mtdd-direct-${width}.png`), fullPage: true });
+    const mixed = { middle_proxy_enabled: true, dcs: [{ dc: -2, rtt_ms: 0,
+      alive_writers: 0, required_writers: 1, available_pct: 0, coverage_pct: 0 }] };
+    wsData[endpoint] = mixed;
+    await page.reload();
+    await page.getByText('Покрытие дата-центров 0%', { exact: true }).waitFor();
+    assert(await page.getByText('Без писателей: DC -2', { exact: true }).count());
+    console.log(`panel mtdd direct/mixed ${width}: ok`);
+  } finally { wsData[endpoint] = previous; }
+}
+
 async function checkSelfmask(page, width) {
   const writes = [];
   let operation = { phase: 'idle' };
@@ -980,6 +1002,7 @@ async function checkZapret2(page, width) {
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
         if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
+        else if (process.argv.includes('--mtdd-direct')) await checkMtddDirect(page, width);
         else if (process.argv.includes('--selfmask')) await checkSelfmask(page, width);
         else if (process.argv.includes('--zapret2')) await checkZapret2(page, width);
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);

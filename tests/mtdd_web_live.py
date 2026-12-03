@@ -21,6 +21,8 @@ base_path='' if 'root' in sys.argv else 'app/sync'
 if not base_path:del config['web']['base_path']
 bridge_path='/'+base_path+'/' if base_path else '/'
 config['metrics_port']=0;config['global_buffer_bytes']=67108864
+if 'direct' in sys.argv:
+ config['direct_fallback_enabled']=True;config['direct_fallback_dcs']=list(range(1,6))+list(range(-5,0))
 if 'native' in sys.argv:
  config['masking']=True
  subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',str(root/'key.pem'),'-out',str(root/'cert.pem'),'-subj','/CN=web.example.org','-days','1'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -40,6 +42,15 @@ try:
   try:call('GET','/v1/users');break
   except OSError:time.sleep(.2)
  else:raise RuntimeError('API not ready')
+ if 'direct' in sys.argv:
+  repo=pathlib.Path(__file__).resolve().parents[1]
+  helper=subprocess.check_output(['bash','-c','INSTALL_DIR="$1"; source "$2/lib/mtdd.sh"; _mtdd_py_src','test',str(root),str(repo)],text=True)
+  env=dict(os.environ,MTDD_CONFIG=str(path),MTDD_ENV_FILE=str(root/'credentials.env'))
+  (root/'credentials.env').write_text('MTDD_TEST_TOKEN='+token+'\n')
+  snapshot=json.loads(subprocess.check_output([sys.executable,'-I','-c',helper,'snapshot'],env=env))
+  dcs=json.loads(subprocess.check_output([sys.executable,'-I','-c',helper,'dcs-telemt'],env=env))['data']
+  assert not snapshot['dcs']['middle_proxy_enabled'] and snapshot['dcs']==dcs
+  assert not any(abs(dc['dc']) in range(1,6) for dc in dcs['dcs'])
  call('POST','/v1/users',{'name':'alice','secret':secret,'modes':['web']})
  result=call('GET','/v1/users/alice/links')['links']
  assert 'native' not in result and result['web'][0]['native'].startswith('tg://webproxy?')

@@ -647,20 +647,22 @@ def cmd_active_ips(cfg):
             data.append({"username": u.get("name"), "active_ips": ips})
     print(json.dumps({"ok": True, "data": data}))
 
-def dcs_telemt(me):
+def dcs_telemt(me, cfg):
     # Форма /v1/stats/dcs telemt. У mtdd пул ME растёт от одного writer по
     # нагрузке: «нужно» — его текущая цель (pool_target), «живо» — готовые.
     # Основные DC 1–5 и медиа −1…−5 mtdd прогревает сам — они в покрытии.
     # CDN 203 (и −203) он поднимает только под клиента: без пула это не сбой,
     # а «по требованию» — такой DC в покрытие не идёт (required_writers 0).
     d = me or {}
+    direct = set(cfg.get("direct_fallback_dcs") or []) if cfg.get("direct_fallback_enabled") else set()
+    middle_proxy_enabled = not set(range(1, 6)).union(range(-5, 0)).issubset(direct)
     out = []
     for dc in d.get("dcs") or []:
         try:
             n = int(str(dc.get("dc")))
         except ValueError:
             continue  # "other" — сводка прочих id
-        if n == 0:
+        if n == 0 or n in direct:
             continue
         ready = num(dc.get("ready_connections"))
         if ready is None:
@@ -678,11 +680,11 @@ def dcs_telemt(me):
         out.append(row)
     # 1…5, затем медиа −1…−5, затем прочие (203).
     out.sort(key=lambda x: (0 if 1 <= x["dc"] <= 5 else 1 if -5 <= x["dc"] <= -1 else 2, abs(x["dc"]), x["dc"] < 0))
-    return {"middle_proxy_enabled": True, "dcs": out}
+    return {"middle_proxy_enabled": middle_proxy_enabled, "dcs": out}
 
 def cmd_dcs_telemt(cfg):
     me = call(cfg, "GET", "/v1/stats/me") if full_api(cfg) else call(cfg, "GET", "/v1/status").get("me") or {}
-    print(json.dumps({"ok": True, "data": dcs_telemt(me)}))
+    print(json.dumps({"ok": True, "data": dcs_telemt(me, cfg)}))
 
 def cmd_snapshot(cfg):
     # Всё, что панель спрашивает у telemt, одним снимком в форме telemt:
@@ -717,7 +719,7 @@ def cmd_snapshot(cfg):
         "system_info": {"version": version, "config_path": "", "config_file": CFG,
                         "config_hash": cfg_hash()},
         "health": {"status": "ok", "read_only": False},
-        "dcs": dcs_telemt(st.get("me") or {}),
+        "dcs": dcs_telemt(st.get("me") or {}, cfg),
         "active_ips": active,
         "quota": {"users": quota},
         "connections": {"current_connections": num(st.get("connections_active")) or 0,

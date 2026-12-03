@@ -181,6 +181,28 @@ assert s["active_ips"] and s["active_ips"][0]["active_ips"] == ["198.51.100.7"],
 assert any(q["username"] == "robert" for q in s["quota"]["users"]), s["quota"]
 PY
 
+# Direct исключает только выбранные DC из ME-покрытия; отказы не скрываются.
+cp "$t/config.json" "$t/before-direct.json"
+for route in partial all disabled; do
+    python3 -I - "$t/config.json" "$route" <<'PYCONFIG'
+import json, sys
+p, route = sys.argv[1:]
+c = json.load(open(p))
+c["direct_fallback_enabled"] = route != "disabled"
+c["direct_fallback_dcs"] = [2] if route == "partial" else list(range(1, 6)) + list(range(-5, 0))
+json.dump(c, open(p, "w"))
+PYCONFIG
+    snap=$(_mtdd_py snapshot) || fail "snapshot direct $route"
+    python3 -I - "$snap" "$route" <<'PYCHECK' || fail "ME direct $route"
+import json, sys
+s, route = json.loads(sys.argv[1]), sys.argv[2]
+assert s["dcs"]["middle_proxy_enabled"] == (route != "all"), s["dcs"]
+assert [r["dc"] for r in s["dcs"]["dcs"]] == ({"partial": [-2], "all": [], "disabled": [2, -2]}[route]), s["dcs"]
+assert s["summary"]["connections_bad_total"] == 3
+PYCHECK
+done
+mv "$t/before-direct.json" "$t/config.json"
+
 # ── Экспорт и импорт ─────────────────────────────────────────
 mtdd_users_export "$t/export.csv" >/dev/null 2>&1 || fail "export"
 grep -q "^robert|0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f|true|" "$t/export.csv" || fail "export: $(cat "$t/export.csv")"
