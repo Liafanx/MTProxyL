@@ -137,6 +137,7 @@ grep -q 'ip daddr 203.0.113.12 tcp dport' "$NFT_SCRIPT_FILE"
 # Применение адреса и аварийный откат, без перезапуска служб хоста.
 (
     ENGINE_KIND=telemt; PROXY_MODE=mtproto; WEB_ENABLED=false
+    check_root() { :; }
     _validate_proxy_bind_ip() { :; }; is_proxy_running() { return 0; }
     load_secrets() { :; }; load_upstreams() { :; }; generate_telemt_config() { :; }
     stop_proxy_container() { echo stop >> "$t/transaction"; }

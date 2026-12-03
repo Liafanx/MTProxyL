@@ -1,16 +1,17 @@
 name: MTProxyL-Panel CI
 
-# Scoped to the panel subtree: the rest of the repository is bash and has no
-# Go/Node toolchain, so changes there must not trigger this workflow.
+# Панель и её регрессионные проверки; остальные shell-модули проверяются отдельно.
 on:
   push:
     branches: [ main, dev ]
     paths:
       - 'mtproxyl-panel/**'
+      - 'tests/listen_ip*'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   pull_request:
     paths:
       - 'mtproxyl-panel/**'
+      - 'tests/listen_ip*'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   # Ручной запуск с любой ветки/тега (кнопка "Run workflow" в Actions —
   # GitHub сам показывает выбор ref, отдельный input для этого не нужен).
