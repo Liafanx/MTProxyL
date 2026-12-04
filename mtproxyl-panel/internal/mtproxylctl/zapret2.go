@@ -9,6 +9,11 @@ import (
 )
 
 type Zapret2Change struct {
+	ACKWin    int    `json:"ack_win"`
+	InBytes   int    `json:"in_bytes"`
+	OutBytes  int    `json:"out_bytes"`
+	TotalMin  int    `json:"total_min"`
+	TotalMax  int    `json:"total_max"`
 	Action    string `json:"action"`
 	Profile   string `json:"profile"`
 	Win       int    `json:"win"`
@@ -39,8 +44,10 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v2", "on"}, nil
 		case "v3":
 			return []string{"zapret2-v3", "on"}, nil
+		case "v4":
+			return []string{"zapret2-v4", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2 или v3")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2, v3 или v4")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {
@@ -83,6 +90,18 @@ func (z Zapret2Change) args() ([]string, error) {
 			return nil, fmt.Errorf("Фрагментация ответа для остальных устройств: on или off")
 		}
 		return args, nil
+	case "v4":
+		if z.Win < 2 || z.Win > 65535 || z.ACKWin < 1 || z.ACKWin > 65535 || z.Len < 1 || z.Len >= z.Win {
+			return nil, fmt.Errorf("Укажите окно 2–65535 байт, ACK 1–65535 raw и длину меньше окна")
+		}
+		if z.ReleaseAt < 1 || z.ReleaseAt > 65535 || z.InBytes < 0 || z.InBytes > 1048576 || z.OutBytes < 0 || z.OutBytes > 1048576 {
+			return nil, fmt.Errorf("Укажите порог 1–65535 и бюджеты 0–1048576 байт")
+		}
+		if z.TotalMin > z.TotalMax || !((z.TotalMin == 0 && z.TotalMax == 0) || (z.TotalMin >= 4096 && z.TotalMax <= 200000)) {
+			return nil, fmt.Errorf("Объём v4: оба значения 0 или 4096–200000, минимум не больше максимума")
+		}
+		return []string{"zapret2-v4", "set", strconv.Itoa(z.Win), strconv.Itoa(z.ACKWin), strconv.Itoa(z.Len),
+			strconv.Itoa(z.ReleaseAt), strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes), strconv.Itoa(z.TotalMin), strconv.Itoa(z.TotalMax)}, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {

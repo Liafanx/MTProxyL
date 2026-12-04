@@ -779,6 +779,8 @@ tui_nft_legacy_menu() {
 
 tui_zapret2_menu() {
     while true; do
+        local _current_ios="$ZAPRET2_IOS" _current_mss="$ZAPRET2_IOS_MSS"
+        [ "$ZAPRET2_PROFILE" != v4 ] || { _current_ios="$ZAPRET2_V4_IOS"; _current_mss="$ZAPRET2_V4_IOS_MSS"; }
         clear_screen
         draw_header "ZAPRET2 MTPROTO FIX"
         echo ""
@@ -787,7 +789,13 @@ tui_zapret2_menu() {
 
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
             echo -e "  ${BOLD}Параметры:${NC}"
-            if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            if [ "$ZAPRET2_PROFILE" = v4 ]; then
+                echo -e "    win:         ${ZAPRET2_V4_WIN}"
+                echo -e "    ACK raw:     ${ZAPRET2_V4_ACK_WIN}"
+                echo -e "    len:         ${ZAPRET2_V4_SPLIT}"
+                echo -e "    порог:       ${ZAPRET2_V4_RELEASE}"
+                echo -e "    бюджет:      ${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES} байт"
+            elif [ "$ZAPRET2_PROFILE" = v3 ]; then
                 echo -e "    окно:        ${ZAPRET2_V3_HOLD}"
                 echo -e "    поток:       ${ZAPRET2_V3_TOTAL}"
                 echo -e "    фрагмент:    ${ZAPRET2_V3_CHOP}"
@@ -803,7 +811,7 @@ tui_zapret2_menu() {
             fi
             echo -e "    NFQUEUE:     $(zapret2_queue_spec)  (экземпляров nfqws2: $(zapret2_instance_count))"
             echo -e "    fwmark:      ${ZAPRET2_FWMARK}"
-            echo -e "    iOS:         ${ZAPRET2_IOS} (MSS ${ZAPRET2_IOS_MSS})"
+            echo -e "    iOS:         ${_current_ios} (MSS ${_current_mss})"
             [ "$ZAPRET2_PROFILE" = v3 ] || echo -e "    UID:GID:     ${ZAPRET2_UID}:${ZAPRET2_GID}"
             echo -e "    Порт:        $(zapret2_main_port)"
             if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
@@ -866,7 +874,9 @@ tui_zapret2_menu() {
         elif zapret2_has_residue; then
             echo -e "  ${YELLOW}[8]${NC}  Очистить следы неудачной установки"
         fi
-        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        if [ "$ZAPRET2_PROFILE" = v4 ]; then
+            echo -e "  ${CYAN}[11]${NC} Вернуться к Zapret2 ${ZAPRET2_V4_PREV_PROFILE}"
+        elif [ "$ZAPRET2_PROFILE" = v3 ]; then
             echo -e "  ${CYAN}[11]${NC} Вернуться к Zapret2 ${ZAPRET2_PREV_PROFILE}"
         elif [ "$ZAPRET2_PROFILE" = v2 ]; then
             echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v1"
@@ -875,9 +885,9 @@ tui_zapret2_menu() {
         fi
         echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS}"
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${_current_ios}"
         else
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${ZAPRET2_IOS} (MSS=${ZAPRET2_IOS_MSS})"
+            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${_current_ios} (MSS=${_current_mss})"
         fi
         echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
@@ -886,6 +896,12 @@ tui_zapret2_menu() {
             echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 v3 (ios+all)"
         fi
         echo -e "  ${CYAN}[16]${NC} Параметры v3 (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP})"
+        if [ "$ZAPRET2_PROFILE" = v4 ]; then
+            echo -e "  ${CYAN}[17]${NC} Вернуться к Zapret2 ${ZAPRET2_V4_PREV_PROFILE}"
+        else
+            echo -e "  ${CYAN}[17]${NC} Переключить на Zapret2 v4"
+        fi
+        echo -e "  ${CYAN}[18]${NC} Параметры v4"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
@@ -987,6 +1003,12 @@ tui_zapret2_menu() {
                         ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
                         ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
                         ZAPRET2_V3_OTHER_FRAGMENT=on
+                        ZAPRET2_V4_WIN="$ZAPRET2_DEFAULT_V4_WIN" ZAPRET2_V4_ACK_WIN="$ZAPRET2_DEFAULT_V4_ACK_WIN"
+                        ZAPRET2_V4_SPLIT="$ZAPRET2_DEFAULT_V4_SPLIT" ZAPRET2_V4_RELEASE="$ZAPRET2_DEFAULT_V4_RELEASE"
+                        ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES" ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
+                        ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN" ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
+                        ZAPRET2_V4_PREV_PROFILE=v3
+                        ZAPRET2_V4_IOS=bypass ZAPRET2_V4_IOS_MSS=92
                         ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
                         ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
                         ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
@@ -1033,7 +1055,9 @@ tui_zapret2_menu() {
                 fi
                 press_any_key ;;
             11)
-                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                if [ "$ZAPRET2_PROFILE" = v4 ]; then
+                    zapret2_v4_command off
+                elif [ "$ZAPRET2_PROFILE" = v3 ]; then
                     zapret2_v3_command off
                 elif [ "$ZAPRET2_PROFILE" = v2 ]; then
                     zapret2_v2_command off
@@ -1057,11 +1081,11 @@ tui_zapret2_menu() {
                 else
                     echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
                 fi
-                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${ZAPRET2_IOS}]: "
+                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${_current_ios}]: "
                 if [ "$ZAPRET2_PROFILE" != v3 ]; then
-                    read_line _mss "  MSS для iOS, байт [${ZAPRET2_IOS_MSS}]: "
+                    read_line _mss "  MSS для iOS, байт [${_current_mss}]: "
                 fi
-                zapret2_ios_command set "${_ios:-$ZAPRET2_IOS}" "${_mss:-$ZAPRET2_IOS_MSS}"
+                zapret2_ios_command set "${_ios:-$_current_ios}" "${_mss:-$_current_mss}"
                 load_nft_settings
                 press_any_key ;;
             14) tui_zapret2_exclude_menu ;;
@@ -1081,6 +1105,26 @@ tui_zapret2_menu() {
                 read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
                 zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
                     "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
+                load_nft_settings
+                press_any_key ;;
+            17)
+                if [ "$ZAPRET2_PROFILE" = v4 ]; then zapret2_v4_command off; else zapret2_v4_command on; fi
+                load_nft_settings
+                press_any_key ;;
+            18)
+                local _v4_win _v4_ack _v4_len _v4_release _v4_in _v4_out _v4_min _v4_max
+                read_line _v4_win "  Окно SYN+ACK, байт [${ZAPRET2_V4_WIN}]: "
+                read_line _v4_ack "  Окно ACK, raw (без пересчёта wscale) [${ZAPRET2_V4_ACK_WIN}]: "
+                read_line _v4_len "  Длина фрагмента, байт [${ZAPRET2_V4_SPLIT}]: "
+                read_line _v4_release "  Порог освобождения окна, байт [${ZAPRET2_V4_RELEASE}]: "
+                read_line _v4_in "  Бюджет клиент → сервер, байт [${ZAPRET2_V4_IN_BYTES}]: "
+                read_line _v4_out "  Бюджет сервер → клиент, байт [${ZAPRET2_V4_OUT_BYTES}]: "
+                read_line _v4_min "  Минимальный объём, байт [${ZAPRET2_V4_TOTAL_MIN}]: "
+                read_line _v4_max "  Максимальный объём, байт [${ZAPRET2_V4_TOTAL_MAX}]: "
+                zapret2_v4_command set "${_v4_win:-$ZAPRET2_V4_WIN}" "${_v4_ack:-$ZAPRET2_V4_ACK_WIN}" \
+                    "${_v4_len:-$ZAPRET2_V4_SPLIT}" "${_v4_release:-$ZAPRET2_V4_RELEASE}" \
+                    "${_v4_in:-$ZAPRET2_V4_IN_BYTES}" "${_v4_out:-$ZAPRET2_V4_OUT_BYTES}" \
+                    "${_v4_min:-$ZAPRET2_V4_TOTAL_MIN}" "${_v4_max:-$ZAPRET2_V4_TOTAL_MAX}"
                 load_nft_settings
                 press_any_key ;;
             0|"") return ;;

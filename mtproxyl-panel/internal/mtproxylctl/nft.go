@@ -40,6 +40,15 @@ type NftStatus struct {
 }
 
 type Zapret2Status struct {
+	V4Win      string `json:"v4_win,omitempty"`
+	V4ACKWin   string `json:"v4_ack_win,omitempty"`
+	V4Split    string `json:"v4_split,omitempty"`
+	V4Release  string `json:"v4_release,omitempty"`
+	V4InBytes  string `json:"v4_in_bytes,omitempty"`
+	V4OutBytes string `json:"v4_out_bytes,omitempty"`
+	V4TotalMin string `json:"v4_total_min,omitempty"`
+	V4TotalMax string `json:"v4_total_max,omitempty"`
+
 	Applied       bool   `json:"applied"`
 	ServiceActive bool   `json:"service_active"`
 	Profile       string `json:"profile,omitempty"`

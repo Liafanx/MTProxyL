@@ -997,7 +997,7 @@ export interface NftStatus {
   zapret2: {
     applied: boolean;
     service_active: boolean;
-    profile?: 'v1' | 'v2' | 'v3';
+    profile?: 'v1' | 'v2' | 'v3' | 'v4';
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
@@ -1013,6 +1013,15 @@ export interface NftStatus {
     v3_total?: string;
     v3_chop?: string;
     v3_other_fragment?: 'on' | 'off';
+    v4_win?: string;
+    v4_ack_win?: string;
+    v4_split?: string;
+    v4_release?: string;
+    v4_total_min?: string;
+    v4_total_max?: string;
+    v4_in_bytes?: string;
+    v4_out_bytes?: string;
+
   };
   meko_opt: { applied: boolean };
   /** Нет у MTProxyL до 1.7.8. */
@@ -1040,7 +1049,8 @@ export type NftAction =
   | 'drop';
 
 export type Zapret2Change =
-  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' }
+  | { action: 'v4'; win: number; ack_win: number; len: number; release_at: number; in_bytes: number; out_bytes: number; total_min: number; total_max: number }
+  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v4' }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: NonNullable<NftStatus['zapret2']['ios']> | 'on' | 'off'; mss: number }
   | { action: 'v3'; hold: number; total: number; chop: number; other_fragment?: NftStatus['zapret2']['v3_other_fragment'] }

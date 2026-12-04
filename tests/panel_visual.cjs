@@ -954,7 +954,9 @@ async function checkZapret2(page, width) {
   }));
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
-    ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on' };
+    ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on',
+    v4_win: '1400', v4_ack_win: '10', v4_split: '400', v4_release: '1400',
+    v4_in_bytes: '15360', v4_out_bytes: '15360', v4_total_min: '52224', v4_total_max: '57344' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -974,6 +976,12 @@ async function checkZapret2(page, width) {
     if (change.action === 'profile') zapret2.profile = change.profile;
     if (change.action === 'settings') zapret2.v2_release_at = String(change.release_at);
     if (change.action === 'ios') { zapret2.ios = change.ios; zapret2.ios_mss = String(change.mss); }
+    if (change.action === 'v4') {
+      zapret2.v4_win = String(change.win); zapret2.v4_ack_win = String(change.ack_win);
+      zapret2.v4_split = String(change.len); zapret2.v4_release = String(change.release_at);
+      zapret2.v4_in_bytes = String(change.in_bytes); zapret2.v4_out_bytes = String(change.out_bytes);
+      zapret2.v4_total_min = String(change.total_min); zapret2.v4_total_max = String(change.total_max);
+    }
     if (change.action === 'v3') {
       zapret2.v3_hold = String(change.hold);
       zapret2.v3_total = String(change.total);
@@ -999,7 +1007,7 @@ async function checkZapret2(page, width) {
   await parameters.click();
   await page.getByRole('button', { name: 'Zapret2 v2', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v2' }).waitFor();
-  const release = page.getByLabel('Порог освобождения окна, байт');
+  const release = page.getByRole('group', { name: 'Параметры Zapret2 v2', exact: true }).getByLabel('Порог освобождения окна, байт');
   await release.fill('1500');
   await page.getByRole('button', { name: 'Сохранить параметры v2' }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v2', disabled: true }).waitFor();
@@ -1016,7 +1024,7 @@ async function checkZapret2(page, width) {
   await page.getByText('Список пуст.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Zapret2 v3 (ios+all)', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
-  await page.getByLabel('Окно SYN+ACK, байт').fill('600');
+  await page.getByRole('group', { name: 'Параметры Zapret2 v3', exact: true }).getByLabel('Окно SYN+ACK, байт').fill('600');
   await page.getByLabel('Фрагмент ответа, байт').fill('96');
   await page.getByLabel('Фрагментация ответа для остальных устройств').uncheck();
   await page.getByRole('button', { name: 'Сохранить параметры v3' }).click();
@@ -1041,6 +1049,23 @@ async function checkZapret2(page, width) {
     { action: 'v3', hold: 600, total: 55296, chop: 96, other_fragment: 'off' },
     { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
+  await page.getByRole('button', { name: 'Zapret2 v4', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v4' }).waitFor();
+  const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4', exact: true });
+  await v4.getByLabel('Окно SYN+ACK, байт', { exact: true }).fill('1600');
+  await v4.getByLabel('Окно ACK, raw', { exact: true }).fill('6');
+  await v4.getByLabel('Бюджет клиент → сервер, байт').fill('20000');
+  await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true }).click();
+  await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true, disabled: true }).waitFor();
+  assert.deepEqual(changes.slice(-2), [
+    { action: 'profile', profile: 'v4' },
+    { action: 'v4', win: 1600, ack_win: 6, len: 400, release_at: 1400,
+      in_bytes: 20000, out_bytes: 15360, total_min: 52224, total_max: 57344 },
+  ]);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v4 overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `zapret2-v4-${width}.png`), fullPage: true });
+  await page.getByRole('button', { name: 'Zapret2 v3 (ios+all)', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
   zapret2.ios = 'exclude';
   delete zapret2.ios_bypass_supported;
   delete zapret2.v3_other_fragment;

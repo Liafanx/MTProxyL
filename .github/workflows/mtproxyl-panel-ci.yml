@@ -7,11 +7,13 @@ on:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/zapret2_v4*'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   pull_request:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/zapret2_v4*'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   # Ручной запуск с любой ветки/тега (кнопка "Run workflow" в Actions —
   # GitHub сам показывает выбор ref, отдельный input для этого не нужен).
@@ -147,3 +149,9 @@ jobs:
 
       - name: Public IPv4 and HTTP-01 regression
         run: bash tests/listen_ip.sh
+
+      - name: Lua runtime
+        run: sudo apt-get update -qq && sudo apt-get install -y lua5.1
+
+      - name: Zapret2 v4 regression
+        run: bash tests/zapret2_v4.sh

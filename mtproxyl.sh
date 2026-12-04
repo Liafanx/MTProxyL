@@ -507,6 +507,7 @@ cli_main() {
                 zapret2-rm)    check_root; load_nft_settings; zapret2_remove ;;
                 zapret2-wscale) load_nft_settings; zapret2_check_wscale "true" ;;
                 zapret2-v2) load_nft_settings; zapret2_v2_command "${@:2}" ;;
+                zapret2-v4) load_nft_settings; zapret2_v4_command "${@:2}" ;;
                 zapret2-v3) load_nft_settings; zapret2_v3_command "${@:2}" ;;
                 zapret2-ios) load_nft_settings; zapret2_ios_command "${@:2}" ;;
                 zapret2-exclude) load_nft_settings; zapret2_exclude_command "${@:2}" ;;
@@ -549,6 +550,7 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-v2 status|on|off${NC} Профиль Zapret2 v2"
                     echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
                     echo -e "    ${GREEN}nft zapret2-ios status|set <bypass|exclude|split|normal> [mss]${NC} Режим iOS и размер сегмента"
+                    echo -e "    ${GREEN}nft zapret2-v4 status|on|off|set${NC} Профиль Zapret2 v4"
                     echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"
                     echo -e "    ${GREEN}nft zapret2-v3 set <окно> <поток> <фрагмент> [on|off]${NC} Параметры v3, on/off — фрагментация остальных устройств"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"

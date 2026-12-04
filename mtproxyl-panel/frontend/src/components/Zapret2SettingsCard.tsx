@@ -35,6 +35,13 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                     Zapret2 v3 (ios+all)
                   </Button>
                 )}
+                {status.v4_win && (
+                  <Button variant={profile === 'v4' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v4'} disabled={busy || profile === 'v4'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v4' })}>
+                    Zapret2 v4
+                  </Button>
+                )}
               </div>
               <p className="text-xs text-text-secondary">
                 {status.service_active ? 'При смене профиля служба Zapret2 перезапускается.' : 'Профиль сохранится для следующего запуска Zapret2.'}
@@ -45,6 +52,9 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                 hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''}
                 otherFragment={status.v3_other_fragment} busy={busy} onChange={onChange} />
             )}
+            {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
+              status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
+              status={status} busy={busy} onChange={onChange} />}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             {ios ? (
@@ -62,6 +72,44 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
+  const initial = { win: status.v4_win ?? '1400', ack_win: status.v4_ack_win ?? '10',
+    len: status.v4_split ?? '400', release_at: status.v4_release ?? '1400',
+    in_bytes: status.v4_in_bytes ?? '15360', out_bytes: status.v4_out_bytes ?? '15360',
+    total_min: status.v4_total_min ?? '52224', total_max: status.v4_total_max ?? '57344' };
+  const [values, setValues] = useState(initial);
+  const invalid = Number(values.len) >= Number(values.win) || Number(values.total_min) > Number(values.total_max)
+    || !((Number(values.total_min) === 0 && Number(values.total_max) === 0)
+      || (Number(values.total_min) >= 4096 && Number(values.total_max) <= 200000));
+  const fields: [keyof typeof initial, string, number, number][] = [
+    ['win', 'Окно SYN+ACK, байт', 2, 65535], ['ack_win', 'Окно ACK, raw', 1, 65535],
+    ['len', 'Длина фрагмента, байт', 1, 65534], ['release_at', 'Порог освобождения окна, байт', 1, 65535],
+    ['in_bytes', 'Бюджет клиент → сервер, байт', 0, 1048576], ['out_bytes', 'Бюджет сервер → клиент, байт', 0, 1048576],
+    ['total_min', 'Минимальный объём, байт', 0, 200000], ['total_max', 'Максимальный объём, байт', 0, 200000],
+  ];
+  return (
+    <form className="border-t border-border pt-4" onSubmit={(event) => {
+      event.preventDefault();
+      if (!invalid) void onChange({ action: 'v4', win: Number(values.win), ack_win: Number(values.ack_win),
+        len: Number(values.len), release_at: Number(values.release_at), in_bytes: Number(values.in_bytes),
+        out_bytes: Number(values.out_bytes), total_min: Number(values.total_min), total_max: Number(values.total_max) });
+    }}>
+      <fieldset disabled={busy} className="min-w-0 space-y-3">
+        <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v4</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
+            onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
+        </div>
+        <p className="text-xs text-text-secondary">ACK задаётся в raw-единицах без пересчёта wscale. Нулевой бюджет отключает потолок очереди.</p>
+        {invalid && <p className="text-xs text-danger">Длина должна быть меньше окна. Объём: оба значения 0 или от 4096 до 200000, минимум не больше максимума.</p>}
+        <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
+          Сохранить параметры v4
+        </Button>
+      </fieldset>
+    </form>
   );
 }
 
@@ -247,7 +295,7 @@ function Exclusions({ status, busy, onChange }: { status: Status; busy: boolean;
   return (
     <section className="space-y-3 border-t border-border pt-4">
       <h3 className="text-sm font-medium">IP-исключения Zapret2</h3>
-      <p className="text-xs text-text-secondary">Указанные клиентские IPv4 и подсети пропускаются в обоих профилях.</p>
+      <p className="text-xs text-text-secondary">Указанные клиентские IPv4 и подсети пропускаются во всех профилях.</p>
       {error && <ErrorAlert message={error} onRetry={() => setReload((value) => value + 1)} />}
       {entries === null && !error && <p className="text-sm text-text-secondary">Загрузка списка…</p>}
       {entries?.length === 0 && <p className="text-sm text-text-secondary">Список пуст.</p>}
