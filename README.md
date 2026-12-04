@@ -1282,7 +1282,7 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### Zapret2 MTProto fix *(новое в v1.2.0, рекомендуется)*
 
-Доступны профили v1, v2, v3 и v4; по умолчанию выбран v3. Профиль v4 включается из меню, панели или командой `mtproxyl nft zapret2-v4 on`; возврат — `mtproxyl nft zapret2-v4 off`.
+Доступны профили v1, v2, v3 и v4. **Zapret2 v4 — гибрид v1 + v3**; по умолчанию остаётся v3. Выбор профиля доступен в меню и панели; включить v4 — `mtproxyl nft zapret2-v4 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off`.
 
 Серверный обход через активное манипулирование TCP-пакетами:
 - disorder + badsum + TCP window control
