@@ -791,7 +791,7 @@ tui_zapret2_menu() {
             echo -e "  ${BOLD}Параметры:${NC}"
             if [ "$ZAPRET2_PROFILE" = v4 ]; then
                 echo -e "    win:         ${ZAPRET2_V4_WIN}"
-                echo -e "    ACK raw:     ${ZAPRET2_V4_ACK_WIN}"
+                echo -e "    ACK, байт:   ${ZAPRET2_V4_ACK_WIN}"
                 echo -e "    len:         ${ZAPRET2_V4_SPLIT}"
                 echo -e "    порог:       ${ZAPRET2_V4_RELEASE}"
                 echo -e "    бюджет:      ${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES} байт"
@@ -1114,7 +1114,7 @@ tui_zapret2_menu() {
             18)
                 local _v4_win _v4_ack _v4_len _v4_release _v4_in _v4_out _v4_min _v4_max
                 read_line _v4_win "  Окно SYN+ACK, байт [${ZAPRET2_V4_WIN}]: "
-                read_line _v4_ack "  Окно ACK, raw (без пересчёта wscale) [${ZAPRET2_V4_ACK_WIN}]: "
+                read_line _v4_ack "  Целевое окно ACK, байт [${ZAPRET2_V4_ACK_WIN}]: "
                 read_line _v4_len "  Длина фрагмента, байт [${ZAPRET2_V4_SPLIT}]: "
                 read_line _v4_release "  Порог освобождения окна, байт [${ZAPRET2_V4_RELEASE}]: "
                 read_line _v4_in "  Бюджет клиент → сервер, байт [${ZAPRET2_V4_IN_BYTES}]: "

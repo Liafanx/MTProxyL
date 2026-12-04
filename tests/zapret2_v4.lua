@@ -61,7 +61,7 @@ local function connection(mode, server_shift, ios, timestamps, bridge, cisn)
     return send, incoming.lua_state.v4_flow or incoming.lua_state, verdict, dis
 end
 
-for _, shift in ipairs({0, 7, 8, 9, 14}) do
+for shift = 0, 14 do
     local send, state, verdict, dis = connection("normal", shift, false, true)
     assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 1400)
     assert(dis.tcp.options[1].data:byte() == shift, "server scale changed")
@@ -85,10 +85,21 @@ for _, shift in ipairs({0, 7, 8, 9, 14}) do
     assert(send(false, TH_ACK, string.rep("r", 1200), nil, 100) == VERDICT_PASS)
     assert(#sent == n, "repeat burst or diagnostic SYN+ACK")
     verdict, dis = send(true, TH_ACK, "", 900)
-    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 10)
+    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.floor(1280 / 2 ^ shift)))
     verdict, dis = send(true, TH_ACK, "", 1500)
     assert(verdict == VERDICT_PASS and dis.tcp.th_win == 64000 and state.released)
     assert(send(true, TH_SYN + TH_ACK) == VERDICT_PASS, "SYN+ACK reset released window")
+end
+
+-- Окно 600 байт округляется по масштабу сервера, не клиента.
+for shift = 0, 14 do
+    local send = connection("small", shift, false, true)
+    local verdict, dis = send(true, TH_ACK, "", 900)
+    local unit = 2 ^ shift
+    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.floor(600 / unit)))
+    if unit <= 600 then assert(dis.tcp.th_win * unit <= 600) end
+    verdict, dis = send(true, TH_ACK, "", 1500)
+    assert(verdict == VERDICT_PASS and dis.tcp.th_win == 64000)
 end
 
 local send, state = connection("normal", 8, false, false)

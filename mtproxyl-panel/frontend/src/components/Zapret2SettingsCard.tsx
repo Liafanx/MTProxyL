@@ -76,7 +76,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
 }
 
 function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
-  const initial = { win: status.v4_win ?? '1400', ack_win: status.v4_ack_win ?? '10',
+  const initial = { win: status.v4_win ?? '1400', ack_win: status.v4_ack_win ?? '1280',
     len: status.v4_split ?? '400', release_at: status.v4_release ?? '1400',
     in_bytes: status.v4_in_bytes ?? '15360', out_bytes: status.v4_out_bytes ?? '15360',
     total_min: status.v4_total_min ?? '52224', total_max: status.v4_total_max ?? '57344' };
@@ -85,7 +85,7 @@ function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; 
     || !((Number(values.total_min) === 0 && Number(values.total_max) === 0)
       || (Number(values.total_min) >= 4096 && Number(values.total_max) <= 200000));
   const fields: [keyof typeof initial, string, number, number][] = [
-    ['win', 'Окно SYN+ACK, байт', 2, 65535], ['ack_win', 'Окно ACK, raw', 1, 65535],
+    ['win', 'Окно SYN+ACK, байт', 2, 65535], ['ack_win', 'Целевое окно ACK, байт', 1, 65535],
     ['len', 'Длина фрагмента, байт', 1, 65534], ['release_at', 'Порог освобождения окна, байт', 1, 65535],
     ['in_bytes', 'Бюджет клиент → сервер, байт', 0, 1048576], ['out_bytes', 'Бюджет сервер → клиент, байт', 0, 1048576],
     ['total_min', 'Минимальный объём, байт', 0, 200000], ['total_max', 'Максимальный объём, байт', 0, 200000],
@@ -103,7 +103,7 @@ function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; 
           {fields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
             onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
         </div>
-        <p className="text-xs text-text-secondary">ACK задаётся в raw-единицах без пересчёта wscale. Нулевой бюджет отключает потолок очереди.</p>
+        <p className="text-xs text-text-secondary">Окно ACK задаётся в байтах с учётом масштаба TCP. Нулевой бюджет отключает потолок очереди.</p>
         {invalid && <p className="text-xs text-danger">Длина должна быть меньше окна. Объём: оба значения 0 или от 4096 до 200000, минимум не больше максимума.</p>}
         <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
           Сохранить параметры v4

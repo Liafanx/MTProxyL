@@ -13,6 +13,39 @@ NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_CONF="$t/mtp
 ZAPRET2_LUA_DIR="$t"; ZAPRET2_LUA="$t/mtproto.lua"; ZAPRET2_ETC_DIR="$t"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3 ]
+[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
+# Миграция старого raw-значения выполняется один раз, байты сохраняются точно.
+printf "ZAPRET2_V4_ACK_WIN='10'\n" > "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
+save_nft_settings
+load_nft_settings
+[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
+printf "ZAPRET2_V4_ACK_WIN='6'\n" > "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_V4_ACK_WIN" = 768 ]
+printf "ZAPRET2_V4_ACK_BYTES='600'\nZAPRET2_V4_ACK_WIN='6'\n" > "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_V4_ACK_WIN" = 600 ]
+save_nft_settings
+grep -qx "ZAPRET2_V4_ACK_WIN='4'" "$NFT_CONF"
+grep -qx "ZAPRET2_V4_ACK_BYTES='600'" "$NFT_CONF"
+load_nft_settings
+[ "$ZAPRET2_V4_ACK_WIN" = 600 ]
+(
+    ZAPRET2_PROFILE=v4 ZAPRET2_WIN_ACK=17
+    sysctl() {
+        case "$*" in
+            *tcp_rmem*) printf '4096 131072 16777216\n' ;;
+            *) printf '16777216\n' ;;
+        esac
+    }
+    result=$(zapret2_check_wscale true)
+    [[ "$result" == *'1 → окно 512 байт'* ]]
+    [ "$ZAPRET2_WIN_ACK" = 17 ]
+)
+rm "$NFT_CONF"
+load_nft_settings
 ZAPRET2_HOOK=host
 zapret2_v4_command on
 load_nft_settings
@@ -24,10 +57,11 @@ for ios in normal exclude split; do
     ZAPRET2_V4_IOS="$ios" zapret2_write_lua "$t/$ios.lua"
     if command -v luac >/dev/null; then luac -p "$t/$ios.lua"; fi
 done
+ZAPRET2_V4_ACK_WIN=600 zapret2_write_lua "$t/small.lua"
 if command -v lua >/dev/null; then lua "$repo/tests/zapret2_v4.lua" "$t"; fi
-zapret2_v4_command set 1600 6 300 1500 20000 25000 50000 60000
+zapret2_v4_command set 1600 600 300 1500 20000 25000 50000 60000
 load_nft_settings
-[ "$ZAPRET2_V4_WIN:$ZAPRET2_V4_ACK_WIN:$ZAPRET2_V4_IN_BYTES:$ZAPRET2_V4_TOTAL_MAX" = 1600:6:20000:60000 ]
+[ "$ZAPRET2_V4_WIN:$ZAPRET2_V4_ACK_WIN:$ZAPRET2_V4_IN_BYTES:$ZAPRET2_V4_TOTAL_MAX" = 1600:600:20000:60000 ]
 before=$(sha256sum "$NFT_CONF")
 ! zapret2_v4_command set 300 10 400 1400 15360 15360
 ! zapret2_v4_command set 1400 0 400 1400 15360 15360

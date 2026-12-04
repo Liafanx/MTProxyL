@@ -955,7 +955,7 @@ async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on',
-    v4_win: '1400', v4_ack_win: '10', v4_split: '400', v4_release: '1400',
+    v4_win: '1400', v4_ack_win: '1280', v4_split: '400', v4_release: '1400',
     v4_in_bytes: '15360', v4_out_bytes: '15360', v4_total_min: '52224', v4_total_max: '57344' };
   let operation = { phase: 'idle' };
   let entries = [];
@@ -1053,13 +1053,13 @@ async function checkZapret2(page, width) {
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v4' }).waitFor();
   const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4', exact: true });
   await v4.getByLabel('Окно SYN+ACK, байт', { exact: true }).fill('1600');
-  await v4.getByLabel('Окно ACK, raw', { exact: true }).fill('6');
+  await v4.getByLabel('Целевое окно ACK, байт', { exact: true }).fill('600');
   await v4.getByLabel('Бюджет клиент → сервер, байт').fill('20000');
   await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true, disabled: true }).waitFor();
   assert.deepEqual(changes.slice(-2), [
     { action: 'profile', profile: 'v4' },
-    { action: 'v4', win: 1600, ack_win: 6, len: 400, release_at: 1400,
+    { action: 'v4', win: 1600, ack_win: 600, len: 400, release_at: 1400,
       in_bytes: 20000, out_bytes: 15360, total_min: 52224, total_max: 57344 },
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v4 overflow ${width}`);

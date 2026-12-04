@@ -134,7 +134,7 @@ ZAPRET2_V4_IOS=bypass
 ZAPRET2_V4_IOS_MSS=92
 ZAPRET2_V4_RULES_REV=1
 ZAPRET2_DEFAULT_V4_WIN=1400
-ZAPRET2_DEFAULT_V4_ACK_WIN=10
+ZAPRET2_DEFAULT_V4_ACK_WIN=1280
 ZAPRET2_DEFAULT_V4_SPLIT=400
 ZAPRET2_DEFAULT_V4_RELEASE=1400
 ZAPRET2_DEFAULT_V4_TOTAL_MIN=52224
@@ -293,7 +293,8 @@ ZAPRET2_V3_OTHER_FRAGMENT='${ZAPRET2_V3_OTHER_FRAGMENT}'
 ZAPRET2_V3_IN_BYTES='${ZAPRET2_V3_IN_BYTES}'
 ZAPRET2_V3_OUT_BYTES='${ZAPRET2_V3_OUT_BYTES}'
 ZAPRET2_V4_WIN='${ZAPRET2_V4_WIN}'
-ZAPRET2_V4_ACK_WIN='${ZAPRET2_V4_ACK_WIN}'
+ZAPRET2_V4_ACK_WIN='$((ZAPRET2_V4_ACK_WIN / 128 > 0 ? ZAPRET2_V4_ACK_WIN / 128 : 1))'
+ZAPRET2_V4_ACK_BYTES='${ZAPRET2_V4_ACK_WIN}'
 ZAPRET2_V4_SPLIT='${ZAPRET2_V4_SPLIT}'
 ZAPRET2_V4_RELEASE='${ZAPRET2_V4_RELEASE}'
 ZAPRET2_V4_TOTAL_MIN='${ZAPRET2_V4_TOTAL_MIN}'
@@ -347,6 +348,7 @@ load_nft_settings() {
     [ -f "$NFT_CONF" ] || return 0
     local _have_ios_detect="false" _have_zapret2_profile="false"
     local _have_ios="false" _legacy_v2_ios="" _legacy_v2_ios_mss=""
+    local _v4_ack_legacy="" _have_v4_ack_bytes=false
     while IFS= read -r _line; do
         [[ "$_line" =~ ^[[:space:]]*# ]] && continue
         [[ "$_line" =~ ^[[:space:]]*$ ]] && continue
@@ -372,7 +374,7 @@ load_nft_settings() {
                 ZAPRET2_OUT_RANGE|ZAPRET2_IN_RANGE|ZAPRET2_SPLIT_LEN|\
                 ZAPRET2_WIN_SYNACK|ZAPRET2_WIN_ACK|ZAPRET2_EXTRA_PORTS|\
                 ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_IOS|ZAPRET2_IOS_MSS|\
-                ZAPRET2_V4_PREV_PROFILE|ZAPRET2_V4_IOS|ZAPRET2_V4_IOS_MSS|ZAPRET2_V4_WIN|ZAPRET2_V4_ACK_WIN|ZAPRET2_V4_SPLIT|ZAPRET2_V4_RELEASE|ZAPRET2_V4_TOTAL_MIN|ZAPRET2_V4_TOTAL_MAX|ZAPRET2_V4_IN_BYTES|ZAPRET2_V4_OUT_BYTES|\
+                ZAPRET2_V4_PREV_PROFILE|ZAPRET2_V4_IOS|ZAPRET2_V4_IOS_MSS|ZAPRET2_V4_WIN|ZAPRET2_V4_SPLIT|ZAPRET2_V4_RELEASE|ZAPRET2_V4_TOTAL_MIN|ZAPRET2_V4_TOTAL_MAX|ZAPRET2_V4_IN_BYTES|ZAPRET2_V4_OUT_BYTES|\
                 ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_V3_OTHER_FRAGMENT|ZAPRET2_V3_IN_BYTES|ZAPRET2_V3_OUT_BYTES|ZAPRET2_PREV_PROFILE|\
                 ZAPRET2_PORT|ZAPRET2_FILTER_IP_ENABLED|ZAPRET2_FILTER_IP|\
                 ZAPRET2_EXCLUDE_IFACES|\
@@ -381,6 +383,12 @@ load_nft_settings() {
                     printf -v "$_key" '%s' "$_val"
                     [ "$_key" = "NFT_IOS_DETECT" ] && _have_ios_detect="true"
                     [ "$_key" = "ZAPRET2_IOS" ] && _have_ios="true"
+                    ;;
+                ZAPRET2_V4_ACK_WIN)
+                    _v4_ack_legacy="$_val"
+                    ;;
+                ZAPRET2_V4_ACK_BYTES)
+                    ZAPRET2_V4_ACK_WIN="$_val" _have_v4_ack_bytes=true
                     ;;
                 ZAPRET2_V2_IOS)
                     _legacy_v2_ios="$_val"
@@ -450,6 +458,11 @@ load_nft_settings() {
         ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
     fi
 
+    # Старые raw-настройки переводим из базового масштаба 7 в байты.
+    if [ "$_have_v4_ack_bytes" = false ] && [[ "$_v4_ack_legacy" =~ ^[0-9]{1,5}$ ]]; then
+        ZAPRET2_V4_ACK_WIN="$((10#$_v4_ack_legacy * 128))"
+        [ "$ZAPRET2_V4_ACK_WIN" -le 65535 ] || ZAPRET2_V4_ACK_WIN=65535
+    fi
     zapret2_validate_ios "$ZAPRET2_V4_IOS" "$ZAPRET2_V4_IOS_MSS" || {
         ZAPRET2_V4_IOS=bypass ZAPRET2_V4_IOS_MSS=92
     }
@@ -2379,7 +2392,7 @@ function lets_resend(ctx, desync)
             end
             count_bytes(ctx, state, true, #payload)
             if state.released then return VERDICT_PASS end
-            tcp.th_win = ack_win
+            tcp.th_win = math.max(1, math.floor(ack_win / 2 ^ state.server_shift))
             return VERDICT_MODIFY
         end
         count_bytes(ctx, state, true, #payload)
@@ -2994,7 +3007,7 @@ zapret2_set_profile() (
     fi
     zapret2_validate_v4 "$_v4_win" "$_v4_ack" "$_v4_split" "$_v4_release" \
         "$_v4_in" "$_v4_out" "$_v4_min" "$_v4_max" || {
-        log_error "Параметры v4: окно 2–65535, ACK 1–65535 raw, len меньше окна, порог 1–65535, бюджет 0–1048576, объём 0 или 4096–200000"
+        log_error "Параметры v4: окно 2–65535, ACK 1–65535 байт, len меньше окна, порог 1–65535, бюджет 0–1048576, объём 0 или 4096–200000"
         return 1
     }
     if [ "$_profile" = v4 ]; then
@@ -3219,7 +3232,7 @@ zapret2_ios_command() {
 zapret2_v4_command() {
     case "${1:-status}" in
         status)
-            printf 'Zapret2 %s · v4 win=%s · ACK=%s raw · len=%s · порог=%s · бюджет=%s/%s · объём=%s–%s · iOS=%s\n' \
+            printf 'Zapret2 %s · v4 win=%s · ACK=%s байт · len=%s · порог=%s · бюджет=%s/%s · объём=%s–%s · iOS=%s\n' \
                 "$ZAPRET2_PROFILE" "$ZAPRET2_V4_WIN" "$ZAPRET2_V4_ACK_WIN" "$ZAPRET2_V4_SPLIT" "$ZAPRET2_V4_RELEASE" \
                 "$ZAPRET2_V4_IN_BYTES" "$ZAPRET2_V4_OUT_BYTES" "$ZAPRET2_V4_TOTAL_MIN" "$ZAPRET2_V4_TOTAL_MAX" "$ZAPRET2_V4_IOS"
             ;;
@@ -3234,7 +3247,7 @@ zapret2_v4_command() {
                     [ "$#" -eq 1 ] && [ "$ZAPRET2_PROFILE" = v4 ] || { log_error "Профиль v4 не включён"; return 1; }
                     _profile="$ZAPRET2_V4_PREV_PROFILE" ;;
                 set)
-                    [ "$#" -eq 7 ] || [ "$#" -eq 9 ] || { log_error "Использование: mtproxyl nft zapret2-v4 set <win> <ACK raw> <len> <порог> <бюджет вход> <бюджет выход> [объём min max]"; return 1; }
+                    [ "$#" -eq 7 ] || [ "$#" -eq 9 ] || { log_error "Использование: mtproxyl nft zapret2-v4 set <win> <ACK байт> <len> <порог> <бюджет вход> <бюджет выход> [объём min max]"; return 1; }
                     _win="$2" _ack="$3" _len="$4" _release="$5" _in="$6" _out="$7" _min="${8-$_min}" _max="${9-$_max}"
                     ;;
             esac
@@ -4518,6 +4531,15 @@ zapret2_check_wscale() {
     echo ""
     echo -e "  Рассчитанный wscale:      ${_wscale}"
     echo -e "  2^wscale (гранулярность): ${_scale} байт"
+    if [ "$ZAPRET2_PROFILE" = v4 ]; then
+        local _raw=$((ZAPRET2_V4_ACK_WIN / _scale))
+        [ "$_raw" -ge 1 ] || _raw=1
+        echo -e "  Zapret2 v4: окно SYN+ACK = ${ZAPRET2_V4_WIN} байт"
+        echo -e "  Целевое окно ACK:         ${ZAPRET2_V4_ACK_WIN} байт"
+        echo -e "  Оценка поля ACK:          ${_raw} → окно $((_raw * _scale)) байт"
+        echo -e "  Окно в ACK рассчитывается по wscale из SYN+ACK для каждого соединения"
+        return 0
+    fi
     if [ "$ZAPRET2_PROFILE" = v2 ]; then
         zapret2_validate_v2 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" ||
             { log_error "Допустимо 1 ≤ len < win ≤ 1400"; return 1; }
@@ -4724,7 +4746,7 @@ _NFT_SETTABLE=(
     "ZAPRET2_INSTANCES|custom:_validate_zapret2_instances|Экземпляры nfqws2: auto (по ядрам) или 1..16"
     "ZAPRET2_QUEUE_LIMIT|range:0:100000|Пакетов соединения в очереди v1/v2 (0 — без потолка)"
     "ZAPRET2_V4_WIN|range:2:65535|Окно SYN+ACK v4, байт"
-    "ZAPRET2_V4_ACK_WIN|range:1:65535|Окно ACK v4, raw (без пересчёта wscale)"
+    "ZAPRET2_V4_ACK_WIN|range:1:65535|Целевое окно ACK v4, байт (с учётом wscale)"
     "ZAPRET2_V4_SPLIT|range:1:65534|Длина фрагмента v4, байт"
     "ZAPRET2_V4_RELEASE|range:1:65535|Порог освобождения окна v4, байт"
     "ZAPRET2_V4_TOTAL_MIN|range:0:200000|Минимальный объём v4, байт"

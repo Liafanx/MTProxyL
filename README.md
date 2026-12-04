@@ -1284,6 +1284,8 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 Доступны профили v1, v2, v3 и v4. **Zapret2 v4 — гибрид v1 + v3**; по умолчанию остаётся v3. Выбор профиля доступен в меню и панели; включить v4 — `mtproxyl nft zapret2-v4 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off`.
 
+Для актуальных настроек v4 нужны MTProxyL 1.8.16 и панель 1.4.9 или новее.
+
 Серверный обход через активное манипулирование TCP-пакетами:
 - disorder + badsum + TCP window control
 - iOS bypass по TCP fingerprint через `fwmark + ct mark` — с любой версией `nfqws2`; скрипт Lua от прошлой версии MTProxyL заменяется при обновлении
