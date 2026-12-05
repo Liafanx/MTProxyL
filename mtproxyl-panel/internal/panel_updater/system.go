@@ -38,7 +38,7 @@ func SetMtproxylScript(path string) {
 
 // RefreshSudoers re-issues the panel's sudoers allowlist. A new panel version
 // calls subcommands the old allowlist does not list, so without this the user
-// has to run `mtproxyl panel install` by hand after every update.
+// has to run `mtproxyl panel grant` by hand after every update.
 func RefreshSudoers() error {
 	if mtproxylScript == "" {
 		return nil

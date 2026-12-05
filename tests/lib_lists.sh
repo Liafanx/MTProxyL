@@ -16,5 +16,13 @@ check() {
 }
 check mtproxyl.sh "$(grep -oP '^for _lib in \K[^;]+' mtproxyl.sh | head -1)"
 check install.sh "$(grep -oP '^for lib in \K[^;]+' install.sh | head -1)"
+if [ -f README.md ]; then
+    readme_libs=$(awk '
+        /^## Модульная архитектура/ { in_sec = 1; next }
+        in_sec && /^```/ { if (in_code) exit; in_code = 1; next }
+        in_code && /│[[:space:]]+[├└]── [a-z0-9_]+\.sh/ { print }
+    ' README.md | sed -E 's/.*[├└]── ([a-z0-9_]+)\.sh.*/\1/' | tr '\n' ' ')
+    check "README.md" "$readme_libs"
+fi
 [ "$fail" = 0 ] && echo "OK списки библиотек совпадают"
 exit "$fail"

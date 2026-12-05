@@ -860,7 +860,7 @@ run_installer_args() {
             ENGINE_BACKEND="docker"
         fi
     fi
-    ENGINE_BACKEND="${ENGINE_BACKEND:-docker}"
+    ENGINE_BACKEND="${ENGINE_BACKEND:-binary}"
     ENGINE_VERSION=""
     if [ "$ENGINE_BACKEND" = "binary" ] && [ -n "$_IA_SERVICE_NAME" ]; then
         if [ "$_IA_SERVICE_NAME" = "random" ]; then

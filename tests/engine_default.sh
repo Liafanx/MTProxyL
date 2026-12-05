@@ -15,6 +15,20 @@ systemctl() { :; }
 _fix_read_choice() { echo "${3:-$2}"; }
 _FIX_ANS_ENGINE_VERSION=y
 
+# Default backend without settings.conf is binary.
+[ "$ENGINE_BACKEND" = binary ]
+[ "$(engine_backend)" = binary ]
+CONFIG_DIR="$test_dir/mtproxy"
+mkdir -p "$CONFIG_DIR"
+# Legacy Docker settings.conf without ENGINE_BACKEND keeps docker.
+: > "$SETTINGS_FILE"; : > "$CONFIG_DIR/config.toml"
+_SETTINGS_READ_ONLY=1 load_settings
+[ "$ENGINE_BACKEND" = docker ]
+rm -f "$SETTINGS_FILE" "$CONFIG_DIR/config.toml"
+ENGINE_BACKEND=""
+_SETTINGS_READ_ONLY=1 load_settings
+[ "$ENGINE_BACKEND" = binary ]
+
 # Fresh install: Enter picks the binary.
 ENGINE_BACKEND=docker
 installer_pick_engine_backend >/dev/null

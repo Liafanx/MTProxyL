@@ -59,6 +59,7 @@
 - [Доступность из России](#availability)
 - [Перезапуск движка при падении DC](#dc-restart)
 - [Telegram через WARP](#warp)
+- [Telegram через VLESS](#vless)
 - [Туннель AWG до сервера-донора](#donor)
 - [Telegram через свой AWG](#awg)
 - [Телеграм-бот](#tgbot)
@@ -3678,7 +3679,7 @@ MTProxyL его автоматически не ставит.
 
 ---
 
-<a id="donor"></a>
+<a id="vless"></a>
 
 ## Telegram через VLESS
 
@@ -3758,6 +3759,8 @@ Xray. Если проверка не проходит, текущий выход
 Ограничения: только Xray (Hysteria2, TUIC и Shadowsocks-выходы не
 поддерживаются), UDP через SOCKS не проксируется, а для VLESS без TLS/Reality
 Xray требует приватный адрес или VLESS Encryption.
+
+<a id="donor"></a>
 
 ## Туннель AWG до сервера-донора
 
@@ -4411,64 +4414,96 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 ```
 /opt/mtproxyl/
 ├── mtproxyl.sh                  # Главный скрипт + CLI dispatcher
-├── lib/
+├── version                      # Номер установленной версии
+├── lib/                         # 69 модулей (список синхронен в mtproxyl.sh и install.sh)
 │   ├── colors.sh                # UI: цвета, символы
-│   ├── utils.sh                 # Утилиты, валидация, CLI-обработчики
-│   ├── settings.sh              # Настройки
-│   ├── detect.sh                # Reanimator: детект чужого telemt + точечный тюнинг
-│   ├── secrets.sh               # Секреты пользователей
-│   ├── config.sh                # Генерация config.toml
-│   ├── docker.sh                # Docker
-│   ├── binengine.sh             # Движок бинарником: MTProxyL-Telemt под systemd
-│   ├── engine.sh                # Версии telemt
-│   ├── traffic.sh               # Метрики, трафик, история IP пользователей
-│   ├── geoblock.sh              # Гео-блокировка
-│   ├── geoip.sh                 # База GeoIP: страна, город, провайдер
-│   ├── upstream.sh              # Upstream
-│   ├── warp.sh                  # Маршрут до Telegram через WARP (warpscout)
+│   ├── utils.sh                 # Утилиты, валидация, блокировки CLI
+│   ├── settings.sh              # Настройки (settings.conf)
+│   ├── settings_cli.sh          # Машинный доступ к настройкам для панели
+│   ├── detect.sh                # Reanimator: детект цели telemt/mtdd + тюнинг
+│   ├── mtdd.sh                  # Адаптер API/JSON/снимков цели mtdd
+│   ├── mtdd_mgr.sh              # Движок mtdd в режиме Manager (systemd)
+│   ├── mtdd_web.sh              # WEB Proxy для mtdd
+│   ├── mtdd_dash.sh             # Дашборд метрик и истории IP для mtdd
+│   ├── mtdd_expert.sh           # Каталог экспертных параметров mtdd
+│   ├── mtdd_net.sh              # Опциональный сетевой профиль mtdd (sysctl/NAPI)
+│   ├── secrets.sh               # Секреты и лимиты пользователей
+│   ├── config.sh                # Генерация конфига telemt + быстрый тюнинг
+│   ├── docker.sh                # Движок telemt в Docker
+│   ├── binengine.sh             # Движок telemt бинарником под systemd
+│   ├── engine.sh                # Версии, обновление и откат движка
+│   ├── traffic.sh               # Метрики, накопленный трафик, история IP
+│   ├── stats.sh                 # Сброс накопленной статистики
+│   ├── availability.sh          # Доступность из России (Globalping)
+│   ├── dc.sh                    # Проверка и автоперезапуск при падении DC
+│   ├── warp.sh                  # Маршрут до Telegram через Cloudflare WARP (warpscout)
 │   ├── donor.sh                 # Туннель AWG до сервера-донора
-│   ├── backup.sh                # Бэкапы
+│   ├── awg.sh                   # Выход к Telegram через свой сервер AmneziaWG
+│   ├── vless.sh                 # Исходящий маршрут через VLESS (Xray-core)
+│   ├── vless_parse.sh           # Разбор ссылок и подписок VLESS (shell + jq)
+│   ├── egress.sh                # Единое состояние выхода к Telegram
+│   ├── geoblock.sh              # Гео-блокировка по странам
+│   ├── geoip.sh                 # База GeoIP (страна, город, ASN)
+│   ├── upstream.sh              # Исходящие маршруты (upstream)
+│   ├── backup.sh                # Бэкапы и восстановление
 │   ├── release.sh               # Обновление из архива релиза, выбор версии, откат
 │   ├── report.sh                # Сводка для issue без IP и ключей
-│   ├── nft.sh                   # NFT limiter + Zapret2 fix + iOS фиксы
-│   ├── selfmask.sh              # Selfmask (PQ nginx + LE / самоподписанный cert)
-│   ├── web.sh                   # WEB Proxy: listener, vhost, nginx, ссылки
-│   ├── panel.sh                 # Установка и управление веб-панелью
-│   ├── expert_catalog.sh        # Каталог параметров telemt
-│   ├── expert_mode.sh           # Режим эксперта
-│   ├── settings_cli.sh          # Машинный вывод настроек для панели
+│   ├── nft.sh                   # NFT SYN limiter + Zapret2 (v1–v4) + iOS фиксы
+│   ├── ipblock.sh               # Блокировка IP адресов и подсетей (nftables)
+│   ├── shaping.sh               # Ограничение скорости клиентов по IPv4 (tc)
+│   ├── selfmask.sh              # Selfmask (заглушка + Let's Encrypt / самоподписанный cert)
+│   ├── front.sh                 # Держатель заглушки Selfmask/WEB (nginx, Caddy, HAProxy)
+│   ├── api.sh                   # Внешний HTTP API управления (mtproxyl-api)
+│   ├── web.sh                   # WEB Proxy: listener, vhost, фронтенд, ссылки
+│   ├── web_hosts.sh             # Дополнительные домены WEB Proxy (hosts)
+│   ├── panel.sh                 # Установка и управление веб-панелью MTProxyL-Panel
+│   ├── tgbot.sh                 # Телеграм-бот: установка, настройка, служба
+│   ├── expert_catalog.sh        # Каталог экспертных параметров telemt
+│   ├── expert_mode.sh           # Интерактивный режим эксперта
+│   ├── install.sh               # Мастер установки и деинсталлятор
+│   ├── install_args.sh          # Неинтерактивная установка аргументами
+│   ├── migrate.sh               # Переезд на другой сервер по SSH
+│   ├── argsgen.sh               # Сборка команды переноса аргументами
 │   ├── tui_main.sh              # Главное меню
 │   ├── tui_proxy.sh             # Подменю: прокси
 │   ├── tui_secrets.sh           # Подменю: секреты
 │   ├── tui_links.sh             # Подменю: ссылки
 │   ├── tui_settings.sh          # Подменю: настройки
-│   ├── tui_security.sh          # Подменю: безопасность
-│   ├── tui_traffic.sh           # Подменю: трафик
+│   ├── tui_security.sh          # Подменю: безопасность и маршрутизация
+│   ├── tui_traffic.sh           # Подменю: логи и трафик
 │   ├── tui_engine.sh            # Подменю: движок
 │   ├── tui_backup.sh            # Подменю: обновления и бэкапы
-│   ├── tui_expert.sh            # Подменю: режим эксперта
+│   ├── tui_expert.sh            # Подменю: режим эксперта и супер эксперта
 │   ├── tui_nft.sh               # Подменю: NFT + Zapret2
+│   ├── tui_ipblock.sh           # Подменю: блокировка IP адресов
 │   ├── tui_selfmask.sh          # Подменю: selfmask
 │   ├── tui_web.sh               # Подменю: WEB Proxy
 │   ├── tui_addons.sh            # Подменю: дополнения
+│   ├── tui_tgbot.sh             # Подменю: телеграм-бот
 │   ├── tui_warp.sh              # Подменю: Telegram через WARP
 │   ├── tui_donor.sh             # Подменю: туннель AWG до донора
-│   ├── tui_detect.sh            # Подменю: цель / режим (Reanimator)
-│   └── install.sh               # Установщик + деинсталлятор
-├── engine/                      # Движок-бинарник: <имя службы> и .prev
-├── mtproxy/config.toml          # Конфиг telemt (у бинарника — telemt.toml)
+│   ├── tui_awg.sh               # Подменю: Telegram через свой AWG
+│   ├── tui_vless.sh             # Подменю: Telegram через VLESS
+│   └── tui_detect.sh            # Подменю: цель / режим (Reanimator)
+├── engine/                      # Движок telemt-бинарник: <имя службы> и .prev
+├── mtdd/                        # Движок mtdd в Manager: бинарник, config.json, tune.json, state/
+├── mtproxy/telemt.toml          # Конфиг telemt (у Docker — config.toml)
 ├── settings.conf                # Настройки MTProxyL
-├── secrets.conf                 # Секреты
+├── secrets.conf                 # Секреты пользователей
+├── upstreams.conf               # Маршруты upstream
+├── detect.conf                  # Обнаруженная цель Reanimator
 ├── expert.conf                  # Expert override
 ├── tunings.conf                 # Быстрый тюнинг
 ├── nft-rules.conf               # NFT настройки (включая Zapret2)
+├── releases/                    # Кэш архивов релизов и локальные снимки для отката
 └── backups/
 ```
 
-Веб-панель — отдельный компонент в каталоге `mtproxyl-panel/` этого
-репозитория: Go + React, собирается в один бинарник со встроенным фронтендом,
-ставится своим установщиком. MTProxyL вызывает её установщик и показывает
-состояние, но логику установки не дублирует.
+Сопутствующие компоненты в репозитории:
+- `mtproxyl-panel/` — веб-панель (Go + React SPA в одном статическом бинарнике) и внешний HTTP API (`cmd/mtproxyl-api`); ставятся отдельно и вызывают CLI MTProxyL через узкие правила sudo.
+- `mtproxyl-tgbot/` — Telegram-бот на Python (обёртка над CLI MTProxyL через sudo, поставляется в архиве релиза MTProxyL).
+- `mtproxyl-static/` — локальный HTTP-сервер статики для сайта-заглушки за HAProxy (шаблоны — в `templates_html/`).
+- `engine/telemt/` и `.github/patches/` — патчи и сценарии сборки бинарников движков и зависимостей (`telemt`, `mtdd`, `warpscout`, `PQ nginx`, `Caddy`, `HAProxy`).
 
 ---
 

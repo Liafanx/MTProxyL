@@ -74,7 +74,7 @@ func sudoHint(output string) string {
 		strings.Contains(output, "not allowed to execute"),
 		strings.Contains(output, "may not run sudo"):
 		return " — панели не хватает прав sudo на эту команду. " +
-			"Обновите их: mtproxyl panel install"
+			"Обновите их: mtproxyl panel grant"
 	}
 	return ""
 }

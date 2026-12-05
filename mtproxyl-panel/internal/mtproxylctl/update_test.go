@@ -73,7 +73,7 @@ func TestSudoDenialExplainsHowToFix(t *testing.T) {
 	if err == nil {
 		t.Fatal("ожидалась ошибка")
 	}
-	if !strings.Contains(err.Error(), "mtproxyl panel install") {
+	if !strings.Contains(err.Error(), "mtproxyl panel grant") {
 		t.Errorf("в ошибке нет подсказки про права: %s", err)
 	}
 }

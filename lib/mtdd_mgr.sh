@@ -907,12 +907,12 @@ engine_switch_kind() {
     else
         # Обратно на telemt. Docker мог не ставиться вовсе (установка сразу с
         # mtdd) — тогда бинарник, если он здесь возможен.
-        if [ "${ENGINE_BACKEND:-docker}" = docker ] && ! command -v docker >/dev/null 2>&1 \
+        if [ "${ENGINE_BACKEND:-binary}" = docker ] && ! command -v docker >/dev/null 2>&1 \
             && command -v systemctl >/dev/null 2>&1 && binengine_arch >/dev/null 2>&1; then
             ENGINE_BACKEND=binary
             binengine_resolve_naming
         fi
-        if [ "${ENGINE_BACKEND:-docker}" = binary ] && ! binengine_ensure_installed; then
+        if [ "${ENGINE_BACKEND:-binary}" = binary ] && ! binengine_ensure_installed; then
             log_error "Движок не сменён: бинарник telemt не скачался"
             return 1
         fi

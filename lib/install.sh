@@ -74,9 +74,9 @@ run_installer() {
     if [ "${ENGINE_KIND:-telemt}" = "mtdd" ]; then
         mtdd_mgr_ctx
         mtdd_mgr_fetch "${_INSTALLER_MTDD_CHANNEL:-main}" || exit 1
-    elif [ "${ENGINE_BACKEND:-docker}" = "binary" ] && [ -n "${ENGINE_CUSTOM_URL:-}" ]; then
+    elif [ "${ENGINE_BACKEND:-binary}" = "binary" ] && [ -n "${ENGINE_CUSTOM_URL:-}" ]; then
         binengine_install_custom "$ENGINE_CUSTOM_URL" "${ENGINE_CUSTOM_SHA256:-}" || exit 1
-    elif [ "${ENGINE_BACKEND:-docker}" = "binary" ]; then
+    elif [ "${ENGINE_BACKEND:-binary}" = "binary" ]; then
         binengine_fetch "${ENGINE_VERSION:-latest}" || exit 1
         ENGINE_VERSION=$(binengine_version)
     else
@@ -343,7 +343,7 @@ run_installer() {
     # Ресурсы
     echo ""
     echo -e "  ${BOLD}Ресурсы${NC}"
-    if [ "${ENGINE_BACKEND:-docker}" = "binary" ]; then
+    if [ "${ENGINE_BACKEND:-binary}" = "binary" ]; then
         echo -e "  ${DIM}Задаются службе systemd: CPUQuota и MemoryMax.${NC}"
     fi
     echo -en "  ${DIM}CPU (напр. 1 (1 ядро)) [Enter без ограничений]:${NC} "; local cpu; read_line cpu
@@ -574,7 +574,7 @@ installer_pick_engine_backend() {
     local _def=1 _mark1=" (по умолчанию)" _mark2="" _mark4=""
     if [ -f "$SETTINGS_FILE" ] && [ "$_prev_kind" = "mtdd" ] && [ "$_mtdd_ok" = true ]; then
         _def=4; _mark1=""; _mark4=" (сейчас)"
-    elif [ -f "$SETTINGS_FILE" ] && [ "${ENGINE_BACKEND:-docker}" = "docker" ]; then
+    elif [ -f "$SETTINGS_FILE" ] && [ "${ENGINE_BACKEND:-binary}" = "docker" ]; then
         _def=2; _mark1=""; _mark2=" (сейчас)"
     fi
     echo ""
@@ -642,7 +642,7 @@ installer_pick_engine_backend() {
 install_autostart_unit() {
     command -v systemctl &>/dev/null || return 0
 
-    if [ "${ENGINE_BACKEND:-docker}" = "binary" ] || mtdd_mgr_active; then
+    if [ "${ENGINE_BACKEND:-binary}" = "binary" ] || mtdd_mgr_active; then
         if [ -f /etc/systemd/system/mtproxyl.service ]; then
             systemctl disable --now mtproxyl.service &>/dev/null || true
             rm -f /etc/systemd/system/mtproxyl.service

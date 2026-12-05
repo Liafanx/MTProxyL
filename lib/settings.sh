@@ -3,9 +3,9 @@
 
 # ── Значения по умолчанию ─────────────────────────────────────
 MTPROXYL_MODE="manager"
-# Чем менеджер держит движок: docker — образ в контейнере, binary — бинарник
-# MTProxyL-Telemt под systemd. ENGINE_VERSION пуст = последняя версия telemt.
-ENGINE_BACKEND="docker"
+# Чем менеджер держит движок: binary — бинарник MTProxyL-Telemt под systemd
+# (по умолчанию), docker — образ в контейнере. ENGINE_VERSION пуст = последний telemt.
+ENGINE_BACKEND="binary"
 # Какой прокси держит менеджер: telemt (по умолчанию) или mtdd
 # (https://github.com/ugDeDe/mtdd, только бинарник под systemd, x86_64).
 ENGINE_KIND="telemt"
@@ -566,6 +566,7 @@ _fix_settings_perms() {
 
 load_settings() {
     local _proxy_mode_loaded="false"
+    local _engine_backend_loaded="false"
     # Отсутствие settings.conf раньше означало выход сразу, вместе с ним
     # пропускался load_selfmask_settings — и 'selfmask set' затирал значения.
     if [ -f "$SETTINGS_FILE" ]; then
@@ -617,6 +618,7 @@ load_settings() {
                 PORT_PROFILE_MANAGER|PORT_PROFILE_REANIMATOR)
                     printf -v "$key" '%s' "$val"
                     [ "$key" = "PROXY_MODE" ] && _proxy_mode_loaded="true"
+                    [ "$key" = "ENGINE_BACKEND" ] && _engine_backend_loaded="true"
                     ;;
             esac
         done < "$SETTINGS_FILE"
@@ -631,9 +633,16 @@ load_settings() {
         manager|reanimator) ;;
         *) MTPROXYL_MODE="manager" ;;
     esac
+    # Старый settings.conf без ENGINE_BACKEND на Docker-установке остаётся на docker.
+    if [ -f "$SETTINGS_FILE" ] && [ "$_engine_backend_loaded" != "true" ] && \
+       [ -f "${CONFIG_DIR:-${INSTALL_DIR}/mtproxy}/config.toml" ] && \
+       [ ! -f "${CONFIG_DIR:-${INSTALL_DIR}/mtproxy}/telemt.toml" ] && \
+       [ ! -f "${INSTALL_DIR}/engine/.version" ]; then
+        ENGINE_BACKEND="docker"
+    fi
     case "$ENGINE_BACKEND" in
         docker|binary) ;;
-        *) ENGINE_BACKEND="docker" ;;
+        *) ENGINE_BACKEND="binary" ;;
     esac
     case "$ENGINE_KIND" in
         telemt|mtdd) ;;

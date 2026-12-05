@@ -131,9 +131,9 @@ binengine_set_naming() {
 # ── Общее для обоих движков ───────────────────────────────────
 
 engine_backend() {
-    case "${ENGINE_BACKEND:-docker}" in
-        binary) echo "binary" ;;
-        *)      echo "docker" ;;
+    case "${ENGINE_BACKEND:-binary}" in
+        docker) echo "docker" ;;
+        *)      echo "binary" ;;
     esac
 }
 

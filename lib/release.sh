@@ -465,7 +465,7 @@ _release_after_install() {
         log_info "Обновляем права sudo у панели под команды v${_new_ver}..."
         panel_grant >/dev/null 2>&1 \
             && log_success "Панель получила права на команды v${_new_ver}" \
-            || log_warn "Права не обновились — выполните: mtproxyl panel install"
+            || log_warn "Права не обновились — выполните: mtproxyl panel grant"
     fi
     if [ "${API_ENABLED:-false}" = true ]; then
         "${INSTALL_DIR}/mtproxyl.sh" api sync-cert >/dev/null 2>&1 \

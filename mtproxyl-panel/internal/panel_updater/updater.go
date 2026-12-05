@@ -354,9 +354,9 @@ func (u *Updater) applyAsync(version string) {
 
 	// Права sudo — список разрешённых подкоманд, и новая версия панели зовёт
 	// те, которых в старом списке нет. Обновляем его до перезапуска, чтобы
-	// не отправлять пользователя в терминал за `mtproxyl panel install`.
+	// не отправлять пользователя в терминал за `mtproxyl panel grant`.
 	if err := RefreshSudoers(); err != nil {
-		u.appendLog(fmt.Sprintf("sudoers refresh failed: %s (run `sudo mtproxyl panel install`)", err))
+		u.appendLog(fmt.Sprintf("sudoers refresh failed: %s (run `sudo mtproxyl panel grant`)", err))
 	} else {
 		u.appendLog("sudoers refreshed")
 	}
