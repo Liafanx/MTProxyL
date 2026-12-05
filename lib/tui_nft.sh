@@ -822,85 +822,377 @@ tui_zapret2_profile_menu() {
     done
 }
 
+_tui_z2_changed_mark() {
+    [ "$1" != "$2" ] && printf ' %b• изменено%b' "$YELLOW" "$NC"
+}
+
+_tui_z2_read_int() {
+    local _var="$1" _prompt="$2" _min="$3" _max="$4" _allow_zero="${5:-false}"
+    local _cur="${!_var}" _val=""
+    echo ""
+    read_line _val "  ${_prompt} [${_cur}]: "
+    [ -n "$_val" ] || return 0
+    if ! [[ "$_val" =~ ^[0-9]+$ ]]; then
+        log_error "Ожидается целое число"
+        return 1
+    fi
+    if [ "$_allow_zero" = true ] && [ "$_val" -eq 0 ]; then
+        printf -v "$_var" '%s' "0"
+        return 0
+    fi
+    if [ "$_val" -lt "$_min" ] || [ "$_val" -gt "$_max" ]; then
+        if [ "$_allow_zero" = true ]; then
+            log_error "Допустимо: 0 или ${_min}–${_max}"
+        else
+            log_error "Допустимо: ${_min}–${_max}"
+        fi
+        return 1
+    fi
+    printf -v "$_var" '%s' "$_val"
+}
+
+_tui_zapret2_v4_params_menu() {
+    local _win="$ZAPRET2_V4_WIN" _ack="$ZAPRET2_V4_ACK_WIN" _chop="$ZAPRET2_V4_SPLIT"
+    local _limit="$ZAPRET2_V4_RELEASE" _in="$ZAPRET2_V4_IN_BYTES" _out="$ZAPRET2_V4_OUT_BYTES"
+    local _tmin="$ZAPRET2_V4_TOTAL_MIN" _tmax="$ZAPRET2_V4_TOTAL_MAX"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_win" != "$ZAPRET2_V4_WIN" ] || [ "$_ack" != "$ZAPRET2_V4_ACK_WIN" ] ||
+           [ "$_chop" != "$ZAPRET2_V4_SPLIT" ] || [ "$_limit" != "$ZAPRET2_V4_RELEASE" ] ||
+           [ "$_in" != "$ZAPRET2_V4_IN_BYTES" ] || [ "$_out" != "$ZAPRET2_V4_OUT_BYTES" ] ||
+           [ "$_tmin" != "$ZAPRET2_V4_TOTAL_MIN" ] || [ "$_tmax" != "$ZAPRET2_V4_TOTAL_MAX" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V4 (ЭКСПЕРИМЕНТАЛЬНЫЙ)"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [9] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [9] для применения.${NC}"
+        fi
+        if ! { [ "$_tmin" -eq 0 ] && [ "$_tmax" -eq 0 ]; } &&
+           ! { [ "$_tmin" -ge 2600 ] && [ "$_tmax" -le 200000 ] && [ "$_tmin" -le "$_tmax" ]; }; then
+            echo -e "  ${YELLOW}⚠ Объём PAWS: оба значения 0 или 2600–200000 (min ≤ max).${NC}"
+        fi
+        echo ""
+        echo -e "  ${CYAN}[1]${NC} Окно SYN+ACK (HOLD_WIN)       [${_win}]${DIM}  2–65535 байт${NC}$(_tui_z2_changed_mark "$_win" "$ZAPRET2_V4_WIN")"
+        echo -e "  ${CYAN}[2]${NC} Целевое окно ACK (ACK_WIN)    [${_ack}]${DIM}  1–65535 байт${NC}$(_tui_z2_changed_mark "$_ack" "$ZAPRET2_V4_ACK_WIN")"
+        echo -e "  ${CYAN}[3]${NC} Фрагмент ответа (SH_CHOP)     [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V4_SPLIT")"
+        echo -e "  ${CYAN}[4]${NC} Предел нарезки (SH_LIMIT)     [${_limit}]${DIM}  1–65535 байт${NC}$(_tui_z2_changed_mark "$_limit" "$ZAPRET2_V4_RELEASE")"
+        echo -e "  ${CYAN}[5]${NC} Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V4_IN_BYTES")"
+        echo -e "  ${CYAN}[6]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V4_OUT_BYTES")"
+        echo -e "  ${CYAN}[7]${NC} Мин. объём PAWS               [${_tmin}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_tmin" "$ZAPRET2_V4_TOTAL_MIN")"
+        echo -e "  ${CYAN}[8]${NC} Макс. объём PAWS              [${_tmax}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_tmax" "$ZAPRET2_V4_TOTAL_MAX")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[9]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[9] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0] Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1) _tui_z2_read_int _win "Окно SYN+ACK (HOLD_WIN), байт" 2 65535 || press_any_key ;;
+            2) _tui_z2_read_int _ack "Целевое окно ACK (ACK_WIN), байт" 1 65535 || press_any_key ;;
+            3) _tui_z2_read_int _chop "Фрагмент ответа (SH_CHOP), байт (0 — выкл)" 32 1460 true || press_any_key ;;
+            4) _tui_z2_read_int _limit "Предел нарезки (SH_LIMIT), байт" 1 65535 || press_any_key ;;
+            5) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            6) _tui_z2_read_int _out "Бюджет сервер → клиент, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            7) _tui_z2_read_int _tmin "Мин. объём PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
+            8) _tui_z2_read_int _tmax "Макс. объём PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
+            9|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            if zapret2_v4_command set "$_win" "$_ack" "$_chop" "$_limit" "$_in" "$_out" "$_tmin" "$_tmax"; then
+                load_nft_settings
+                _win="$ZAPRET2_V4_WIN" _ack="$ZAPRET2_V4_ACK_WIN" _chop="$ZAPRET2_V4_SPLIT"
+                _limit="$ZAPRET2_V4_RELEASE" _in="$ZAPRET2_V4_IN_BYTES" _out="$ZAPRET2_V4_OUT_BYTES"
+                _tmin="$ZAPRET2_V4_TOTAL_MIN" _tmax="$ZAPRET2_V4_TOTAL_MAX"
+                press_any_key
+                { [ "$_choice" = "0" ] || [ -z "$_choice" ]; } && return 0
+            else
+                load_nft_settings
+                press_any_key
+            fi
+        fi
+    done
+}
+
+_tui_zapret2_v3_params_menu() {
+    local _hold="$ZAPRET2_V3_HOLD" _total="$ZAPRET2_V3_TOTAL" _chop="$ZAPRET2_V3_CHOP"
+    local _other="$ZAPRET2_V3_OTHER_FRAGMENT" _in="$ZAPRET2_V3_IN_BYTES" _out="$ZAPRET2_V3_OUT_BYTES"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_hold" != "$ZAPRET2_V3_HOLD" ] || [ "$_total" != "$ZAPRET2_V3_TOTAL" ] ||
+           [ "$_chop" != "$ZAPRET2_V3_CHOP" ] || [ "$_other" != "$ZAPRET2_V3_OTHER_FRAGMENT" ] ||
+           [ "$_in" != "$ZAPRET2_V3_IN_BYTES" ] || [ "$_out" != "$ZAPRET2_V3_OUT_BYTES" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V3 (IOS+ALL)"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [7] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [7] для применения.${NC}"
+        fi
+        echo ""
+        echo -e "  ${CYAN}[1]${NC} Окно SYN+ACK                  [${_hold}]${DIM}  100–4000 байт${NC}$(_tui_z2_changed_mark "$_hold" "$ZAPRET2_V3_HOLD")"
+        echo -e "  ${CYAN}[2]${NC} Объём служебного потока PAWS  [${_total}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_total" "$ZAPRET2_V3_TOTAL")"
+        echo -e "  ${CYAN}[3]${NC} Фрагмент ответа               [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V3_CHOP")"
+        echo -e "  ${CYAN}[4]${NC} Фрагментация остальных устр.  [${_other}]${DIM}  on / off${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V3_OTHER_FRAGMENT")"
+        echo -e "  ${CYAN}[5]${NC} Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V3_IN_BYTES")"
+        echo -e "  ${CYAN}[6]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V3_OUT_BYTES")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[7]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[7] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0] Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1) _tui_z2_read_int _hold "Окно SYN+ACK, байт" 100 4000 || press_any_key ;;
+            2) _tui_z2_read_int _total "Объём служебного потока PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
+            3) _tui_z2_read_int _chop "Размер фрагмента ответа, байт (0 — выкл)" 32 1460 true || press_any_key ;;
+            4)
+                if [ "$_other" = on ]; then _other=off; else _other=on; fi
+                ;;
+            5) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            6) _tui_z2_read_int _out "Бюджет сервер → клиент, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            7|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            local _old_in="$ZAPRET2_V3_IN_BYTES" _old_out="$ZAPRET2_V3_OUT_BYTES"
+            ZAPRET2_V3_IN_BYTES="$_in"
+            ZAPRET2_V3_OUT_BYTES="$_out"
+            if zapret2_v3_command set "$_hold" "$_total" "$_chop" "$_other"; then
+                load_nft_settings
+                _hold="$ZAPRET2_V3_HOLD" _total="$ZAPRET2_V3_TOTAL" _chop="$ZAPRET2_V3_CHOP"
+                _other="$ZAPRET2_V3_OTHER_FRAGMENT" _in="$ZAPRET2_V3_IN_BYTES" _out="$ZAPRET2_V3_OUT_BYTES"
+                press_any_key
+                { [ "$_choice" = "0" ] || [ -z "$_choice" ]; } && return 0
+            else
+                ZAPRET2_V3_IN_BYTES="$_old_in"
+                ZAPRET2_V3_OUT_BYTES="$_old_out"
+                load_nft_settings
+                press_any_key
+            fi
+        fi
+    done
+}
+
+_tui_zapret2_v2_params_menu() {
+    local _win="$ZAPRET2_V2_WIN" _len="$ZAPRET2_V2_LEN" _rel="$ZAPRET2_V2_RELEASE"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_win" != "$ZAPRET2_V2_WIN" ] || [ "$_len" != "$ZAPRET2_V2_LEN" ] || [ "$_rel" != "$ZAPRET2_V2_RELEASE" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V2"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [4] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [4] для применения.${NC}"
+        fi
+        if [ "$_len" -ge "$_win" ]; then
+            echo -e "  ${YELLOW}⚠ Длина сегмента (len) должна быть меньше окна (win).${NC}"
+        fi
+        echo ""
+        echo -e "  ${CYAN}[1]${NC} Окно (win)                    [${_win}]${DIM}  2–1400 байт${NC}$(_tui_z2_changed_mark "$_win" "$ZAPRET2_V2_WIN")"
+        echo -e "  ${CYAN}[2]${NC} Длина сегмента (len)          [${_len}]${DIM}  1–1399 байт (< win)${NC}$(_tui_z2_changed_mark "$_len" "$ZAPRET2_V2_LEN")"
+        echo -e "  ${CYAN}[3]${NC} Порог освобождения окна       [${_rel}]${DIM}  1–65535 байт${NC}$(_tui_z2_changed_mark "$_rel" "$ZAPRET2_V2_RELEASE")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[4]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[4] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0] Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1) _tui_z2_read_int _win "Окно (win), байт" 2 1400 || press_any_key ;;
+            2) _tui_z2_read_int _len "Длина сегмента (len), байт" 1 1399 || press_any_key ;;
+            3) _tui_z2_read_int _rel "Порог освобождения окна, байт" 1 65535 || press_any_key ;;
+            4|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            if zapret2_v2_command set "$_win" "$_len" "$_rel"; then
+                load_nft_settings
+                _win="$ZAPRET2_V2_WIN" _len="$ZAPRET2_V2_LEN" _rel="$ZAPRET2_V2_RELEASE"
+                press_any_key
+                { [ "$_choice" = "0" ] || [ -z "$_choice" ]; } && return 0
+            else
+                load_nft_settings
+                press_any_key
+            fi
+        fi
+    done
+}
+
+_tui_zapret2_v1_params_menu() {
+    local _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE" _split="$ZAPRET2_SPLIT_LEN"
+    local _ws="$ZAPRET2_WIN_SYNACK" _wa="$ZAPRET2_WIN_ACK"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_out" != "$ZAPRET2_OUT_RANGE" ] || [ "$_in" != "$ZAPRET2_IN_RANGE" ] ||
+           [ "$_split" != "$ZAPRET2_SPLIT_LEN" ] || [ "$_ws" != "$ZAPRET2_WIN_SYNACK" ] ||
+           [ "$_wa" != "$ZAPRET2_WIN_ACK" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V1"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [6] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [6] для применения.${NC}"
+        fi
+        echo ""
+        echo -e "  ${CYAN}[1]${NC} out-range                     [${_out}]$(_tui_z2_changed_mark "$_out" "$ZAPRET2_OUT_RANGE")"
+        echo -e "  ${CYAN}[2]${NC} in-range                      [${_in}]$(_tui_z2_changed_mark "$_in" "$ZAPRET2_IN_RANGE")"
+        echo -e "  ${CYAN}[3]${NC} Длина фрагмента (split len)   [${_split}]${DIM}  50–1000 байт${NC}$(_tui_z2_changed_mark "$_split" "$ZAPRET2_SPLIT_LEN")"
+        echo -e "  ${CYAN}[4]${NC} Окно SYN+ACK                  [${_ws}]${DIM}  10–65535 байт${NC}$(_tui_z2_changed_mark "$_ws" "$ZAPRET2_WIN_SYNACK")"
+        echo -e "  ${CYAN}[5]${NC} Окно ACK                      [${_wa}]${DIM}  1–65535${NC}$(_tui_z2_changed_mark "$_wa" "$ZAPRET2_WIN_ACK")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[6]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[6] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0] Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1) local _v=""; echo ""; read_line _v "  out-range [${_out}]: "; [ -n "$_v" ] && _out="$_v" ;;
+            2) local _v=""; echo ""; read_line _v "  in-range [${_in}]: "; [ -n "$_v" ] && _in="$_v" ;;
+            3) _tui_z2_read_int _split "Длина фрагмента (split len), байт" 50 1000 || press_any_key ;;
+            4) _tui_z2_read_int _ws "Окно SYN+ACK, байт" 10 65535 || press_any_key ;;
+            5) _tui_z2_read_int _wa "Окно ACK" 1 65535 || press_any_key ;;
+            6|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            ZAPRET2_OUT_RANGE="$_out" ZAPRET2_IN_RANGE="$_in" ZAPRET2_SPLIT_LEN="$_split"
+            ZAPRET2_WIN_SYNACK="$_ws" ZAPRET2_WIN_ACK="$_wa"
+            save_nft_settings
+            if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
+                zapret2_update_config || true
+            else
+                log_success "Параметры Zapret2 v1 сохранены"
+            fi
+            load_nft_settings
+            _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE" _split="$ZAPRET2_SPLIT_LEN"
+            _ws="$ZAPRET2_WIN_SYNACK" _wa="$ZAPRET2_WIN_ACK"
+            press_any_key
+            [ "$_choice" = "0" ] || [ -z "$_choice" ] && return 0
+        fi
+    done
+}
+
 tui_zapret2_profile_params() {
     case "$ZAPRET2_PROFILE" in
-        v4)
-            local _v4_win _v4_ack _v4_len _v4_release _v4_in _v4_out _v4_min _v4_max
-            echo ""
-            echo -e "  ${BOLD}Параметры Zapret2 v4 (экспериментальный)${NC}"
-            echo -e "  ${DIM}Enter — оставить текущее значение. Объём PAWS: 0 или 2600–200000.${NC}"
-            echo ""
-            read_line _v4_win "  Окно SYN+ACK (HOLD_WIN), байт [${ZAPRET2_V4_WIN}]: "
-            read_line _v4_ack "  Целевое окно ACK (ACK_WIN), байт [${ZAPRET2_V4_ACK_WIN}]: "
-            read_line _v4_len "  Фрагмент ответа (SH_CHOP), байт (0 или 32-1460) [${ZAPRET2_V4_SPLIT}]: "
-            read_line _v4_release "  Предел нарезки (SH_LIMIT), байт [${ZAPRET2_V4_RELEASE}]: "
-            read_line _v4_in "  Бюджет клиент → сервер, байт [${ZAPRET2_V4_IN_BYTES}]: "
-            read_line _v4_out "  Бюджет сервер → клиент, байт [${ZAPRET2_V4_OUT_BYTES}]: "
-            read_line _v4_min "  Минимальный объём PAWS, байт (0 или 2600-200000) [${ZAPRET2_V4_TOTAL_MIN}]: "
-            read_line _v4_max "  Максимальный объём PAWS, байт (0 или 2600-200000) [${ZAPRET2_V4_TOTAL_MAX}]: "
-            zapret2_v4_command set "${_v4_win:-$ZAPRET2_V4_WIN}" "${_v4_ack:-$ZAPRET2_V4_ACK_WIN}" \
-                "${_v4_len:-$ZAPRET2_V4_SPLIT}" "${_v4_release:-$ZAPRET2_V4_RELEASE}" \
-                "${_v4_in:-$ZAPRET2_V4_IN_BYTES}" "${_v4_out:-$ZAPRET2_V4_OUT_BYTES}" \
-                "${_v4_min:-$ZAPRET2_V4_TOTAL_MIN}" "${_v4_max:-$ZAPRET2_V4_TOTAL_MAX}"
-            load_nft_settings
-            ;;
-        v3)
-            local _hold _total _chop _other_fragment
-            echo ""
-            echo -e "  ${BOLD}Параметры Zapret2 v3 (ios+all)${NC}"
-            echo -e "  ${DIM}Enter — оставить текущее значение. Объём PAWS: 0 или 2600–200000.${NC}"
-            echo ""
-            read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
-            read_line _total "  Объём служебного потока, байт (0 или 2600-200000) [${ZAPRET2_V3_TOTAL}]: "
-            read_line _chop "  Размер фрагмента ответа, байт (0 — отключить для всех) [${ZAPRET2_V3_CHOP}]: "
-            read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
-            zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
-                "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
-            load_nft_settings
-            ;;
-        v2)
-            local _win _len _release
-            echo ""
-            echo -e "  ${BOLD}Параметры Zapret2 v2${NC}"
-            echo ""
-            read_line _win "  Окно win, байт [${ZAPRET2_V2_WIN}]: "
-            read_line _len "  Длина len, байт [${ZAPRET2_V2_LEN}]: "
-            read_line _release "  Порог освобождения окна, байт [${ZAPRET2_V2_RELEASE}]: "
-            zapret2_v2_command set "${_win:-$ZAPRET2_V2_WIN}" "${_len:-$ZAPRET2_V2_LEN}" "${_release:-$ZAPRET2_V2_RELEASE}"
-            load_nft_settings
-            ;;
-        *)
-            local _out _in _split _ws _wa _changed=false
-            echo ""
-            echo -e "  ${BOLD}Параметры Zapret2 v1${NC}"
-            echo ""
-            read_line _out "  out-range [${ZAPRET2_OUT_RANGE}]: "
-            read_line _in "  in-range [${ZAPRET2_IN_RANGE}]: "
-            read_line _split "  split len (50..1000) [${ZAPRET2_SPLIT_LEN}]: "
-            read_line _ws "  win SYN+ACK (10..65535) [${ZAPRET2_WIN_SYNACK}]: "
-            read_line _wa "  win ACK (1..65535) [${ZAPRET2_WIN_ACK}]: "
-            [ -n "$_out" ] && { ZAPRET2_OUT_RANGE="$_out"; _changed=true; }
-            [ -n "$_in" ] && { ZAPRET2_IN_RANGE="$_in"; _changed=true; }
-            if [ -n "$_split" ]; then
-                if [[ "$_split" =~ ^[0-9]+$ ]] && [ "$_split" -ge 50 ] && [ "$_split" -le 1000 ]; then
-                    ZAPRET2_SPLIT_LEN="$_split"; _changed=true
-                else log_error "split len: диапазон 50..1000"; return 1; fi
-            fi
-            if [ -n "$_ws" ]; then
-                if [[ "$_ws" =~ ^[0-9]+$ ]] && [ "$_ws" -ge 10 ] && [ "$_ws" -le 65535 ]; then
-                    ZAPRET2_WIN_SYNACK="$_ws"; _changed=true
-                else log_error "win SYN+ACK: диапазон 10..65535"; return 1; fi
-            fi
-            if [ -n "$_wa" ]; then
-                if [[ "$_wa" =~ ^[0-9]+$ ]] && [ "$_wa" -ge 1 ] && [ "$_wa" -le 65535 ]; then
-                    ZAPRET2_WIN_ACK="$_wa"; _changed=true
-                else log_error "win ACK: диапазон 1..65535"; return 1; fi
-            fi
-            if [ "$_changed" = true ]; then
-                save_nft_settings
-                [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
-            fi
-            ;;
+        v4) _tui_zapret2_v4_params_menu ;;
+        v3) _tui_zapret2_v3_params_menu ;;
+        v2) _tui_zapret2_v2_params_menu ;;
+        *)  _tui_zapret2_v1_params_menu ;;
     esac
 }
 
@@ -1029,7 +1321,7 @@ tui_zapret2_menu() {
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) tui_zapret2_profile_menu ;;
-            2) tui_zapret2_profile_params; press_any_key ;;
+            2) tui_zapret2_profile_params ;;
             3)
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3 ]; then
