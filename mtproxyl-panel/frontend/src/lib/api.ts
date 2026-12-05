@@ -440,10 +440,32 @@ export interface MtproxylStats {
 export type MtproxylStatsScope = 'all' | 'traffic' | 'ips' | 'orphans' | 'user';
 
 /** Медиа-лимиты mtdd: скорость в кбит/с, 0 — без лимита. */
+export interface MtddMediaDirection {
+  user_kbps: number;
+  total_kbps: number;
+  burst_kib: number;
+  dcs: number[];
+}
+
 export interface MtddMediaLimits {
   available: boolean;
   user_kbps: number;
   total_kbps: number;
+  download?: MtddMediaDirection;
+  upload?: MtddMediaDirection;
+}
+
+export interface MtddMediaDirectionInput {
+  user_mbps: number;
+  total_mbps: number;
+  burst_kib: number;
+  dcs: number[];
+}
+
+export interface MtddMediaLimitsInput {
+  download?: MtddMediaDirectionInput;
+  upload?: MtddMediaDirectionInput;
+  clear?: boolean;
 }
 
 /** Уникальные IP mtdd: seen — прошли рукопожатие, active — передали ≥ min_bytes. */
@@ -637,11 +659,11 @@ export const mtproxylApi = {
   getMtddIps: () => request<MtddIpStats>(MTPROXYL_BASE, '/mtdd/ips'),
 
   getMedia: () => request<MtddMediaLimits>(MTPROXYL_BASE, '/media'),
-  /** Мбит/с; оба нуля снимают лимиты. */
-  setMedia: (userMbps: number, totalMbps: number) =>
+  /** Расширенные медиа-лимиты mtdd (download/upload, burst, dcs). */
+  setMedia: (payload: MtddMediaLimitsInput) =>
     request<{ output: string }>(MTPROXYL_BASE, '/media', {
       method: 'POST',
-      body: JSON.stringify({ user_mbps: userMbps, total_mbps: totalMbps }),
+      body: JSON.stringify(payload),
     }),
 
   // Проверка ходит на github и запускает скрипт под sudo, поэтому ответ

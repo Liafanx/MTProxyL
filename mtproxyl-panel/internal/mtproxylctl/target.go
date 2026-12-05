@@ -24,12 +24,37 @@ func (c *Client) TargetSnapshot(ctx context.Context) ([]byte, error) {
 	return []byte(line), nil
 }
 
-// MediaLimits are mtdd's built-in limits for media downloads, kbit/s; 0 means
-// no limit.
-type MediaLimits struct {
-	Available bool  `json:"available"`
+// MediaDirection holds mtdd media shaping settings for one direction (download or upload).
+type MediaDirection struct {
 	UserKbps  int64 `json:"user_kbps"`
 	TotalKbps int64 `json:"total_kbps"`
+	BurstKib  int64 `json:"burst_kib"`
+	DCs       []int `json:"dcs"`
+}
+
+// MediaLimits are mtdd's built-in limits for media downloads and uploads, kbit/s;
+// 0 means no limit. Root UserKbps/TotalKbps mirror Download for backward compatibility.
+type MediaLimits struct {
+	Available bool           `json:"available"`
+	UserKbps  int64          `json:"user_kbps"`
+	TotalKbps int64          `json:"total_kbps"`
+	Download  MediaDirection `json:"download"`
+	Upload    MediaDirection `json:"upload"`
+}
+
+type MediaDirectionInput struct {
+	UserMbps  float64 `json:"user_mbps"`
+	TotalMbps float64 `json:"total_mbps"`
+	BurstKib  int64   `json:"burst_kib"`
+	DCs       []int   `json:"dcs"`
+}
+
+type MediaLimitsInput struct {
+	UserMbps  float64              `json:"user_mbps"`
+	TotalMbps float64              `json:"total_mbps"`
+	Download  *MediaDirectionInput `json:"download,omitempty"`
+	Upload    *MediaDirectionInput `json:"upload,omitempty"`
+	Clear     bool                 `json:"clear,omitempty"`
 }
 
 // GetMtddIPStats returns `mtproxyl metrics ips --json`: mtdd unique IPs, online
@@ -56,11 +81,54 @@ func (c *Client) GetMediaLimits(ctx context.Context) (*MediaLimits, error) {
 	if err := json.Unmarshal([]byte(firstJSONLine(out)), &m); err != nil {
 		return nil, fmt.Errorf("parse media status: %w", err)
 	}
+	if m.Download.UserKbps == 0 && m.Download.TotalKbps == 0 && (m.UserKbps > 0 || m.TotalKbps > 0) {
+		m.Download.UserKbps = m.UserKbps
+		m.Download.TotalKbps = m.TotalKbps
+	}
+	if m.Download.DCs == nil {
+		m.Download.DCs = []int{}
+	}
+	if m.Upload.DCs == nil {
+		m.Upload.DCs = []int{}
+	}
 	return &m, nil
 }
 
-// SetMediaLimits sets per-user and server-wide media limits in Mbit/s; zero
-// for both removes them.
+func formatMediaDCs(dcs []int) (string, error) {
+	if len(dcs) == 0 {
+		return "all", nil
+	}
+	seen := make(map[int]bool, len(dcs))
+	parts := make([]string, 0, len(dcs))
+	for _, dc := range dcs {
+		if dc < -5 || dc > -1 {
+			return "", fmt.Errorf("медиа-DC: только значения от -5 до -1")
+		}
+		if seen[dc] {
+			return "", fmt.Errorf("медиа-DC %d указан дважды", dc)
+		}
+		seen[dc] = true
+		parts = append(parts, strconv.Itoa(dc))
+	}
+	return strings.Join(parts, ","), nil
+}
+
+func validateMediaDir(d MediaDirectionInput) (string, error) {
+	if d.UserMbps < 0 || d.TotalMbps < 0 || d.UserMbps > 100000 || d.TotalMbps > 100000 {
+		return "", fmt.Errorf("лимит: от 0 до 100000 Мбит/с")
+	}
+	if d.BurstKib != 0 && (d.BurstKib < 16 || d.BurstKib > 1048576) {
+		return "", fmt.Errorf("бёрст: 0 (авто) или от 16 до 1048576 КиБ")
+	}
+	return formatMediaDCs(d.DCs)
+}
+
+func isZeroMediaDir(d *MediaDirectionInput) bool {
+	return d == nil || (d.UserMbps == 0 && d.TotalMbps == 0 && d.BurstKib == 0 && len(d.DCs) == 0)
+}
+
+// SetMediaLimits sets per-user and server-wide media download limits in Mbit/s;
+// zero for both removes them.
 func (c *Client) SetMediaLimits(ctx context.Context, userMbps, totalMbps float64) (string, error) {
 	if userMbps < 0 || totalMbps < 0 || userMbps > 100000 || totalMbps > 100000 {
 		return "", fmt.Errorf("лимит: от 0 до 100000 Мбит/с")
@@ -71,6 +139,48 @@ func (c *Client) SetMediaLimits(ctx context.Context, userMbps, totalMbps float64
 	}
 	out, err := c.run(ctx, "media", "set",
 		strconv.FormatFloat(userMbps, 'f', -1, 64), strconv.FormatFloat(totalMbps, 'f', -1, 64))
+	return stripANSI(out), err
+}
+
+// SetMediaLimitsConfig applies full download/upload mtdd media shaping settings.
+func (c *Client) SetMediaLimitsConfig(ctx context.Context, in MediaLimitsInput) (string, error) {
+	if in.Clear {
+		out, err := c.run(ctx, "media", "off")
+		return stripANSI(out), err
+	}
+	if in.Download == nil && in.Upload == nil {
+		return c.SetMediaLimits(ctx, in.UserMbps, in.TotalMbps)
+	}
+	if isZeroMediaDir(in.Download) && isZeroMediaDir(in.Upload) {
+		out, err := c.run(ctx, "media", "off")
+		return stripANSI(out), err
+	}
+	args := []string{"media", "set"}
+	if in.Download != nil {
+		dcs, err := validateMediaDir(*in.Download)
+		if err != nil {
+			return "", err
+		}
+		args = append(args,
+			"--user", strconv.FormatFloat(in.Download.UserMbps, 'f', -1, 64),
+			"--total", strconv.FormatFloat(in.Download.TotalMbps, 'f', -1, 64),
+			"--burst", strconv.FormatInt(in.Download.BurstKib, 10),
+			"--dcs", dcs,
+		)
+	}
+	if in.Upload != nil {
+		dcs, err := validateMediaDir(*in.Upload)
+		if err != nil {
+			return "", err
+		}
+		args = append(args,
+			"--upload-user", strconv.FormatFloat(in.Upload.UserMbps, 'f', -1, 64),
+			"--upload-total", strconv.FormatFloat(in.Upload.TotalMbps, 'f', -1, 64),
+			"--upload-burst", strconv.FormatInt(in.Upload.BurstKib, 10),
+			"--upload-dcs", dcs,
+		)
+	}
+	out, err := c.run(ctx, args...)
 	return stripANSI(out), err
 }
 

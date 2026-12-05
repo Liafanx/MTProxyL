@@ -4,6 +4,12 @@
 
 Все изменения проекта документируются в этом файле.
 
+## В разработке
+
+- Управление встроенным шейпингом mtdd (`shaping.media_download` и `shaping.media_upload`: лимиты на пользователя и сервер, `burst_kib`, выбор медиа-DC `-1..-5`) перенесено в «Медиа-лимиты mtdd» в CLI (`mtproxyl media set --user|--total|--burst|--dcs|--upload-*`), TUI-меню (поштучное редактирование с кнопкой горячего применения) и веб-панели («Ограничение скорости → Медиа-лимиты mtdd»).
+- Исправлена ошибка конфликта `media_user_rate_kbps/media_total_rate_kbps and shaping.media_download are mutually exclusive` в mtdd: запись `shaping.media_download.*` (включая экспертный каталог, `media set` и аргументы установки) автоматически удаляет устаревшие `media_*_rate_kbps` (и наоборот), а при `@unset` очищаются пустые подсловари.
+- Аргументы неинтерактивной установки `--mtdd-media-*` переведены на запись `shaping.media_download.*` / `shaping.media_upload.*`, добавлены алиасы `--mtdd-media-download-*` и поддержка `all`/`clear` для списков DC.
+
 ## v1.8.17 — 05.12.2026
 
 - Значение `ENGINE_BACKEND` по умолчанию изменено на `binary` (с сохранением `docker` для старых `settings.conf` без этого ключа).

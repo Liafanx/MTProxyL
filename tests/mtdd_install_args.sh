@@ -102,7 +102,7 @@ run_ia --mode reanimator --target mtdd --mtdd-channel dev --ad-tag "$ALICE" --sn
     --mtdd-media-user-mbps 20.5 --mtdd-media-total-mbps 500 \
     --mtdd-tune me_clients_per_writer=200 \
     || fail "установка: $(cat "$t/out")"
-jq -e '.media_user_rate_kbps == 20500 and .media_total_rate_kbps == 500000 and .me_clients_per_writer == 200' "$t/config.json" >/dev/null || fail "медиа/настройки не записаны"
+jq -e '.shaping.media_download.user_kbps == 20500 and .shaping.media_download.total_kbps == 500000 and .me_clients_per_writer == 200' "$t/config.json" >/dev/null || fail "медиа/настройки не записаны"
 [ "$(cat "$t/applied")" = reload ] || fail "горячие параметры потребовали перезапуск"
 grep -qx -- "--channel" "$t/installer_args" && grep -qx dev "$t/installer_args" || fail "канал не передан"
 grep -qx "mtproxyl-init" "$t/installer_args" || fail "установщику не дали служебного пользователя"

@@ -170,9 +170,11 @@ touch "$t/check_fail"
 mtdd_config_set "workers=4" >/dev/null 2>&1 && fail "tune при отказе бинарника прошёл"
 rm -f "$t/check_fail"
 jq -e 'has("workers") | not' "$MTDD_MGR_TUNE" >/dev/null || fail "tune.json не откатился"
+mtdd_config_set "media_user_rate_kbps=0" >/dev/null 2>&1 || fail "legacy media seed"
 mtdd_media_set 2.5 500 >/dev/null 2>&1 || fail "media set"
-[ "$(cfg .media_user_rate_kbps)" = 2500 ] || fail "медиа-лимит не в конфиге"
-generate_mtdd_config; [ "$(cfg .media_user_rate_kbps)" = 2500 ] || fail "медиа-лимит пропал при перегенерации"
+[ "$(cfg .shaping.media_download.user_kbps)" = 2500 ] || fail "медиа-лимит не в конфиге"
+jq -e '(has("media_user_rate_kbps") | not) and (has("media_total_rate_kbps") | not)' "$MTDD_MGR_CONFIG" >/dev/null || fail "legacy ключи остались при shaping.media_download"
+generate_mtdd_config; [ "$(cfg .shaping.media_download.user_kbps)" = 2500 ] || fail "медиа-лимит пропал при перегенерации"
 
 # ── Синхронизация пользователей ──────────────────────────────
 ALICE=0123456789abcdef0123456789abcdef; BOB=fedcba9876543210fedcba9876543210

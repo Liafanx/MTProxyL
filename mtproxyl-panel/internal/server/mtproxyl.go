@@ -1184,15 +1184,12 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) || busy(w) {
 			return
 		}
-		var req struct {
-			UserMbps  float64 `json:"user_mbps"`
-			TotalMbps float64 `json:"total_mbps"`
-		}
+		var req mtproxylctl.MediaLimitsInput
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
 			return
 		}
-		out, err := client.SetMediaLimits(r.Context(), req.UserMbps, req.TotalMbps)
+		out, err := client.SetMediaLimitsConfig(r.Context(), req)
 		if err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return

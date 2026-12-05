@@ -610,6 +610,7 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script dc status --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script target-api snapshot
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script media status --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script media set [0-9]* [0-9]*
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script media set --*
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script media off
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script metrics ips --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script suspects status --json

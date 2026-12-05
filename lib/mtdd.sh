@@ -728,10 +728,40 @@ def cmd_snapshot(cfg):
     print(json.dumps(snap, ensure_ascii=False))
 
 def cmd_cfg_get(cfg, key):
-    if key not in cfg:
-        die(1)
-    v = cfg[key]
-    print(v if isinstance(v, str) else json.dumps(v))
+    cur = cfg
+    for part in key.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            die(1)
+        cur = cur[part]
+    print(cur if isinstance(cur, str) else json.dumps(cur))
+
+def _norm_media_dir(obj, fb_user=0, fb_total=0):
+    d = obj if isinstance(obj, dict) else {}
+    def _int(val, default=0):
+        return val if isinstance(val, int) and not isinstance(val, bool) and val >= 0 else default
+    u = _int(d.get("user_kbps"), _int(fb_user, 0))
+    t = _int(d.get("total_kbps"), _int(fb_total, 0))
+    b = _int(d.get("burst_kib"), 0)
+    raw_dcs = d.get("dcs")
+    dcs = [x for x in raw_dcs if isinstance(x, int) and not isinstance(x, bool) and -5 <= x <= -1] if isinstance(raw_dcs, list) else []
+    return {"user_kbps": u, "total_kbps": t, "burst_kib": b, "dcs": dcs}
+
+def cmd_media_status(cfg):
+    sh = cfg.get("shaping") if isinstance(cfg.get("shaping"), dict) else {}
+    has_dl = isinstance(sh.get("media_download"), dict)
+    dl = _norm_media_dir(
+        sh.get("media_download") if has_dl else {},
+        0 if has_dl else cfg.get("media_user_rate_kbps", 0),
+        0 if has_dl else cfg.get("media_total_rate_kbps", 0),
+    )
+    ul = _norm_media_dir(sh.get("media_upload"))
+    print(json.dumps({
+        "available": True,
+        "user_kbps": dl["user_kbps"],
+        "total_kbps": dl["total_kbps"],
+        "download": dl,
+        "upload": ul,
+    }, separators=(",", ":")))
 
 def check_config(path):
     try:
@@ -769,24 +799,56 @@ def replace_config(new_text, backup_dir):
         if tmp and os.path.exists(tmp):
             os.unlink(tmp)
 
+def _cleanup_empty_parents(obj, parts):
+    stack = []
+    cur = obj
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        if not isinstance(nxt, dict):
+            return
+        stack.append((cur, part, nxt))
+        cur = nxt
+    for parent, part, child in reversed(stack):
+        if child == {}:
+            parent.pop(part, None)
+
 def cmd_cfg_set(cfg, backup_dir, pairs):
     for p in pairs:
         if "=" not in p:
             die(6, "ожидалось ключ=значение: " + p)
         k, v = p.split("=", 1)
-        target = cfg
         parts = k.split(".")
-        for part in parts[:-1]:
-            target = target.setdefault(part, {})
-            if not isinstance(target, dict):
-                die(6, "Объект ожидается в " + k)
         if v == "@unset":
-            target.pop(parts[-1], None)
+            target = cfg
+            ok = True
+            for part in parts[:-1]:
+                target = target.get(part)
+                if not isinstance(target, dict):
+                    ok = False
+                    break
+            if ok:
+                target.pop(parts[-1], None)
+                _cleanup_empty_parents(cfg, parts)
             continue
         try:
             val = json.loads(v)
         except ValueError:
             val = v
+        # mtdd запрещает media_*_rate_kbps одновременно с shaping.media_download.
+        if k.startswith("shaping.media_download.") or (k == "shaping" and isinstance(val, dict) and "media_download" in val):
+            cfg.pop("media_user_rate_kbps", None)
+            cfg.pop("media_total_rate_kbps", None)
+        elif k in ("media_user_rate_kbps", "media_total_rate_kbps"):
+            sh = cfg.get("shaping")
+            if isinstance(sh, dict):
+                sh.pop("media_download", None)
+                if not sh:
+                    cfg.pop("shaping", None)
+        target = cfg
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+            if not isinstance(target, dict):
+                die(6, "Объект ожидается в " + k)
         target[parts[-1]] = val
     replace_config(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", backup_dir)
 
@@ -866,6 +928,8 @@ def main():
             sys.stdout.write("".join(x + "\n" for x in seen))
         elif c == "cfg-get":
             cmd_cfg_get(cfg, a[1])
+        elif c == "media-status":
+            cmd_media_status(cfg)
         elif c == "cfg-set":
             cmd_cfg_set(cfg, a[1], a[2:])
         elif c == "cfg-write":
@@ -1145,7 +1209,7 @@ mtdd_tune_clear() {
     if _mtdd_hot_key "$_key"; then mtdd_reload; else _mtdd_mgr_stopped || mtdd_restart; fi
 }
 
-# ── Медиа-лимиты (media_user_rate_kbps / media_total_rate_kbps) ─
+# ── Медиа-лимиты (shaping.media_download / shaping.media_upload) ─
 # Мбит/с на входе, кбит/с в конфиге. 0 — без лимита.
 _mtdd_mbit_to_kbps() {
     local _v="${1:-0}"
@@ -1161,33 +1225,171 @@ _mtdd_kbps_human() {
     awk -v k="$_k" 'BEGIN { m = k / 1000; if (m == int(m)) printf "%d Мбит/с\n", m; else printf "%.3g Мбит/с\n", m }'
 }
 
+_mtdd_kbps_to_mbps_input() {
+    local _k="${1:-0}"
+    [[ "$_k" =~ ^[0-9]+$ ]] || _k=0
+    awk -v k="$_k" 'BEGIN { m = k / 1000; if (m == int(m)) printf "%d\n", m; else printf "%.3g\n", m }'
+}
+
+_mtdd_burst_human() {
+    local _b="${1:-0}"
+    [[ "$_b" =~ ^[0-9]+$ ]] || _b=0
+    [ "$_b" -eq 0 ] && { echo "авто (0)"; return; }
+    echo "${_b} КиБ"
+}
+
+_mtdd_media_dcs_human() {
+    local _d="${1:-}"
+    [ -n "$_d" ] && [ "$_d" != "[]" ] && echo "$_d" || echo "все (−1..−5)"
+}
+
+_mtdd_media_parse_dcs() {
+    local _raw="${1// /}" _d _seen="," _out=""
+    case "${_raw,,}" in
+        ""|all|clear|-|"[]"|все|нет) printf '[]'; return 0 ;;
+    esac
+    _raw="${_raw#[}"; _raw="${_raw%]}"
+    [ -n "$_raw" ] || { printf '[]'; return 0; }
+    local -a _arr=()
+    IFS=',' read -ra _arr <<< "$_raw"
+    for _d in "${_arr[@]}"; do
+        [[ "$_d" =~ ^-[1-5]$ ]] || { log_error "Медиа-DC: только -1..-5 через запятую (получили '${_d}')"; return 1; }
+        [[ "$_seen" == *",${_d},"* ]] && { log_error "Медиа-DC повторяется: ${_d}"; return 1; }
+        _seen+="${_d},"
+        _out+="${_out:+,}${_d}"
+    done
+    printf '[%s]' "$_out"
+}
+
+_mtdd_media_parse_burst() {
+    local _b="${1:-}"
+    if [[ "$_b" =~ ^[0-9]+$ ]] && { [ "$_b" -eq 0 ] || { [ "$_b" -ge 16 ] && [ "$_b" -le 1048576 ]; }; }; then
+        printf '%s' "$_b"
+        return 0
+    fi
+    log_error "Бёрст: 0 (авто) или 16..1048576 КиБ"
+    return 1
+}
+
 mtdd_media_status_json() {
-    local _u _t
-    _u=$(mtdd_cfg_get media_user_rate_kbps); [[ "$_u" =~ ^[0-9]+$ ]] || _u=0
-    _t=$(mtdd_cfg_get media_total_rate_kbps); [[ "$_t" =~ ^[0-9]+$ ]] || _t=0
-    printf '{"available":true,"user_kbps":%s,"total_kbps":%s}\n' "$_u" "$_t"
+    local _out
+    if _out=$(_mtdd_py media-status 2>/dev/null) && [ -n "$_out" ]; then
+        printf '%s\n' "$_out"
+        return 0
+    fi
+    printf '{"available":true,"user_kbps":0,"total_kbps":0,"download":{"user_kbps":0,"total_kbps":0,"burst_kib":0,"dcs":[]},"upload":{"user_kbps":0,"total_kbps":0,"burst_kib":0,"dcs":[]}}\n'
+}
+
+mtdd_media_summary() {
+    local _j _du _dt _uu _ut _s
+    _j=$(mtdd_media_status_json 2>/dev/null) || return 1
+    read -r _du _dt _uu _ut < <(jq -r '[.download.user_kbps, .download.total_kbps, .upload.user_kbps, .upload.total_kbps] | @tsv' <<< "$_j" 2>/dev/null || echo "0 0 0 0")
+    _s="↓ польз. $(_mtdd_kbps_human "$_du"), сервер $(_mtdd_kbps_human "$_dt")"
+    if [ "${_uu:-0}" -gt 0 ] || [ "${_ut:-0}" -gt 0 ]; then
+        _s+=" · ↑ польз. $(_mtdd_kbps_human "$_uu"), сервер $(_mtdd_kbps_human "$_ut")"
+    fi
+    printf '%s\n' "$_s"
 }
 
 mtdd_media_status() {
-    local _u _t
-    _u=$(mtdd_cfg_get media_user_rate_kbps); _t=$(mtdd_cfg_get media_total_rate_kbps)
+    local _j _du _dt _db _dd _uu _ut _ub _ud
+    _j=$(mtdd_media_status_json)
+    _du=$(jq -r '.download.user_kbps // 0' <<< "$_j")
+    _dt=$(jq -r '.download.total_kbps // 0' <<< "$_j")
+    _db=$(jq -r '.download.burst_kib // 0' <<< "$_j")
+    _dd=$(jq -r '(.download.dcs // []) | map(tostring) | join(",")' <<< "$_j")
+    _uu=$(jq -r '.upload.user_kbps // 0' <<< "$_j")
+    _ut=$(jq -r '.upload.total_kbps // 0' <<< "$_j")
+    _ub=$(jq -r '.upload.burst_kib // 0' <<< "$_j")
+    _ud=$(jq -r '(.upload.dcs // []) | map(tostring) | join(",")' <<< "$_j")
     echo ""
-    echo -e "  ${BOLD}Медиа-лимиты mtdd${NC} ${DIM}(скачивание файлов и медиа клиентом, медиа-DC)${NC}"
-    echo -e "    На пользователя: $(_mtdd_kbps_human "$_u") ${DIM}— на секрет целиком: все его IP и устройства вместе${NC}"
-    echo -e "    На весь сервер:  $(_mtdd_kbps_human "$_t") ${DIM}— на всех пользователей вместе${NC}"
-    echo -e "  ${DIM}Не на IP. Лимит делится поровну между активными медиа-соединениями;${NC}"
-    echo -e "  ${DIM}отправку файлов клиентом (upload) не ограничивает.${NC}"
+    echo -e "  ${BOLD}Медиа-лимиты mtdd${NC} ${DIM}(встроенный шейпинг mtdd, применяется горячо без обрыва клиентов)${NC}"
+    echo -e "  ${BOLD}Скачивание (download):${NC}"
+    echo -e "    На пользователя: $(_mtdd_kbps_human "$_du") ${DIM}— все IP и устройства секрета вместе${NC}"
+    echo -e "    На весь сервер:  $(_mtdd_kbps_human "$_dt")"
+    echo -e "    Бёрст:           $(_mtdd_burst_human "$_db") · Медиа-DC: $(_mtdd_media_dcs_human "$_dd")"
+    echo -e "  ${BOLD}Отправка (upload):${NC}"
+    echo -e "    На пользователя: $(_mtdd_kbps_human "$_uu") ${DIM}— все IP и устройства секрета вместе${NC}"
+    echo -e "    На весь сервер:  $(_mtdd_kbps_human "$_ut")"
+    echo -e "    Бёрст:           $(_mtdd_burst_human "$_ub") · Медиа-DC: $(_mtdd_media_dcs_human "$_ud")"
     echo ""
 }
 
-mtdd_media_set() {
-    local _u _t
-    _u=$(_mtdd_mbit_to_kbps "${1:-}") || { log_error "На пользователя: Мбит/с, например 20 или 2.5; 0 — без лимита"; return 1; }
-    _t=$(_mtdd_mbit_to_kbps "${2:-}") || { log_error "На сервер: Мбит/с, например 500; 0 — без лимита"; return 1; }
-    [ "$_u" -le 100000000 ] && [ "$_t" -le 100000000 ] || { log_error "Не больше 100000 Мбит/с"; return 1; }
-    mtdd_config_set "media_user_rate_kbps=${_u}" "media_total_rate_kbps=${_t}" || return 1
+mtdd_media_off() {
+    mtdd_config_set "shaping=@unset" "media_user_rate_kbps=@unset" "media_total_rate_kbps=@unset" || return 1
     mtdd_reload
-    log_success "Медиа-лимиты: на пользователя $(_mtdd_kbps_human "$_u"), на сервер $(_mtdd_kbps_human "$_t")"
+    log_success "Все медиа-лимиты mtdd сняты"
+}
+
+mtdd_media_set() {
+    local -a _pairs=()
+    local _legacy_u="" _legacy_t="" _positional=false _has_ext=false
+    if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then
+        _positional=true
+        local _u _t
+        _u=$(_mtdd_mbit_to_kbps "${1:-}") || { log_error "На пользователя: Мбит/с, например 20 или 2.5; 0 — без лимита"; return 1; }
+        _t=$(_mtdd_mbit_to_kbps "${2:-}") || { log_error "На сервер: Мбит/с, например 500; 0 — без лимита"; return 1; }
+        [ "$_u" -le 100000000 ] && [ "$_t" -le 100000000 ] || { log_error "Не больше 100000 Мбит/с"; return 1; }
+        _legacy_u="$_u"; _legacy_t="$_t"
+        _pairs=("shaping.media_download.user_kbps=${_u}" "shaping.media_download.total_kbps=${_t}")
+    else
+        [ "$#" -gt 0 ] || { log_error "Укажите параметры: media set <польз.> <сервер> или флаги --user/--total/--burst/--dcs/--upload-*"; return 1; }
+        local _flag _val _k
+        while [ "$#" -gt 0 ]; do
+            _flag="$1"; shift
+            [ "$#" -gt 0 ] || { log_error "${_flag}: укажите значение"; return 1; }
+            _val="$1"; shift
+            case "$_flag" in
+                --user|--download-user)
+                    _k=$(_mtdd_mbit_to_kbps "$_val") || { log_error "${_flag}: Мбит/с (0–100000)"; return 1; }
+                    [ "$_k" -le 100000000 ] || { log_error "${_flag}: не больше 100000 Мбит/с"; return 1; }
+                    _pairs+=("shaping.media_download.user_kbps=${_k}") ;;
+                --total|--download-total)
+                    _k=$(_mtdd_mbit_to_kbps "$_val") || { log_error "${_flag}: Мбит/с (0–100000)"; return 1; }
+                    [ "$_k" -le 100000000 ] || { log_error "${_flag}: не больше 100000 Мбит/с"; return 1; }
+                    _pairs+=("shaping.media_download.total_kbps=${_k}") ;;
+                --burst|--download-burst)
+                    _k=$(_mtdd_media_parse_burst "$_val") || return 1
+                    _has_ext=true
+                    _pairs+=("shaping.media_download.burst_kib=${_k}") ;;
+                --dcs|--download-dcs)
+                    _k=$(_mtdd_media_parse_dcs "$_val") || return 1
+                    _has_ext=true
+                    _pairs+=("shaping.media_download.dcs=${_k}") ;;
+                --upload-user)
+                    _k=$(_mtdd_mbit_to_kbps "$_val") || { log_error "${_flag}: Мбит/с (0–100000)"; return 1; }
+                    [ "$_k" -le 100000000 ] || { log_error "${_flag}: не больше 100000 Мбит/с"; return 1; }
+                    _has_ext=true
+                    _pairs+=("shaping.media_upload.user_kbps=${_k}") ;;
+                --upload-total)
+                    _k=$(_mtdd_mbit_to_kbps "$_val") || { log_error "${_flag}: Мбит/с (0–100000)"; return 1; }
+                    [ "$_k" -le 100000000 ] || { log_error "${_flag}: не больше 100000 Мбит/с"; return 1; }
+                    _has_ext=true
+                    _pairs+=("shaping.media_upload.total_kbps=${_k}") ;;
+                --upload-burst)
+                    _k=$(_mtdd_media_parse_burst "$_val") || return 1
+                    _has_ext=true
+                    _pairs+=("shaping.media_upload.burst_kib=${_k}") ;;
+                --upload-dcs)
+                    _k=$(_mtdd_media_parse_dcs "$_val") || return 1
+                    _has_ext=true
+                    _pairs+=("shaping.media_upload.dcs=${_k}") ;;
+                *)
+                    log_error "Неизвестный параметр media set: ${_flag}"
+                    return 1 ;;
+            esac
+        done
+    fi
+    if ! mtdd_config_set "${_pairs[@]}"; then
+        # Старые сборки mtdd без shaping: откат на media_*_rate_kbps только для простого download.
+        if [ "$_positional" = true ] && [ "$_has_ext" = false ]; then
+            mtdd_config_set "media_user_rate_kbps=${_legacy_u}" "media_total_rate_kbps=${_legacy_t}" || return 1
+        else
+            return 1
+        fi
+    fi
+    mtdd_reload
+    log_success "Медиа-лимиты mtdd: $(mtdd_media_summary)"
 }
 
 # ── Подозрительные адреса (mtdd 1.0.0+) ────────────────────────
@@ -1456,38 +1658,158 @@ handle_media_command() {
     engine_is_mtdd || { log_error "Медиа-лимиты есть только у движка mtdd"; return 1; }
     case "${1:-status}" in
         status) if [ "${2:-}" = "--json" ]; then mtdd_media_status_json; else mtdd_media_status; fi ;;
-        set)    check_root; mtdd_media_set "${2:-}" "${3:-}" ;;
-        off)    check_root; mtdd_media_set 0 0 ;;
+        set)    check_root; shift; mtdd_media_set "$@" ;;
+        off)    check_root; mtdd_media_off ;;
         *)
-            echo -e "  ${BOLD}Медиа-лимиты mtdd:${NC}"
-            echo -e "    ${GREEN}media status${NC} [--json]          Текущие значения"
-            echo -e "    ${GREEN}media set${NC} <на польз.> <на сервер> Мбит/с, 0 — без лимита"
-            echo -e "    ${GREEN}media off${NC}                       Снять оба лимита" ;;
+            echo -e "  ${BOLD}Медиа-лимиты mtdd (shaping):${NC}"
+            echo -e "    ${GREEN}media status${NC} [--json]                       Текущие значения (download и upload)"
+            echo -e "    ${GREEN}media set${NC} <польз.> <сервер>                 Скачивание в Мбит/с (0 — без лимита)"
+            echo -e "    ${GREEN}media set${NC} [--user N] [--total N] [--burst КиБ] [--dcs -2,-4|all]"
+            echo -e "              [--upload-user N] [--upload-total N] [--upload-burst КиБ] [--upload-dcs -2,-4|all]"
+            echo -e "    ${GREEN}media off${NC}                                   Снять все медиа-лимиты" ;;
     esac
 }
 
+_tui_mtdd_media_mark() {
+    [ "$1" != "$2" ] && printf ' %b• изменено%b' "$YELLOW" "$NC"
+}
+
+_tui_mtdd_media_read_mbps() {
+    local _var="$1" _prompt="$2"
+    local _cur_kbps="${!_var}" _cur_m _val="" _kbps
+    _cur_m=$(_mtdd_kbps_to_mbps_input "$_cur_kbps")
+    echo ""
+    read_line _val "  ${_prompt} [${_cur_m}]: "
+    [ -n "$_val" ] || return 0
+    _kbps=$(_mtdd_mbit_to_kbps "$_val") || { log_error "Укажите число от 0 до 100000 Мбит/с (до 3 знаков после точки)"; return 1; }
+    [ "$_kbps" -le 100000000 ] || { log_error "Не больше 100000 Мбит/с"; return 1; }
+    printf -v "$_var" '%s' "$_kbps"
+}
+
+_tui_mtdd_media_read_burst() {
+    local _var="$1" _prompt="$2"
+    local _cur="${!_var}" _val="" _parsed
+    echo ""
+    read_line _val "  ${_prompt} (0 — авто, или 16..1048576 КиБ) [${_cur}]: "
+    [ -n "$_val" ] || return 0
+    _parsed=$(_mtdd_media_parse_burst "$_val") || return 1
+    printf -v "$_var" '%s' "$_parsed"
+}
+
+_tui_mtdd_media_read_dcs() {
+    local _var="$1" _prompt="$2"
+    local _cur="${!_var}" _val="" _json _csv
+    echo ""
+    echo -e "  ${DIM}Медиа-DC через запятую из -1..-5 (например -2,-4). «all» или «-» — все медиа-DC.${NC}"
+    read_line _val "  ${_prompt} [${_cur:-все}]: "
+    [ -n "$_val" ] || return 0
+    _json=$(_mtdd_media_parse_dcs "$_val") || return 1
+    _csv=$(jq -r 'map(tostring) | join(",")' <<< "$_json" 2>/dev/null || true)
+    printf -v "$_var" '%s' "$_csv"
+}
+
 tui_mtdd_media_menu() {
+    local _j _o_du _o_dt _o_db _o_dd _o_uu _o_ut _o_ub _o_ud
+    local _du _dt _db _dd _uu _ut _ub _ud _dirty _c _yn _apply_now
+    _j=$(mtdd_media_status_json)
+    _o_du=$(jq -r '.download.user_kbps // 0' <<< "$_j")
+    _o_dt=$(jq -r '.download.total_kbps // 0' <<< "$_j")
+    _o_db=$(jq -r '.download.burst_kib // 0' <<< "$_j")
+    _o_dd=$(jq -r '(.download.dcs // []) | map(tostring) | join(",")' <<< "$_j")
+    _o_uu=$(jq -r '.upload.user_kbps // 0' <<< "$_j")
+    _o_ut=$(jq -r '.upload.total_kbps // 0' <<< "$_j")
+    _o_ub=$(jq -r '.upload.burst_kib // 0' <<< "$_j")
+    _o_ud=$(jq -r '(.upload.dcs // []) | map(tostring) | join(",")' <<< "$_j")
+    _du="$_o_du" _dt="$_o_dt" _db="$_o_db" _dd="$_o_dd"
+    _uu="$_o_uu" _ut="$_o_ut" _ub="$_o_ub" _ud="$_o_ud"
+
     while true; do
+        _dirty=false
+        if [ "$_du" != "$_o_du" ] || [ "$_dt" != "$_o_dt" ] || [ "$_db" != "$_o_db" ] || [ "$_dd" != "$_o_dd" ] ||
+           [ "$_uu" != "$_o_uu" ] || [ "$_ut" != "$_o_ut" ] || [ "$_ub" != "$_o_ub" ] || [ "$_ud" != "$_o_ud" ]; then
+            _dirty=true
+        fi
+
         clear_screen
-        draw_header "МЕДИА-ЛИМИТЫ MTDD"
-        mtdd_media_status
-        echo -e "  ${DIM}Это встроенный лимит mtdd, он работает отдельно от шейпинга${NC}"
-        echo -e "  ${DIM}MTProxyL (tc) и от лимита скорости пользователя (secret setrate).${NC}"
+        draw_header "МЕДИА-ЛИМИТЫ MTDD (SHAPING)"
         echo ""
-        echo -e "  ${DIM}[1]${NC} Задать лимиты"
-        echo -e "  ${DIM}[2]${NC} Снять оба лимита"
-        echo -e "  ${DIM}[0]${NC} Назад"
-        local _c; _c=$(read_choice "выбор" "0")
+        echo -e "  ${DIM}Встроенный шейпинг mtdd по секрету (все IP/устройства вместе) и на весь сервер.${NC}"
+        echo -e "  ${DIM}Применяется горячо (SIGHUP) без обрыва клиентов; отдельно от tc и secret setrate.${NC}"
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [9] чтобы применить.${NC}"
+        fi
+        echo ""
+        echo -e "  ${DIM}── Скачивание медиа (download) ──────────────────${NC}"
+        echo -e "  ${CYAN}[1]${NC}  На пользователя          [$(_mtdd_kbps_human "$_du")]$(_tui_mtdd_media_mark "$_du" "$_o_du")"
+        echo -e "  ${CYAN}[2]${NC}  На весь сервер           [$(_mtdd_kbps_human "$_dt")]$(_tui_mtdd_media_mark "$_dt" "$_o_dt")"
+        echo -e "  ${CYAN}[3]${NC}  Бёрст (burst_kib)        [$(_mtdd_burst_human "$_db")]$(_tui_mtdd_media_mark "$_db" "$_o_db")"
+        echo -e "  ${CYAN}[4]${NC}  Медиа-DC (dcs)           [$(_mtdd_media_dcs_human "$_dd")]$(_tui_mtdd_media_mark "$_dd" "$_o_dd")"
+        echo ""
+        echo -e "  ${DIM}── Отправка медиа (upload) ──────────────────────${NC}"
+        echo -e "  ${CYAN}[5]${NC}  На пользователя          [$(_mtdd_kbps_human "$_uu")]$(_tui_mtdd_media_mark "$_uu" "$_o_uu")"
+        echo -e "  ${CYAN}[6]${NC}  На весь сервер           [$(_mtdd_kbps_human "$_ut")]$(_tui_mtdd_media_mark "$_ut" "$_o_ut")"
+        echo -e "  ${CYAN}[7]${NC}  Бёрст (burst_kib)        [$(_mtdd_burst_human "$_ub")]$(_tui_mtdd_media_mark "$_ub" "$_o_ub")"
+        echo -e "  ${CYAN}[8]${NC}  Медиа-DC (dcs)           [$(_mtdd_media_dcs_human "$_ud")]$(_tui_mtdd_media_mark "$_ud" "$_o_ud")"
+        echo ""
+        echo -e "  ${DIM}── Действия ─────────────────────────────────────${NC}"
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[9]${NC}  ${BOLD}Применить изменения${NC}      ${DIM}(горячее применение, без обрыва)${NC}"
+        else
+            echo -e "  ${DIM}[9]  Применить изменения      (нет изменений)${NC}"
+        fi
+        echo -e "  ${YELLOW}[10]${NC} Снять все медиа-лимиты"
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
+
+        _c=$(read_choice "выбор" "0")
+        _apply_now=false
         case "$_c" in
-            1)
-                local _u _t
-                read_line _u "  ${BOLD}На пользователя (все его IP вместе), Мбит/с (0 — без лимита):${NC} "
-                read_line _t "  ${BOLD}На весь сервер, Мбит/с (0 — без лимита):${NC} "
-                handle_media_command set "${_u:-0}" "${_t:-0}" || true
+            1) _tui_mtdd_media_read_mbps _du "Скачивание на пользователя, Мбит/с (0 — без лимита)" || press_any_key ;;
+            2) _tui_mtdd_media_read_mbps _dt "Скачивание на весь сервер, Мбит/с (0 — без лимита)" || press_any_key ;;
+            3) _tui_mtdd_media_read_burst _db "Бёрст скачивания" || press_any_key ;;
+            4) _tui_mtdd_media_read_dcs _dd "Медиа-DC скачивания" || press_any_key ;;
+            5) _tui_mtdd_media_read_mbps _uu "Отправка на пользователя, Мбит/с (0 — без лимита)" || press_any_key ;;
+            6) _tui_mtdd_media_read_mbps _ut "Отправка на весь сервер, Мбит/с (0 — без лимита)" || press_any_key ;;
+            7) _tui_mtdd_media_read_burst _ub "Бёрст отправки" || press_any_key ;;
+            8) _tui_mtdd_media_read_dcs _ud "Медиа-DC отправки" || press_any_key ;;
+            9|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true ;;
+            10)
+                if handle_media_command off; then
+                    _o_du=0 _o_dt=0 _o_db=0 _o_dd="" _o_uu=0 _o_ut=0 _o_ub=0 _o_ud=""
+                    _du=0 _dt=0 _db=0 _dd="" _uu=0 _ut=0 _ub=0 _ud=""
+                fi
                 press_any_key ;;
-            2) handle_media_command off || true; press_any_key ;;
-            0|"") return ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then _apply_now=true; else return 0; fi ;;
+            *) continue ;;
         esac
+
+        if [ "$_apply_now" = true ]; then
+            if handle_media_command set \
+                --user "$(_mtdd_kbps_to_mbps_input "$_du")" \
+                --total "$(_mtdd_kbps_to_mbps_input "$_dt")" \
+                --burst "$_db" \
+                --dcs "${_dd:-all}" \
+                --upload-user "$(_mtdd_kbps_to_mbps_input "$_uu")" \
+                --upload-total "$(_mtdd_kbps_to_mbps_input "$_ut")" \
+                --upload-burst "$_ub" \
+                --upload-dcs "${_ud:-all}"; then
+                _o_du="$_du" _o_dt="$_dt" _o_db="$_db" _o_dd="$_dd"
+                _o_uu="$_uu" _o_ut="$_ut" _o_ub="$_ub" _o_ud="$_ud"
+                press_any_key
+                { [ "$_c" = "0" ] || [ -z "$_c" ]; } && return 0
+            else
+                press_any_key
+            fi
+        fi
     done
 }
 

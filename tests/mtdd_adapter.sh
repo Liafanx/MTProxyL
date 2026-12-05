@@ -224,8 +224,11 @@ mtdd_config_set masking=false >/dev/null 2>&1 && fail "проверка конф
 rm -f "$t/check_fail"
 mtdd_reload() { :; }
 mtdd_media_set 2.5 500 >/dev/null 2>&1 || fail "media set"
-[ "$(mtdd_cfg_get media_user_rate_kbps)" = 2500 ] || fail "media: $(mtdd_cfg_get media_user_rate_kbps)"
-[ "$(mtdd_cfg_get media_total_rate_kbps)" = 500000 ] || fail "media total"
+[ "$(mtdd_cfg_get shaping.media_download.user_kbps)" = 2500 ] || fail "media: $(mtdd_cfg_get shaping.media_download.user_kbps)"
+[ "$(mtdd_cfg_get shaping.media_download.total_kbps)" = 500000 ] || fail "media total"
+mtdd_cfg_get media_user_rate_kbps >/dev/null 2>&1 && fail "legacy media_user_rate_kbps не снят"
+mtdd_media_set --burst 512 --dcs -2,-4 --upload-user 10 --upload-total 250 --upload-burst 256 --upload-dcs -1,-3 >/dev/null 2>&1 || fail "media set extended"
+jq -e '.download.user_kbps == 2500 and .download.total_kbps == 500000 and .download.burst_kib == 512 and .download.dcs == [-2,-4] and .upload.user_kbps == 10000 and .upload.total_kbps == 250000 and .upload.burst_kib == 256 and .upload.dcs == [-1,-3]' <<< "$(mtdd_media_status_json)" >/dev/null || fail "media status json: $(mtdd_media_status_json)"
 mtdd_tune_set api_token_env X >/dev/null 2>&1 && fail "tune пустил ключ токена"
 
 # Писатели TOML для цели mtdd должны отказывать, а не портить JSON.

@@ -32,16 +32,19 @@ parse() {
     _install_args_parse "$@" && _install_args_validate
 }
 parse --engine mtdd --mtdd-media-user-mbps 20,125 --mtdd-media-total-mbps 500 \
+    --mtdd-media-burst-kib 512 --mtdd-media-dcs -2,-4 \
+    --mtdd-media-upload-user-mbps 10 --mtdd-media-upload-total-mbps 250 \
+    --mtdd-media-upload-burst-kib 256 --mtdd-media-upload-dcs -1,-3 \
     --mtdd-tune workers=4 --mtdd-tune cpu_affinity=false \
     --mtdd-tune 'watch_ips=192.0.2.10,198.51.100.0/24' || fail 'годные параметры'
 _install_args_apply_mtdd_options || fail 'применение Manager'
-jq -e '.media_user_rate_kbps == 20125 and .media_total_rate_kbps == 500000 and .workers == 4 and .cpu_affinity == false and .watch_ips == ["192.0.2.10","198.51.100.0/24"]' "$MTDD_MGR_CONFIG" >/dev/null || fail 'конфиг Manager'
+jq -e '.shaping.media_download.user_kbps == 20125 and .shaping.media_download.total_kbps == 500000 and .shaping.media_download.burst_kib == 512 and .shaping.media_download.dcs == [-2,-4] and .shaping.media_upload.user_kbps == 10000 and .shaping.media_upload.total_kbps == 250000 and .shaping.media_upload.burst_kib == 256 and .shaping.media_upload.dcs == [-1,-3] and .workers == 4 and .cpu_affinity == false and .watch_ips == ["192.0.2.10","198.51.100.0/24"]' "$MTDD_MGR_CONFIG" >/dev/null || fail 'конфиг Manager'
 [ ! -e "$t/applied" ] || fail 'Manager запустил движок до завершения установки'
 [ "$(stat -c %a "$MTDD_MGR_TUNE")" = 600 ] || fail 'права tune.json'
 
 parse --engine mtdd --mtdd-media-user-mbps 0 || fail 'ноль'
 _install_args_apply_mtdd_options || fail 'отключение одного лимита'
-jq -e '.media_user_rate_kbps == 0 and .media_total_rate_kbps == 500000 and .workers == 4' "$MTDD_MGR_CONFIG" >/dev/null || fail 'соседний лимит или workers сброшен'
+jq -e '.shaping.media_download.user_kbps == 0 and .shaping.media_download.total_kbps == 500000 and .shaping.media_upload.user_kbps == 10000 and .workers == 4' "$MTDD_MGR_CONFIG" >/dev/null || fail 'соседний лимит или workers сброшен'
 parse --engine mtdd || fail 'без настроек'
 [ ${#_IA_MTDD_PAIRS[@]} -eq 0 ] || fail 'пропущенные параметры перезаписываются'
 
@@ -60,7 +63,7 @@ parse --engine mtdd --mtdd-tune workers=4 --mtdd-tune workers=2 >/dev/null 2>&1 
 parse --engine mtdd --mtdd-media-user-mbps 20 --mtdd-tune media_user_rate_kbps=20000 >/dev/null 2>&1 && fail 'повтор медиа-ключа'
 [ "$before" = "$(sha256sum "$MTDD_MGR_CONFIG" "$MTDD_MGR_TUNE")" ] || fail 'валидация меняет файлы'
 parse --engine mtdd --mtdd-media-total-mbps 100000 || fail 'верхняя граница'
-[ "${_IA_MTDD_PAIRS[0]}" = media_total_rate_kbps=100000000 ] || fail 'единицы верхней границы'
+[ "${_IA_MTDD_PAIRS[0]}" = shaping.media_download.total_kbps=100000000 ] || fail 'единицы верхней границы'
 parse --engine mtdd --mtdd-tune=workers=04 --mtdd-tune watch_ips= || fail 'ключ=значение и пустой список'
 [ "${_IA_MTDD_PAIRS[0]}" = workers=4 ] && [ "${_IA_MTDD_PAIRS[1]}" = 'watch_ips=[]' ] || fail 'приведение типов'
 
@@ -83,6 +86,10 @@ _mtdd_install_export_args || fail 'экспорт'
 exported=("${_MTDD_INSTALL_ARGS[@]}")
 parse --engine mtdd "${exported[@]}" || fail 'обратный разбор'
 [[ " ${exported[*]} " == *' --mtdd-media-total-mbps 500.000 '* ]] || fail 'медиа в экспорте'
+[[ " ${exported[*]} " == *' --mtdd-media-burst-kib 512 '* ]] || fail 'burst в экспорте'
+[[ " ${exported[*]} " == *' --mtdd-media-dcs -2,-4 '* ]] || fail 'dcs в экспорте'
+[[ " ${exported[*]} " == *' --mtdd-media-upload-user-mbps 10.000 '* ]] || fail 'upload в экспорте'
+[[ " ${exported[*]} " == *' --mtdd-media-upload-dcs -1,-3 '* ]] || fail 'upload dcs в экспорте'
 [[ " ${exported[*]} " == *' workers=4 '* ]] || fail 'workers в экспорте'
 [[ " ${exported[*]} " != *'api_token_env='* ]] || fail 'токен в экспорте'
 printf '#!/bin/sh\nexit 1\n' > "$MTDD_MGR_BIN"
@@ -98,7 +105,7 @@ mtdd_mgr_ctx
 MTDD_BIN_DEFAULT="$MTDD_MGR_BIN"
 parse --mode reanimator --target mtdd --mtdd-media-user-mbps 0.001 || fail 'параметры цели'
 _install_args_apply_mtdd_options || fail 'применение цели'
-jq -e '.media_user_rate_kbps == 1 and .media_total_rate_kbps == 500000' "$t/target.json" >/dev/null || fail 'конфиг цели'
+jq -e '.shaping.media_download.user_kbps == 1 and .shaping.media_download.total_kbps == 500000' "$t/target.json" >/dev/null || fail 'конфиг цели'
 [ "$(cat "$t/applied")" = reload ] || fail 'горячее применение'
 rm "$t/applied"
 parse --mode reanimator --target mtdd --mtdd-tune workers=2 || fail 'холодный ключ'

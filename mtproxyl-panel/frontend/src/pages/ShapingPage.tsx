@@ -23,14 +23,104 @@ const numberDrafts = (config: ShapingConfig): Record<NumericKey, string> => ({
   manual_ip_mbps: String(config.manual_ip_mbps),
 });
 
-const kbpsToMbps = (kbps: number) => String(Math.round((kbps / 1000) * 100) / 100);
+const kbpsToMbps = (kbps: number) => String(Math.round((kbps / 1000) * 1000) / 1000);
 const limitText = (kbps: number) => (kbps > 0 ? `${kbpsToMbps(kbps)} Мбит/с` : 'без лимита');
+const MEDIA_DC_OPTIONS = [-1, -2, -3, -4, -5] as const;
 
-/** Встроенный лимит скачивания медиа у mtdd: не зависит от tc-шейпинга ниже. */
+interface MediaDirDraft {
+  userMbps: string;
+  totalMbps: string;
+  burstKib: string;
+  dcs: number[];
+}
+
+const EMPTY_MEDIA_DIR: MediaDirDraft = { userMbps: '0', totalMbps: '0', burstKib: '0', dcs: [] };
+
+const draftFromDir = (d?: { user_kbps: number; total_kbps: number; burst_kib: number; dcs: number[] }, fbUser = 0, fbTotal = 0): MediaDirDraft => ({
+  userMbps: kbpsToMbps(d?.user_kbps ?? fbUser),
+  totalMbps: kbpsToMbps(d?.total_kbps ?? fbTotal),
+  burstKib: String(d?.burst_kib ?? 0),
+  dcs: [...(d?.dcs ?? [])],
+});
+
+const validateMediaDraft = (d: MediaDirDraft): string => {
+  const validRate = (v: string) => v.trim() !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 100000;
+  if (!validRate(d.userMbps) || !validRate(d.totalMbps)) {
+    return 'Лимиты скорости: число от 0 до 100000 Мбит/с (0 — без лимита)';
+  }
+  const b = Number(d.burstKib);
+  if (d.burstKib.trim() === '' || !Number.isInteger(b) || (b !== 0 && (b < 16 || b > 1048576))) {
+    return 'Бёрст: 0 (авто) или целое от 16 до 1048576 КиБ';
+  }
+  return '';
+};
+
+function MediaDirectionSection({
+  title, prefix, draft, disabled, onChange,
+}: {
+  title: string;
+  prefix: string;
+  draft: MediaDirDraft;
+  disabled: boolean;
+  onChange: (next: MediaDirDraft) => void;
+}) {
+  const toggleDc = (dc: number) => {
+    const exists = draft.dcs.includes(dc);
+    const nextDcs = exists ? draft.dcs.filter((x) => x !== dc) : [...draft.dcs, dc].sort((a, b) => b - a);
+    onChange({ ...draft, dcs: nextDcs });
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3.5">
+      <div className="text-sm font-medium">{title}</div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-user`}>На пользователя, Мбит/с</Label>
+          <Input id={`${prefix}-user`} type="number" min="0" max="100000" step="0.1" disabled={disabled}
+            value={draft.userMbps} onChange={(e) => onChange({ ...draft, userMbps: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-total`}>На весь сервер, Мбит/с</Label>
+          <Input id={`${prefix}-total`} type="number" min="0" max="100000" step="0.1" disabled={disabled}
+            value={draft.totalMbps} onChange={(e) => onChange({ ...draft, totalMbps: e.target.value })} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${prefix}-burst`}>Бёрст, КиБ</Label>
+          <Input id={`${prefix}-burst`} type="number" min="0" max="1048576" step="1" disabled={disabled}
+            value={draft.burstKib} onChange={(e) => onChange({ ...draft, burstKib: e.target.value })} />
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-xs text-text-secondary">
+          Медиа-DC: {draft.dcs.length === 0 ? 'все (−1..−5)' : draft.dcs.join(', ')}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {MEDIA_DC_OPTIONS.map((dc) => {
+            const active = draft.dcs.includes(dc);
+            return (
+              <Button key={dc} type="button" size="sm" variant={active ? 'default' : 'outline'}
+                aria-pressed={active} disabled={disabled} onClick={() => toggleDc(dc)}>
+                DC {dc}
+              </Button>
+            );
+          })}
+          {draft.dcs.length > 0 && (
+            <Button type="button" size="sm" variant="ghost" disabled={disabled}
+              onClick={() => onChange({ ...draft, dcs: [] })}>
+              Все DC
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Встроенный шейпинг медиа у mtdd (download + upload): применяется горячо по SIGHUP, не зависит от tc. */
 function MtddMediaCard() {
   const [media, setMedia] = useState<MtddMediaLimits | null>(null);
-  const [userMbps, setUserMbps] = useState('0');
-  const [totalMbps, setTotalMbps] = useState('0');
+  const [download, setDownload] = useState<MediaDirDraft>(EMPTY_MEDIA_DIR);
+  const [upload, setUpload] = useState<MediaDirDraft>(EMPTY_MEDIA_DIR);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -39,44 +129,66 @@ function MtddMediaCard() {
     try {
       const next = await mtproxylApi.getMedia();
       setMedia(next);
-      setUserMbps(kbpsToMbps(next.user_kbps));
-      setTotalMbps(kbpsToMbps(next.total_kbps));
+      setDownload(draftFromDir(next.download, next.user_kbps, next.total_kbps));
+      setUpload(draftFromDir(next.upload));
       setError('');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const valid = (v: string) => v.trim() !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 100000;
-  const validation = valid(userMbps) && valid(totalMbps) ? '' : 'Лимиты: число от 0 до 100000 Мбит/с (0 — без лимита)';
+  const validation = validateMediaDraft(download) || validateMediaDraft(upload);
 
-  const save = async (user: number, total: number, done: string) => {
+  const save = async (clear: boolean, done: string) => {
     setBusy(true); setError(''); setNotice('');
     try {
-      await mtproxylApi.setMedia(user, total);
+      await mtproxylApi.setMedia(clear ? { clear: true } : {
+        download: {
+          user_mbps: Number(download.userMbps),
+          total_mbps: Number(download.totalMbps),
+          burst_kib: Number(download.burstKib),
+          dcs: download.dcs,
+        },
+        upload: {
+          user_mbps: Number(upload.userMbps),
+          total_mbps: Number(upload.totalMbps),
+          burst_kib: Number(upload.burstKib),
+          dcs: upload.dcs,
+        },
+      });
       await load();
       setNotice(done);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
 
+  const disabled = busy || media?.available === false;
+  const dlCur = media?.download ?? { user_kbps: media?.user_kbps ?? 0, total_kbps: media?.total_kbps ?? 0, burst_kib: 0, dcs: [] };
+  const ulCur = media?.upload ?? { user_kbps: 0, total_kbps: 0, burst_kib: 0, dcs: [] };
+
   return (
     <Card>
-      <CardHeader><CardTitle>Медиа-лимиты mtdd</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Медиа-лимиты mtdd (shaping)</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-text-secondary">Встроенный лимит mtdd на скачивание медиа клиентом. «На пользователя» — на секрет целиком: все его IP и устройства вместе, а не на IP. «На сервер» — на всех вместе. Внутри лимита скорость делится поровну между активными медиа-соединениями; отправку файлов не ограничивает. Не зависит от ограничения скорости через tc ниже и от лимитов скорости отдельных пользователей.</p>
+        <p className="text-sm text-text-secondary">
+          Встроенный шейпинг mtdd для скачивания и отправки медиа. «На пользователя» действует на секрет целиком (все его IP и устройства вместе), «На сервер» — на всех пользователей. Применяется горячо без обрыва клиентов и не зависит от tc-шейпинга ниже.
+        </p>
         {error && <ErrorAlert message={error} onRetry={() => { void load(); }} />}
         {notice && <div className="bg-accent/10 border border-accent/30 rounded-lg p-3 text-sm">{notice}</div>}
         {media && !media.available && <p className="text-sm text-text-secondary">Эта сборка mtdd не поддерживает медиа-лимиты.</p>}
-        {media && <p className="text-sm">Сейчас: на пользователя — {limitText(media.user_kbps)} · на весь сервер — {limitText(media.total_kbps)}</p>}
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="space-y-1"><Label htmlFor="media-user">На пользователя, Мбит/с</Label><Input id="media-user" type="number" min="0" step="0.1" value={userMbps} onChange={(e) => setUserMbps(e.target.value)} /></div>
-          <div className="space-y-1"><Label htmlFor="media-total">На весь сервер, Мбит/с</Label><Input id="media-total" type="number" min="0" step="0.1" value={totalMbps} onChange={(e) => setTotalMbps(e.target.value)} /></div>
+        {media && (
+          <p className="text-sm">
+            Сейчас: скачивание — {limitText(dlCur.user_kbps)} / {limitText(dlCur.total_kbps)} · отправка — {limitText(ulCur.user_kbps)} / {limitText(ulCur.total_kbps)}
+          </p>
+        )}
+        <div className="space-y-3">
+          <MediaDirectionSection title="Скачивание медиа (download)" prefix="media-dl" draft={download} disabled={disabled} onChange={setDownload} />
+          <MediaDirectionSection title="Отправка медиа (upload)" prefix="media-ul" draft={upload} disabled={disabled} onChange={setUpload} />
         </div>
-        <p className="text-xs text-text-secondary">0 — без лимита.</p>
+        <p className="text-xs text-text-secondary">0 в скорости — без лимита. 0 в бёрсте — авто (1 секунда доли, не меньше 64 КиБ). Пустой выбор DC — все медиа-DC.</p>
         {validation && <p className="text-sm text-danger">{validation}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy || !!validation || media?.available === false} onClick={() => { void save(Number(userMbps), Number(totalMbps), 'Медиа-лимиты сохранены'); }}>Сохранить</Button>
-          <Button variant="outline" disabled={busy || media?.available === false} onClick={() => { void save(0, 0, 'Медиа-лимиты сняты'); }}>Снять лимиты</Button>
+          <Button disabled={disabled || !!validation} onClick={() => { void save(false, 'Медиа-лимиты mtdd применены'); }}>Сохранить</Button>
+          <Button variant="outline" disabled={disabled} onClick={() => { void save(true, 'Все медиа-лимиты mtdd сняты'); }}>Снять все лимиты</Button>
         </div>
       </CardContent>
     </Card>

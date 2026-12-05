@@ -60,7 +60,7 @@ tui_security_menu() {
             echo -e "  ${DIM}[9]${NC} Telegram через VLESS: $(_tui_vless_state_label)"
         fi
         if [ "$_mtdd" = true ]; then
-            echo -e "  ${DIM}[10]${NC} Медиа-лимиты mtdd ${DIM}(скачивание файлов)${NC}"
+            echo -e "  ${DIM}[10]${NC} Медиа-лимиты mtdd ${DIM}(скачивание и отправка)${NC}"
             echo -e "  ${DIM}[11]${NC} Подозрительные адреса ${DIM}(детектор mtdd: $([ "$(mtdd_cfg_get suspects 2>/dev/null)" = true ] && echo вкл || echo выкл))${NC}"
         fi
         echo -e "  ${DIM}[0]${NC} Назад"

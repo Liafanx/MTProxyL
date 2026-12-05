@@ -165,9 +165,7 @@ show_main_menu() {
         echo -e "  ${BOLD}MEKO оптим.:${NC} $(meko_opt_status 2>/dev/null || echo "${DIM}—${NC}")"
         echo -e "  ${BOLD}Selfmask:${NC}    $(selfmask_status_line 2>/dev/null || echo "${DIM}—${NC}")"
         if engine_is_mtdd; then
-            local _mu _mt
-            _mu=$(mtdd_cfg_get media_user_rate_kbps 2>/dev/null); _mt=$(mtdd_cfg_get media_total_rate_kbps 2>/dev/null)
-            echo -e "  ${BOLD}Медиа mtdd:${NC}  на польз. $(_mtdd_kbps_human "$_mu"), на сервер $(_mtdd_kbps_human "$_mt")"
+            echo -e "  ${BOLD}Медиа mtdd:${NC}  $(mtdd_media_summary 2>/dev/null || echo 'без лимита')"
         else
             echo -e "  ${BOLD}WEB Proxy:${NC}   $(web_status_line 2>/dev/null || echo "${DIM}—${NC}")"
         fi

@@ -270,10 +270,10 @@ _install_args_parse() {
                     main|dev|latest) _IA_MTDD_CHANNEL="${_v,,}" ;;
                     *) _mtdd_valid_version "$_v" || { log_error "--mtdd-channel: main, dev или X.Y.Z"; return 1; }; _IA_MTDD_CHANNEL="${_v#v}" ;;
                 esac ;;
-            --mtdd-media-user-mbps) _IA_MTDD_MEDIA_USER="$_v" ;;
-            --mtdd-media-total-mbps) _IA_MTDD_MEDIA_TOTAL="$_v" ;;
-            --mtdd-media-burst-kib) _IA_MTDD_MEDIA_BURST="$_v" ;;
-            --mtdd-media-dcs) _IA_MTDD_MEDIA_DCS="$_v" ;;
+            --mtdd-media-user-mbps|--mtdd-media-download-user-mbps) _IA_MTDD_MEDIA_USER="$_v" ;;
+            --mtdd-media-total-mbps|--mtdd-media-download-total-mbps) _IA_MTDD_MEDIA_TOTAL="$_v" ;;
+            --mtdd-media-burst-kib|--mtdd-media-download-burst-kib) _IA_MTDD_MEDIA_BURST="$_v" ;;
+            --mtdd-media-dcs|--mtdd-media-download-dcs) _IA_MTDD_MEDIA_DCS="$_v" ;;
             --mtdd-media-upload-user-mbps) _IA_MTDD_MEDIA_UP_USER="$_v" ;;
             --mtdd-media-upload-total-mbps) _IA_MTDD_MEDIA_UP_TOTAL="$_v" ;;
             --mtdd-media-upload-burst-kib) _IA_MTDD_MEDIA_UP_BURST="$_v" ;;
@@ -919,6 +919,9 @@ _install_args_apply_zapret2_settings() {
 
 _ia_media_dcs_json() {
     local _raw="${1// /}" _d _seen="," _out=""
+    case "${_raw,,}" in
+        all|clear|-|"[]") printf '[]'; return 0 ;;
+    esac
     local -a _arr=()
     IFS=',' read -ra _arr <<< "$_raw"
     for _d in "${_arr[@]}"; do
@@ -944,10 +947,6 @@ _install_args_validate_mtdd_options() {
     fi
     local -a _pairs=("${_IA_MTDD_TUNE[@]}")
     local _scope _v _key _pair _entry _err _json
-    local _use_shaping_dl=false
-    if [ -n "${_IA_MTDD_MEDIA_BURST}${_IA_MTDD_MEDIA_DCS}${_IA_MTDD_MEDIA_UP_USER}${_IA_MTDD_MEDIA_UP_TOTAL}${_IA_MTDD_MEDIA_UP_BURST}${_IA_MTDD_MEDIA_UP_DCS}" ]; then
-        _use_shaping_dl=true
-    fi
     for _scope in user total; do
         if [ "$_scope" = user ]; then _v="$_IA_MTDD_MEDIA_USER"; else _v="$_IA_MTDD_MEDIA_TOTAL"; fi
         [ -n "$_v" ] || continue
@@ -956,11 +955,7 @@ _install_args_validate_mtdd_options() {
             log_error "--mtdd-media-${_scope}-mbps: 0–100000 Мбит/с, до 3 знаков после точки/запятой"; return 1
         fi
         _v=$(_mtdd_mbit_to_kbps "$_v") || return 1
-        if [ "$_use_shaping_dl" = true ]; then
-            _pairs+=("shaping.media_download.${_scope}_kbps=${_v}")
-        else
-            _pairs+=("media_${_scope}_rate_kbps=${_v}")
-        fi
+        _pairs+=("shaping.media_download.${_scope}_kbps=${_v}")
     done
     if [ -n "$_IA_MTDD_MEDIA_BURST" ]; then
         [[ "$_IA_MTDD_MEDIA_BURST" =~ ^[0-9]+$ ]] && { [ "$_IA_MTDD_MEDIA_BURST" -eq 0 ] || { [ "$_IA_MTDD_MEDIA_BURST" -ge 16 ] && [ "$_IA_MTDD_MEDIA_BURST" -le 1048576 ]; }; } || {
@@ -993,12 +988,21 @@ _install_args_validate_mtdd_options() {
         _pairs+=("shaping.media_upload.dcs=${_v}")
     fi
     local -A _seen=()
+    local _has_legacy_dl=false _has_shaping_dl=false
     for _pair in "${_pairs[@]}"; do
         [[ "$_pair" == *=* ]] || { log_error '--mtdd-tune: ключ=значение'; return 1; }
         _key="${_pair%%=*}"; _v="${_pair#*=}"
         _entry=$(_mtdd_expert_find "$_key") || { log_error "Параметра ${_key} нет в каталоге mtdd"; return 1; }
         [ -z "${_seen[$_key]:-}" ] || { log_error "Параметр ${_key} задан несколько раз"; return 1; }
         _seen[$_key]=1
+        case "$_key" in
+            media_user_rate_kbps|media_total_rate_kbps) _has_legacy_dl=true ;;
+            shaping.media_download.*) _has_shaping_dl=true ;;
+        esac
+        if [ "$_has_legacy_dl" = true ] && [ "$_has_shaping_dl" = true ]; then
+            log_error "Нельзя одновременно задавать media_*_rate_kbps и shaping.media_download.* / --mtdd-media-*"
+            return 1
+        fi
         if [ "$_IA_MODE" = manager ] && { _mtdd_mgr_is_managed_key "$_key" || _mtdd_expert_managed "$_key"; }; then
             log_error "${_key} задаёт MTProxyL; используйте параметры установки прокси"; return 1
         fi

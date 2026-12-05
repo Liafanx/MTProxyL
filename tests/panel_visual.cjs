@@ -251,7 +251,11 @@ async function mock(page) {
       min_bytes: 1048576, collection_started_at: now - 604800,
       relative_error: 0.032, persistent: true, timezone: 'UTC',
     };
-    else if (url.pathname.endsWith('/mtproxyl/media')) data = { user_kbps: 0, total_kbps: 0 };
+    else if (url.pathname.endsWith('/mtproxyl/media')) data = {
+      available: true, user_kbps: 20000, total_kbps: 500000,
+      download: { user_kbps: 20000, total_kbps: 500000, burst_kib: 512, dcs: [-2, -4] },
+      upload: { user_kbps: 10000, total_kbps: 250000, burst_kib: 256, dcs: [] },
+    };
     else if (url.pathname.endsWith('/mtproxyl/upstreams/overlay')) data = [];
     else if (url.pathname.endsWith('/branding')) {
       if (state.brandingWait) await state.brandingWait;

@@ -775,18 +775,50 @@ try:
     tune = json.load(open(path))
 except FileNotFoundError:
     tune = {}
+def cleanup_empty(obj, parts):
+    stack = []
+    cur = obj
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        if not isinstance(nxt, dict):
+            return
+        stack.append((cur, part, nxt))
+        cur = nxt
+    for parent, part, child in reversed(stack):
+        if child == {}:
+            parent.pop(part, None)
 for pair in sys.argv[2:]:
     k, v = pair.split("=", 1)
-    target = tune
     parts = k.split(".")
+    if v == "@unset":
+        target = tune
+        ok = True
+        for part in parts[:-1]:
+            target = target.get(part)
+            if not isinstance(target, dict):
+                ok = False
+                break
+        if ok:
+            target.pop(parts[-1], None)
+            cleanup_empty(tune, parts)
+        continue
+    val = json.loads(v)
+    # mtdd запрещает media_*_rate_kbps одновременно с shaping.media_download.
+    if k.startswith("shaping.media_download.") or (k == "shaping" and isinstance(val, dict) and "media_download" in val):
+        tune.pop("media_user_rate_kbps", None)
+        tune.pop("media_total_rate_kbps", None)
+    elif k in ("media_user_rate_kbps", "media_total_rate_kbps"):
+        sh = tune.get("shaping")
+        if isinstance(sh, dict):
+            sh.pop("media_download", None)
+            if not sh:
+                tune.pop("shaping", None)
+    target = tune
     for part in parts[:-1]:
         target = target.setdefault(part, {})
         if not isinstance(target, dict):
             raise ValueError("Объект ожидается в " + k)
-    if v == "@unset":
-        target.pop(parts[-1], None)
-    else:
-        target[parts[-1]] = json.loads(v)
+    target[parts[-1]] = val
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     f.write(json.dumps(tune, indent=2, ensure_ascii=False) + "\n")
