@@ -777,6 +777,180 @@ tui_nft_legacy_menu() {
 #  Zapret2 TUI меню
 # ══════════════════════════════════════════════════════════════
 
+_tui_zapret2_profile_label() {
+    case "${1:-$ZAPRET2_PROFILE}" in
+        v4) echo "v4 (экспериментальный)" ;;
+        v3) echo "v3 (ios+all)" ;;
+        v2) echo "v2" ;;
+        *)  echo "v1" ;;
+    esac
+}
+
+tui_zapret2_profile_menu() {
+    while true; do
+        clear_screen
+        draw_header "ВЫБОР ПРОФИЛЯ ZAPRET2"
+        echo ""
+        echo -e "  Текущий профиль: ${BOLD}$(_tui_zapret2_profile_label)${NC}"
+        echo ""
+        local _m1="" _m2="" _m3="" _m4=""
+        case "$ZAPRET2_PROFILE" in
+            v3) _m1=" ${GREEN}[активен]${NC}" ;;
+            v4) _m2=" ${GREEN}[активен]${NC}" ;;
+            v2) _m3=" ${GREEN}[активен]${NC}" ;;
+            v1) _m4=" ${GREEN}[активен]${NC}" ;;
+        esac
+        echo -e "  ${CYAN}[1]${NC} Zapret2 v3 (ios+all)${_m1}"
+        echo -e "      ${DIM}Рекомендуемый: PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
+        echo -e "  ${CYAN}[2]${NC} Zapret2 v4 (экспериментальный)${_m2}"
+        echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, sh=${ZAPRET2_V4_SPLIT})${NC}"
+        echo -e "  ${CYAN}[3]${NC} Zapret2 v2${_m3}"
+        echo -e "      ${DIM}Адаптивное окно + дробление ClientHello (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN})${NC}"
+        echo -e "  ${CYAN}[4]${NC} Zapret2 v1${_m4}"
+        echo -e "      ${DIM}Классический split + ручной win ACK (split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK})${NC}"
+        echo ""
+        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        local _choice; _choice=$(read_choice "выбор" "0")
+        case "$_choice" in
+            1) zapret2_v3_command on; load_nft_settings; press_any_key ;;
+            2) zapret2_v4_command on; load_nft_settings; press_any_key ;;
+            3) zapret2_v2_command on; load_nft_settings; press_any_key ;;
+            4) zapret2_v2_command off; load_nft_settings; press_any_key ;;
+            0|"") return ;;
+        esac
+    done
+}
+
+tui_zapret2_profile_params() {
+    case "$ZAPRET2_PROFILE" in
+        v4)
+            local _v4_win _v4_ack _v4_len _v4_release _v4_in _v4_out _v4_min _v4_max
+            echo ""
+            echo -e "  ${BOLD}Параметры Zapret2 v4 (экспериментальный)${NC}"
+            echo -e "  ${DIM}Enter — оставить текущее значение. Объём PAWS: 0 или 2600–200000.${NC}"
+            echo ""
+            read_line _v4_win "  Окно SYN+ACK (HOLD_WIN), байт [${ZAPRET2_V4_WIN}]: "
+            read_line _v4_ack "  Целевое окно ACK (ACK_WIN), байт [${ZAPRET2_V4_ACK_WIN}]: "
+            read_line _v4_len "  Фрагмент ответа (SH_CHOP), байт (0 или 32-1460) [${ZAPRET2_V4_SPLIT}]: "
+            read_line _v4_release "  Предел нарезки (SH_LIMIT), байт [${ZAPRET2_V4_RELEASE}]: "
+            read_line _v4_in "  Бюджет клиент → сервер, байт [${ZAPRET2_V4_IN_BYTES}]: "
+            read_line _v4_out "  Бюджет сервер → клиент, байт [${ZAPRET2_V4_OUT_BYTES}]: "
+            read_line _v4_min "  Минимальный объём PAWS, байт (0 или 2600-200000) [${ZAPRET2_V4_TOTAL_MIN}]: "
+            read_line _v4_max "  Максимальный объём PAWS, байт (0 или 2600-200000) [${ZAPRET2_V4_TOTAL_MAX}]: "
+            zapret2_v4_command set "${_v4_win:-$ZAPRET2_V4_WIN}" "${_v4_ack:-$ZAPRET2_V4_ACK_WIN}" \
+                "${_v4_len:-$ZAPRET2_V4_SPLIT}" "${_v4_release:-$ZAPRET2_V4_RELEASE}" \
+                "${_v4_in:-$ZAPRET2_V4_IN_BYTES}" "${_v4_out:-$ZAPRET2_V4_OUT_BYTES}" \
+                "${_v4_min:-$ZAPRET2_V4_TOTAL_MIN}" "${_v4_max:-$ZAPRET2_V4_TOTAL_MAX}"
+            load_nft_settings
+            ;;
+        v3)
+            local _hold _total _chop _other_fragment
+            echo ""
+            echo -e "  ${BOLD}Параметры Zapret2 v3 (ios+all)${NC}"
+            echo -e "  ${DIM}Enter — оставить текущее значение. Объём PAWS: 0 или 2600–200000.${NC}"
+            echo ""
+            read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
+            read_line _total "  Объём служебного потока, байт (0 или 2600-200000) [${ZAPRET2_V3_TOTAL}]: "
+            read_line _chop "  Размер фрагмента ответа, байт (0 — отключить для всех) [${ZAPRET2_V3_CHOP}]: "
+            read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
+            zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
+                "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
+            load_nft_settings
+            ;;
+        v2)
+            local _win _len _release
+            echo ""
+            echo -e "  ${BOLD}Параметры Zapret2 v2${NC}"
+            echo ""
+            read_line _win "  Окно win, байт [${ZAPRET2_V2_WIN}]: "
+            read_line _len "  Длина len, байт [${ZAPRET2_V2_LEN}]: "
+            read_line _release "  Порог освобождения окна, байт [${ZAPRET2_V2_RELEASE}]: "
+            zapret2_v2_command set "${_win:-$ZAPRET2_V2_WIN}" "${_len:-$ZAPRET2_V2_LEN}" "${_release:-$ZAPRET2_V2_RELEASE}"
+            load_nft_settings
+            ;;
+        *)
+            local _out _in _split _ws _wa _changed=false
+            echo ""
+            echo -e "  ${BOLD}Параметры Zapret2 v1${NC}"
+            echo ""
+            read_line _out "  out-range [${ZAPRET2_OUT_RANGE}]: "
+            read_line _in "  in-range [${ZAPRET2_IN_RANGE}]: "
+            read_line _split "  split len (50..1000) [${ZAPRET2_SPLIT_LEN}]: "
+            read_line _ws "  win SYN+ACK (10..65535) [${ZAPRET2_WIN_SYNACK}]: "
+            read_line _wa "  win ACK (1..65535) [${ZAPRET2_WIN_ACK}]: "
+            [ -n "$_out" ] && { ZAPRET2_OUT_RANGE="$_out"; _changed=true; }
+            [ -n "$_in" ] && { ZAPRET2_IN_RANGE="$_in"; _changed=true; }
+            if [ -n "$_split" ]; then
+                if [[ "$_split" =~ ^[0-9]+$ ]] && [ "$_split" -ge 50 ] && [ "$_split" -le 1000 ]; then
+                    ZAPRET2_SPLIT_LEN="$_split"; _changed=true
+                else log_error "split len: диапазон 50..1000"; return 1; fi
+            fi
+            if [ -n "$_ws" ]; then
+                if [[ "$_ws" =~ ^[0-9]+$ ]] && [ "$_ws" -ge 10 ] && [ "$_ws" -le 65535 ]; then
+                    ZAPRET2_WIN_SYNACK="$_ws"; _changed=true
+                else log_error "win SYN+ACK: диапазон 10..65535"; return 1; fi
+            fi
+            if [ -n "$_wa" ]; then
+                if [[ "$_wa" =~ ^[0-9]+$ ]] && [ "$_wa" -ge 1 ] && [ "$_wa" -le 65535 ]; then
+                    ZAPRET2_WIN_ACK="$_wa"; _changed=true
+                else log_error "win ACK: диапазон 1..65535"; return 1; fi
+            fi
+            if [ "$_changed" = true ]; then
+                save_nft_settings
+                [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+            fi
+            ;;
+    esac
+}
+
+tui_zapret2_reset_defaults() {
+    echo ""
+    echo -e "  ${BOLD}Сброс параметров Zapret2 к значениям по умолчанию:${NC}"
+    echo -e "    v3: окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
+    echo -e "    v4: hold ${ZAPRET2_DEFAULT_V4_WIN}  ACK ${ZAPRET2_DEFAULT_V4_ACK_WIN}  sh ${ZAPRET2_DEFAULT_V4_SPLIT}/${ZAPRET2_DEFAULT_V4_RELEASE}  PAWS ${ZAPRET2_DEFAULT_V4_TOTAL_MIN}–${ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
+    echo -e "    v2: win ${ZAPRET2_DEFAULT_V2_WIN}  len ${ZAPRET2_DEFAULT_V2_LEN}  порог ${ZAPRET2_DEFAULT_V2_RELEASE}"
+    echo -e "    v1: split ${ZAPRET2_DEFAULT_SPLIT_LEN}  win ${ZAPRET2_DEFAULT_WIN_SYNACK}/${ZAPRET2_DEFAULT_WIN_ACK}  NFQUEUE ${ZAPRET2_DEFAULT_QNUM}"
+    echo ""
+    local _yn; read_line _yn "  ${BOLD}Сбросить и применить? [y/N]:${NC} "
+    if [[ ! "$_yn" =~ ^[yY] ]]; then
+        log_info "Отменено"
+        return 0
+    fi
+    ZAPRET2_OUT_RANGE="$ZAPRET2_DEFAULT_OUT_RANGE"
+    ZAPRET2_IN_RANGE="$ZAPRET2_DEFAULT_IN_RANGE"
+    ZAPRET2_SPLIT_LEN="$ZAPRET2_DEFAULT_SPLIT_LEN"
+    ZAPRET2_WIN_SYNACK="$ZAPRET2_DEFAULT_WIN_SYNACK"
+    ZAPRET2_WIN_ACK="$ZAPRET2_DEFAULT_WIN_ACK"
+    ZAPRET2_V2_WIN="$ZAPRET2_DEFAULT_V2_WIN"
+    ZAPRET2_V2_LEN="$ZAPRET2_DEFAULT_V2_LEN"
+    ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
+    ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS"
+    ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
+    ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
+    ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
+    ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+    ZAPRET2_V3_OTHER_FRAGMENT=on
+    ZAPRET2_V4_WIN="$ZAPRET2_DEFAULT_V4_WIN" ZAPRET2_V4_ACK_WIN="$ZAPRET2_DEFAULT_V4_ACK_WIN"
+    ZAPRET2_V4_SPLIT="$ZAPRET2_DEFAULT_V4_SPLIT" ZAPRET2_V4_RELEASE="$ZAPRET2_DEFAULT_V4_RELEASE"
+    ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES" ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
+    ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN" ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
+    ZAPRET2_V4_PREV_PROFILE=v3
+    ZAPRET2_V4_IOS=split ZAPRET2_V4_IOS_MSS=92
+    ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
+    ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
+    ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
+    ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
+    ZAPRET2_GID="$ZAPRET2_DEFAULT_GID"
+    save_nft_settings
+    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+    log_success "Настройки сброшены к дефолту"
+    if [ "$ZAPRET2_PROFILE" = v1 ] || [ "$ZAPRET2_PROFILE" = v2 ] || [ "$ZAPRET2_PROFILE" = v4 ]; then
+        echo ""
+        zapret2_check_wscale "false"
+    fi
+}
+
 tui_zapret2_menu() {
     while true; do
         local _current_ios="$ZAPRET2_IOS" _current_mss="$ZAPRET2_IOS_MSS"
@@ -784,138 +958,102 @@ tui_zapret2_menu() {
         clear_screen
         draw_header "ZAPRET2 MTPROTO FIX"
         echo ""
-        echo -e "  Статус: $(zapret2_status)"
-        echo ""
+        echo -e "  Статус:   $(zapret2_status)"
+        echo -e "  Профиль:  ${BOLD}$(_tui_zapret2_profile_label)${NC}"
 
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-            echo -e "  ${BOLD}Параметры:${NC}"
-            if [ "$ZAPRET2_PROFILE" = v4 ]; then
-                echo -e "    win:         ${ZAPRET2_V4_WIN}"
-                echo -e "    ACK, байт:   ${ZAPRET2_V4_ACK_WIN}"
-                echo -e "    len:         ${ZAPRET2_V4_SPLIT}"
-                echo -e "    порог:       ${ZAPRET2_V4_RELEASE}"
-                echo -e "    бюджет:      ${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES} байт"
-            elif [ "$ZAPRET2_PROFILE" = v3 ]; then
-                echo -e "    окно:        ${ZAPRET2_V3_HOLD}"
-                echo -e "    поток:       ${ZAPRET2_V3_TOTAL}"
-                echo -e "    фрагмент:    ${ZAPRET2_V3_CHOP}"
-            elif [ "$ZAPRET2_PROFILE" = v2 ]; then
-                echo -e "    win:         ${ZAPRET2_V2_WIN}"
-                echo -e "    len:         ${ZAPRET2_V2_LEN}"
-            else
-                echo -e "    out-range:   ${ZAPRET2_OUT_RANGE}"
-                echo -e "    in-range:    ${ZAPRET2_IN_RANGE}"
-                echo -e "    split len:   ${ZAPRET2_SPLIT_LEN}"
-                echo -e "    win SYN+ACK: ${ZAPRET2_WIN_SYNACK}"
-                echo -e "    win ACK:     ${ZAPRET2_WIN_ACK}"
-            fi
-            echo -e "    NFQUEUE:     $(zapret2_queue_spec)  (экземпляров nfqws2: $(zapret2_instance_count))"
-            echo -e "    fwmark:      ${ZAPRET2_FWMARK}"
-            echo -e "    iOS:         ${_current_ios} (MSS ${_current_mss})"
-            [ "$ZAPRET2_PROFILE" = v3 ] || echo -e "    UID:GID:     ${ZAPRET2_UID}:${ZAPRET2_GID}"
-            echo -e "    Порт:        $(zapret2_main_port)"
-            if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-                echo -e "    Debug:       ${YELLOW}включён${NC} → ${ZAPRET2_DEBUG_LOG}"
-            else
-                echo -e "    Debug:       ${DIM}выключен${NC}"
-            fi
-            echo ""
-
             local _svc_status="${DIM}не установлена${NC}"
-            if systemctl is-enabled "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
+            if systemctl is-enabled "$ZAPRET2_SERVICE" &>/dev/null 2>&1 || systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
                 if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
                     _svc_status="${GREEN}работает${NC}"
                 else
                     _svc_status="${YELLOW}остановлена${NC}"
                 fi
             fi
-            echo -e "  ${BOLD}Служба:${NC} ${_svc_status}"
-            if nft list table ip "${ZAPRET2_NFT_TABLE}" &>/dev/null 2>&1; then
-                echo -e "  ${BOLD}NFT:${NC}    ${GREEN}ip ${ZAPRET2_NFT_TABLE} активна${NC}"
-            else
-                echo -e "  ${BOLD}NFT:${NC}    ${RED}таблица не найдена${NC}"
-            fi
-            if zapret2_wscale_opt_applied; then
-                echo -e "  ${BOLD}Буфер:${NC}  ${GREEN}оптимизация TCP включена${NC} ${DIM}(wscale 9)${NC}"
-            fi
-            echo ""
+            local _nft_status="${RED}таблица не найдена${NC}"
+            nft list table ip "${ZAPRET2_NFT_TABLE}" &>/dev/null 2>&1 && _nft_status="${GREEN}ip ${ZAPRET2_NFT_TABLE}${NC}"
+            echo -e "  Служба:   ${_svc_status} · NFT: ${_nft_status}"
         fi
 
-        if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
-            echo -e "  ${BOLD}Параметры для установки:${NC}"
-            echo -e "    out-range:   ${ZAPRET2_OUT_RANGE}"
-            echo -e "    split len:   ${ZAPRET2_SPLIT_LEN}"
-            echo -e "    win SYN+ACK: ${ZAPRET2_WIN_SYNACK}"
-            echo -e "    win ACK:     ${ZAPRET2_WIN_ACK}"
-            echo -e "    NFQUEUE:     $(zapret2_queue_spec)  (экземпляров nfqws2: $(zapret2_instance_count))"
-            echo -e "    Порт:        $(zapret2_main_port)"
-            echo ""
+        local _params_line=""
+        case "$ZAPRET2_PROFILE" in
+            v4) _params_line="hold=${ZAPRET2_V4_WIN}, ACK=${ZAPRET2_V4_ACK_WIN}, sh=${ZAPRET2_V4_SPLIT}/${ZAPRET2_V4_RELEASE}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, бюджет=${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES}" ;;
+            v3) _params_line="окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP}, бюджет=${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}" ;;
+            v2) _params_line="win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE}" ;;
+            *)  _params_line="split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}, out=${ZAPRET2_OUT_RANGE}" ;;
+        esac
+        echo -e "  Параметры: ${DIM}${_params_line}${NC}"
+        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && echo " (MSS ${_current_mss})")${NC}"
+        if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
+            echo -e "  Debug:     ${YELLOW}включён${NC} ${DIM}(${ZAPRET2_DEBUG_LOG})${NC}"
         fi
+        if zapret2_wscale_opt_applied; then
+            echo -e "  Буфер TCP: ${GREEN}оптимизирован${NC} ${DIM}(wscale 9)${NC}"
+        fi
+        echo ""
 
-        echo -e "  ${GREEN}[1]${NC}  Установить / переустановить"
+        echo -e "  ${DIM}── Профиль и настройки ──────────────────────────${NC}"
+        echo -e "  ${CYAN}[1]${NC}  Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
+        echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
+        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+            echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
+        else
+            echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
+        fi
+        echo -e "  ${CYAN}[4]${NC}  IP-исключения"
+        echo -e "  ${CYAN}[5]${NC}  Сетевые и общие настройки ${DIM}(NFQUEUE, порты, IP, интерфейсы, Debug, сброс)${NC}"
+        echo ""
+
+        echo -e "  ${DIM}── Служба ───────────────────────────────────────${NC}"
+        echo -e "  ${GREEN}[6]${NC}  Установить / переустановить"
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-            echo -e "  ${CYAN}[2]${NC}  Перезапустить"
+            echo -e "  ${CYAN}[7]${NC}  Перезапустить"
             if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
-                echo -e "  ${CYAN}[3]${NC}  Остановить"
+                echo -e "  ${CYAN}[8]${NC}  Остановить"
             else
-                echo -e "  ${GREEN}[3]${NC}  Запустить"
+                echo -e "  ${GREEN}[8]${NC}  Запустить"
             fi
-        fi
-            echo -e "  ${CYAN}[4]${NC}  Настройки параметров ${DIM}(NFQUEUE, win, split и др.)${NC}"
-            echo -e "  ${CYAN}[5]${NC}  Показать конфиг + Lua + NFT"
-            echo -e "  ${CYAN}[6]${NC}  Логи службы"
-            echo -e "  ${CYAN}[7]${NC}  Диагностика (wscale + NFT + queue)"
-        if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then     
-            echo -e "  ${CYAN}[9]${NC}  Сбросить настройки к дефолту"
-            if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-                echo -e "  ${CYAN}[10]${NC} Debug лог (tail -100)"
-            fi
-            echo -e "  ${RED}[8]${NC}  Удалить"
+            echo -e "  ${RED}[9]${NC}  Удалить"
         elif zapret2_has_residue; then
-            echo -e "  ${YELLOW}[8]${NC}  Очистить следы неудачной установки"
+            echo -e "  ${YELLOW}[9]${NC}  Очистить следы неудачной установки"
         fi
-        if [ "$ZAPRET2_PROFILE" = v4 ]; then
-            echo -e "  ${CYAN}[11]${NC} Вернуться к Zapret2 ${ZAPRET2_V4_PREV_PROFILE}"
-        elif [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[11]${NC} Вернуться к Zapret2 ${ZAPRET2_PREV_PROFILE}"
-        elif [ "$ZAPRET2_PROFILE" = v2 ]; then
-            echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v1"
-        else
-            echo -e "  ${CYAN}[11]${NC} Переключить на Zapret2 v2"
-        fi
-        echo -e "  ${CYAN}[12]${NC} Настройки v2 (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE})"
-        if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${_current_ios}"
-        else
-            echo -e "  ${CYAN}[13]${NC} Режим iOS: ${_current_ios} (MSS=${_current_mss})"
-        fi
-        echo -e "  ${CYAN}[14]${NC} IP-исключения Zapret2"
-        if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 ${ZAPRET2_PREV_PROFILE}"
-        else
-            echo -e "  ${CYAN}[15]${NC} Переключить на Zapret2 v3 (ios+all)"
-        fi
-        echo -e "  ${CYAN}[16]${NC} Параметры v3 (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP})"
-        if [ "$ZAPRET2_PROFILE" = v4 ]; then
-            echo -e "  ${CYAN}[17]${NC} Вернуться к Zapret2 ${ZAPRET2_V4_PREV_PROFILE}"
-        else
-            echo -e "  ${CYAN}[17]${NC} Переключить на Zapret2 v4"
-        fi
-        echo -e "  ${CYAN}[18]${NC} Параметры v4"
+        echo ""
+
+        echo -e "  ${DIM}── Диагностика ──────────────────────────────────${NC}"
+        echo -e "  ${CYAN}[10]${NC} Диагностика (wscale + NFT + queue)"
+        echo -e "  ${CYAN}[11]${NC} Показать конфиг, Lua и NFT"
+        echo -e "  ${CYAN}[12]${NC} Логи службы$([ "${ZAPRET2_DEBUG:-false}" = "true" ] && echo " + Debug лог")"
+        echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
-            1) zapret2_install; press_any_key ;;
-            2)
+            1) tui_zapret2_profile_menu ;;
+            2) tui_zapret2_profile_params; press_any_key ;;
+            3)
+                local _ios _mss
+                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                    echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
+                else
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
+                fi
+                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${_current_ios}]: "
+                if [ "$ZAPRET2_PROFILE" != v3 ]; then
+                    read_line _mss "  MSS для iOS, байт [${_current_mss}]: "
+                fi
+                zapret2_ios_command set "${_ios:-$_current_ios}" "${_mss:-$_current_mss}"
+                load_nft_settings
+                press_any_key ;;
+            4) tui_zapret2_exclude_menu ;;
+            5) tui_zapret2_settings ;;
+            6) zapret2_install; press_any_key ;;
+            7)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-                    zapret2_apply_nft
-                    systemctl restart "$ZAPRET2_SERVICE" 2>/dev/null
-                    sleep 1
+                    zapret2_start_existing
                     systemctl status "$ZAPRET2_SERVICE" --no-pager -l 2>/dev/null || true
                 fi
                 press_any_key ;;
-            3)
+            8)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
                         zapret2_stop
@@ -924,27 +1062,20 @@ tui_zapret2_menu() {
                     fi
                 fi
                 press_any_key ;;
-            4) tui_zapret2_settings ;;
-            5)
+            9)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
+                    zapret2_remove
+                elif zapret2_has_residue; then
                     echo ""
-                    echo -e "  ${BOLD}=== ${ZAPRET2_CONF} ===${NC}"
-                    cat "$ZAPRET2_CONF" 2>/dev/null || echo "  (не найден)"
-                    echo ""
-                    echo -e "  ${BOLD}=== ${ZAPRET2_LUA} ===${NC}"
-                    cat "$ZAPRET2_LUA" 2>/dev/null || echo "  (не найден)"
-                    echo ""
-                    echo -e "  ${BOLD}=== NFT table ip ${ZAPRET2_NFT_TABLE} ===${NC}"
-                    nft list table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || echo "  (таблица не найдена)"
+                    local _yn; read_line _yn "  ${BOLD}Очистить следы неудачной установки zapret2? [Y/n]:${NC} "
+                    if [[ ! "$_yn" =~ ^[nN] ]]; then
+                        zapret2_cleanup_failed_install
+                    else
+                        log_info "Отменено"
+                    fi
                 fi
                 press_any_key ;;
-            6)
-                if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-                    echo ""
-                    journalctl -u "$ZAPRET2_SERVICE" -n 30 --no-pager 2>/dev/null || log_warn "Логов нет"
-                fi
-                press_any_key ;;
-            7)
+            10)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     echo -e "  ${BOLD}=== systemd ===${NC}"
@@ -973,159 +1104,37 @@ tui_zapret2_menu() {
                     echo -e "  ${BOLD}=== old limiter ===${NC}"
                     nft list table inet "${NFT_TABLE:-mtproxyl_limit}" 2>/dev/null || echo "  отсутствует"
                     zapret2_check_wscale "false"
-                fi
-                press_any_key ;;
-            9)
-                if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-                    echo ""
-                    echo -e "  ${BOLD}Сброс к дефолту:${NC}"
-                    echo -e "    out-range: ${ZAPRET2_DEFAULT_OUT_RANGE}  in-range: ${ZAPRET2_DEFAULT_IN_RANGE}"
-                    echo -e "    split len: ${ZAPRET2_DEFAULT_SPLIT_LEN}  win SYN+ACK: ${ZAPRET2_DEFAULT_WIN_SYNACK}  win ACK: ${ZAPRET2_DEFAULT_WIN_ACK}"
-                    echo -e "    v2 win: ${ZAPRET2_DEFAULT_V2_WIN}  len: ${ZAPRET2_DEFAULT_V2_LEN}"
-                    echo -e "    Порог v2: ${ZAPRET2_DEFAULT_V2_RELEASE}  iOS: ${ZAPRET2_DEFAULT_IOS}  MSS: ${ZAPRET2_DEFAULT_IOS_MSS}"
-                    echo -e "    NFQUEUE: ${ZAPRET2_DEFAULT_QNUM}  fwmark: ${ZAPRET2_DEFAULT_FWMARK}"
-                    echo -e "    UID:GID: ${ZAPRET2_DEFAULT_UID}:${ZAPRET2_DEFAULT_GID}"
-                    echo -e "    v3: окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
-                    echo ""
-                    local _yn; read_line _yn "  ${BOLD}Сбросить и перезапустить? [y/N]:${NC} "
-                    if [[ "$_yn" =~ ^[yY] ]]; then
-                        ZAPRET2_OUT_RANGE="$ZAPRET2_DEFAULT_OUT_RANGE"
-                        ZAPRET2_IN_RANGE="$ZAPRET2_DEFAULT_IN_RANGE"
-                        ZAPRET2_SPLIT_LEN="$ZAPRET2_DEFAULT_SPLIT_LEN"
-                        ZAPRET2_WIN_SYNACK="$ZAPRET2_DEFAULT_WIN_SYNACK"
-                        ZAPRET2_WIN_ACK="$ZAPRET2_DEFAULT_WIN_ACK"
-                        ZAPRET2_V2_WIN="$ZAPRET2_DEFAULT_V2_WIN"
-                        ZAPRET2_V2_LEN="$ZAPRET2_DEFAULT_V2_LEN"
-                        ZAPRET2_V2_RELEASE="$ZAPRET2_DEFAULT_V2_RELEASE"
-                        ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS"
-                        ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
-                        ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
-                        ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
-                        ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
-                        ZAPRET2_V3_OTHER_FRAGMENT=on
-                        ZAPRET2_V4_WIN="$ZAPRET2_DEFAULT_V4_WIN" ZAPRET2_V4_ACK_WIN="$ZAPRET2_DEFAULT_V4_ACK_WIN"
-                        ZAPRET2_V4_SPLIT="$ZAPRET2_DEFAULT_V4_SPLIT" ZAPRET2_V4_RELEASE="$ZAPRET2_DEFAULT_V4_RELEASE"
-                        ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES" ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
-                        ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN" ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
-                        ZAPRET2_V4_PREV_PROFILE=v3
-                        ZAPRET2_V4_IOS=bypass ZAPRET2_V4_IOS_MSS=92
-                        ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
-                        ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
-                        ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
-                        ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
-                        ZAPRET2_GID="$ZAPRET2_DEFAULT_GID"
-                        save_nft_settings
-                        zapret2_update_config
-                        log_success "Настройки сброшены к дефолту"
-                        # Реальное окно — win ACK × 2^wscale и зависит от TCP-буфера:
-                        # при большом rmem_max дробление ClientHello перестаёт работать.
-                        echo ""
-                        log_info "Проверяем win ACK под TCP-буфер этого сервера..."
-                        zapret2_check_wscale "false"
-                    else
-                        log_info "Отменено"
-                    fi
-                fi
-                press_any_key ;;
-            10)
-                if [ "${ZAPRET2_APPLIED:-false}" = "true" ] && [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-                    echo ""
-                    if [ -f "${ZAPRET2_DEBUG_LOG}" ]; then
-                        echo -e "  ${BOLD}=== ${ZAPRET2_DEBUG_LOG} (tail -100) ===${NC}"
-                        echo ""
-                        tail -100 "${ZAPRET2_DEBUG_LOG}"
-                    else
-                        log_info "Debug лог пуст или не существует"
-                    fi
                 else
-                    log_info "Debug лог не включён. Включите через [4] → [9]"
-                fi
-                press_any_key ;;
-            8)
-                if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-                    zapret2_remove
-                elif zapret2_has_residue; then
-                    echo ""
-                    local _yn; read_line _yn "  ${BOLD}Очистить следы неудачной установки zapret2? [Y/n]:${NC} "
-                    if [[ ! "$_yn" =~ ^[nN] ]]; then
-                        zapret2_cleanup_failed_install
-                    else
-                        log_info "Отменено"
-                    fi
+                    log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
             11)
-                if [ "$ZAPRET2_PROFILE" = v4 ]; then
-                    zapret2_v4_command off
-                elif [ "$ZAPRET2_PROFILE" = v3 ]; then
-                    zapret2_v3_command off
-                elif [ "$ZAPRET2_PROFILE" = v2 ]; then
-                    zapret2_v2_command off
+                if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
+                    echo ""
+                    echo -e "  ${BOLD}=== ${ZAPRET2_CONF} ===${NC}"
+                    cat "$ZAPRET2_CONF" 2>/dev/null || echo "  (не найден)"
+                    echo ""
+                    echo -e "  ${BOLD}=== ${ZAPRET2_LUA} ===${NC}"
+                    cat "$ZAPRET2_LUA" 2>/dev/null || echo "  (не найден)"
+                    echo ""
+                    echo -e "  ${BOLD}=== NFT table ip ${ZAPRET2_NFT_TABLE} ===${NC}"
+                    nft list table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || echo "  (таблица не найдена)"
                 else
-                    zapret2_v2_command on
+                    log_info "Zapret2 не установлен"
                 fi
-                load_nft_settings
                 press_any_key ;;
             12)
-                local _win _len _release
-                read_line _win "  Окно win, байт [${ZAPRET2_V2_WIN}]: "
-                read_line _len "  Длина len, байт [${ZAPRET2_V2_LEN}]: "
-                read_line _release "  Порог освобождения окна, байт [${ZAPRET2_V2_RELEASE}]: "
-                zapret2_v2_command set "${_win:-$ZAPRET2_V2_WIN}" "${_len:-$ZAPRET2_V2_LEN}" "${_release:-$ZAPRET2_V2_RELEASE}"
-                load_nft_settings
-                press_any_key ;;
-            13)
-                local _ios _mss
-                if [ "$ZAPRET2_PROFILE" = v3 ]; then
-                    echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
+                if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
+                    echo ""
+                    journalctl -u "$ZAPRET2_SERVICE" -n 30 --no-pager 2>/dev/null || log_warn "Логов нет"
+                    if [ "${ZAPRET2_DEBUG:-false}" = "true" ] && [ -f "${ZAPRET2_DEBUG_LOG}" ]; then
+                        echo ""
+                        echo -e "  ${BOLD}=== ${ZAPRET2_DEBUG_LOG} (tail -100) ===${NC}"
+                        tail -100 "${ZAPRET2_DEBUG_LOG}"
+                    fi
                 else
-                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
+                    log_info "Zapret2 не установлен"
                 fi
-                read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${_current_ios}]: "
-                if [ "$ZAPRET2_PROFILE" != v3 ]; then
-                    read_line _mss "  MSS для iOS, байт [${_current_mss}]: "
-                fi
-                zapret2_ios_command set "${_ios:-$_current_ios}" "${_mss:-$_current_mss}"
-                load_nft_settings
-                press_any_key ;;
-            14) tui_zapret2_exclude_menu ;;
-            15)
-                if [ "$ZAPRET2_PROFILE" = v3 ]; then
-                    zapret2_v3_command off
-                else
-                    zapret2_v3_command on
-                fi
-                load_nft_settings
-                press_any_key ;;
-            16)
-                local _hold _total _chop _other_fragment
-                read_line _hold "  Окно SYN+ACK, байт (100-4000) [${ZAPRET2_V3_HOLD}]: "
-                read_line _total "  Объём служебного потока, байт (0 или 4096-200000) [${ZAPRET2_V3_TOTAL}]: "
-                read_line _chop "  Размер фрагмента ответа, байт (0 — отключить для всех) [${ZAPRET2_V3_CHOP}]: "
-                read_line _other_fragment "  Фрагментация ответа для остальных устройств (on/off) [${ZAPRET2_V3_OTHER_FRAGMENT}]: "
-                zapret2_v3_command set "${_hold:-$ZAPRET2_V3_HOLD}" "${_total:-$ZAPRET2_V3_TOTAL}" \
-                    "${_chop:-$ZAPRET2_V3_CHOP}" "${_other_fragment:-$ZAPRET2_V3_OTHER_FRAGMENT}"
-                load_nft_settings
-                press_any_key ;;
-            17)
-                if [ "$ZAPRET2_PROFILE" = v4 ]; then zapret2_v4_command off; else zapret2_v4_command on; fi
-                load_nft_settings
-                press_any_key ;;
-            18)
-                local _v4_win _v4_ack _v4_len _v4_release _v4_in _v4_out _v4_min _v4_max
-                read_line _v4_win "  Окно SYN+ACK, байт [${ZAPRET2_V4_WIN}]: "
-                read_line _v4_ack "  Целевое окно ACK, байт [${ZAPRET2_V4_ACK_WIN}]: "
-                read_line _v4_len "  Длина фрагмента, байт [${ZAPRET2_V4_SPLIT}]: "
-                read_line _v4_release "  Порог освобождения окна, байт [${ZAPRET2_V4_RELEASE}]: "
-                read_line _v4_in "  Бюджет клиент → сервер, байт [${ZAPRET2_V4_IN_BYTES}]: "
-                read_line _v4_out "  Бюджет сервер → клиент, байт [${ZAPRET2_V4_OUT_BYTES}]: "
-                read_line _v4_min "  Минимальный объём, байт [${ZAPRET2_V4_TOTAL_MIN}]: "
-                read_line _v4_max "  Максимальный объём, байт [${ZAPRET2_V4_TOTAL_MAX}]: "
-                zapret2_v4_command set "${_v4_win:-$ZAPRET2_V4_WIN}" "${_v4_ack:-$ZAPRET2_V4_ACK_WIN}" \
-                    "${_v4_len:-$ZAPRET2_V4_SPLIT}" "${_v4_release:-$ZAPRET2_V4_RELEASE}" \
-                    "${_v4_in:-$ZAPRET2_V4_IN_BYTES}" "${_v4_out:-$ZAPRET2_V4_OUT_BYTES}" \
-                    "${_v4_min:-$ZAPRET2_V4_TOTAL_MIN}" "${_v4_max:-$ZAPRET2_V4_TOTAL_MAX}"
-                load_nft_settings
                 press_any_key ;;
             0|"") return ;;
         esac
@@ -1158,174 +1167,236 @@ tui_zapret2_exclude_menu() {
 tui_zapret2_settings() {
     while true; do
         clear_screen
-        draw_header "НАСТРОЙКИ ZAPRET2"
+        draw_header "СЕТЕВЫЕ И ОБЩИЕ НАСТРОЙКИ ZAPRET2"
         echo ""
-        echo -e "  ${DIM}Изменение параметров перезаписывает конфиг, Lua и перезапускает службу.${NC}"
+        echo -e "  ${DIM}Изменение параметров обновляет конфиг, правила NFT и перезапускает службу.${NC}"
         echo ""
-        echo -e "  ${DIM}[1]${NC} out-range   [${ZAPRET2_OUT_RANGE}]  ${DIM}— исходящие пакеты (a=always)${NC}"
-        echo -e "  ${DIM}[2]${NC} split len   [${ZAPRET2_SPLIT_LEN}]  ${DIM}— размер частей ClientHello (50..1000)${NC}"
-        echo -e "  ${DIM}[3]${NC} win SYN+ACK [${ZAPRET2_WIN_SYNACK}]  ${DIM}— окно в SYN+ACK${NC}"
-        echo -e "  ${DIM}[4]${NC} win ACK     [${ZAPRET2_WIN_ACK}]  ${DIM}— окно в пустых ACK${NC}"
-        echo -e "  ${DIM}[5]${NC} in-range    [${ZAPRET2_IN_RANGE}]  ${DIM}— входящие пакеты${NC}"
-        echo -e "  ${DIM}[6]${NC} NFQUEUE     [${ZAPRET2_QNUM}]  ${DIM}— номер первой очереди${NC}"
-        echo -e "  ${DIM}[7]${NC} fwmark      [${ZAPRET2_FWMARK}]"
-        echo -e "  ${DIM}[8]${NC} Проверка wscale / win ACK"
-        echo ""
-        if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-            echo -e "  ${DIM}[9]${NC} Debug лог ${YELLOW}[включён]${NC}"
-        else
-            echo -e "  ${DIM}[9]${NC} Debug лог ${DIM}[выключен]${NC}"
-        fi
-        echo -e "  ${DIM}[10]${NC} Доп. порты  [${ZAPRET2_EXTRA_PORTS:-нет}]  ${DIM}— через запятую, можно диапазоны${NC}"
-        echo -e "  ${DIM}[12]${NC} UID:GID     [${ZAPRET2_UID}:${ZAPRET2_GID}]  ${DIM}— под кого nfqws2 сбрасывает права${NC}"
         local _mport_note="из конфига"
         [ -n "${ZAPRET2_PORT:-}" ] && _mport_note="задан вручную"
-        echo -e "  ${DIM}[13]${NC} Основной порт [$(zapret2_main_port)]  ${DIM}— ${_mport_note}${NC}"
+        echo -e "  ${CYAN}[1]${NC}  Основной порт      [$(zapret2_main_port)]  ${DIM}— ${_mport_note}${NC}"
+        echo -e "  ${CYAN}[2]${NC}  Доп. порты         [${ZAPRET2_EXTRA_PORTS:-нет}]  ${DIM}— через запятую, можно диапазоны${NC}"
         local _ipf="${DIM}выключен${NC}"
         [ "${ZAPRET2_FILTER_IP_ENABLED:-false}" = "true" ] && [ -n "${ZAPRET2_FILTER_IP:-}" ] \
             && _ipf="${ZAPRET2_FILTER_IP}"
-        echo -e "  ${DIM}[14]${NC} Фильтр по IP  [${_ipf}]  ${DIM}— правила только для этого адреса${NC}"
-        echo -e "  ${DIM}[15]${NC} Мимо очереди  [${ZAPRET2_EXCLUDE_IFACES:-нет}]  ${DIM}— интерфейсы VPN${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Фильтр по IP       [${_ipf}]  ${DIM}— правила только для этого адреса${NC}"
+        echo -e "  ${CYAN}[4]${NC}  Мимо очереди       [${ZAPRET2_EXCLUDE_IFACES:-нет}]  ${DIM}— интерфейсы VPN${NC}"
         local _z_hook_note="авто"
         case "${ZAPRET2_HOOK:-auto}" in
             forward) _z_hook_note="forward (вручную)" ;;
             host)    _z_hook_note="хост (вручную)" ;;
             *) zapret2_is_bridge_target && _z_hook_note="авто → forward" || _z_hook_note="авто → хост" ;;
         esac
-        echo -e "  ${DIM}[16]${NC} Цепочка NFT  [${_z_hook_note}]  ${DIM}— forward нужен, если цель в контейнере${NC}"
+        echo -e "  ${CYAN}[5]${NC}  Цепочка NFT        [${_z_hook_note}]  ${DIM}— forward для цели в контейнере${NC}"
+        echo -e "  ${CYAN}[6]${NC}  NFQUEUE            [${ZAPRET2_QNUM}]  ${DIM}— номер первой очереди${NC}"
         local _z_inst="${ZAPRET2_INSTANCES:-auto}"
         [ "$_z_inst" = "auto" ] && _z_inst="авто → $(zapret2_instance_count)"
-        echo -e "  ${DIM}[17]${NC} Экземпляры nfqws2 [${_z_inst}]  ${DIM}— по одному на ядро, очереди $(zapret2_queue_spec)${NC}"
+        echo -e "  ${CYAN}[7]${NC}  Экземпляры nfqws2  [${_z_inst}]  ${DIM}— очереди $(zapret2_queue_spec)${NC}"
+        echo -e "  ${CYAN}[8]${NC}  fwmark             [${ZAPRET2_FWMARK}]"
+        echo -e "  ${CYAN}[9]${NC}  UID:GID            [${ZAPRET2_UID}:${ZAPRET2_GID}]  ${DIM}— сброс привилегий nfqws2${NC}"
+        if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
+            echo -e "  ${CYAN}[10]${NC} Debug лог          ${YELLOW}[включён]${NC}"
+        else
+            echo -e "  ${CYAN}[10]${NC} Debug лог          ${DIM}[выключен]${NC}"
+        fi
+        echo -e "  ${CYAN}[11]${NC} Проверка wscale / win ACK"
         if [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${DIM}[18]${NC} Бюджет очереди v3, байт [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— вход/выход${NC}"
+            echo -e "  ${CYAN}[12]${NC} Бюджет очереди v3  [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
         fi
         local _z_bridge="false"
         if zapret2_is_bridge_target; then
             _z_bridge="true"
-            echo -e "  ${DIM}[11]${NC} Фильтр по IP контейнера [${DETECT_BRIDGE_STRATEGY:-simple}]"
+            echo -e "  ${CYAN}[13]${NC} Фильтр по IP контейнера [${DETECT_BRIDGE_STRATEGY:-simple}]"
         fi
+        echo -e "  ${YELLOW}[14]${NC} Сбросить настройки к дефолту"
         echo ""
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1)
-                local _v; read_line _v "  out-range [${ZAPRET2_OUT_RANGE}]: "
-                if [ -n "$_v" ]; then
-                    ZAPRET2_OUT_RANGE="$_v"; save_nft_settings
-                    log_success "out-range = ${_v}"; zapret2_update_config
+                echo ""
+                echo -e "  ${DIM}По умолчанию берётся публичный порт активного транспорта ($(nft_default_port)).${NC}"
+                echo -e "  ${DIM}Пусто — вернуться к порту из конфига.${NC}"
+                local _mp; read_line _mp "  Основной порт [$(zapret2_main_port)]: "
+                if [ -z "$_mp" ]; then
+                    if [ -n "${ZAPRET2_PORT:-}" ]; then
+                        ZAPRET2_PORT=""; save_nft_settings
+                        log_success "Основной порт снова из конфига: $(nft_default_port)"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                    fi
+                elif [[ "$_mp" =~ ^[0-9]+$ ]] && [ "$_mp" -ge 1 ] && [ "$_mp" -le 65535 ]; then
+                    ZAPRET2_PORT="$_mp"; save_nft_settings
+                    log_success "Основной порт = ${_mp}"
+                    log_info "Фильтр nfqws2: $(zapret2_filter_ports)"
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                else
+                    log_error "Порт — число 1..65535"
                 fi
                 press_any_key ;;
             2)
-                local _v; read_line _v "  split len [${ZAPRET2_SPLIT_LEN}] (50..1000): "
-                if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 50 ] && [ "$_v" -le 1000 ]; then
-                    ZAPRET2_SPLIT_LEN="$_v"; save_nft_settings
-                    log_success "split len = ${_v}"; zapret2_update_config
-                elif [ -n "$_v" ]; then log_error "Диапазон: 50..1000"; fi
-                press_any_key ;;
-            3)
-                local _v; read_line _v "  win SYN+ACK [${ZAPRET2_WIN_SYNACK}]: "
-                if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 10 ] && [ "$_v" -le 65535 ]; then
-                    ZAPRET2_WIN_SYNACK="$_v"; save_nft_settings
-                    log_success "win SYN+ACK = ${_v}"; zapret2_update_config
-                elif [ -n "$_v" ]; then log_error "Диапазон: 10..65535"; fi
-                press_any_key ;;
-            4)
-                local _v; read_line _v "  win ACK [${ZAPRET2_WIN_ACK}]: "
-                if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 1 ] && [ "$_v" -le 65535 ]; then
-                    ZAPRET2_WIN_ACK="$_v"; save_nft_settings
-                    echo -e "  ${YELLOW}⚠ Если перестанет подключаться — верните 10${NC}"
-                    log_success "win ACK = ${_v}"; zapret2_update_config
-                elif [ -n "$_v" ]; then log_error "Диапазон: 1..65535"; fi
-                press_any_key ;;
-            5)
-                local _v; read_line _v "  in-range [${ZAPRET2_IN_RANGE}]: "
-                if [ -n "$_v" ]; then
-                    ZAPRET2_IN_RANGE="$_v"; save_nft_settings
-                    log_success "in-range = ${_v}"; zapret2_update_config
-                fi
-                press_any_key ;;
-            6)
-                local _v; read_line _v "  NFQUEUE [${ZAPRET2_QNUM}]: "
-                if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 0 ] && [ "$_v" -le 65535 ]; then
-                    ZAPRET2_QNUM="$_v"; save_nft_settings
-                    log_success "NFQUEUE = ${_v}"; zapret2_update_config
-                elif [ -n "$_v" ]; then log_error "Диапазон: 0..65535"; fi
-                press_any_key ;;
-            7)
-                local _v; read_line _v "  fwmark [${ZAPRET2_FWMARK}]: "
-                if [ -n "$_v" ]; then
-                    ZAPRET2_FWMARK="$_v"; save_nft_settings
-                    log_success "fwmark = ${_v}"; zapret2_update_config
-                fi
-                press_any_key ;;
-            8) zapret2_check_wscale "false"; press_any_key ;;
-            9)
-                if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-                    local _yn; read_line _yn "  ${BOLD}Выключить debug лог? [Y/n]:${NC} "
-                    if [[ ! "$_yn" =~ ^[nN] ]]; then
-                        ZAPRET2_DEBUG="false"; save_nft_settings
-                        log_success "Debug лог выключен"; zapret2_update_config
-                    fi
-                else
-                    echo -e "  ${YELLOW}⚠ Debug лог может быстро расти — выключите после отладки${NC}"
-                    local _yn; read_line _yn "  ${BOLD}Включить debug лог? [Y/n]:${NC} "
-                    if [[ ! "$_yn" =~ ^[nN] ]]; then
-                        ZAPRET2_DEBUG="true"; save_nft_settings
-                        log_success "Debug лог включён → ${ZAPRET2_DEBUG_LOG}"; zapret2_update_config
-                    fi
-                fi
-                press_any_key ;;
-            10)
                 echo ""
                 echo -e "  ${DIM}Основной порт ($(zapret2_main_port)) добавляется автоматически.${NC}"
-                echo -e "  ${DIM}Формат: 8443,9000-9100 — сколько угодно портов и диапазонов.${NC}"
-                echo -e "  ${DIM}Пусто — убрать дополнительные порты.${NC}"
+                echo -e "  ${DIM}Формат: 8443,9000-9100. Пусто — убрать дополнительные порты.${NC}"
                 local _ep; read_line _ep "  Доп. порты [${ZAPRET2_EXTRA_PORTS:-нет}]: "
                 if [ -z "$_ep" ]; then
                     if [ -n "${ZAPRET2_EXTRA_PORTS:-}" ]; then
                         ZAPRET2_EXTRA_PORTS=""
                         save_nft_settings
                         log_success "Дополнительные порты убраны"
-                        zapret2_update_config
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                     fi
                 elif zapret2_validate_extra_ports "$_ep"; then
                     ZAPRET2_EXTRA_PORTS="${_ep// /}"
                     save_nft_settings
                     log_success "Доп. порты = ${ZAPRET2_EXTRA_PORTS}"
                     log_info "Фильтр nfqws2: $(zapret2_filter_ports)"
-                    zapret2_update_config
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 else
                     log_error "Некорректный список. Пример: 8443,9000-9100"
                 fi
                 press_any_key ;;
-            11)
-                if [ "$_z_bridge" != "true" ]; then
-                    log_error "Пункт доступен только для цели в Docker bridge"
-                    press_any_key; continue
-                fi
+            3)
                 echo ""
-                echo -e "  ${BOLD}Правила NFT для Docker bridge${NC}"
-                echo -e "  ${DIM}[1]${NC} simple  — без фильтра по IP, только по портам"
-                echo -e "      ${DIM}надёжнее, watcher не нужен${NC}"
-                echo -e "  ${DIM}[2]${NC} precise — сузить правила до IP контейнера"
-                echo -e "      ${DIM}точнее, но нужен watcher (IP контейнера меняется)${NC}"
-                local _bs; _bs=$(read_choice "выбор" "0")
-                case "$_bs" in
-                    1) DETECT_BRIDGE_STRATEGY="simple"
-                       save_detect_settings 2>/dev/null || true
-                       remove_bridge_watch_service
-                       log_success "Docker bridge: simple (без фильтра по IP)"
-                       zapret2_update_config ;;
-                    2) DETECT_BRIDGE_STRATEGY="precise"
-                       save_detect_settings 2>/dev/null || true
-                       log_success "Docker bridge: precise (фильтр по IP контейнера)"
-                       zapret2_update_config ;;
+                echo -e "  ${DIM}Только IPv4: список через запятую или «server» (SERVER_IPS).${NC}"
+                echo -e "  ${DIM}«off» — выключить фильтр, «auto» — определить адрес заново.${NC}"
+                local _fip; read_line _fip "  IP [${ZAPRET2_FILTER_IP:-не задан}]: "
+                case "${_fip,,}" in
+                    "") ;;
+                    off|нет|выкл)
+                        ZAPRET2_FILTER_IP_ENABLED="false"; save_nft_settings
+                        log_success "Фильтр по IP выключен — правила ловят весь трафик на порту"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    auto)
+                        local _det; _det=$(zapret2_detect_local_ip 2>/dev/null)
+                        if zapret2_validate_ipv4 "${_det:-}"; then
+                            ZAPRET2_FILTER_IP="$_det"; ZAPRET2_FILTER_IP_ENABLED="true"
+                            save_nft_settings
+                            log_success "Фильтр по IP = ${_det}"
+                            [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                        else
+                            log_error "Не удалось определить IPv4 сервера — задайте адрес вручную"
+                        fi ;;
+                    *)
+                        if _validate_nft_addr_list "$_fip" >/dev/null; then
+                            ZAPRET2_FILTER_IP="$_fip"; ZAPRET2_FILTER_IP_ENABLED="true"
+                            save_nft_settings
+                            log_success "Фильтр по IP = ${_fip}"
+                            [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                        else
+                            log_error "Нужен IPv4-адрес или список через запятую, например 192.0.2.1,192.0.2.2"
+                        fi ;;
                 esac
                 press_any_key ;;
-            18)
+            4)
+                echo ""
+                local _present; _present=$(zapret2_tunnel_ifaces_present); _present="${_present% }"
+                echo -e "  ${DIM}Интерфейсы через пробел (можно с «*»). «auto»${_present:+ (${_present})}, «std» (${ZAPRET2_DEFAULT_EXCLUDE_IFACES}), «off».${NC}"
+                local _ifs; read_line _ifs "  Интерфейсы [${ZAPRET2_EXCLUDE_IFACES:-нет}]: "
+                case "${_ifs,,}" in
+                    "") ;;
+                    off|нет|выкл)
+                        ZAPRET2_EXCLUDE_IFACES=""; save_nft_settings
+                        log_success "Ничего не исключаем"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    auto|авто)
+                        if [ -z "$_present" ]; then
+                            log_warn "Туннелей на сервере не видно — список не меняем"
+                        else
+                            ZAPRET2_EXCLUDE_IFACES="$_present"; save_nft_settings
+                            log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
+                            [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                        fi ;;
+                    std)
+                        ZAPRET2_EXCLUDE_IFACES="$ZAPRET2_DEFAULT_EXCLUDE_IFACES"; save_nft_settings
+                        log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    *)
+                        if [[ "$_ifs" =~ ^[A-Za-z0-9_.*@:-]+([[:space:]]+[A-Za-z0-9_.*@:-]+)*$ ]]; then
+                            ZAPRET2_EXCLUDE_IFACES="$_ifs"; save_nft_settings
+                            log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
+                            [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                        else
+                            log_error "Только имена интерфейсов через пробел, например: wg0 tun*"
+                        fi ;;
+                esac
+                press_any_key ;;
+            5)
+                echo ""
+                echo -e "  ${BOLD}Куда вешать правила очереди${NC}"
+                echo -e "  ${DIM}[1]${NC} Авто    — по результату определения ${DIM}(сейчас: $(zapret2_is_bridge_target && echo forward || echo хост))${NC}"
+                echo -e "  ${DIM}[2]${NC} Хост    — prerouting и postrouting"
+                echo -e "  ${DIM}[3]${NC} Forward — цель в контейнере"
+                local _zh; _zh=$(read_choice "выбор" "0")
+                case "$_zh" in
+                    1) ZAPRET2_HOOK="auto"; save_nft_settings; log_success "Цепочка NFT: авто"
+                       [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    2) ZAPRET2_HOOK="host"; save_nft_settings; log_success "Цепочка NFT: хост (prerouting/postrouting)"
+                       [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    3) ZAPRET2_HOOK="forward"; save_nft_settings; log_success "Цепочка NFT: forward"
+                       [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                esac
+                press_any_key ;;
+            6)
+                local _v; read_line _v "  NFQUEUE [${ZAPRET2_QNUM}]: "
+                if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 0 ] && [ "$_v" -le 65535 ]; then
+                    ZAPRET2_QNUM="$_v"; save_nft_settings
+                    log_success "NFQUEUE = ${_v}"
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                elif [ -n "$_v" ]; then log_error "Диапазон: 0..65535"; fi
+                press_any_key ;;
+            7)
+                echo ""
+                echo -e "  ${DIM}auto — по числу ядер (до 8), число — вручную (1..16).${NC}"
+                local _v; read_line _v "  Экземпляры [${ZAPRET2_INSTANCES:-auto}]: "
+                if [ "$_v" = "auto" ] || { [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 1 ] && [ "$_v" -le 16 ]; }; then
+                    ZAPRET2_INSTANCES="$_v"; save_nft_settings
+                    log_success "Экземпляров nfqws2: $(zapret2_instance_count) (очереди $(zapret2_queue_spec))"
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                elif [ -n "$_v" ]; then log_error "auto или число 1..16"; fi
+                press_any_key ;;
+            8)
+                local _v; read_line _v "  fwmark [${ZAPRET2_FWMARK}]: "
+                if [ -n "$_v" ]; then
+                    ZAPRET2_FWMARK="$_v"; save_nft_settings
+                    log_success "fwmark = ${_v}"
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                fi
+                press_any_key ;;
+            9)
+                echo ""
+                local _u; read_line _u "  UID [${ZAPRET2_UID}]: "; [ -n "$_u" ] || _u="$ZAPRET2_UID"
+                local _g; read_line _g "  GID [${ZAPRET2_GID}]: "; [ -n "$_g" ] || _g="$ZAPRET2_GID"
+                if [[ "$_u" =~ ^[0-9]+$ ]] && [[ "$_g" =~ ^[0-9]+$ ]] \
+                   && [ "$_u" -le 65535 ] && [ "$_g" -le 65535 ]; then
+                    ZAPRET2_UID="$_u"; ZAPRET2_GID="$_g"; save_nft_settings
+                    log_success "UID:GID = ${_u}:${_g}"
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                else
+                    log_error "UID и GID — числа 0..65535"
+                fi
+                press_any_key ;;
+            10)
+                if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
+                    local _yn; read_line _yn "  ${BOLD}Выключить debug лог? [Y/n]:${NC} "
+                    if [[ ! "$_yn" =~ ^[nN] ]]; then
+                        ZAPRET2_DEBUG="false"; save_nft_settings
+                        log_success "Debug лог выключен"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                    fi
+                else
+                    echo -e "  ${YELLOW}⚠ Debug лог может быстро расти — выключите после отладки${NC}"
+                    local _yn; read_line _yn "  ${BOLD}Включить debug лог? [Y/n]:${NC} "
+                    if [[ ! "$_yn" =~ ^[nN] ]]; then
+                        ZAPRET2_DEBUG="true"; save_nft_settings
+                        log_success "Debug лог включён → ${ZAPRET2_DEBUG_LOG}"
+                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
+                    fi
+                fi
+                press_any_key ;;
+            11) zapret2_check_wscale "false"; press_any_key ;;
+            12)
                 if [ "$ZAPRET2_PROFILE" != v3 ]; then
-                    log_error "Бюджет в байтах доступен для v3"
+                    log_error "Бюджет очереди v3 доступен только при активном профиле v3 (для v4 — в параметрах профиля)"
                     press_any_key; continue
                 fi
                 echo -e "  ${DIM}Учитываются заголовки, ACK и повторы. SYN/FIN/RST идут вне бюджета. 0 — без потолка.${NC}"
@@ -1337,159 +1408,34 @@ tui_zapret2_settings() {
                 if zapret2_validate_v3_bytes "$_in_bytes" && zapret2_validate_v3_bytes "$_out_bytes"; then
                     ZAPRET2_V3_IN_BYTES="$_in_bytes"; ZAPRET2_V3_OUT_BYTES="$_out_bytes"
                     save_nft_settings
-                    zapret2_update_config
+                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 else
                     log_error "Бюджет должен быть числом от 0 до 1048576 байт"
                 fi
                 press_any_key ;;
-            17)
-                echo ""
-                echo -e "  ${DIM}nfqws2 однопоточный: один экземпляр — одно ядро. Ядро делит${NC}"
-                echo -e "  ${DIM}соединения между экземплярами по адресам клиента и сервера.${NC}"
-                echo -e "  ${DIM}auto — по числу ядер (не больше 8), число — вручную (1..16).${NC}"
-                local _v; read_line _v "  Экземпляры [${ZAPRET2_INSTANCES:-auto}]: "
-                if [ "$_v" = "auto" ] || { [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 1 ] && [ "$_v" -le 16 ]; }; then
-                    ZAPRET2_INSTANCES="$_v"; save_nft_settings
-                    log_success "Экземпляров nfqws2: $(zapret2_instance_count) (очереди $(zapret2_queue_spec))"
-                    zapret2_update_config
-                elif [ -n "$_v" ]; then log_error "auto или число 1..16"; fi
-                press_any_key ;;
-            16)
-                echo ""
-                echo -e "  ${BOLD}Куда вешать правила очереди${NC}"
-                echo -e "  ${DIM}Прокси на самом хосте — правила идут в prerouting и postrouting.${NC}"
-                echo -e "  ${DIM}Прокси в контейнере — трафик до него проходит forward, и в${NC}"
-                echo -e "  ${DIM}цепочках хоста его нет. Свой контейнер мы определяем сами,${NC}"
-                echo -e "  ${DIM}чужой клиент прокси — нет, поэтому цепочку можно задать руками.${NC}"
-                echo ""
-                echo -e "  ${DIM}[1]${NC} Авто    — по результату определения ${DIM}(сейчас: $(zapret2_is_bridge_target && echo forward || echo хост))${NC}"
-                echo -e "  ${DIM}[2]${NC} Хост    — prerouting и postrouting"
-                echo -e "  ${DIM}[3]${NC} Forward — цель в контейнере"
-                local _zh; _zh=$(read_choice "выбор" "0")
-                case "$_zh" in
-                    1) ZAPRET2_HOOK="auto"; save_nft_settings
-                       log_success "Цепочка NFT: авто"; zapret2_update_config ;;
-                    2) ZAPRET2_HOOK="host"; save_nft_settings
-                       log_success "Цепочка NFT: хост (prerouting/postrouting)"; zapret2_update_config ;;
-                    3) ZAPRET2_HOOK="forward"; save_nft_settings
-                       log_success "Цепочка NFT: forward"; zapret2_update_config ;;
-                esac
-                press_any_key ;;
-            12)
-                echo ""
-                echo -e "  ${DIM}nfqws2 сбрасывает привилегии под этого пользователя.${NC}"
-                echo -e "  ${DIM}65534:65534 — nobody:nogroup, подходит почти везде.${NC}"
-                echo -e "  ${DIM}Менять стоит, только если служба падает на setgroups.${NC}"
-                local _u; read_line _u "  UID [${ZAPRET2_UID}]: "
-                [ -n "$_u" ] || _u="$ZAPRET2_UID"
-                local _g; read_line _g "  GID [${ZAPRET2_GID}]: "
-                [ -n "$_g" ] || _g="$ZAPRET2_GID"
-                if [[ "$_u" =~ ^[0-9]+$ ]] && [[ "$_g" =~ ^[0-9]+$ ]] \
-                   && [ "$_u" -le 65535 ] && [ "$_g" -le 65535 ]; then
-                    ZAPRET2_UID="$_u"; ZAPRET2_GID="$_g"; save_nft_settings
-                    log_success "UID:GID = ${_u}:${_g}"; zapret2_update_config
-                else
-                    log_error "UID и GID — числа 0..65535"
-                fi
-                press_any_key ;;
             13)
-                echo ""
-                echo -e "  ${DIM}По умолчанию берётся публичный порт активного транспорта ($(nft_default_port)).${NC}"
-                echo -e "  ${DIM}Менять стоит, когда клиенты приходят на другой порт:${NC}"
-                echo -e "  ${DIM}проброс, балансировщик, свой DNAT.${NC}"
-                echo -e "  ${DIM}Пусто — вернуться к порту из конфига.${NC}"
-                local _mp; read_line _mp "  Основной порт [$(zapret2_main_port)]: "
-                if [ -z "$_mp" ]; then
-                    if [ -n "${ZAPRET2_PORT:-}" ]; then
-                        ZAPRET2_PORT=""; save_nft_settings
-                        log_success "Основной порт снова из конфига: $(nft_default_port)"
-                        zapret2_update_config
-                    fi
-                elif [[ "$_mp" =~ ^[0-9]+$ ]] && [ "$_mp" -ge 1 ] && [ "$_mp" -le 65535 ]; then
-                    ZAPRET2_PORT="$_mp"; save_nft_settings
-                    log_success "Основной порт = ${_mp}"
-                    log_info "Фильтр nfqws2: $(zapret2_filter_ports)"
-                    zapret2_update_config
-                else
-                    log_error "Порт — число 1..65535"
+                if [ "$_z_bridge" != "true" ]; then
+                    log_error "Пункт доступен только для цели в Docker bridge"
+                    press_any_key; continue
                 fi
-                press_any_key ;;
-            14)
                 echo ""
-                echo -e "  ${DIM}С фильтром очередь получает только трафик этого адреса —${NC}"
-                echo -e "  ${DIM}чужой транзит на том же порту проходит мимо.${NC}"
-                echo -e "  ${DIM}Только IPv4: домен в правило nft подставить нельзя.${NC}"
-                echo -e "  ${DIM}Нужен адрес из пакетов: за NAT это частный адрес сервера,${NC}"
-                echo -e "  ${DIM}а не тот, под которым он виден снаружи.${NC}"
-                echo -e "  ${DIM}Несколько адресов — через запятую; «server» — список SERVER_IPS.${NC}"
-                echo -e "  ${DIM}«off» — выключить фильтр, «auto» — определить адрес заново.${NC}"
-                local _fip; read_line _fip "  IP [${ZAPRET2_FILTER_IP:-не задан}]: "
-                case "${_fip,,}" in
-                    "") ;;
-                    off|нет|выкл)
-                        ZAPRET2_FILTER_IP_ENABLED="false"; save_nft_settings
-                        log_success "Фильтр по IP выключен — правила ловят весь трафик на порту"
-                        zapret2_update_config ;;
-                    auto)
-                        local _det; _det=$(zapret2_detect_local_ip 2>/dev/null)
-                        if zapret2_validate_ipv4 "${_det:-}"; then
-                            ZAPRET2_FILTER_IP="$_det"; ZAPRET2_FILTER_IP_ENABLED="true"
-                            save_nft_settings
-                            log_success "Фильтр по IP = ${_det}"
-                            zapret2_update_config
-                        else
-                            log_error "Не удалось определить IPv4 сервера — задайте адрес вручную"
-                        fi ;;
-                    *)
-                        if _validate_nft_addr_list "$_fip" >/dev/null; then
-                            ZAPRET2_FILTER_IP="$_fip"; ZAPRET2_FILTER_IP_ENABLED="true"
-                            save_nft_settings
-                            log_success "Фильтр по IP = ${_fip}"
-                            zapret2_update_config
-                        else
-                            log_error "Нужен IPv4-адрес или список через запятую, например 1.2.3.4,1.2.3.5 (домен не подойдёт)"
-                        fi ;;
+                echo -e "  ${BOLD}Правила NFT для Docker bridge${NC}"
+                echo -e "  ${DIM}[1]${NC} simple  — без фильтра по IP, только по портам"
+                echo -e "  ${DIM}[2]${NC} precise — сузить правила до IP контейнера"
+                local _bs; _bs=$(read_choice "выбор" "0")
+                case "$_bs" in
+                    1) DETECT_BRIDGE_STRATEGY="simple"
+                       save_detect_settings 2>/dev/null || true
+                       remove_bridge_watch_service
+                       log_success "Docker bridge: simple (без фильтра по IP)"
+                       [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
+                    2) DETECT_BRIDGE_STRATEGY="precise"
+                       save_detect_settings 2>/dev/null || true
+                       log_success "Docker bridge: precise (фильтр по IP контейнера)"
+                       [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
                 esac
                 press_any_key ;;
-            15)
-                echo ""
-                echo -e "  ${DIM}Трафик этих интерфейсов проходит мимо очереди.${NC}"
-                echo -e "  ${DIM}Туннели (AmneziaWG, WireGuard, OpenVPN) несут чужой HTTPS,${NC}"
-                echo -e "  ${DIM}и десинк по тому же порту ломает его вместе с нашим.${NC}"
-                local _present; _present=$(zapret2_tunnel_ifaces_present); _present="${_present% }"
-                echo -e "  ${DIM}Список через пробел, можно с «*».${NC}"
-                echo -e "  ${DIM}«auto» — найденные сейчас${_present:+ (${_present})}, «std» — маски ${ZAPRET2_DEFAULT_EXCLUDE_IFACES}.${NC}"
-                echo -e "  ${DIM}«off» — не исключать ничего.${NC}"
-                local _ifs; read_line _ifs "  Интерфейсы [${ZAPRET2_EXCLUDE_IFACES:-нет}]: "
-                case "${_ifs,,}" in
-                    "") ;;
-                    off|нет|выкл)
-                        ZAPRET2_EXCLUDE_IFACES=""; save_nft_settings
-                        log_success "Ничего не исключаем"
-                        zapret2_update_config ;;
-                    auto|авто)
-                        if [ -z "$_present" ]; then
-                            log_warn "Туннелей на сервере не видно — список не меняем"
-                        else
-                            ZAPRET2_EXCLUDE_IFACES="$_present"; save_nft_settings
-                            log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
-                            zapret2_update_config
-                        fi ;;
-                    std)
-                        ZAPRET2_EXCLUDE_IFACES="$ZAPRET2_DEFAULT_EXCLUDE_IFACES"; save_nft_settings
-                        log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
-                        zapret2_update_config ;;
-                    *)
-                        # Имя интерфейса и «*» — всё, что попадёт в правило nft.
-                        if [[ "$_ifs" =~ ^[A-Za-z0-9_.*@:-]+([[:space:]]+[A-Za-z0-9_.*@:-]+)*$ ]]; then
-                            ZAPRET2_EXCLUDE_IFACES="$_ifs"; save_nft_settings
-                            log_success "Мимо очереди: ${ZAPRET2_EXCLUDE_IFACES}"
-                            zapret2_update_config
-                        else
-                            log_error "Только имена интерфейсов через пробел, например: wg0 tun*"
-                        fi ;;
-                esac
-                press_any_key ;;
+            14) tui_zapret2_reset_defaults; press_any_key ;;
             0|"") return ;;
         esac
     done

@@ -120,7 +120,7 @@ func (f *fakeCLI) RotateSecretTo(_ context.Context, l, s string) (string, error)
 	return "", nil
 }
 func (f *fakeCLI) StatusRaw(context.Context) (json.RawMessage, error) {
-	return json.RawMessage(`{"mode":"manager"}`), nil
+	return json.RawMessage(`{"mode":"manager","zapret2":{"applied":true,"service_active":true,"rules_active":true,"profile":"v4","experimental":true}}`), nil
 }
 func (f *fakeCLI) RestartProxy(context.Context) (string, error) { return "", nil }
 
@@ -382,5 +382,17 @@ func TestReadsShareSnapshotWritesRefresh(t *testing.T) {
 	}
 	if f.viewCalls != 2 {
 		t.Fatalf("после ротации api-view %d раз, ждали 2", f.viewCalls)
+	}
+}
+
+func TestZapret2Status(t *testing.T) {
+	s := New(newFake(), HashKey(key), nil, "t")
+	c, out := do(t, s, "GET", "/v1/zapret2", "", key)
+	if c != 200 || out["ok"] != true {
+		t.Fatalf("GET /v1/zapret2: %d %v", c, out)
+	}
+	d := out["data"].(map[string]any)
+	if d["applied"] != true || d["service_active"] != true || d["rules_active"] != true || d["profile"] != "v4" || d["experimental"] != true {
+		t.Fatalf("unexpected zapret2 data: %v", d)
 	}
 }

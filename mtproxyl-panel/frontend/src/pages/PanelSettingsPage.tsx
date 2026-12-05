@@ -9,6 +9,7 @@ import { useNavLayout, NAV_LAYOUTS, NAV_LAYOUT_LABELS } from '@/hooks/useNavLayo
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { HistoryStorageCard } from '@/components/HistoryStorageCard';
 import { ApiPortCard } from '@/components/ApiPortCard';
+import { PanelAccessCard } from '@/components/PanelAccessCard';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -296,6 +297,7 @@ export function PanelSettingsPage() {
         <AppearanceArchiveCard />
         <HistoryStorageCard onError={(msg) => { setNotice(''); setError(msg); }} onNotice={(msg) => { setError(''); setNotice(msg); }} />
         <ApiPortCard onError={(msg) => { setNotice(''); setError(msg); }} onNotice={(msg) => { setError(''); setNotice(msg); }} />
+        <PanelAccessCard onError={(msg) => { setNotice(''); setError(msg); }} onNotice={(msg) => { setError(''); setNotice(msg); }} />
 
         <Card>
           <CardHeader><CardTitle>Иконка сайта</CardTitle></CardHeader>

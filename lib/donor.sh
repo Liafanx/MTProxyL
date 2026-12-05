@@ -309,6 +309,100 @@ _mtpd_client_ip() {
     fi
 }
 
+_mtpd_remove_one() {
+    local _if="$1"
+    [ -n "$_if" ] && [[ "$_if" =~ ^mtpl[a-z0-9_-]+$ ]] || return 0
+    local _conf="/etc/amnezia/amneziawg/${_if}.conf" _port="" _saved_if="${MTPD_IFACE:-}"
+    [ -f "$_conf" ] && _port=$(awk -F' *= *' '$1 == "ListenPort" {print $2}' "$_conf")
+    MTPD_IFACE="$_if"
+    systemctl disable --now "mtproxyl-donor-socks@${_if}" >/dev/null 2>&1 || true
+    systemctl disable --now "awg-quick@${_if}" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/multi-user.target.wants/awg-quick@${_if}.service" \
+          "/etc/systemd/system/multi-user.target.wants/mtproxyl-donor-socks@${_if}.service" \
+          "/etc/systemd/system/awg-quick@${_if}.service.wants/mtproxyl-donor-socks@${_if}.service" 2>/dev/null || true
+    systemctl reset-failed "mtproxyl-donor-socks@${_if}" "awg-quick@${_if}" >/dev/null 2>&1 || true
+    ip link del "$_if" >/dev/null 2>&1 || true
+    _mtpd_firewall_close "$_port"
+    rm -f "$_conf" "/etc/amnezia/amneziawg/${_if}.key"
+    rm -rf "/etc/mtproxyl-donor/${_if}"
+    MTPD_IFACE="$_saved_if"
+}
+
+_mtpd_collect_ifaces() {
+    {
+        local _p _b
+        for _p in /etc/mtproxyl-donor/mtpl* /etc/amnezia/amneziawg/mtpl*.conf /etc/amnezia/amneziawg/mtpl*.key; do
+            [ -e "$_p" ] || continue
+            _b="${_p##*/}"; _b="${_b%.conf}"; _b="${_b%.key}"
+            echo "$_b"
+        done
+        systemctl list-unit-files --no-legend 'awg-quick@mtpl*.service' 'mtproxyl-donor-socks@mtpl*.service' 2>/dev/null \
+            | awk '{print $1}' | sed -n 's/^[^@]*@\(mtpl[^.]*\)\.service$/\1/p'
+        systemctl list-units --all --no-legend 'awg-quick@mtpl*.service' 'mtproxyl-donor-socks@mtpl*.service' 2>/dev/null \
+            | awk '{for(i=1;i<=NF;i++) if($i ~ /@mtpl/) {print $i; break}}' | sed -n 's/^[^@]*@\(mtpl[^.]*\)\.service$/\1/p'
+        ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | awk -F'@' '/^mtpl/ {print $1}'
+    } | grep -E '^mtpl[a-z0-9_-]+$' | sort -u
+}
+
+_mtpd_iface_alive() {
+    local _if="$1"
+    [ -f "/etc/amnezia/amneziawg/${_if}.conf" ] || return 1
+    ip link show "$_if" >/dev/null 2>&1 || return 1
+    systemctl is-active --quiet "awg-quick@${_if}" 2>/dev/null || return 1
+    local _ts _now
+    _ts=$(awg show "$_if" latest-handshakes 2>/dev/null | awk 'NR==1{print $2}')
+    _now=$(date +%s)
+    [[ "$_ts" =~ ^[0-9]+$ ]] && [ "$_ts" -gt 0 ] && [ $((_now - _ts)) -lt 600 ]
+}
+
+# Подчищает сломанные призраки без .conf и старые попытки этого же клиента.
+_mtpd_prune_ghosts() {
+    local _if _conf _removed=0
+    for _if in $(_mtpd_collect_ifaces); do
+        [ "$_if" = "${MTPD_IFACE:-}" ] && continue
+        _conf="/etc/amnezia/amneziawg/${_if}.conf"
+        if [ ! -f "$_conf" ]; then
+            _mtpd_remove_one "$_if"
+            _removed=$((_removed + 1))
+        elif [ -n "${MTPD_CLIENT_IP:-}" ] && head -n 1 "$_conf" 2>/dev/null | grep -qF "от ${MTPD_CLIENT_IP}" && ! _mtpd_iface_alive "$_if"; then
+            _mtpd_remove_one "$_if"
+            _removed=$((_removed + 1))
+        fi
+    done
+    [ "$_removed" -gt 0 ] && { systemctl daemon-reload 2>/dev/null || true; _mtpd_say "Очищено прежних незавершённых интерфейсов: ${_removed}"; }
+    return 0
+}
+
+_mtpd_cleanup() {
+    _mtpd_client_ip
+    local _if _cleaned=0 _kept=0 _cleaned_list="" _kept_list=""
+    for _if in $(_mtpd_collect_ifaces); do
+        if [ -n "${MTPD_KEEP_IFACE:-}" ] && [ "$_if" = "$MTPD_KEEP_IFACE" ]; then
+            _kept=$((_kept + 1)); _kept_list+="${_kept_list:+ }${_if}"
+            continue
+        fi
+        if [ "${MTPD_CLEAN_ALL:-0}" != "1" ] && _mtpd_iface_alive "$_if"; then
+            _kept=$((_kept + 1)); _kept_list+="${_kept_list:+ }${_if}"
+            continue
+        fi
+        _mtpd_remove_one "$_if"
+        _cleaned=$((_cleaned + 1)); _cleaned_list+="${_cleaned_list:+ }${_if}"
+    done
+    if [ -d /etc/mtproxyl-donor ] && [ -z "$(ls -A /etc/mtproxyl-donor 2>/dev/null)" ]; then
+        rm -rf /etc/mtproxyl-donor
+        rm -f /etc/systemd/system/mtproxyl-donor-socks@.service
+    fi
+    systemctl daemon-reload 2>/dev/null || true
+    if [ "$_cleaned" -gt 0 ]; then
+        _mtpd_say "Удалены интерфейсы-призраки (${_cleaned}): ${_cleaned_list}"
+    else
+        _mtpd_say "Призрачных интерфейсов mtpl* на доноре не найдено"
+    fi
+    [ "$_kept" -gt 0 ] && _mtpd_say "Оставлены активные интерфейсы (${_kept}): ${_kept_list}"
+    echo "MTPD:cleaned=${_cleaned}"
+    echo "MTPD:kept=${_kept}"
+}
+
 _mtpd_setup() {
     [ "${MTPD_CLIENT_FROM_SSH:-0}" = 1 ] && _mtpd_say "Вход на донор выполнен: $(hostname 2>/dev/null)"
     _mtpd_client_ip
@@ -318,6 +412,7 @@ _mtpd_setup() {
     _mtpd_tg_reachable || _mtpd_fail 16 "С донора не открываются дата-центры Telegram, туннель ничего не даст"
     _mtpd_install_awg
     _mtpd_install_dante
+    _mtpd_prune_ghosts
 
     local _dir=/etc/amnezia/amneziawg _conf _key _own_port _port="${MTPD_PORT:-0}" _net="" _cand
     _conf="${_dir}/${MTPD_IFACE}.conf"; _key="${_dir}/${MTPD_IFACE}.key"
@@ -452,14 +547,8 @@ EOF
 
 _mtpd_remove() {
     _mtpd_client_ip
-    local _conf="/etc/amnezia/amneziawg/${MTPD_IFACE}.conf" _port=""
-    [ -f "$_conf" ] && _port=$(awk -F' *= *' '$1 == "ListenPort" {print $2}' "$_conf")
-    systemctl disable --now "mtproxyl-donor-socks@${MTPD_IFACE}" >/dev/null 2>&1
-    systemctl disable --now "awg-quick@${MTPD_IFACE}" >/dev/null 2>&1
-    _mtpd_firewall_close "$_port"
-    rm -f "$_conf" "/etc/amnezia/amneziawg/${MTPD_IFACE}.key"
-    rm -rf "/etc/mtproxyl-donor/${MTPD_IFACE}"
-    if [ -z "$(ls -A /etc/mtproxyl-donor 2>/dev/null)" ]; then
+    _mtpd_remove_one "${MTPD_IFACE:-}"
+    if [ -d /etc/mtproxyl-donor ] && [ -z "$(ls -A /etc/mtproxyl-donor 2>/dev/null)" ]; then
         rm -rf /etc/mtproxyl-donor
         rm -f /etc/systemd/system/mtproxyl-donor-socks@.service
     fi
@@ -474,6 +563,7 @@ _mtpd_main() {
         hook)    _mtpd_dkms_hook ;;
         setup)   _mtpd_setup ;;
         remove)  _mtpd_remove ;;
+        cleanup) _mtpd_cleanup ;;
         *)       _mtpd_fail 2 "Неизвестное действие агента: ${MTPD_ACTION:-}" ;;
     esac
 }
@@ -494,6 +584,8 @@ _donor_agent_env() {
     printf 'MTPD_MTU=%q\n' "${DONOR_MTU:-$DONOR_MTU_DEFAULT}"
     printf 'MTPD_CLIENT_FROM_SSH=%q\n' "${_DONOR_CLIENT_FROM_SSH:-0}"
     printf 'MTPD_PARAMS=%q\n' "${_DONOR_PARAMS:-}"
+    printf 'MTPD_CLEAN_ALL=%q\n' "${_DONOR_CLEAN_ALL:-0}"
+    printf 'MTPD_KEEP_IFACE=%q\n' "${_DONOR_KEEP_IFACE:-}"
 }
 
 _donor_agent_program() {
@@ -822,7 +914,15 @@ _donor_tunnel_up() {
         sleep 1
     done
     log_error "Донор не ответил на рукопожатие AmneziaWG за 20 секунд"
-    echo -e "  ${DIM}Проверьте, что UDP ${DONOR_AWG_PORT} на доноре открыт снаружи (фаервол хостера).${NC}"
+    local _rx=0 _tx=0
+    read -r _rx _tx < <(awg show "$DONOR_IFACE" transfer 2>/dev/null | awk 'NR == 1 {print $2, $3}')
+    if [ "${_rx:-0}" = "0" ]; then
+        echo -e "  ${DIM}Отправлено ${_tx:-0} байт, получено 0 байт — UDP-пакеты до порта ${DONOR_AWG_PORT} донора не доходят.${NC}"
+        echo -e "  ${DIM}Чаще всего это внешний фаервол или Anti-DDoS в панели хостера донора (откройте UDP ${DONOR_AWG_PORT} или попробуйте --awg-port 443 / 51820).${NC}"
+    else
+        echo -e "  ${DIM}Проверьте, что UDP ${DONOR_AWG_PORT} на доноре открыт снаружи (фаервол хостера).${NC}"
+    fi
+    echo -e "  ${DIM}Убрать незавершённые интерфейсы на доноре: mtproxyl donor cleanup ${DONOR_HOST}${NC}"
     return 1
 }
 
@@ -1564,6 +1664,52 @@ donor_remove() (
         || log_info "На доноре ${DONOR_HOST} остался интерфейс ${DONOR_REMOTE_IFACE}: mtproxyl donor remove --remote перед удалением"
 )
 
+donor_cleanup() (
+    check_root
+    donor_load
+    local _host="$DONOR_HOST" _port="${DONOR_SSH_PORT:-22}" _user="${DONOR_SSH_USER:-root}"
+    local _fp="" _pw_stdin=false _all=0 _keep="" _arg
+    while [ $# -gt 0 ]; do
+        _arg="$1"; shift
+        case "$_arg" in
+            --ssh-port)       _port="${1:-}"; shift ;;
+            --user)           _user="${1:-}"; shift ;;
+            --host-key)       _fp="${1:-}"; shift ;;
+            --password-stdin) _pw_stdin=true ;;
+            --all)            _all=1 ;;
+            --keep)           _keep="${1:-}"; shift ;;
+            --yes)            MTPROXYL_ASSUME_YES=1 ;;
+            -*)               log_error "Неизвестный параметр: ${_arg}"; return 1 ;;
+            *)                _host="$_arg" ;;
+        esac
+    done
+    _donor_valid_host "$_host" || { log_error "Укажите IPv4-адрес или домен донора: mtproxyl donor cleanup <IP|домен>"; return 1; }
+    _donor_valid_port "$_port" || { log_error "Неверный порт SSH"; return 1; }
+    _donor_valid_user "$_user" || { log_error "Неверное имя пользователя SSH"; return 1; }
+    [ -z "$_fp" ] || _donor_valid_fp "$_fp" || { log_error "Неверный отпечаток ключа хоста (нужен SHA256:…)"; return 1; }
+    [ -z "$_keep" ] && [ "$_all" = 0 ] && [ "$DONOR_ENABLED" = "true" ] && [ -n "$DONOR_REMOTE_IFACE" ] && _keep="$DONOR_REMOTE_IFACE"
+    if [ "$_pw_stdin" = true ]; then
+        IFS= read -r _DONOR_PW || true; _DONOR_PW="${_DONOR_PW%$'\r'}"
+    elif [ "${MTPROXYL_ASSUME_YES:-}" != "1" ] && [ -t 0 ]; then
+        IFS= read -rsp "$(echo -e "  ${BOLD}Пароль ${_user}@${_host} (пусто — по ключу):${NC} ")" _DONOR_PW || true
+        echo ""
+    fi
+    DONOR_HOST="$_host"; DONOR_SSH_PORT="$_port"; DONOR_SSH_USER="$_user"
+    _donor_need_tools || return 1
+    _donor_trust_host "$_fp" || return 1
+    _DONOR_CLIENT_FROM_SSH=1
+    _DONOR_CLEAN_ALL="$_all"
+    _DONOR_KEEP_IFACE="$_keep"
+    local _rc=0
+    _donor_run_agent remote cleanup 0 "" "$(_donor_client_ip)" || _rc=$?
+    if [ "$_rc" != 0 ]; then
+        case "$_rc" in 5|6|255) _donor_ssh_explain "$_rc" ;; esac
+        log_error "Не удалось очистить интерфейсы на доноре ${_host}"
+        return 1
+    fi
+    log_success "Очистка на доноре ${_host} завершена"
+)
+
 # Без вопросов и без движка — для удаления MTProxyL.
 donor_purge_local() {
     _donor_resolve_timer_remove
@@ -1806,6 +1952,8 @@ donor_help() {
     echo -e "    ${GREEN}donor check${NC} [--json]                        Проверить туннель и выход"
     echo -e "    ${GREEN}donor on${NC} | ${GREEN}off${NC}                             Включить или выключить"
     echo -e "    ${GREEN}donor remove${NC} [--remote] [--password-stdin]  Удалить (--remote — и на доноре)"
+    echo -e "    ${GREEN}donor cleanup${NC} [IP|домен] [--all] [--keep <if>] [--ssh-port P] [--user U] [--password-stdin]"
+    echo -e "                                                  Очистить призрачные интерфейсы mtpl* на доноре"
 }
 
 handle_donor_command() {
@@ -1834,6 +1982,7 @@ handle_donor_command() {
         on|enable)     donor_enable "$@" ;;
         off|disable)   donor_disable ;;
         remove)        donor_remove "$@" ;;
+        cleanup)       donor_cleanup "$@" ;;
         host)          donor_set_host "$@" ;;
         reresolve)     donor_reresolve ;;
         help|-h|--help) donor_help ;;

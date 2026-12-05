@@ -59,7 +59,11 @@ func main() {
 		UseSudo: *useSudo, CommandTimeout: *timeout,
 	})
 	api := extapi.New(cli, hash, nets, version)
-	api.WatchFiles(filepath.Join(*installDir, "secrets.conf"), filepath.Join(*installDir, "settings.conf"))
+	api.WatchFiles(
+		filepath.Join(*installDir, "secrets.conf"),
+		filepath.Join(*installDir, "settings.conf"),
+		filepath.Join(*installDir, "nft-rules.conf"),
+	)
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           extapi.LogRequests(api),

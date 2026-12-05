@@ -224,18 +224,19 @@ export function VlessPage() {
           <Card>
             <CardHeader><CardTitle>Проверка выхода</CardTitle></CardHeader>
             <CardContent className="space-y-3">
-              <Button variant="outline" disabled={busy || !data.enabled} onClick={() => void doTest()}>
+              <Button variant="outline" disabled={busy || (!data.enabled && !data.active)} onClick={() => void doTest()}>
                 Проверить
               </Button>
               <p className="text-xs text-text-secondary">
-                Проверка идёт через активную ссылку. После смены локации нажмите «Проверить»:
-                выходной IP зависит от сервера и у разных локаций может совпадать.
+                Проверка идёт через активную ссылку (если VLESS выключен, запускается временный Xray без смены маршрута движка).
               </p>
               {test && (
                 <div className="text-sm space-y-1">
                   <div>{test.ok ? 'Туннель работает' : 'Проверка не прошла'}</div>
                   <div>Выходной IP: <span className="font-mono">{test.exit_ip || 'не определён'}</span></div>
                   <div>api.telegram.org: {test.telegram} · TCP до DC: {test.dc}</div>
+                  {test.error && <div className="text-xs text-danger">Причина: {test.error}</div>}
+                  {test.debug && <div className="text-xs text-text-secondary break-all">Детали: {test.debug}</div>}
                 </div>
               )}
             </CardContent>

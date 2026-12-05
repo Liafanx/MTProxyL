@@ -45,6 +45,12 @@ _IA_FORCE="false"
 # Реаниматор аргументами: пока только mtdd, который ставим сами.
 _IA_MODE="manager"; _IA_TARGET=""; _IA_MTDD_CHANNEL=""
 _IA_MTDD_MEDIA_USER=""; _IA_MTDD_MEDIA_TOTAL=""
+_IA_MTDD_MEDIA_BURST=""; _IA_MTDD_MEDIA_DCS=""
+_IA_MTDD_MEDIA_UP_USER=""; _IA_MTDD_MEDIA_UP_TOTAL=""
+_IA_MTDD_MEDIA_UP_BURST=""; _IA_MTDD_MEDIA_UP_DCS=""
+_IA_ZAPRET2_PROFILE=""; _IA_ZAPRET2_WIN=""; _IA_ZAPRET2_ACK_WIN=""
+_IA_ZAPRET2_SPLIT=""; _IA_ZAPRET2_RELEASE=""; _IA_ZAPRET2_PAWS=""
+_IA_ZAPRET2_IOS=""; _IA_ZAPRET2_IOS_MSS=""; _IA_ZAPRET2_QUEUE_BYTES=""
 _IA_MTDD_NET_OPT=""
 _IA_MTDD_TUNE=(); _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
 _IA_SEEN=()
@@ -74,6 +80,16 @@ install_args_help() {
                                от 8192 бит/с; свой тег пользователя поддержан
     --mtdd-media-user-mbps N   скачивание медиа на профиль, Мбит/с (все IP вместе)
     --mtdd-media-total-mbps N  скачивание медиа на весь сервер, Мбит/с
+    --mtdd-media-burst-kib N   burst скачивания медиа, КиБ (0 или 16..1048576)
+    --mtdd-media-dcs СПИСОК    медиа-DC для скачивания, например -2,-4 (пусто — все)
+    --mtdd-media-upload-user-mbps N
+                               отправка медиа на профиль, Мбит/с
+    --mtdd-media-upload-total-mbps N
+                               отправка медиа на весь сервер, Мбит/с
+    --mtdd-media-upload-burst-kib N
+                               burst отправки медиа, КиБ (0 или 16..1048576)
+    --mtdd-media-upload-dcs СПИСОК
+                               медиа-DC для отправки, например -2,-4
                                0 — без лимита; до 3 знаков после точки/запятой
     --mtdd-tune ключ=значение  параметр каталога expert mtdd; можно повторять
                                числа, true/false, списки через запятую
@@ -103,7 +119,20 @@ install_args_help() {
     --dc-restart-cooldown N    охлаждение после перезапуска, минут (по умолчанию 5)
 
   Обход блокировок
-    --zapret2 yes|no           Zapret2 MTProto fix v3 при первой установке (по умолчанию yes)
+    --zapret2 yes|no|v1|v2|v3|v4
+                               Zapret2 MTProto fix (по умолчанию yes, профиль v3)
+    --zapret2-profile v1|v2|v3|v4
+                               профиль Zapret2 (v4 — экспериментальный)
+    --zapret2-paws N|N-M       объём PAWS для v3/v4: байты или K/KB (напр. 5K, 2.6K, 50K-56K, 0)
+    --zapret2-win N            окно SYN+ACK (v1/v2/v3/v4)
+    --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
+    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4 SH_CHOP)
+    --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v4)
+    --zapret2-ios bypass|exclude|split|normal
+                               режим обработки iOS
+    --zapret2-ios-mss N        MSS/фрагмент для iOS (64..1460)
+    --zapret2-queue-bytes IN[,OUT]
+                               бюджет очереди v3/v4 в байтах (0..1048576)
     --syn-limiter meko|classic|off
                                NFT SYN limiter, если Zapret2 не ставится
     --limiter-action icmp|reject|drop
@@ -243,6 +272,12 @@ _install_args_parse() {
                 esac ;;
             --mtdd-media-user-mbps) _IA_MTDD_MEDIA_USER="$_v" ;;
             --mtdd-media-total-mbps) _IA_MTDD_MEDIA_TOTAL="$_v" ;;
+            --mtdd-media-burst-kib) _IA_MTDD_MEDIA_BURST="$_v" ;;
+            --mtdd-media-dcs) _IA_MTDD_MEDIA_DCS="$_v" ;;
+            --mtdd-media-upload-user-mbps) _IA_MTDD_MEDIA_UP_USER="$_v" ;;
+            --mtdd-media-upload-total-mbps) _IA_MTDD_MEDIA_UP_TOTAL="$_v" ;;
+            --mtdd-media-upload-burst-kib) _IA_MTDD_MEDIA_UP_BURST="$_v" ;;
+            --mtdd-media-upload-dcs) _IA_MTDD_MEDIA_UP_DCS="$_v" ;;
             --mtdd-tune) _IA_MTDD_TUNE+=("$_v") ;;
             --mtdd-net-opt)
                 case "${_v,,}" in
@@ -285,8 +320,22 @@ _install_args_parse() {
                 case "${_v,,}" in
                     yes|y|да|true|on)   _FIX_ANS_ZAPRET2="" ;;
                     no|n|нет|false|off) _FIX_ANS_ZAPRET2="n" ;;
-                    *) log_error "--zapret2: yes или no"; return 1 ;;
+                    v1|v2|v3|v4)        _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
+                    *) log_error "--zapret2: yes, no или профиль v1|v2|v3|v4"; return 1 ;;
                 esac ;;
+            --zapret2-profile)
+                case "${_v,,}" in
+                    v1|v2|v3|v4) _IA_ZAPRET2_PROFILE="${_v,,}" ;;
+                    *) log_error "--zapret2-profile: v1, v2, v3 или v4"; return 1 ;;
+                esac ;;
+            --zapret2-paws)        _IA_ZAPRET2_PAWS="$_v" ;;
+            --zapret2-win)         _IA_ZAPRET2_WIN="$_v" ;;
+            --zapret2-ack-win)     _IA_ZAPRET2_ACK_WIN="$_v" ;;
+            --zapret2-split|--zapret2-chop) _IA_ZAPRET2_SPLIT="$_v" ;;
+            --zapret2-release)     _IA_ZAPRET2_RELEASE="$_v" ;;
+            --zapret2-ios)         _IA_ZAPRET2_IOS="${_v,,}" ;;
+            --zapret2-ios-mss)     _IA_ZAPRET2_IOS_MSS="$_v" ;;
+            --zapret2-queue-bytes) _IA_ZAPRET2_QUEUE_BYTES="$_v" ;;
             --syn-limiter|--limiter)
                 case "${_v,,}" in
                     meko|smart) _FIX_ANS_LIMITER="1" ;;
@@ -720,6 +769,7 @@ _install_args_validate() {
     fi
     _install_args_validate_mgr_mtdd || _ok=false
     _install_args_validate_mtdd_options || _ok=false
+    _install_args_validate_zapret2 || _ok=false
 
     if [ -n "$_IA_SELFMASK_CERT" ] || [ -n "$_IA_SELFMASK_EMAIL" ] || \
        [ -n "$_IA_SELFMASK_TEMPLATE" ] || [ -n "$_IA_SELFMASK_BACKEND_PORT" ]; then
@@ -730,19 +780,174 @@ _install_args_validate() {
     [ "$_ok" = "true" ]
 }
 
+# Разбор размера байтов: число, 5K / 5KB / 2.6K (1K = 1024).
+_ia_parse_bytes() {
+    local _raw="${1// /}"
+    _raw="${_raw/,/.}"
+    if [[ "$_raw" =~ ^[0-9]+$ ]]; then
+        printf '%d' "$((10#$_raw))"
+        return 0
+    fi
+    if [[ "$_raw" =~ ^([0-9]+(\.[0-9]+)?)[kK]([bB])?$ ]]; then
+        awk -v v="${BASH_REMATCH[1]}" 'BEGIN { printf "%d", int(v * 1024 + 0.5) }'
+        return 0
+    fi
+    return 1
+}
+
+_install_args_validate_zapret2() {
+    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
+    [ -n "$_any" ] || return 0
+    if [ "$_FIX_ANS_ZAPRET2" = "n" ]; then
+        log_error "Параметры --zapret2-* несовместимы с --zapret2 no"
+        return 1
+    fi
+    local _prof="${_IA_ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3}}"
+    if [ -n "$_IA_ZAPRET2_IOS" ] || [ -n "$_IA_ZAPRET2_IOS_MSS" ]; then
+        zapret2_validate_ios "${_IA_ZAPRET2_IOS:-split}" "${_IA_ZAPRET2_IOS_MSS:-92}" || {
+            log_error "--zapret2-ios: bypass|exclude|split|normal, --zapret2-ios-mss: 64..1460"
+            return 1
+        }
+    fi
+    if [ -n "$_IA_ZAPRET2_QUEUE_BYTES" ]; then
+        local _qin="${_IA_ZAPRET2_QUEUE_BYTES%%,*}" _qout="${_IA_ZAPRET2_QUEUE_BYTES#*,}"
+        [ "$_IA_ZAPRET2_QUEUE_BYTES" = "$_qin" ] && _qout="$_qin"
+        zapret2_validate_v3_bytes "$_qin" && zapret2_validate_v3_bytes "$_qout" || {
+            log_error "--zapret2-queue-bytes: IN[,OUT] в диапазоне 0..1048576"
+            return 1
+        }
+    fi
+    local _pmin="" _pmax=""
+    if [ -n "$_IA_ZAPRET2_PAWS" ]; then
+        if [[ "$_IA_ZAPRET2_PAWS" == *-* ]]; then
+            _pmin=$(_ia_parse_bytes "${_IA_ZAPRET2_PAWS%%-*}") || { log_error "--zapret2-paws: некорректный минимум"; return 1; }
+            _pmax=$(_ia_parse_bytes "${_IA_ZAPRET2_PAWS#*-}") || { log_error "--zapret2-paws: некорректный максимум"; return 1; }
+        else
+            _pmin=$(_ia_parse_bytes "$_IA_ZAPRET2_PAWS") || { log_error "--zapret2-paws: число байт или суффикс K (напр. 5K, 2.6K)"; return 1; }
+            _pmax="$_pmin"
+        fi
+    fi
+    case "$_prof" in
+        v1)
+            [ -z "$_IA_ZAPRET2_WIN" ] || { [[ "$_IA_ZAPRET2_WIN" =~ ^[0-9]+$ ]] && [ "$_IA_ZAPRET2_WIN" -ge 10 ] && [ "$_IA_ZAPRET2_WIN" -le 65535 ]; } || { log_error "--zapret2-win для v1: 10..65535"; return 1; }
+            [ -z "$_IA_ZAPRET2_ACK_WIN" ] || { [[ "$_IA_ZAPRET2_ACK_WIN" =~ ^[0-9]+$ ]] && [ "$_IA_ZAPRET2_ACK_WIN" -ge 1 ] && [ "$_IA_ZAPRET2_ACK_WIN" -le 65535 ]; } || { log_error "--zapret2-ack-win для v1: 1..65535"; return 1; }
+            [ -z "$_IA_ZAPRET2_SPLIT" ] || { [[ "$_IA_ZAPRET2_SPLIT" =~ ^[0-9]+$ ]] && [ "$_IA_ZAPRET2_SPLIT" -ge 1 ] && [ "$_IA_ZAPRET2_SPLIT" -le 65535 ]; } || { log_error "--zapret2-split для v1: 1..65535"; return 1; }
+            ;;
+        v2)
+            local _w="${_IA_ZAPRET2_WIN:-$ZAPRET2_DEFAULT_V2_WIN}" _l="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V2_LEN}" _r="${_IA_ZAPRET2_RELEASE:-$ZAPRET2_DEFAULT_V2_RELEASE}"
+            zapret2_validate_v2 "$_w" "$_l" && zapret2_validate_v2_extra "$_r" || {
+                log_error "Параметры Zapret2 v2: 1 <= split < win <= 1400, release 1..65535"
+                return 1
+            }
+            ;;
+        v3)
+            local _h="${_IA_ZAPRET2_WIN:-$ZAPRET2_DEFAULT_V3_HOLD}" _t="${_pmin:-$ZAPRET2_DEFAULT_V3_TOTAL}" _c="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V3_CHOP}"
+            zapret2_validate_v3 "$_h" "$_t" "$_c" || {
+                log_error "Параметры Zapret2 v3: win 100..4000, paws 0 или 2600..200000, split 0 или 32..1460"
+                return 1
+            }
+            ;;
+        v4)
+            local _w="${_IA_ZAPRET2_WIN:-$ZAPRET2_DEFAULT_V4_WIN}" _a="${_IA_ZAPRET2_ACK_WIN:-$ZAPRET2_DEFAULT_V4_ACK_WIN}"
+            local _s="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V4_SPLIT}" _r="${_IA_ZAPRET2_RELEASE:-$ZAPRET2_DEFAULT_V4_RELEASE}"
+            local _mn="${_pmin:-$ZAPRET2_DEFAULT_V4_TOTAL_MIN}" _mx="${_pmax:-$ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
+            zapret2_validate_v4 "$_w" "$_a" "$_s" "$_r" "$ZAPRET2_DEFAULT_V4_IN_BYTES" "$ZAPRET2_DEFAULT_V4_OUT_BYTES" "$_mn" "$_mx" || {
+                log_error "Параметры Zapret2 v4: win 2..65535, ack 1..65535, split 0 или 32..1460, release 1..65535, paws 0 или 2600..200000"
+                return 1
+            }
+            ;;
+    esac
+    return 0
+}
+
+_install_args_apply_zapret2_settings() {
+    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
+    [ -n "$_any" ] || return 0
+    load_nft_settings 2>/dev/null || true
+    [ -n "$_IA_ZAPRET2_PROFILE" ] && ZAPRET2_PROFILE="$_IA_ZAPRET2_PROFILE"
+    local _pmin="" _pmax=""
+    if [ -n "$_IA_ZAPRET2_PAWS" ]; then
+        if [[ "$_IA_ZAPRET2_PAWS" == *-* ]]; then
+            _pmin=$(_ia_parse_bytes "${_IA_ZAPRET2_PAWS%%-*}")
+            _pmax=$(_ia_parse_bytes "${_IA_ZAPRET2_PAWS#*-}")
+        else
+            _pmin=$(_ia_parse_bytes "$_IA_ZAPRET2_PAWS")
+            _pmax="$_pmin"
+        fi
+    fi
+    case "$ZAPRET2_PROFILE" in
+        v1)
+            [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_WIN_SYNACK="$_IA_ZAPRET2_WIN"
+            [ -n "$_IA_ZAPRET2_ACK_WIN" ] && ZAPRET2_WIN_ACK="$_IA_ZAPRET2_ACK_WIN"
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_SPLIT_LEN="$_IA_ZAPRET2_SPLIT"
+            ;;
+        v2)
+            [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_V2_WIN="$_IA_ZAPRET2_WIN"
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V2_LEN="$_IA_ZAPRET2_SPLIT"
+            [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V2_RELEASE="$_IA_ZAPRET2_RELEASE"
+            ;;
+        v3)
+            [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_V3_HOLD="$_IA_ZAPRET2_WIN"
+            [ -n "$_pmin" ] && ZAPRET2_V3_TOTAL="$_pmin"
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V3_CHOP="$_IA_ZAPRET2_SPLIT"
+            ;;
+        v4)
+            [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_V4_WIN="$_IA_ZAPRET2_WIN"
+            [ -n "$_IA_ZAPRET2_ACK_WIN" ] && ZAPRET2_V4_ACK_WIN="$_IA_ZAPRET2_ACK_WIN"
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V4_SPLIT="$_IA_ZAPRET2_SPLIT"
+            [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V4_RELEASE="$_IA_ZAPRET2_RELEASE"
+            [ -n "$_pmin" ] && { ZAPRET2_V4_TOTAL_MIN="$_pmin"; ZAPRET2_V4_TOTAL_MAX="$_pmax"; }
+            ;;
+    esac
+    if [ -n "$_IA_ZAPRET2_IOS" ]; then
+        if [ "$ZAPRET2_PROFILE" = v4 ]; then ZAPRET2_V4_IOS="$_IA_ZAPRET2_IOS"; else ZAPRET2_IOS="$_IA_ZAPRET2_IOS"; fi
+    fi
+    if [ -n "$_IA_ZAPRET2_IOS_MSS" ]; then
+        if [ "$ZAPRET2_PROFILE" = v4 ]; then ZAPRET2_V4_IOS_MSS="$_IA_ZAPRET2_IOS_MSS"; else ZAPRET2_IOS_MSS="$_IA_ZAPRET2_IOS_MSS"; fi
+    fi
+    if [ -n "$_IA_ZAPRET2_QUEUE_BYTES" ]; then
+        local _qin="${_IA_ZAPRET2_QUEUE_BYTES%%,*}" _qout="${_IA_ZAPRET2_QUEUE_BYTES#*,}"
+        [ "$_IA_ZAPRET2_QUEUE_BYTES" = "$_qin" ] && _qout="$_qin"
+        if [ "$ZAPRET2_PROFILE" = v4 ]; then
+            ZAPRET2_V4_IN_BYTES="$_qin"; ZAPRET2_V4_OUT_BYTES="$_qout"
+        else
+            ZAPRET2_V3_IN_BYTES="$_qin"; ZAPRET2_V3_OUT_BYTES="$_qout"
+        fi
+    fi
+    save_nft_settings
+}
+
+_ia_media_dcs_json() {
+    local _raw="${1// /}" _d _seen="," _out=""
+    local -a _arr=()
+    IFS=',' read -ra _arr <<< "$_raw"
+    for _d in "${_arr[@]}"; do
+        [[ "$_d" =~ ^-[1-5]$ ]] || { log_error "Медиа-DC: только -1..-5 через запятую (получили '${_d}')"; return 1; }
+        [[ "$_seen" == *",${_d},"* ]] && { log_error "Медиа-DC повторяется: ${_d}"; return 1; }
+        _seen+="${_d},"
+        _out+="${_out:+,}${_d}"
+    done
+    printf '[%s]' "$_out"
+}
+
 # Проверяем mtdd до установки зависимостей и изменения службы.
 _install_args_validate_mtdd_options() {
     _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
     if [ -n "$_IA_TARGET" ] && [ "$_IA_MODE" != reanimator ]; then
         log_error '--target применяется только с --mode reanimator'; return 1
     fi
-    [ -n "$_IA_MTDD_MEDIA_USER$_IA_MTDD_MEDIA_TOTAL$_IA_MTDD_NET_OPT" ] || [ ${#_IA_MTDD_TUNE[@]} -gt 0 ] || return 0
+    local _has_media="${_IA_MTDD_MEDIA_USER}${_IA_MTDD_MEDIA_TOTAL}${_IA_MTDD_MEDIA_BURST}${_IA_MTDD_MEDIA_DCS}${_IA_MTDD_MEDIA_UP_USER}${_IA_MTDD_MEDIA_UP_TOTAL}${_IA_MTDD_MEDIA_UP_BURST}${_IA_MTDD_MEDIA_UP_DCS}"
+    [ -n "${_has_media}${_IA_MTDD_NET_OPT}" ] || [ ${#_IA_MTDD_TUNE[@]} -gt 0 ] || return 0
     if ! { [ "$_IA_MODE" = manager ] && [ "$_IA_ENGINE_KIND" = mtdd ]; } \
        && ! { [ "$_IA_MODE" = reanimator ] && [ "$_IA_TARGET" = mtdd ]; }; then
         log_error 'Параметры --mtdd-media-*, --mtdd-tune и --mtdd-net-opt требуют движок mtdd'; return 1
     fi
     local -a _pairs=("${_IA_MTDD_TUNE[@]}")
     local _scope _v _key _pair _entry _err _json
+    local _use_shaping_dl=false
+    if [ -n "${_IA_MTDD_MEDIA_BURST}${_IA_MTDD_MEDIA_DCS}${_IA_MTDD_MEDIA_UP_USER}${_IA_MTDD_MEDIA_UP_TOTAL}${_IA_MTDD_MEDIA_UP_BURST}${_IA_MTDD_MEDIA_UP_DCS}" ]; then
+        _use_shaping_dl=true
+    fi
     for _scope in user total; do
         if [ "$_scope" = user ]; then _v="$_IA_MTDD_MEDIA_USER"; else _v="$_IA_MTDD_MEDIA_TOTAL"; fi
         [ -n "$_v" ] || continue
@@ -751,8 +956,42 @@ _install_args_validate_mtdd_options() {
             log_error "--mtdd-media-${_scope}-mbps: 0–100000 Мбит/с, до 3 знаков после точки/запятой"; return 1
         fi
         _v=$(_mtdd_mbit_to_kbps "$_v") || return 1
-        _pairs+=("media_${_scope}_rate_kbps=${_v}")
+        if [ "$_use_shaping_dl" = true ]; then
+            _pairs+=("shaping.media_download.${_scope}_kbps=${_v}")
+        else
+            _pairs+=("media_${_scope}_rate_kbps=${_v}")
+        fi
     done
+    if [ -n "$_IA_MTDD_MEDIA_BURST" ]; then
+        [[ "$_IA_MTDD_MEDIA_BURST" =~ ^[0-9]+$ ]] && { [ "$_IA_MTDD_MEDIA_BURST" -eq 0 ] || { [ "$_IA_MTDD_MEDIA_BURST" -ge 16 ] && [ "$_IA_MTDD_MEDIA_BURST" -le 1048576 ]; }; } || {
+            log_error '--mtdd-media-burst-kib: 0 или 16..1048576 КиБ'; return 1
+        }
+        _pairs+=("shaping.media_download.burst_kib=${_IA_MTDD_MEDIA_BURST}")
+    fi
+    if [ -n "$_IA_MTDD_MEDIA_DCS" ]; then
+        _v=$(_ia_media_dcs_json "$_IA_MTDD_MEDIA_DCS") || return 1
+        _pairs+=("shaping.media_download.dcs=${_v}")
+    fi
+    for _scope in user total; do
+        if [ "$_scope" = user ]; then _v="$_IA_MTDD_MEDIA_UP_USER"; else _v="$_IA_MTDD_MEDIA_UP_TOTAL"; fi
+        [ -n "$_v" ] || continue
+        if ! [[ "$_v" =~ ^[0-9]{1,6}([.,][0-9]{1,3})?$ ]] \
+           || ! awk -v v="${_v/,/.}" 'BEGIN { exit !(v <= 100000) }'; then
+            log_error "--mtdd-media-upload-${_scope}-mbps: 0–100000 Мбит/с, до 3 знаков после точки/запятой"; return 1
+        fi
+        _v=$(_mtdd_mbit_to_kbps "$_v") || return 1
+        _pairs+=("shaping.media_upload.${_scope}_kbps=${_v}")
+    done
+    if [ -n "$_IA_MTDD_MEDIA_UP_BURST" ]; then
+        [[ "$_IA_MTDD_MEDIA_UP_BURST" =~ ^[0-9]+$ ]] && { [ "$_IA_MTDD_MEDIA_UP_BURST" -eq 0 ] || { [ "$_IA_MTDD_MEDIA_UP_BURST" -ge 16 ] && [ "$_IA_MTDD_MEDIA_UP_BURST" -le 1048576 ]; }; } || {
+            log_error '--mtdd-media-upload-burst-kib: 0 или 16..1048576 КиБ'; return 1
+        }
+        _pairs+=("shaping.media_upload.burst_kib=${_IA_MTDD_MEDIA_UP_BURST}")
+    fi
+    if [ -n "$_IA_MTDD_MEDIA_UP_DCS" ]; then
+        _v=$(_ia_media_dcs_json "$_IA_MTDD_MEDIA_UP_DCS") || return 1
+        _pairs+=("shaping.media_upload.dcs=${_v}")
+    fi
     local -A _seen=()
     for _pair in "${_pairs[@]}"; do
         [[ "$_pair" == *=* ]] || { log_error '--mtdd-tune: ключ=значение'; return 1; }
@@ -959,6 +1198,7 @@ run_installer_args() {
     ln -sf "${INSTALL_DIR}/mtproxyl.sh" /usr/local/bin/mtproxyl
 
     if mtproto_is_enabled; then
+        _install_args_apply_zapret2_settings
         run_fix_arsenal_wizard
     else
         log_info "MTProto-фиксы пропущены: выбран режим «Только WEB»"
@@ -1492,6 +1732,7 @@ run_installer_args_mtdd() {
     { [ -n "$_IA_CPUS" ] || [ -n "$_IA_MEMORY" ]; } && mtdd_apply_limits
 
     ln -sf "${INSTALL_DIR}/mtproxyl.sh" /usr/local/bin/mtproxyl
+    _install_args_apply_zapret2_settings
     run_fix_arsenal_wizard
     mtdd_net_install_wizard "$_IA_MTDD_NET_OPT" || return 1
     command -v systemctl &>/dev/null && install_ip_history_timer

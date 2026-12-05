@@ -90,6 +90,7 @@ tui_donor_menu() {
             echo -e "  ${DIM}[6]${NC} Удалить туннель"
             echo -e "  ${DIM}[7]${NC} Сменить адрес донора — IP или домен, без перенастройки"
         fi
+        echo -e "  ${DIM}[8]${NC} Очистить призрачные интерфейсы mtpl* на доноре"
         echo -e "  ${DIM}[0]${NC} Назад"
         local _c; _c=$(read_choice "выбор" "0")
         case "$_c" in
@@ -114,6 +115,20 @@ tui_donor_menu() {
                 local _nh; read_line _nh "  ${BOLD}Новый IP или домен [${DONOR_HOST}]:${NC} "
                 _nh="${_nh// /}"
                 [ -n "$_nh" ] && donor_set_host "$_nh"
+                press_any_key ;;
+            8)
+                echo ""
+                local _ch _cp _cu _all_yn
+                read_line _ch "  ${BOLD}IP или домен донора [${DONOR_HOST:-}]:${NC} "
+                _ch="${_ch// /}"; _ch="${_ch:-$DONOR_HOST}"
+                if [ -n "$_ch" ]; then
+                    read_line _cp "  ${BOLD}Порт SSH [${DONOR_SSH_PORT:-22}]:${NC} "
+                    read_line _cu "  ${BOLD}Пользователь [${DONOR_SSH_USER:-root}]:${NC} "
+                    read_line _all_yn "  ${BOLD}Удалить только сломанные/неактивные [1] или вообще все mtpl* [2]? [1]:${NC} "
+                    local -a _cargs=("$_ch" --ssh-port "${_cp:-${DONOR_SSH_PORT:-22}}" --user "${_cu:-${DONOR_SSH_USER:-root}}")
+                    [ "$_all_yn" = "2" ] && _cargs+=(--all)
+                    donor_cleanup "${_cargs[@]}"
+                fi
                 press_any_key ;;
             0|"") return ;;
         esac

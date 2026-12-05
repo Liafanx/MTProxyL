@@ -195,6 +195,21 @@ tui_web_menu() {
         load_secrets 2>/dev/null || true
         web_status_print
 
+        if _web_target_foreign_shown; then
+            echo -e "  ${CYAN}[1]${NC}  Ссылки tg://webproxy"
+            echo -e "  ${CYAN}[2]${NC}  Синхронизировать профили пользователей в конфиг цели"
+            echo ""
+            echo -e "  ${DIM}[0]${NC}  Назад"
+            echo ""
+            local _fc; _fc=$(read_choice "выбор" "0")
+            case "$_fc" in
+                1) web_links_print; press_any_key ;;
+                2) web_sync_profiles; press_any_key ;;
+                0|"") return 0 ;;
+            esac
+            continue
+        fi
+
         echo -e "  ${CYAN}[1]${NC}  $(web_is_enabled && ! web_can_disable && echo "Применить заново" || { web_is_enabled && echo "Выключить" || echo "Включить"; })"
         # У цели обычный MTProto остаётся всегда, frontend — только наш nginx,
         # а раскладка следует из её порта.

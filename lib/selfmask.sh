@@ -2013,6 +2013,7 @@ _selfmask_restore_manager_settings() {
     SELFMASK_PREV_UNKNOWN_SNI=""
     SELFMASK_PREV_MASKING_ENABLED=""
     SELFMASK_PREV_FAKE_CERT_LEN=""
+    [ "${CUSTOM_IP:-}" = "${SELFMASK_DOMAIN:-}" ] && CUSTOM_IP=""
 
     log_success "Возвращены настройки, которые были до Selfmask"
     [ -n "$_was_domain" ] && log_info "Fake SNI: ${_was_domain}"
@@ -2097,6 +2098,13 @@ _selfmask_apply_mtproxyl_settings() {
     MASKING_ENABLED="true"
     MASKING_HOST="127.0.0.1"
     MASKING_PORT="${SELFMASK_NGINX_BACKEND_PORT}"
+    # При сертификате Let's Encrypt ссылки ведут на реальный домен Selfmask;
+    # при самоподписанном — оставляем IP сервера.
+    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ] && [ -n "${SELFMASK_DOMAIN:-}" ]; then
+        CUSTOM_IP="${SELFMASK_DOMAIN}"
+    elif [ "${CUSTOM_IP:-}" = "${SELFMASK_DOMAIN:-}" ]; then
+        CUSTOM_IP=""
+    fi
     # Чужой SNI — TLS-отказ, как у nginx без такого сайта; свой домен и
     # вход без SNI по-прежнему ведут на заглушку.
     UNKNOWN_SNI_ACTION="reject_handshake"
@@ -2439,6 +2447,23 @@ _selfmask_verify_public_listener() {
     fi
     _http=${_result%% *}
     _error=${_result#* }
+    # При letsencrypt внешний запрос с самого сервера может не проходить из-за NAT hairpinning,
+    # CDN или фаервола хостера — перепроверяем вход прокси напрямую по локальному адресу.
+    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != selfsigned ]; then
+        local _local_ip="${PROXY_BIND_IP:-127.0.0.1}" _local_res _local_http
+        case "$_local_ip" in ""|0.0.0.0|::|"[::]") _local_ip="127.0.0.1" ;; esac
+        if _local_res=$(curl -s --noproxy '*' --connect-timeout 4 --max-time 10 -o /dev/null \
+            -w '%{http_code} %{errormsg}' --resolve "${_domain}:${_port}:${_local_ip}" "https://${_domain}:${_port}/"); then
+            _local_http=${_local_res%% *}
+            case "$_local_http" in
+                200|3[0-9][0-9]|403|404)
+                    log_success "Вход прокси локально (${_local_ip}:${_port}, SNI ${_domain}) отвечает (HTTP ${_local_http})"
+                    log_warn "Внешний запрос к ${_domain}:${_port} с этого сервера не прошёл (HTTP ${_http:-000})${_error:+: ${_error}}"
+                    log_info "Обычно это NAT без hairpinning, фаервол хостера или A-запись домена на другой IP — проверьте доступ снаружи."
+                    return 0 ;;
+            esac
+        fi
+    fi
     log_warn "Запрос через вход прокси ${_domain}:${_port} не прошёл (HTTP ${_http:-000})${_error:+: ${_error}}"
     return 1
 }
@@ -2706,6 +2731,7 @@ selfmask_disable() {
         MASKING_ENABLED="true"
         MASKING_HOST=""
         MASKING_PORT="443"
+        [ "${CUSTOM_IP:-}" = "${SELFMASK_DOMAIN:-}" ] && CUSTOM_IP=""
         log_info "Selfmask отключён — маскировка возвращена в обычный режим"
         log_info "Теперь backend по умолчанию: ${PROXY_DOMAIN}:443"
         log_warn "Прежний fake SNI не сохранялся (selfmask включён до обновления)"

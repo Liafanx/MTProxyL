@@ -115,6 +115,26 @@ declare -a _MTDD_CATALOG=(
 "media|shaping.media_upload.total_kbps|u64|0|✔|range:0:100000000|0..100000000|Лимит на весь сервер, кбит/с; 0 — нет"
 "media|shaping.media_upload.burst_kib|u64|0|✔|custom:_mtdd_valid_unsigned|0 или 16..1048576|Запас, который соединение после паузы передаёт на полной скорости, КиБ. 0 — одна секунда доли, не меньше 64 КиБ"
 "media|shaping.media_upload.dcs|json|[]|✔|custom:_mtdd_valid_json|−1..−5 без повторов|Какие медиа-DC затрагивает правило; пусто — все"
+"routing|server_hello_chop_bytes|u64|0|✘|custom:_mtdd_valid_unsigned|0 или 16..1400 (dev)|Встроенная нарезка ServerHello на сегменты, байт; 0 — выключено"
+"routing|server_hello_chop_limit_bytes|u64|8192|✘|range:1:65536|1..65536 (dev)|Предел нарезки ServerHello, байт"
+"web|web.stall_seconds|u64|10|✘|custom:_mtdd_valid_unsigned|0 или 3..120 (dev)|Обнаружение зависшего носителя WEB, сек; 0 — выключено"
+"web|web.stall_rotate_seconds_min|u64|30|✘|range:1:86400|1..86400 (dev)|Мин. интервал ротации при зависании носителя WEB, сек"
+"web|web.stall_rotate_seconds_max|u64|90|✘|range:1:86400|1..86400 (dev)|Макс. интервал ротации при зависании носителя WEB, сек"
+"web|web.stripes|u64|0|✘|custom:_mtdd_valid_unsigned|0 или 2..8 (dev)|Число параллельных полос WebSocket (striping); 0 — выключено"
+"web|web.stripe_kib_min|u64|8|✘|range:4:4096|4..4096 (dev)|Минимальный объём полосы WEB, КиБ"
+"web|web.stripe_kib_max|u64|12|✘|range:4:4096|4..4096 (dev)|Максимальный объём полосы WEB, КиБ"
+"web|web.stripe_resend_ms|u64|2000|✘|range:300:30000|300..30000 (dev)|Задержка переотправки полосы WEB, мс"
+"web|web.rtc_listen|string|пусто|✘|custom:_mtdd_valid_text|IPv4:порт (dev, MTDD_WEBRTC)|UDP-адрес WebRTC DataChannel (экспериментальный)"
+"web|web.rtc_public_ip|string|пусто|✘|custom:_mtdd_valid_text|unicast IPv4 (dev, MTDD_WEBRTC)|Публичный IP для WebRTC ICE"
+"web|web.rtc_delay_seconds|u64|5|✘|range:0:60|0..60 (dev)|Задержка старта WebRTC, сек"
+"web|web.rtc_probe_ms|u64|3000|✘|range:500:30000|500..30000 (dev)|Таймаут пробы WebRTC, мс"
+"web|web.rtc_standby_seconds|u64|30|✘|range:0:120|0..120 (dev)|Ожидание WebRTC standby, сек"
+"web|web.rtc_retry_seconds|u64|300|✘|range:1:3600|1..3600 (dev)|Повторная попытка WebRTC, сек"
+"web|web.rtc_return_seconds|u64|15|✘|range:1:3600|1..3600 (dev)|Возврат на WebRTC, сек"
+"web|web.rtc_attempts|u64|3|✘|range:1:10|1..10 (dev)|Число попыток WebRTC"
+"web|web.rtc_buffer_kib|u64|1024|✘|range:64:16384|64..16384 (dev)|Буфер WebRTC DataChannel, КиБ"
+"web|web.max_rtc_associations|u64|256|✘|range:1:65536|1..65536 (dev)|Максимум WebRTC-ассоциаций на сервер"
+"web|web.max_rtc_associations_per_user|u64|8|✘|range:1:65536|1..65536 (dev)|Максимум WebRTC-ассоциаций на пользователя"
 )
 
 # Порядок и подписи разделов в меню.
@@ -237,16 +257,63 @@ _mtdd_expert_values() {
 _mtdd_install_export_args() {
     _MTDD_INSTALL_ARGS=()
     _mtdd_expert_values
-    local _e _v _scope
-    for _scope in user total; do
-        _v="${_MTDD_EV_CUR[media_${_scope}_rate_kbps]:-${_MTDD_EV_OVR[media_${_scope}_rate_kbps]:-0}}"
-        [[ "$_v" =~ ^[0-9]{1,9}$ ]] && [ "$_v" -le 100000000 ] || return 1
-        _v=$(awk -v v="$_v" 'BEGIN { printf "%.3f", v / 1000 }')
-        _MTDD_INSTALL_ARGS+=("--mtdd-media-${_scope}-mbps" "$_v")
-    done
+    local _e _v _scope _dl_ext=false _ul_ext=false
+    if [ -n "${_MTDD_EV_OVR[shaping.media_download.user_kbps]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_download.total_kbps]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_download.burst_kib]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_download.dcs]:-}" ]; then
+        _dl_ext=true
+    fi
+    if [ -n "${_MTDD_EV_OVR[shaping.media_upload.user_kbps]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_upload.total_kbps]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_upload.burst_kib]:-}" ] ||
+       [ -n "${_MTDD_EV_OVR[shaping.media_upload.dcs]:-}" ]; then
+        _ul_ext=true
+    fi
+    if [ "$_dl_ext" = true ]; then
+        for _scope in user total; do
+            _v="${_MTDD_EV_OVR[shaping.media_download.${_scope}_kbps]:-}"
+            [ -n "$_v" ] || continue
+            [[ "$_v" =~ ^[0-9]{1,9}$ ]] && [ "$_v" -le 100000000 ] || return 1
+            _v=$(awk -v v="$_v" 'BEGIN { printf "%.3f", v / 1000 }')
+            _MTDD_INSTALL_ARGS+=("--mtdd-media-${_scope}-mbps" "$_v")
+        done
+        _v="${_MTDD_EV_OVR[shaping.media_download.burst_kib]:-}"
+        [ -n "$_v" ] && _MTDD_INSTALL_ARGS+=(--mtdd-media-burst-kib "$_v")
+        _v="${_MTDD_EV_OVR[shaping.media_download.dcs]:-}"
+        if [ -n "$_v" ] && [ "$_v" != "[]" ]; then
+            _v=$(jq -r 'map(tostring) | join(",")' <<< "$_v" 2>/dev/null || true)
+            [ -n "$_v" ] && _MTDD_INSTALL_ARGS+=(--mtdd-media-dcs "$_v")
+        fi
+    else
+        for _scope in user total; do
+            _v="${_MTDD_EV_CUR[media_${_scope}_rate_kbps]:-${_MTDD_EV_OVR[media_${_scope}_rate_kbps]:-0}}"
+            [[ "$_v" =~ ^[0-9]{1,9}$ ]] && [ "$_v" -le 100000000 ] || return 1
+            _v=$(awk -v v="$_v" 'BEGIN { printf "%.3f", v / 1000 }')
+            _MTDD_INSTALL_ARGS+=("--mtdd-media-${_scope}-mbps" "$_v")
+        done
+    fi
+    if [ "$_ul_ext" = true ]; then
+        for _scope in user total; do
+            _v="${_MTDD_EV_OVR[shaping.media_upload.${_scope}_kbps]:-}"
+            [ -n "$_v" ] || continue
+            [[ "$_v" =~ ^[0-9]{1,9}$ ]] && [ "$_v" -le 100000000 ] || return 1
+            _v=$(awk -v v="$_v" 'BEGIN { printf "%.3f", v / 1000 }')
+            _MTDD_INSTALL_ARGS+=("--mtdd-media-upload-${_scope}-mbps" "$_v")
+        done
+        _v="${_MTDD_EV_OVR[shaping.media_upload.burst_kib]:-}"
+        [ -n "$_v" ] && _MTDD_INSTALL_ARGS+=(--mtdd-media-upload-burst-kib "$_v")
+        _v="${_MTDD_EV_OVR[shaping.media_upload.dcs]:-}"
+        if [ -n "$_v" ] && [ "$_v" != "[]" ]; then
+            _v=$(jq -r 'map(tostring) | join(",")' <<< "$_v" 2>/dev/null || true)
+            [ -n "$_v" ] && _MTDD_INSTALL_ARGS+=(--mtdd-media-upload-dcs "$_v")
+        fi
+    fi
     for _e in "${_MTDD_CATALOG[@]}"; do
         _expert_parse "$_e"
-        case "$EXPERT_P_KEY" in masking|media_user_rate_kbps|media_total_rate_kbps) continue ;; esac
+        case "$EXPERT_P_KEY" in
+            masking|media_user_rate_kbps|media_total_rate_kbps|shaping.media_download.*|shaping.media_upload.*) continue ;;
+        esac
         _mtdd_expert_managed "$EXPERT_P_KEY" && continue
         [ "${_MTDD_EV_OVR[$EXPERT_P_KEY]+set}" = set ] || continue
         _v="${_MTDD_EV_OVR[$EXPERT_P_KEY]}"

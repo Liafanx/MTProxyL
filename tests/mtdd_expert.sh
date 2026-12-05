@@ -44,8 +44,8 @@ mtdd_unit_exists() { return 0; }
 _mtdd_py() { [ "$1" = full ]; }
 generate_mtdd_config || fail "generate_mtdd_config"
 
-# ── Каталог: 27 ключей, без «|» внутри полей, все разделы известны ──
-[ "${#_MTDD_CATALOG[@]}" -eq 105 ] || fail "ключей в каталоге: ${#_MTDD_CATALOG[@]}"
+# ── Каталог: 125 ключей, без «|» внутри полей, все разделы известны ──
+[ "${#_MTDD_CATALOG[@]}" -eq 125 ] || fail "ключей в каталоге: ${#_MTDD_CATALOG[@]}"
 for e in "${_MTDD_CATALOG[@]}"; do
     [ "$(tr -cd '|' <<< "$e" | wc -c)" -eq 7 ] || fail "лишний | в записи: $e"
     [[ " $_MTDD_SECTIONS " == *" ${e%%|*} "* ]] || fail "раздел вне списка: $e"

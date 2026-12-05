@@ -598,6 +598,57 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
+	mux.Handle("GET /api/mtproxyl/panel-access", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		info, err := client.PanelAccess(r.Context())
+		if err != nil {
+			writeCLIError(w, "mtproxyl_error", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: info})
+	}))
+
+	mux.Handle("POST /api/mtproxyl/panel-access", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) || busy(w) {
+			return
+		}
+		var req struct {
+			Action   string `json:"action"`
+			Port     int    `json:"port"`
+			BasePath string `json:"base_path"`
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
+			return
+		}
+		var (
+			out string
+			err error
+		)
+		switch req.Action {
+		case "port":
+			out, err = client.SetPanelPort(r.Context(), req.Port)
+		case "path":
+			out, err = client.SetPanelPath(r.Context(), req.BasePath)
+		case "user":
+			out, err = client.SetPanelUser(r.Context(), req.Username)
+		case "password":
+			out, err = client.SetPanelPassword(r.Context(), req.Password)
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "Неизвестное действие")
+			return
+		}
+		if err != nil {
+			writeCLIError(w, "mtproxyl_error", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+	}))
+
 	mux.Handle("GET /api/mtproxyl/users/export", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return

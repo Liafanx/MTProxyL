@@ -61,74 +61,72 @@ local function connection(mode, server_shift, ios, timestamps, bridge, cisn)
     return send, incoming.lua_state.v4_flow or incoming.lua_state, verdict, dis
 end
 
+-- non-iOS: SYN+ACK=500 -> 5-частный disorder+badsum -> ACK<500 держит ACK_WIN -> ACK>=500 шлёт PAWS и режет ServerHello.
 for shift = 0, 14 do
     local send, state, verdict, dis = connection("normal", shift, false, true)
-    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 1400)
+    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
     assert(dis.tcp.options[1].data:byte() == shift, "server scale changed")
-    assert(send(false, TH_ACK, string.rep("c", 1200), nil, 100) == VERDICT_DROP)
+    assert(send(false, TH_ACK, string.char(22, 3, 1, 2, 0, 1) .. string.rep("c", 494), nil, 100) == VERDICT_DROP)
+    assert(#sent == 5, "expected 5 split parts")
+    assert(sent[1].offset == 0 and sent[2].offset == 200 and sent[3].offset == 300 and sent[4].offset == 400 and sent[5].offset == 100)
+    assert(sent[5].badsum and #sent[5].payload == 100)
+    assert(cut[#cut] == "false", "incoming cutoff missing")
+    assert(send(true, TH_SYN + TH_ACK) == VERDICT_MODIFY)
+    verdict, dis = send(true, TH_ACK, "", 400)
+    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.ceil(512 / (2 ^ shift))))
+    sent = {}
+    verdict, dis = send(true, TH_ACK, "", 600, 1001)
+    assert(verdict == VERDICT_PASS and dis.tcp.th_win == 64000 and state.released)
     local sum, fakes = 0, 0
     for _, packet in ipairs(sent) do
-        if packet.outgoing then
-            sum, fakes = sum + #packet.payload, fakes + 1
-            assert(packet.ifout == nil and packet.dis.ip.ip_src == "192.0.2.1")
-            assert(packet.dis.tcp.th_flags == TH_ACK and packet.dis.tcp.th_seq == 1001)
-            assert(packet.dis.tcp.th_win == math.max(1, math.floor(65535 / 2 ^ shift)))
-            assert(#packet.dis.tcp.options == 3 and packet.dis.tcp.options[3].data == number(200 - 120000) .. number(100))
-        end
+        assert(packet.outgoing)
+        sum, fakes = sum + #packet.payload, fakes + 1
+        assert(packet.dis.tcp.th_flags == TH_ACK and packet.dis.tcp.th_seq == 1001)
+        assert(packet.dis.tcp.th_win == math.max(1, math.floor(65535 / (2 ^ shift))))
+        assert(#packet.dis.tcp.options == 3 and packet.dis.tcp.options[3].data == number(200 - 120000) .. number(100))
     end
     assert(sum >= 52224 and sum <= 57344 and fakes > 35)
-    local n = #sent
-    assert(sent[n - 2].offset == 0 and sent[n - 1].offset == 800 and sent[n].offset == 400)
-    assert(sent[n].badsum and #sent[n].payload == 400)
-    assert(state.server_packet == nil, "retained packet after first payload")
-    assert(send(true, TH_SYN + TH_ACK) == VERDICT_MODIFY)
-    assert(send(false, TH_ACK, string.rep("r", 1200), nil, 100) == VERDICT_PASS)
-    assert(#sent == n, "repeat burst or diagnostic SYN+ACK")
-    verdict, dis = send(true, TH_ACK, "", 900)
-    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.floor(1280 / 2 ^ shift)))
-    verdict, dis = send(true, TH_ACK, "", 1500)
-    assert(verdict == VERDICT_PASS and dis.tcp.th_win == 64000 and state.released)
+    sent = {}
+    assert(send(true, TH_ACK, string.rep("s", 300), 600, 1001) == VERDICT_DROP)
+    assert(#sent == 4 and #sent[1].payload == 92 and #sent[4].payload == 24)
     assert(send(true, TH_SYN + TH_ACK) == VERDICT_PASS, "SYN+ACK reset released window")
 end
 
--- Окно 600 байт округляется по масштабу сервера, не клиента.
+-- Окно 600 байт округляется вверх по масштабу сервера (ceil).
 for shift = 0, 14 do
     local send = connection("small", shift, false, true)
-    local verdict, dis = send(true, TH_ACK, "", 900)
+    local verdict, dis = send(true, TH_ACK, "", 300)
     local unit = 2 ^ shift
-    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.floor(600 / unit)))
-    if unit <= 600 then assert(dis.tcp.th_win * unit <= 600) end
-    verdict, dis = send(true, TH_ACK, "", 1500)
-    assert(verdict == VERDICT_PASS and dis.tcp.th_win == 64000)
+    assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == math.max(1, math.ceil(600 / unit)))
 end
 
+-- Клиент без timestamps: PAWS использует seq + 0x40000000 и пустые опции.
 local send, state = connection("normal", 8, false, false)
-assert(send(false, TH_ACK, string.rep("a", 1000), nil, 100) == VERDICT_DROP)
+assert(send(false, TH_ACK, string.rep("a", 500), nil, 100) == VERDICT_DROP)
+sent = {}
+assert(send(true, TH_ACK, "", 600, 1001) == VERDICT_PASS)
+assert(#sent > 35)
 for _, p in ipairs(sent) do
-    if p.outgoing then assert(p.dis.tcp.th_seq == (1001 - 512000) % 4294967296 and #p.dis.tcp.options == 0)
-    else assert(not p.badsum, "non-TS client got invalid checksum") end
+    assert(p.dis.tcp.th_seq == (1001 + 0x40000000) % 4294967296 and #p.dis.tcp.options == 0)
 end
 
+-- Wrap seq/ack через 2^32.
 send, state = connection("normal", 7, false, true, false, 4294967195)
+assert(send(false, TH_ACK, string.rep("w", 500), nil, 4294967196) == VERDICT_DROP)
 local verdict, dis = send(true, TH_ACK, "", 100)
-assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 10)
-verdict = send(true, TH_ACK, "", 1399)
-assert(verdict == VERDICT_PASS and state.released, "ACK wrap not handled")
+assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 4)
+sent = {}
+verdict = send(true, TH_ACK, "", 400, 1001)
+assert(verdict == VERDICT_PASS and state.released and #sent > 35, "ACK wrap not handled")
+
 send = connection("normal", 7, false, true)
 assert(send(true, TH_ACK, "", 99) == VERDICT_MODIFY, "backwards ACK released window")
 assert(send(true, TH_RST + TH_ACK) == VERDICT_PASS)
 assert(send(true, TH_FIN + TH_ACK) == VERDICT_PASS)
 fail = true
-assert(send(false, TH_ACK, string.rep("a", 1200), nil, 100) == VERDICT_PASS, "send failure dropped original")
+assert(send(false, TH_ACK, string.rep("a", 500), nil, 100) == VERDICT_PASS, "send failure dropped original")
 
-send = connection("normal", 7, false, true)
-send(false, TH_ACK, string.rep("x", 100), nil, 100)
-send(false, TH_ACK, string.rep("x", 8000), nil, 200)
-send(true, TH_ACK, string.rep("y", 8000), 200)
-assert(#cut == 0, "combined directional bytes caused cutoff")
-send(false, TH_ACK, string.rep("x", 8000), nil, 8200)
-assert(cut[#cut] == "false", "client budget cut reply direction")
-
+-- iOS exclude/split.
 local _, _, v, d = connection("exclude", 7, true, true)
 assert(v == VERDICT_PASS and d.tcp.th_win == 64000 and #sent == 0)
 send, state, v = connection("split", 7, true, true)
@@ -138,12 +136,14 @@ sent = {}
 assert(send(true, TH_ACK, string.rep("h", 300), nil, 1001) == VERDICT_DROP)
 assert(#sent == 4 and #sent[1].payload == 92 and #sent[4].payload == 24)
 
+-- Docker bridge=1 flow_state.
 send, state, v = connection("normal", 9, false, true, true)
 assert(v == VERDICT_MODIFY)
-assert(send(false, TH_ACK, string.rep("a", 1200), nil, 100) == VERDICT_DROP)
+assert(send(false, TH_ACK, string.rep("a", 500), nil, 100) == VERDICT_DROP)
 assert(state.split_done)
+sent = {}
+assert(send(true, TH_ACK, "", 600, 1001) == VERDICT_PASS and state.released)
 for _, p in ipairs(sent) do
-    if p.outgoing then assert(p.dis.ip.ip_src == "192.0.2.1", "private container source leaked") end
+    assert(p.dis.ip.ip_src == "192.0.2.1", "private container source leaked")
 end
-assert(send(true, TH_ACK, "", 1500) == VERDICT_PASS)
-print("OK v4 Lua: scales, wrap, retransmissions, timestamps, iOS, budgets, NAT")
+print("OK v4 Lua: scales, wrap, retransmissions, timestamps, iOS, ServerHello chop, NAT")

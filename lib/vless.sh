@@ -414,10 +414,14 @@ vless_config_write() {
     _uri=$(_vless_link_uri "$_id")
     [ -n "$_uri" ] || { log_error "Ссылка ${_id} не найдена"; return 1; }
     mkdir -p "$_dir" || return 1
-    local _tmp="${_conf}.new.json"
+    local _tmp="${_conf}.new.json" _test_err=""
     _vless_parse build "$_uri" "$(_vless_port)" "$_tmp" || { rm -f "$_tmp"; return 1; }
-    "$(_vless_bin)" run -test -c "$_tmp" >/dev/null 2>&1 \
-        || { rm -f "$_tmp"; log_error "Xray не принял конфиг ссылки"; return 1; }
+    if ! _test_err=$("$(_vless_bin)" run -test -c "$_tmp" 2>&1); then
+        rm -f "$_tmp"
+        _test_err=$(printf '%s\n' "$_test_err" | grep -v '^[[:space:]]*$' | tail -n 3 | tr '\n' ' ')
+        log_error "Xray не принял конфиг ссылки${_test_err:+: ${_test_err}}"
+        return 1
+    fi
     chmod 640 "$_tmp"
     chown "root:${VLESS_USER}" "$_tmp" 2>/dev/null || chmod 600 "$_tmp"
     mv -f "$_tmp" "$_conf" || return 1
@@ -579,20 +583,93 @@ _vless_drop_upstream() {
 
 # ── Тест ────────────────────────────────────────────────────
 _vless_probe() {
-    _vless_parse probe "$(_vless_port)" "$1" "$2" >/dev/null 2>&1
+    _vless_parse probe "${3:-$(_vless_port)}" "$1" "$2" >/dev/null 2>&1
+}
+
+_vless_pick_temp_port() {
+    local _p
+    for _p in $(seq 41150 41250); do
+        if ! (exec 3<>"/dev/tcp/127.0.0.1/${_p}") 2>/dev/null; then
+            echo "$_p"; return 0
+        fi
+    done
+    echo 41199
 }
 
 vless_test_json() {
     local _port; _port=$(_vless_port)
-    local _exit="" _tg="fail" _dc="fail"
-    if [ "$(systemctl is-active "$VLESS_UNIT" 2>/dev/null)" = active ] &&
-        timeout 4 bash -c 'until (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; do sleep 0.2; done' _ "$_port"; then
-        _exit=$(curl -fsS --max-time 12 --socks5-hostname "127.0.0.1:${_port}" https://api.ipify.org 2>/dev/null | tr -dc '0-9a-fA-F.:' | head -c 64)
-        curl -fsS --max-time 12 --socks5-hostname "127.0.0.1:${_port}" -o /dev/null https://api.telegram.org 2>/dev/null && _tg="ok"
-        _vless_probe 149.154.167.51 443 >/dev/null 2>&1 && _dc="ok"
+    local _exit="" _tg="fail" _dc="fail" _err="" _dbg=""
+    local _tmp_pid="" _tmp_cfg="" _tmp_log="" _svc_state=""
+    _svc_state=$(systemctl is-active "$VLESS_UNIT" 2>/dev/null | head -1 || true)
+
+    if [ "$_svc_state" != active ]; then
+        if [ ! -x "$(_vless_bin)" ]; then
+            _err="Xray-core не установлен (установится при включении VLESS или через 'Обновить Xray-core')"
+        else
+            local _sid="${VLESS_ACTIVE:-}" _uri=""
+            [ -n "$_sid" ] && [ -n "$(_vless_link_row "$_sid")" ] \
+                || _sid=$(awk -F'|' 'NR==1 {print $1}' "$(_vless_links)" 2>/dev/null || true)
+            [ -n "$_sid" ] && _uri=$(_vless_link_uri "$_sid" 2>/dev/null || true)
+            if [ -z "$_uri" ]; then
+                _err="Служба VLESS не запущена и нет активной ссылки"
+            else
+                _port=$(_vless_pick_temp_port)
+                _tmp_cfg=$(mktemp /tmp/mtproxyl-vless-test.XXXXXX.json)
+                _tmp_log=$(mktemp /tmp/mtproxyl-vless-test.XXXXXX.log)
+                if ! _err=$(_vless_parse build "$_uri" "$_port" "$_tmp_cfg" 2>&1); then
+                    _err="Ошибка разбора ссылки: ${_err}"
+                    rm -f "$_tmp_cfg" "$_tmp_log"
+                    _tmp_cfg="" _tmp_log=""
+                else
+                    "$(_vless_bin)" run -c "$_tmp_cfg" >"$_tmp_log" 2>&1 &
+                    _tmp_pid=$!
+                    _dbg="временный запуск Xray на 127.0.0.1:${_port} (служба выключена)"
+                fi
+            fi
+        fi
     fi
+
+    if [ -z "$_err" ]; then
+        if timeout 4 bash -c 'until (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; do sleep 0.2; done' _ "$_port"; then
+            local _tg_err="" _ip_err=""
+            _exit=$(curl -fsS --max-time 12 --socks5-hostname "127.0.0.1:${_port}" https://api.ipify.org 2>/dev/null | tr -dc '0-9a-fA-F.:' | head -c 64) || _ip_err="не удалось определить выходной IP"
+            if ! _tg_err=$(curl -fsS --max-time 12 --socks5-hostname "127.0.0.1:${_port}" -o /dev/null https://api.telegram.org 2>&1); then
+                _tg="fail"
+            else
+                _tg="ok"; _tg_err=""
+            fi
+            if _vless_probe 149.154.167.51 443 "$_port"; then
+                _dc="ok"
+            else
+                _dc="fail"
+            fi
+            if [ "$_tg" != "ok" ] || [ "$_dc" != "ok" ]; then
+                [ -n "$_tg_err" ] && _err="api.telegram.org: $(printf '%s' "$_tg_err" | tr '\n' ' ' | head -c 220)"
+                [ -z "$_err" ] && [ "$_dc" != "ok" ] && _err="нет TCP-соединения к DC Telegram (149.154.167.51:443) через SOCKS5"
+                [ -z "$_err" ] && _err="${_ip_err:-проверка туннеля не прошла}"
+            fi
+        else
+            _err="SOCKS5 127.0.0.1:${_port} не ответил за 4 с"
+        fi
+
+        if [ -n "$_tmp_pid" ]; then
+            kill "$_tmp_pid" 2>/dev/null || true
+            wait "$_tmp_pid" 2>/dev/null || true
+            if [ -n "$_err" ] && [ -s "$_tmp_log" ]; then
+                local _xlog; _xlog=$(tail -n 5 "$_tmp_log" 2>/dev/null | tr '\n' ' ' | head -c 300)
+                [ -n "$_xlog" ] && _dbg="${_dbg:+${_dbg} · }Xray: ${_xlog}"
+            fi
+            rm -f "$_tmp_cfg" "$_tmp_log"
+        elif [ -n "$_err" ]; then
+            local _jlog; _jlog=$(journalctl -u "$VLESS_UNIT" -n 5 --no-pager -o cat 2>/dev/null | tr '\n' ' ' | head -c 300)
+            [ -n "$_jlog" ] && _dbg="journal: ${_jlog}"
+        fi
+    fi
+
     jq -nc --arg exit_ip "$_exit" --arg telegram "$_tg" --arg dc "$_dc" \
+        --arg error "$_err" --arg debug "$_dbg" \
         '{exit_ip:$exit_ip, telegram:$telegram, dc:$dc,
+          error:$error, debug:$debug,
           ok:($telegram == "ok" and $dc == "ok")}'
 }
 
@@ -603,6 +680,8 @@ vless_test() {
       "  VLESS: \(if .ok then "работает" else "проверка не прошла" end)",
       "  Выходной IP: \(if .exit_ip != "" then .exit_ip else "не определён" end)",
       "  api.telegram.org: \(.telegram) · TCP до DC: \(.dc)",
+      (if (.error // "") != "" then "  Причина: \(.error)" else empty end),
+      (if (.debug // "") != "" then "  Детали:  \(.debug)" else empty end),
       ""
     ' <<< "$_j"
 }
@@ -785,6 +864,7 @@ _vless_on() {
         return 1
     fi
     if ! _check=$(vless_test_json) || ! jq -e '.ok == true' <<< "$_check" >/dev/null; then
+        [ -n "$_check" ] && vless_test "$_check"
         VLESS_ACTIVE="$_active_before"
         _vless_cancel_xray
         log_error "Через VLESS не удалось проверить Telegram и DC. Действующий маршрут сохранён"

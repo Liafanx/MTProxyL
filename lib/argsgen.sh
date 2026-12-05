@@ -287,7 +287,33 @@ _argsgen_build() {
 
     if [ "${_AG_ON[fixes]}" = "yes" ]; then
         if zapret2_in_effect; then
-            _a+=(--zapret2 yes)
+            _a+=(--zapret2 "${ZAPRET2_PROFILE:-v3}")
+            case "${ZAPRET2_PROFILE:-v3}" in
+                v1)
+                    [ "${ZAPRET2_WIN_SYNACK}" != "${ZAPRET2_DEFAULT_WIN_SYNACK}" ] && _a+=(--zapret2-win "$ZAPRET2_WIN_SYNACK")
+                    [ "${ZAPRET2_WIN_ACK}" != "${ZAPRET2_DEFAULT_WIN_ACK}" ] && _a+=(--zapret2-ack-win "$ZAPRET2_WIN_ACK")
+                    [ "${ZAPRET2_SPLIT_LEN}" != "${ZAPRET2_DEFAULT_SPLIT_LEN}" ] && _a+=(--zapret2-split "$ZAPRET2_SPLIT_LEN")
+                    ;;
+                v2)
+                    [ "${ZAPRET2_V2_WIN}" != "${ZAPRET2_DEFAULT_V2_WIN}" ] && _a+=(--zapret2-win "$ZAPRET2_V2_WIN")
+                    [ "${ZAPRET2_V2_LEN}" != "${ZAPRET2_DEFAULT_V2_LEN}" ] && _a+=(--zapret2-split "$ZAPRET2_V2_LEN")
+                    [ "${ZAPRET2_V2_RELEASE}" != "${ZAPRET2_DEFAULT_V2_RELEASE}" ] && _a+=(--zapret2-release "$ZAPRET2_V2_RELEASE")
+                    ;;
+                v3)
+                    [ "${ZAPRET2_V3_HOLD}" != "${ZAPRET2_DEFAULT_V3_HOLD}" ] && _a+=(--zapret2-win "$ZAPRET2_V3_HOLD")
+                    [ "${ZAPRET2_V3_TOTAL}" != "${ZAPRET2_DEFAULT_V3_TOTAL}" ] && _a+=(--zapret2-paws "$ZAPRET2_V3_TOTAL")
+                    [ "${ZAPRET2_V3_CHOP}" != "${ZAPRET2_DEFAULT_V3_CHOP}" ] && _a+=(--zapret2-split "$ZAPRET2_V3_CHOP")
+                    ;;
+                v4)
+                    [ "${ZAPRET2_V4_WIN}" != "${ZAPRET2_DEFAULT_V4_WIN}" ] && _a+=(--zapret2-win "$ZAPRET2_V4_WIN")
+                    [ "${ZAPRET2_V4_ACK_WIN}" != "${ZAPRET2_DEFAULT_V4_ACK_WIN}" ] && _a+=(--zapret2-ack-win "$ZAPRET2_V4_ACK_WIN")
+                    [ "${ZAPRET2_V4_SPLIT}" != "${ZAPRET2_DEFAULT_V4_SPLIT}" ] && _a+=(--zapret2-split "$ZAPRET2_V4_SPLIT")
+                    [ "${ZAPRET2_V4_RELEASE}" != "${ZAPRET2_DEFAULT_V4_RELEASE}" ] && _a+=(--zapret2-release "$ZAPRET2_V4_RELEASE")
+                    if [ "${ZAPRET2_V4_TOTAL_MIN}" != "${ZAPRET2_DEFAULT_V4_TOTAL_MIN}" ] || [ "${ZAPRET2_V4_TOTAL_MAX}" != "${ZAPRET2_DEFAULT_V4_TOTAL_MAX}" ]; then
+                        _a+=(--zapret2-paws "${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}")
+                    fi
+                    ;;
+            esac
         else
             _a+=(--zapret2 no)
             if [ "${NFT_ENABLED:-false}" != "true" ]; then

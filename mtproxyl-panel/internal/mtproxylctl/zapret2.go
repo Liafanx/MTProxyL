@@ -75,8 +75,8 @@ func (z Zapret2Change) args() ([]string, error) {
 		if z.Hold < 100 || z.Hold > 4000 {
 			return nil, fmt.Errorf("Укажите окно от 100 до 4000 байт")
 		}
-		if z.Total != 0 && (z.Total < 4096 || z.Total > 200000) {
-			return nil, fmt.Errorf("Укажите объём потока 0 или от 4096 до 200000 байт")
+		if z.Total != 0 && (z.Total < 2600 || z.Total > 200000) {
+			return nil, fmt.Errorf("Укажите объём потока 0 или от 2600 до 200000 байт")
 		}
 		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
 			return nil, fmt.Errorf("Укажите фрагмент 0 или от 32 до 1460 байт")
@@ -91,14 +91,17 @@ func (z Zapret2Change) args() ([]string, error) {
 		}
 		return args, nil
 	case "v4":
-		if z.Win < 2 || z.Win > 65535 || z.ACKWin < 1 || z.ACKWin > 65535 || z.Len < 1 || z.Len >= z.Win {
-			return nil, fmt.Errorf("Укажите окно 2–65535 байт, ACK 1–65535 raw и длину меньше окна")
+		if z.Win < 2 || z.Win > 65535 || z.ACKWin < 1 || z.ACKWin > 65535 {
+			return nil, fmt.Errorf("Укажите окно 2–65535 байт и ACK 1–65535 байт")
+		}
+		if z.Len != 0 && (z.Len < 32 || z.Len > 1460) {
+			return nil, fmt.Errorf("Укажите фрагмент ответа 0 или от 32 до 1460 байт")
 		}
 		if z.ReleaseAt < 1 || z.ReleaseAt > 65535 || z.InBytes < 0 || z.InBytes > 1048576 || z.OutBytes < 0 || z.OutBytes > 1048576 {
-			return nil, fmt.Errorf("Укажите порог 1–65535 и бюджеты 0–1048576 байт")
+			return nil, fmt.Errorf("Укажите предел 1–65535 и бюджеты 0–1048576 байт")
 		}
-		if z.TotalMin > z.TotalMax || !((z.TotalMin == 0 && z.TotalMax == 0) || (z.TotalMin >= 4096 && z.TotalMax <= 200000)) {
-			return nil, fmt.Errorf("Объём v4: оба значения 0 или 4096–200000, минимум не больше максимума")
+		if z.TotalMin > z.TotalMax || !((z.TotalMin == 0 && z.TotalMax == 0) || (z.TotalMin >= 2600 && z.TotalMax <= 200000)) {
+			return nil, fmt.Errorf("Объём v4: оба значения 0 или 2600–200000, минимум не больше максимума")
 		}
 		return []string{"zapret2-v4", "set", strconv.Itoa(z.Win), strconv.Itoa(z.ACKWin), strconv.Itoa(z.Len),
 			strconv.Itoa(z.ReleaseAt), strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes), strconv.Itoa(z.TotalMin), strconv.Itoa(z.TotalMax)}, nil

@@ -540,6 +540,8 @@ export interface VlessTest {
   exit_ip: string;
   telegram: string;
   dc: string;
+  error?: string;
+  debug?: string;
   ok: boolean;
 }
 
@@ -854,6 +856,30 @@ export const mtproxylApiAuthApi = {
     request<{ output: string }>(MTPROXYL_BASE, '/api-auth', {
       method: 'POST',
       body: JSON.stringify({ value }),
+    }),
+};
+
+export interface PanelAccessInfo {
+  installed: boolean;
+  listen: string;
+  port: number;
+  base_path: string;
+  username: string;
+  selfmask_enabled: boolean;
+}
+
+export const mtproxylPanelAccessApi = {
+  get: () => request<PanelAccessInfo>(MTPROXYL_BASE, '/panel-access'),
+  update: (payload: {
+    action: 'port' | 'path' | 'user' | 'password';
+    port?: number;
+    base_path?: string;
+    username?: string;
+    password?: string;
+  }) =>
+    request<{ output: string }>(MTPROXYL_BASE, '/panel-access', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
 

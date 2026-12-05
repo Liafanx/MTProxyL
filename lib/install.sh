@@ -248,29 +248,38 @@ run_installer() {
     fi
 
     # Домен обычного FakeTLS
+    local _want_install_selfmask="false"
     if mtproto_is_enabled; then
     echo ""
     echo -e "  ${BOLD}FakeTLS домен (потом можно будет изменить)${NC}"
     echo -e "  ${DIM}[1] autoscout24.ru  [2] m.beboo.ru  [3] twitch.tv  [4] Свой${NC}"
+    echo -e "  ${DIM}[5] Selfmask (рекомендуется — свой сайт-заглушка + PQ TLS)${NC}"
     local d; d=$(read_choice "выбор" "1")
     case "$d" in
         2) PROXY_DOMAIN="m.beboo.ru" ;;
         3) PROXY_DOMAIN="twitch.tv" ;;
         4) echo -en "  Домен: "; local cd; read_line cd
            [ -n "$cd" ] && validate_domain "$cd" && PROXY_DOMAIN="$cd" ;;
+        5) _want_install_selfmask="true"
+           PROXY_DOMAIN="autoscout24.ru"
+           log_info "Выбран Selfmask — мастер настройки запустится сразу после старта прокси" ;;
         *) PROXY_DOMAIN="autoscout24.ru" ;;
     esac
 
-    if [ -n "${PROXY_DOMAIN:-}" ]; then
-        auto_set_fake_cert_len "$PROXY_DOMAIN" 2>/dev/null || \
-            log_warn "Не удалось определить TLS cert length для '${PROXY_DOMAIN}', оставляем ${FAKE_CERT_LEN:-2048}"
-    fi
+    if [ "$_want_install_selfmask" = "true" ]; then
+        MASKING_ENABLED="true"
+    else
+        if [ -n "${PROXY_DOMAIN:-}" ]; then
+            auto_set_fake_cert_len "$PROXY_DOMAIN" 2>/dev/null || \
+                log_warn "Не удалось определить TLS cert length для '${PROXY_DOMAIN}', оставляем ${FAKE_CERT_LEN:-2048}"
+        fi
 
-    # Маскировка
-    echo ""
-    echo -e "  ${BOLD}Маскировка трафика${NC}"
-    local mask_input; read_line mask_input "  ${DIM}Включить? [Y/n]:${NC} "
-    [[ "$mask_input" =~ ^[nN] ]] && MASKING_ENABLED="false" || MASKING_ENABLED="true"
+        # Маскировка
+        echo ""
+        echo -e "  ${BOLD}Маскировка трафика${NC}"
+        local mask_input; read_line mask_input "  ${DIM}Включить? [Y/n]:${NC} "
+        [[ "$mask_input" =~ ^[nN] ]] && MASKING_ENABLED="false" || MASKING_ENABLED="true"
+    fi
     else
         MASKING_ENABLED="false"
     fi
@@ -409,6 +418,13 @@ run_installer() {
             log_error "Установка остановлена: WEB Proxy не поднялся"
             return 1
         }
+    fi
+
+    if [ "${_want_install_selfmask:-false}" = "true" ]; then
+        echo ""
+        log_info "Запуск мастера Selfmask..."
+        selfmask_setup || log_warn "Selfmask не настроен — можно запустить позже: меню Selfmask или mtproxyl selfmask setup"
+        load_settings
     fi
 
     if command -v systemctl &>/dev/null; then

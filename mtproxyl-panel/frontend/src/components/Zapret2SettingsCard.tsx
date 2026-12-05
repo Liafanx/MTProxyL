@@ -39,7 +39,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                   <Button variant={profile === 'v4' ? 'default' : 'outline'}
                     aria-pressed={profile === 'v4'} disabled={busy || profile === 'v4'}
                     onClick={() => void onChange({ action: 'profile', profile: 'v4' })}>
-                    Zapret2 v4
+                    Zapret2 v4 (экспериментальный)
                   </Button>
                 )}
               </div>
@@ -76,19 +76,21 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
 }
 
 function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
-  const initial = { win: status.v4_win ?? '1400', ack_win: status.v4_ack_win ?? '1280',
-    len: status.v4_split ?? '400', release_at: status.v4_release ?? '1400',
+  const initial = { win: status.v4_win ?? '500', ack_win: status.v4_ack_win ?? '512',
+    len: status.v4_split ?? '92', release_at: status.v4_release ?? '8192',
     in_bytes: status.v4_in_bytes ?? '15360', out_bytes: status.v4_out_bytes ?? '15360',
     total_min: status.v4_total_min ?? '52224', total_max: status.v4_total_max ?? '57344' };
   const [values, setValues] = useState(initial);
-  const invalid = Number(values.len) >= Number(values.win) || Number(values.total_min) > Number(values.total_max)
+  const shChop = Number(values.len);
+  const invalidChop = shChop !== 0 && (shChop < 32 || shChop > 1460);
+  const invalid = invalidChop || Number(values.total_min) > Number(values.total_max)
     || !((Number(values.total_min) === 0 && Number(values.total_max) === 0)
-      || (Number(values.total_min) >= 4096 && Number(values.total_max) <= 200000));
+      || (Number(values.total_min) >= 2600 && Number(values.total_max) <= 200000));
   const fields: [keyof typeof initial, string, number, number][] = [
-    ['win', 'Окно SYN+ACK, байт', 2, 65535], ['ack_win', 'Целевое окно ACK, байт', 1, 65535],
-    ['len', 'Длина фрагмента, байт', 1, 65534], ['release_at', 'Порог освобождения окна, байт', 1, 65535],
+    ['win', 'Окно SYN+ACK (HOLD_WIN), байт', 2, 65535], ['ack_win', 'Целевое окно ACK (ACK_WIN), байт', 1, 65535],
+    ['len', 'Фрагмент ответа (SH_CHOP), байт', 0, 1460], ['release_at', 'Предел нарезки (SH_LIMIT), байт', 1, 65535],
     ['in_bytes', 'Бюджет клиент → сервер, байт', 0, 1048576], ['out_bytes', 'Бюджет сервер → клиент, байт', 0, 1048576],
-    ['total_min', 'Минимальный объём, байт', 0, 200000], ['total_max', 'Максимальный объём, байт', 0, 200000],
+    ['total_min', 'Минимальный объём PAWS, байт', 0, 200000], ['total_max', 'Максимальный объём PAWS, байт', 0, 200000],
   ];
   return (
     <form className="border-t border-border pt-4" onSubmit={(event) => {
@@ -98,13 +100,13 @@ function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; 
         out_bytes: Number(values.out_bytes), total_min: Number(values.total_min), total_max: Number(values.total_max) });
     }}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v4</legend>
+        <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v4 (экспериментальный)</legend>
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
             onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
         </div>
-        <p className="text-xs text-text-secondary">Окно ACK задаётся в байтах с учётом масштаба TCP. Нулевой бюджет отключает потолок очереди.</p>
-        {invalid && <p className="text-xs text-danger">Длина должна быть меньше окна. Объём: оба значения 0 или от 4096 до 200000, минимум не больше максимума.</p>}
+        <p className="text-xs text-text-secondary">Окно ACK задаётся в байтах с учётом wscale. Ноль в SH_CHOP отключает нарезку ServerHello, нулевой бюджет отключает потолок очереди.</p>
+        {invalid && <p className="text-xs text-danger">SH_CHOP: 0 или 32–1460. Объём PAWS: оба значения 0 или от 2600 до 200000, минимум не больше максимума.</p>}
         <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
           Сохранить параметры v4
         </Button>
@@ -130,7 +132,7 @@ function V3Options({ hold, total, chop, otherFragment, busy, onChange }: {
         <fieldset disabled={busy} className="min-w-0 space-y-3">
           <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v3</legend>
           <p className="text-xs text-text-secondary">
-            Значения по умолчанию подходят для большинства серверов. Ноль отключает соответствующую часть обработки.
+            Значения по умолчанию подходят для большинства серверов. Объём PAWS: 0 или от 2600 до 200000 байт. Ноль отключает соответствующую часть обработки.
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <NumberField label="Окно SYN+ACK, байт" value={v3Hold} onChange={setV3Hold} min={100} max={4000} />

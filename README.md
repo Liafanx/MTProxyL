@@ -413,7 +413,7 @@ mtproxyl install --help          # полный список аргументо�
 
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
-| `--zapret2` | `yes`, `no` | `yes` | Zapret2 MTProto fix — серверный обход на уровне TCP-пакетов. Заменяет собой SYN-лимитер. |
+| `--zapret2` | `yes`, `no`, `v1`, `v2`, `v3`, `v4` | `yes` | Zapret2 MTProto fix — серверный обход на уровне TCP-пакетов (или выбор конкретного профиля). Заменяет собой SYN-лимитер. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
 | `--syn-limiter` | `meko`, `classic`, `off` | `meko` | NFT SYN-лимитер. Учитывается, только если Zapret2 не ставится. |
 | `--limiter-action` | `icmp`, `reject`, `drop` | `icmp` | Что делать с не-iOS клиентами сверх лимита в режиме `meko`. |
 | `--meko` | `yes`, `no` | `yes` | Оптимизация системы By-MEKO: TCP keepalive, BBR, очереди. |
@@ -798,6 +798,12 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | `--mtdd-channel main\|dev\|X.Y.Z` | Канал или номер версии mtdd; по умолчанию последняя стабильная. Также доступен `--engine-version`. |
 | `--mtdd-media-user-mbps N` | Скачивание медиа на профиль суммарно по его IP и устройствам |
 | `--mtdd-media-total-mbps N` | Скачивание медиа всех пользователей на сервере |
+| `--mtdd-media-burst-kib N` | Бёрст скачивания медиа на профиль, КиБ |
+| `--mtdd-media-dcs -2,-4` | Список DC для шейпинга скачивания медиа (`-1..-5` через запятую) |
+| `--mtdd-media-upload-user-mbps N` | Отправка медиа на профиль, Мбит/с |
+| `--mtdd-media-upload-total-mbps N` | Отправка медиа всех пользователей, Мбит/с |
+| `--mtdd-media-upload-burst-kib N` | Бёрст отправки медиа на профиль, КиБ |
+| `--mtdd-media-upload-dcs -2,-4` | Список DC для шейпинга отправки медиа (`-1..-5` через запятую) |
 | `--mtdd-tune ключ=значение` | Любой доступный ключ каталога `mtproxyl expert list`; аргумент повторяется для разных ключей |
 
 Медиа-лимиты: 0–100000 Мбит/с, до трёх знаков после точки или запятой;
@@ -1283,7 +1289,7 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### Zapret2 MTProto fix *(новое в v1.2.0, рекомендуется)*
 
-Доступны профили v1, v2, v3 и v4. **Zapret2 v4 — гибрид v1 + v3**; по умолчанию остаётся v3. Выбор профиля доступен в меню и панели; включить v4 — `mtproxyl nft zapret2-v4 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off`.
+Доступны профили v1, v2, v3 и v4. **Zapret2 v4 — гибрид v1 + v3 (экспериментальный)**; по умолчанию остаётся v3. Выбор профиля доступен в меню и панели; включить v4 — `mtproxyl nft zapret2-v4 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off`.
 
 Для актуальных настроек v4 нужны MTProxyL 1.8.16 и панель 1.4.9 или новее.
 
@@ -1693,9 +1699,8 @@ mtproxyl nft smart            # Переприменить правила (smart
 
 ### Zapret2 MTProto fix
 
-В меню Zapret2 доступны настройки v2 [12], режим iOS [13], исключения IPv4/CIDR для v1 и v2 [14],
-переключение на v3 [15] и параметры v3 [16].
-Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-ios`
+В меню Zapret2 настройки сгруппированы в три блока: профиль и параметры (выбор v1/v2/v3/v4, настройка активного профиля, режим iOS, исключения IPv4/CIDR, сброс умолчаний), управление службой и диагностика.
+Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-v4`, `mtproxyl nft zapret2-ios`
 и `mtproxyl nft zapret2-exclude`.
 В панели настройки v1/v2 доступны с MTProxyL 1.8.8, режим iOS и v3 — с MTProxyL 1.8.9.
 
@@ -2078,7 +2083,11 @@ mtproxyl panel update         # Обновить до последней вер�
 mtproxyl panel restart        # Перезапустить
 mtproxyl panel disable        # Выключить, не удаляя (снять с автозапуска)
 mtproxyl panel enable         # Включить обратно
+mtproxyl panel port [порт]    # Сменить порт веб-панели
+mtproxyl panel path [путь|-]  # Сменить URL-путь (base_path) панели
+mtproxyl panel user [логин]   # Сменить логин администратора
 mtproxyl panel password       # Сменить пароль администратора
+mtproxyl panel access --json  # Текущие параметры доступа панели
 mtproxyl panel cert           # Выпустить сертификат Let's Encrypt
 mtproxyl panel grant          # Перевыпустить права sudo под текущие команды
 mtproxyl panel uninstall      # Удалить
@@ -3872,6 +3881,7 @@ mtproxyl donor check                      # Рукопожатие, адрес �
 mtproxyl donor off                        # Вернуть прямые маршруты, опустить туннель
 mtproxyl donor on                         # Поднять туннель и снова пойти через донор
 mtproxyl donor remove [--remote]          # Удалить (--remote — и на доноре)
+mtproxyl donor cleanup [IP|домен] [--all] # Удалить зависшие интерфейсы mtpl* на доноре
 ```
 
 Для скриптов: `--password-stdin` (пароль первой строкой stdin), `--host-key

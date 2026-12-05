@@ -597,20 +597,97 @@ _panel_detach_mtproxyl() {
 
 # Смена пароля администратора: установщик пропускает мастер при готовом
 # конфиге, иначе пароль было бы не поменять.
+_panel_restart_action() {
+    local _defer="${1:-false}"
+    if [ "$_defer" = "true" ]; then
+        nohup bash -c "sleep 1; systemctl restart '${PANEL_SERVICE}' &>/dev/null || true" </dev/null >/dev/null 2>&1 &
+        return 0
+    fi
+    systemctl restart "$PANEL_SERVICE" &>/dev/null
+}
+
+_panel_auth_value() {
+    local _key="$1" _cfg="${PANEL_CONFIG_DIR}/config.toml"
+    awk -v wanted="$_key" '
+        { line = $0; sub(/\r$/, "", line) }
+        line ~ /^[[:space:]]*#/ { next }
+        line ~ /^[[:space:]]*\[/ { insect = (line ~ /^[[:space:]]*\[auth\][[:space:]]*(#.*)?$/); next }
+        !insect { next }
+        {
+            eq = index(line, "="); if (!eq) next
+            name = substr(line, 1, eq - 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", name)
+            if (name != wanted) next
+            val = substr(line, eq + 1); sub(/^[[:space:]]+/, "", val)
+            q = substr(val, 1, 1); if (q != "\"" && q != "\047") exit
+            val = substr(val, 2); c = index(val, q); if (!c) exit
+            print substr(val, 1, c - 1); exit
+        }
+    ' "$_cfg" 2>/dev/null
+}
+
+_panel_auth_set() {
+    local _key="$1" _val="$2" _cfg="${PANEL_CONFIG_DIR}/config.toml"
+    [ -f "$_cfg" ] || { log_error "Конфиг не найден: ${_cfg}"; return 1; }
+    local _tmp; _tmp=$(_mktemp "$PANEL_CONFIG_DIR") || return 1
+    if ! awk -v k="$_key" -v v="$_val" '
+        /^[[:space:]]*\[/ { insect = ($0 ~ /^[[:space:]]*\[auth\][[:space:]]*(#.*)?$/) }
+        insect && $0 ~ ("^[[:space:]]*" k "[[:space:]]*=") && !done {
+            print k " = \"" v "\""
+            done = 1; next
+        }
+        { print }
+        END { if (!done) exit 3 }
+    ' "$_cfg" > "$_tmp"; then
+        rm -f "$_tmp"
+        log_error "В секции [auth] конфига нет строки ${_key} — правьте ${_cfg} вручную"
+        return 1
+    fi
+    cat "$_tmp" > "$_cfg"
+    rm -f "$_tmp"
+    chown mtproxyl-panel:mtproxyl-panel "$_cfg" 2>/dev/null || true
+    chmod 600 "$_cfg"
+}
+
+panel_access_json() {
+    panel_installed || { printf '{"installed":false}\n'; return 0; }
+    local _listen _port _base _user _sm="false"
+    _listen=$(_panel_config_value listen)
+    _port="${_listen##*:}"
+    [[ "$_port" =~ ^[0-9]+$ ]] || _port=0
+    _base=$(_panel_config_value base_path)
+    _user=$(_panel_auth_value username)
+    [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ] && _sm="true"
+    printf '{"installed":true,"listen":"%s","port":%d,"base_path":"%s","username":"%s","selfmask_enabled":%s}\n' \
+        "$(json_escape "$_listen")" "$_port" "$(json_escape "$_base")" "$(json_escape "$_user")" "$_sm"
+}
+
 panel_password() {
     check_root || return 1
     panel_installed || { log_error "Панель не установлена"; return 1; }
 
-    local _cfg="${PANEL_CONFIG_DIR}/config.toml"
+    local _cfg="${PANEL_CONFIG_DIR}/config.toml" _from_stdin=false _defer=false _arg
     [ -f "$_cfg" ] || { log_error "Конфиг не найден: ${_cfg}"; return 1; }
+    for _arg in "$@"; do
+        case "$_arg" in
+            --stdin) _from_stdin=true ;;
+            --defer-restart) _defer=true ;;
+        esac
+    done
 
-    echo ""
-    echo -en "  ${BOLD}Новый пароль администратора:${NC} "
-    local _p1; read -rs _p1; echo ""
-    [ -n "$_p1" ] || { log_error "Пароль не может быть пустым"; return 1; }
-    echo -en "  ${BOLD}Повторите пароль:${NC} "
-    local _p2; read -rs _p2; echo ""
-    [ "$_p1" = "$_p2" ] || { log_error "Пароли не совпадают"; return 1; }
+    local _p1="" _p2=""
+    if [ "$_from_stdin" = true ]; then
+        IFS= read -r _p1 || true
+        _p1="${_p1%$'\r'}"
+        [ -n "$_p1" ] || { log_error "Пароль не может быть пустым"; return 1; }
+    else
+        echo ""
+        echo -en "  ${BOLD}Новый пароль администратора:${NC} "
+        read -rs _p1; echo ""
+        [ -n "$_p1" ] || { log_error "Пароль не может быть пустым"; return 1; }
+        echo -en "  ${BOLD}Повторите пароль:${NC} "
+        read -rs _p2; echo ""
+        [ "$_p1" = "$_p2" ] || { log_error "Пароли не совпадают"; return 1; }
+    fi
 
     # Хеш считает сама панель — тем же кодом, что проверяет его при входе.
     local _hash
@@ -618,25 +695,173 @@ panel_password() {
         || { log_error "Не удалось вычислить хеш пароля"; return 1; }
     [ -n "$_hash" ] || { log_error "Пустой хеш пароля"; return 1; }
 
-    # Пишем через временный файл, чтобы не оставить конфиг битым при сбое.
-    local _tmp; _tmp=$(_mktemp) || return 1
-    if ! awk -v h="$_hash" '
-        /^[[:space:]]*password_hash[[:space:]]*=/ && !done { print "password_hash = \"" h "\""; done=1; next }
-        { print }
-        END { if (!done) exit 3 }
-    ' "$_cfg" > "$_tmp"; then
-        log_error "В конфиге нет строки password_hash — правьте ${_cfg} вручную"
-        return 1
-    fi
-
-    cat "$_tmp" > "$_cfg"
-    chown mtproxyl-panel:mtproxyl-panel "$_cfg" 2>/dev/null || true
-    chmod 600 "$_cfg"
+    _panel_auth_set password_hash "$_hash" || return 1
     log_success "Пароль изменён"
 
-    systemctl restart "$PANEL_SERVICE" &>/dev/null \
+    _panel_restart_action "$_defer" \
         && log_info "Панель перезапущена, войдите с новым паролем" \
         || log_warn "Перезапустите панель вручную: mtproxyl panel restart"
+}
+
+panel_username() {
+    check_root || return 1
+    panel_installed || { log_error "Панель не установлена"; return 1; }
+    local _user="" _defer=false _arg
+    for _arg in "$@"; do
+        case "$_arg" in
+            --defer-restart) _defer=true ;;
+            *) [ -z "$_user" ] && _user="$_arg" ;;
+        esac
+    done
+    local _cur; _cur=$(_panel_auth_value username)
+    if [ -z "$_user" ]; then
+        echo ""
+        read_line _user "  ${BOLD}Новый логин администратора${_cur:+ [${_cur}]}:${NC} "
+        [ -n "$_user" ] || { log_info "Отменено"; return 0; }
+    fi
+    [[ "$_user" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || {
+        log_error "Логин: 1–64 символов (латиница, цифры, . _ -)"
+        return 1
+    }
+    if [ "$_user" = "$_cur" ]; then
+        log_info "Логин не изменился (${_cur})"
+        return 0
+    fi
+    _panel_auth_set username "$_user" || return 1
+    log_success "Логин администратора изменён: ${_user}"
+    _panel_restart_action "$_defer" \
+        && log_info "Панель перезапущена, войдите с новым логином" \
+        || log_warn "Перезапустите панель вручную: mtproxyl panel restart"
+}
+
+panel_port() {
+    check_root || return 1
+    panel_installed || { log_error "Панель не установлена"; return 1; }
+    local _port="" _defer=false _arg
+    for _arg in "$@"; do
+        case "$_arg" in
+            --defer-restart) _defer=true ;;
+            *) [ -z "$_port" ] && _port="$_arg" ;;
+        esac
+    done
+    local _cur_listen _cur_host _cur_port _cur_base
+    _cur_listen=$(_panel_config_value listen)
+    _cur_base=$(_panel_config_value base_path)
+    [ -n "$_cur_listen" ] || { log_error "Не удалось прочитать listen из ${PANEL_CONFIG_DIR}/config.toml"; return 1; }
+    _cur_host="${_cur_listen%:*}"
+    _cur_port="${_cur_listen##*:}"
+    if [ -z "$_port" ]; then
+        echo ""
+        read_line _port "  ${BOLD}Новый порт панели [${_cur_port}]:${NC} "
+        [ -n "$_port" ] || { log_info "Отменено"; return 0; }
+    fi
+    [[ "$_port" =~ ^[0-9]+$ ]] && [ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || {
+        log_error "Порт должен быть числом от 1 до 65535"
+        return 1
+    }
+    if [ "$_port" = "$_cur_port" ]; then
+        log_info "Порт панели уже ${_port}"
+        return 0
+    fi
+    if ss -Htln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:|])${_port}\$"; then
+        log_error "Порт ${_port} уже занят другим процессом"
+        return 1
+    fi
+    local _new_listen="${_cur_host}:${_port}"
+    _panel_config_set_access "$_new_listen" "$_cur_base" || {
+        log_error "Не удалось обновить listen в ${PANEL_CONFIG_DIR}/config.toml"
+        return 1
+    }
+    chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+    if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
+        _panel_selfmask_refresh_nginx 2>/dev/null || log_warn "Не удалось обновить nginx под новый локальный порт панели"
+    else
+        case "$_cur_host" in
+            127.0.0.1|localhost|::1|"[::1]") ;;
+            *)
+                if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+                    ufw allow "${_port}/tcp" comment "mtproxyl-panel" >/dev/null 2>&1 || true
+                fi
+                ;;
+        esac
+    fi
+    log_success "Порт панели изменён: ${_cur_port} → ${_port} (${_new_listen})"
+    _panel_restart_action "$_defer" \
+        && log_info "Панель перезапущена" \
+        || log_warn "Перезапустите панель вручную: mtproxyl panel restart"
+    [ "$_defer" = true ] || _panel_log_public_urls
+}
+
+panel_path() {
+    check_root || return 1
+    panel_installed || { log_error "Панель не установлена"; return 1; }
+    local _path="" _defer=false _arg
+    for _arg in "$@"; do
+        case "$_arg" in
+            --defer-restart) _defer=true ;;
+            *) [ -z "$_path" ] && _path="$_arg" ;;
+        esac
+    done
+    local _cur_listen _cur_base
+    _cur_listen=$(_panel_config_value listen)
+    _cur_base=$(_panel_config_value base_path)
+    [ -n "$_cur_listen" ] || { log_error "Не удалось прочитать listen из ${PANEL_CONFIG_DIR}/config.toml"; return 1; }
+    if [ -z "$_path" ]; then
+        echo ""
+        echo -e "  ${DIM}Укажите путь (например /panel) или «/» / «-», чтобы вернуть панель в корень.${NC}"
+        read_line _path "  ${BOLD}Путь (директория) панели [${_cur_base:-/}]:${NC} "
+        [ -n "$_path" ] || { log_info "Отменено"; return 0; }
+    fi
+    if [ "$_path" = "/" ] || [ "$_path" = "-" ]; then
+        _path=""
+    else
+        case "$_path" in /*) ;; *) _path="/${_path}" ;; esac
+        _path="${_path%/}"
+        [[ "$_path" =~ ^/[A-Za-z0-9._/-]{1,128}$ ]] && [[ "$_path" != *".."* ]] && [[ "$_path" != *"//"* ]] || {
+            log_error "Некорректный путь: используйте латиницу, цифры, / _ . - (например /panel)"
+            return 1
+        }
+    fi
+    if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
+        [ -n "$_path" ] || {
+            log_error "При общем пути через Selfmask / WEB панель нельзя разместить в корне (/)"
+            return 1
+        }
+        if [ "$_defer" = true ]; then
+            _panel_common_path_valid "$_path" || {
+                log_error "Для Selfmask путь: 1–64 латинских букв, цифр, _ или - (один сегмент)"
+                return 1
+            }
+            [ -z "${WEB_BASE_PATH:-}" ] || [ "${_path#/}" != "${WEB_BASE_PATH%%/*}" ] || {
+                log_error "Путь ${_path} занят WEB (WEB_BASE_PATH = ${WEB_BASE_PATH})"
+                return 1
+            }
+            PANEL_SELFMASK_PATH="$_path"
+            _panel_config_set_access "$_cur_listen" "$_path" || return 1
+            chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+            save_settings || return 1
+            _panel_selfmask_refresh_nginx || return 1
+            log_success "Путь панели изменён: ${_path}"
+            _panel_restart_action true
+            return 0
+        fi
+        panel_selfmask_enable "$_path"
+        return $?
+    fi
+    if [ "$_path" = "$_cur_base" ]; then
+        log_info "Путь панели не изменился (${_cur_base:-/})"
+        return 0
+    fi
+    _panel_config_set_access "$_cur_listen" "$_path" || {
+        log_error "Не удалось обновить base_path в ${PANEL_CONFIG_DIR}/config.toml"
+        return 1
+    }
+    chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+    log_success "Путь панели изменён: ${_cur_base:-/} → ${_path:-/}"
+    _panel_restart_action "$_defer" \
+        && log_info "Панель перезапущена" \
+        || log_warn "Перезапустите панель вручную: mtproxyl panel restart"
+    [ "$_defer" = true ] || _panel_log_public_urls
 }
 
 panel_restart() {
@@ -1283,7 +1508,12 @@ handle_panel_command() {
         restart)   panel_restart ;;
         disable|off) panel_disable ;;
         enable|on)   panel_enable ;;
-        password)  panel_password ;;
+        password)  shift; panel_password "$@" ;;
+        user|username) shift; panel_username "$@" ;;
+        port)      shift; panel_port "$@" ;;
+        path)      shift; panel_path "$@" ;;
+        access)
+            if [ "${2:-}" = "--json" ]; then panel_access_json; else panel_show_status; fi ;;
         cert)      panel_issue_cert "${2:-}" "${3:-}" ;;
         selfmask)  handle_panel_selfmask_command "${2:-status}" "${3:-}" ;;
         api-port)
@@ -1313,6 +1543,9 @@ handle_panel_command() {
             echo -e "    ${GREEN}panel disable${NC}    Выключить, не удаляя (снять с автозапуска)"
             echo -e "    ${GREEN}panel enable${NC}     Включить обратно"
             echo -e "    ${GREEN}panel password${NC}   Сменить пароль администратора"
+            echo -e "    ${GREEN}panel user${NC} [логин] Сменить логин администратора"
+            echo -e "    ${GREEN}panel port${NC} [порт]  Сменить порт панели"
+            echo -e "    ${GREEN}panel path${NC} [путь]  Сменить путь (директорию) панели (/ или - — корень)"
             echo -e "    ${GREEN}panel cert${NC} [домен] [email]"
             echo -e "                     Выпустить сертификат Let's Encrypt"
             echo -e "    ${GREEN}panel selfmask${NC} [status|on [путь]|rotate|off]"
@@ -1337,9 +1570,17 @@ tui_panel_menu() {
             _toggle="Включить"
         fi
         if panel_installed; then
+            local _p_listen _p_port _p_base _p_user
+            _p_listen=$(_panel_config_value listen)
+            _p_port="${_p_listen##*:}"
+            _p_base=$(_panel_config_value base_path)
+            _p_user=$(_panel_auth_value username)
             echo -e "  ${CYAN}[1]${NC}  Перезапустить"
             echo -e "  ${CYAN}[2]${NC}  Переустановить / перенастроить"
             echo -e "  ${CYAN}[3]${NC}  Сменить пароль администратора"
+            echo -e "  ${CYAN}[11]${NC} Сменить логин администратора [${_p_user:-admin}]"
+            echo -e "  ${CYAN}[12]${NC} Сменить порт панели [${_p_port:-?}]"
+            echo -e "  ${CYAN}[13]${NC} Сменить путь (директорию) панели [${_p_base:-/}]"
             echo -e "  ${CYAN}[4]${NC}  Показать логи"
             echo -e "  ${CYAN}[5]${NC}  Удалить"
             echo -e "  ${CYAN}[6]${NC}  Выпустить сертификат Let's Encrypt"
@@ -1434,6 +1675,9 @@ tui_panel_menu() {
                     if [ "$_ah" = "-" ]; then api_auth_set "" || true
                     elif [ -n "$_ah" ]; then api_auth_set "$_ah" || true; fi
                     press_any_key ;;
+                11) panel_username; press_any_key ;;
+                12) panel_port; press_any_key ;;
+                13) panel_path; press_any_key ;;
                 0|"") return ;;
             esac
         else

@@ -1190,6 +1190,17 @@ show_status() {
     echo ""
 }
 
+_status_zapret2_json() {
+    declare -F load_nft_settings >/dev/null 2>&1 && load_nft_settings 2>/dev/null || true
+    local _applied=false _active=false _rules=false _profile="${ZAPRET2_PROFILE:-v3}" _exp=false
+    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && _applied=true
+    systemctl is-active --quiet "${ZAPRET2_SERVICE:-mtproxyl-zapret2.service}" 2>/dev/null && _active=true
+    nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1 && _rules=true
+    [ "$_profile" = "v4" ] && _exp=true
+    printf '{"applied":%s,"service_active":%s,"rules_active":%s,"profile":"%s","experimental":%s}' \
+        "$_applied" "$_active" "$_rules" "$(json_escape "$_profile")" "$_exp"
+}
+
 show_status_json() {
     local status="stopped" uptime_secs=0 traffic_in=0 traffic_out=0 connections=0
     if is_proxy_running; then
@@ -1198,6 +1209,7 @@ show_status_json() {
         [ "${MTPROXYL_MODE:-manager}" = "manager" ] && \
             read -r traffic_in traffic_out connections <<< "$(get_proxy_stats)"
     fi
+    local _zapret2; _zapret2=$(_status_zapret2_json)
 
     if [ "${MTPROXYL_MODE:-manager}" = "reanimator" ]; then
         # Направления трафика API цели не разделяет — отдаём одну сумму,
@@ -1208,10 +1220,10 @@ show_status_json() {
             connections="${TARGET_STATS_CONNS:-0}"
             _ips="${TARGET_STATS_IPS:-0}"
         fi
-        printf '{"version":"%s","mode":"reanimator","status":"%s","target":"%s","config":"%s","port":%d,"domain":"%s","uptime":%d,"connections":%d,"unique_ips":%d,"traffic_total":%d}\n' \
+        printf '{"version":"%s","mode":"reanimator","status":"%s","target":"%s","config":"%s","port":%d,"domain":"%s","uptime":%d,"connections":%d,"unique_ips":%d,"traffic_total":%d,"zapret2":%s}\n' \
             "$VERSION" "$status" "${DETECTED_MODE:-unknown}" "${DETECTED_CONFIG_PATH:-}" \
             "$PROXY_PORT" "$(_current_sni_domain 2>/dev/null)" "$uptime_secs" "${connections:-0}" \
-            "${_ips:-0}" "${_octets:-0}"
+            "${_ips:-0}" "${_octets:-0}" "$_zapret2"
         return
     fi
 
@@ -1229,10 +1241,10 @@ show_status_json() {
             "$(json_escape "${WEB_CARRIER:-websocket}")" \
             "$(json_escape "${PROXY_MODE:-combined}")")
     fi
-    printf '{"version":"%s","mode":"manager","status":"%s","port":%d,"domain":"%s","uptime":%d,"connections":%d,"unique_ips":%d,"traffic_in":%d,"traffic_out":%d,"traffic_total":%d,"web":%s}\n' \
+    printf '{"version":"%s","mode":"manager","status":"%s","port":%d,"domain":"%s","uptime":%d,"connections":%d,"unique_ips":%d,"traffic_in":%d,"traffic_out":%d,"traffic_total":%d,"web":%s,"zapret2":%s}\n' \
         "$VERSION" "$status" "$PROXY_PORT" "$PROXY_DOMAIN" "$uptime_secs" "${connections:-0}" \
         "${_mips:-0}" "${traffic_in:-0}" "${traffic_out:-0}" "$(( ${traffic_in:-0} + ${traffic_out:-0} ))" \
-        "$_web"
+        "$_web" "$_zapret2"
 }
 
 show_config() {

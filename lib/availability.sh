@@ -329,26 +329,28 @@ availability_target() {
     if [ -z "$_s" ]; then
         if web_is_only_mode 2>/dev/null; then
             _s=$(_availability_web_host 2>/dev/null) || _s=""
+            [ -n "$_s" ] || _s="${WEB_DOMAIN:-}"
         else
             _s=$(_current_sni_domain 2>/dev/null) || _s=""
+            [ -n "$_s" ] || _s="${PROXY_DOMAIN:-}"
+            # В WEB-режиме маскировки может не быть вовсе, и тогда FakeTLS-домена
+            # тоже нет. Публичное имя там — домен WEB, по нему и здороваемся.
+            [ -n "$_s" ] || _s=$(_availability_web_host 2>/dev/null)
         fi
-        [ -n "$_s" ] || _s="${PROXY_DOMAIN:-}"
-        # В WEB-режиме маскировки может не быть вовсе, и тогда FakeTLS-домена
-        # тоже нет. Публичное имя там — домен WEB, по нему и здороваемся.
-        [ -n "$_s" ] || _s=$(_availability_web_host 2>/dev/null)
     fi
 
-    # Адрес: домен заглушки, потом public_host из конфига, прикреплённый к
-    # ссылкам адрес и только в конце внешний IP.
+    # Адрес: в WEB-only — домен WEB; иначе домен заглушки, public_host из конфига,
+    # CUSTOM_IP и в конце внешний IP сервера.
     if [ -z "$_h" ] && web_is_only_mode 2>/dev/null; then
         _h=$(_availability_web_host 2>/dev/null)
+        [ -n "$_h" ] || _h="${WEB_DOMAIN:-}"
     fi
     if [ -z "$_h" ] && [ "${SELFMASK_ENABLED:-false}" = "true" ] && [ -n "${SELFMASK_DOMAIN:-}" ]; then
         _h="$SELFMASK_DOMAIN"
     fi
     [ -z "$_h" ] && _h=$(_availability_config_public_host 2>/dev/null)
     [ -z "$_h" ] && _h="${CUSTOM_IP:-}"
-    [ -z "$_h" ] && _h=$(_availability_web_host 2>/dev/null)
+    [ -z "$_h" ] && [ "$_p" = "443" ] && _h=$(_availability_web_host 2>/dev/null)
     [ -z "$_h" ] && _h=$(_availability_public_ip)
 
     # Самоподписанный сертификат не требует DNS; домен остаётся только в SNI.

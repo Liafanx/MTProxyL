@@ -205,7 +205,8 @@ Authorization: 3f1c…a9
 | Метод | Путь | Ответ `data` |
 | --- | --- | --- |
 | `GET` | `/v1/health` | `{status, read_only, api_version}` |
-| `GET` | `/v1/status` | Состояние прокси (MTProxyL) |
+| `GET` | `/v1/status` | Состояние прокси (MTProxyL), включая блок `zapret2` |
+| `GET` | `/v1/zapret2` | Состояние и активный профиль Zapret2 (`v1`/`v2`/`v3`/`v4`) (MTProxyL) |
 | `POST` | `/v1/proxy/restart` | `{restarted}` (MTProxyL) |
 | `GET` | `/v1/users` | `UserInfo[]`, по имени |
 | `POST` | `/v1/users` | `201`, `{user: UserInfo, secret}` |
@@ -240,10 +241,35 @@ Authorization: 3f1c…a9
     "connections": 120, "unique_ips": 87,
     "traffic_in": 1234567, "traffic_out": 98765432, "traffic_total": 99999999,
     "web": { "enabled": true, "domain": "web.example.com", "layout": "shared",
-             "carrier": "websocket", "proxy_mode": "combined" }
+             "carrier": "websocket", "proxy_mode": "combined" },
+    "zapret2": { "applied": true, "service_active": true, "rules_active": true,
+                 "profile": "v3", "experimental": false }
   }
 }
 ```
+
+### `GET /v1/zapret2`
+
+Состояние и активный профиль Zapret2:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "applied": true,
+    "service_active": true,
+    "rules_active": true,
+    "profile": "v3",
+    "experimental": false
+  }
+}
+```
+
+- `applied` — установлен ли Zapret2;
+- `service_active` — активна ли служба `mtproxyl-zapret2`;
+- `rules_active` — применена ли таблица `nftables`;
+- `profile` — выбранный профиль (`v1`, `v2`, `v3`, `v4`);
+- `experimental` — `true` для экспериментального профиля (`v4`).
 
 ### `POST /v1/proxy/restart`
 

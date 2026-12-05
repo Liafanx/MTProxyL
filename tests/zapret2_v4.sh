@@ -1,5 +1,5 @@
 #!/bin/bash
-# Профиль v4: сохранение, миграция, Lua и идентичность правил systemd/CLI.
+# Профиль v4: сохранение, миграция, Lua, переключения и идентичность правил systemd/CLI.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d)
@@ -13,14 +13,21 @@ NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_CONF="$t/mtp
 ZAPRET2_LUA_DIR="$t"; ZAPRET2_LUA="$t/mtproto.lua"; ZAPRET2_ETC_DIR="$t"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3 ]
-[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
-# Миграция старого raw-значения выполняется один раз, байты сохраняются точно.
-printf "ZAPRET2_V4_ACK_WIN='10'\n" > "$NFT_CONF"
+[ "$ZAPRET2_V4_WIN" = 500 ]
+[ "$ZAPRET2_V4_ACK_WIN" = 512 ]
+[ "$ZAPRET2_V4_SPLIT" = 92 ]
+[ "$ZAPRET2_V4_RELEASE" = 8192 ]
+[ "$ZAPRET2_V4_IOS" = split ]
+# Миграция прежних дефолтов v4 (1.8.15/1.8.16) и raw-значений ACK.
+cat > "$NFT_CONF" << 'EOF'
+ZAPRET2_V4_WIN='1400'
+ZAPRET2_V4_ACK_WIN='10'
+ZAPRET2_V4_SPLIT='400'
+ZAPRET2_V4_RELEASE='1400'
+ZAPRET2_V4_IOS='bypass'
+EOF
 load_nft_settings
-[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
-save_nft_settings
-load_nft_settings
-[ "$ZAPRET2_V4_ACK_WIN" = 1280 ]
+[ "$ZAPRET2_V4_WIN:$ZAPRET2_V4_ACK_WIN:$ZAPRET2_V4_SPLIT:$ZAPRET2_V4_RELEASE:$ZAPRET2_V4_IOS" = 500:512:92:8192:split ]
 printf "ZAPRET2_V4_ACK_WIN='6'\n" > "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_V4_ACK_WIN" = 768 ]
@@ -30,6 +37,7 @@ load_nft_settings
 save_nft_settings
 grep -qx "ZAPRET2_V4_ACK_WIN='4'" "$NFT_CONF"
 grep -qx "ZAPRET2_V4_ACK_BYTES='600'" "$NFT_CONF"
+grep -qx "ZAPRET2_V4_SCHEMA_REV='2'" "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_V4_ACK_WIN" = 600 ]
 (
@@ -41,32 +49,41 @@ load_nft_settings
         esac
     }
     result=$(zapret2_check_wscale true)
-    [[ "$result" == *'1 → окно 512 байт'* ]]
+    [[ "$result" == *'2 → окно 1024 байт'* ]]
     [ "$ZAPRET2_WIN_ACK" = 17 ]
 )
 rm "$NFT_CONF"
 load_nft_settings
+# Проверка порога PAWS 2600 байт для v3 и v4.
+zapret2_validate_v3 500 2600 92
+! zapret2_validate_v3 500 2599 92
+zapret2_validate_v4 500 512 92 8192 15360 15360 2600 3072
+zapret2_validate_v4 500 512 0 8192 15360 15360 0 0
+! zapret2_validate_v4 500 512 92 8192 15360 15360 2599 3072
+! zapret2_validate_v4 500 512 31 8192 15360 15360 2600 3072
+
 ZAPRET2_HOOK=host
 zapret2_v4_command on
 load_nft_settings
 [ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v3 ]
 [ "$(zapret2_instance_count)" = 1 ]
 [ -z "$(zapret2_limit_match)" ]
-[ "$(zapret2_v4_bytes_match original)" = 'ct original bytes 0-15360' ]
+[ "$(zapret2_v4_bytes_match original)" = 'ct original bytes > 15360' ]
 for ios in normal exclude split; do
     ZAPRET2_V4_IOS="$ios" zapret2_write_lua "$t/$ios.lua"
     if command -v luac >/dev/null; then luac -p "$t/$ios.lua"; fi
 done
 ZAPRET2_V4_ACK_WIN=600 zapret2_write_lua "$t/small.lua"
 if command -v lua >/dev/null; then lua "$repo/tests/zapret2_v4.lua" "$t"; fi
-zapret2_v4_command set 1600 600 300 1500 20000 25000 50000 60000
+zapret2_v4_command set 600 600 92 8192 20000 25000 2600 60000
 load_nft_settings
-[ "$ZAPRET2_V4_WIN:$ZAPRET2_V4_ACK_WIN:$ZAPRET2_V4_IN_BYTES:$ZAPRET2_V4_TOTAL_MAX" = 1600:600:20000:60000 ]
+[ "$ZAPRET2_V4_WIN:$ZAPRET2_V4_ACK_WIN:$ZAPRET2_V4_IN_BYTES:$ZAPRET2_V4_TOTAL_MIN:$ZAPRET2_V4_TOTAL_MAX" = 600:600:20000:2600:60000 ]
 before=$(sha256sum "$NFT_CONF")
-! zapret2_v4_command set 300 10 400 1400 15360 15360
-! zapret2_v4_command set 1400 0 400 1400 15360 15360
-! zapret2_v4_command set 1400 10 400 1400 15360 15360 60000 50000
-! zapret2_v4_command set 1400 10 400 1400 1048577 15360
+! zapret2_v4_command set 500 512 31 8192 15360 15360
+! zapret2_v4_command set 500 0 92 8192 15360 15360
+! zapret2_v4_command set 500 512 92 8192 15360 15360 60000 50000
+! zapret2_v4_command set 500 512 92 8192 1048577 15360
+! zapret2_v4_command set 500 512 92 8192 15360 15360 2599 4096
 [ "$(sha256sum "$NFT_CONF")" = "$before" ]
 zapret2_v4_command off
 load_nft_settings
@@ -115,22 +132,26 @@ def rules(path):
     return result
 a,b=map(rules,sys.argv[1:]);assert a==b,'systemd and CLI rules differ'
 assert any('notrack' in json.dumps(r) for r in a)
+# postrouting не должен содержать ct state invalid drop
+post=[r for r in a if r[0]=='postrouting']
+assert not any('"invalid"' in json.dumps(r) for r in post), 'postrouting has ct state invalid drop'
 q=[r for r in a if any('queue' in e for e in r[1])]
-assert len(q) in (4,8)
+assert len(q)==2, f'expected 2 queue rules, got {len(q)}'
 assert all(r[0] in ('prerouting','forward','postrouting') for r in q)
-assert any('"key": "bytes"' in json.dumps(r) for r in q)
-assert not any('"key": "packets"' in json.dumps(r) for r in q)
+assert any('"key": "bytes"' in json.dumps(r) for r in a)
+assert not any('"key": "packets"' in json.dumps(r) for r in a)
 PY
         fi
     done
 done
 # Ошибка запуска восстанавливает Lua, конфиги нескольких очередей и профиль.
 ZAPRET2_HOOK=host; ZAPRET2_PROFILE=v2; ZAPRET2_INSTANCES=2; ZAPRET2_APPLIED=true
+ZAPRET2_V4_IOS=split
 ZAPRET2_BIN=check_config
 check_config() { grep -qxF -- --dry-run "${1#@}"; }
 sleep() { :; }
 systemctl() {
-    if [ "$1" = restart ] && grep -qF 'fix v4' "$ZAPRET2_LUA"; then return 1; fi
+    if [ "$1" = restart ] && grep -qF 'hybrid v4' "$ZAPRET2_LUA"; then return 1; fi
     return 0
 }
 zapret2_write_lua
@@ -146,7 +167,7 @@ systemctl() { return 0; }
 zapret2_v4_command on
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v4 ]
-[ "$ZAPRET2_V4_IOS" = bypass ]
+[ "$ZAPRET2_V4_IOS" = split ]
 previous_ios="$ZAPRET2_IOS"
 zapret2_ios_command set normal 128
 load_nft_settings
@@ -154,12 +175,22 @@ load_nft_settings
 [ "$ZAPRET2_IOS" = "$previous_ios" ]
 zapret2_nft_ios_current normal
 [ ! -e "$t/mtproto-1.conf" ]
-zapret2_v4_command set 1400 10 400 1400 0 65536
+zapret2_v4_command set 500 512 92 8192 0 65536
 load_nft_settings
 zapret2_nft_profile_current v4
 grep -qxF 'V4_IN_MATCH=""' "$ZAPRET2_START_SCRIPT"
+# Смена порта при переключении профиля пересобирает стартовый скрипт.
+PROXY_PORT=24443
 zapret2_v4_command off
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v2 ]
+grep -qxF 'PORT="24443"' "$ZAPRET2_START_SCRIPT"
 [ -s "$t/mtproto-1.conf" ]
+# zapret2_stop сбрасывает ZAPRET2_SERVICE_ENABLED.
+ZAPRET2_SERVICE_ENABLED=true
+save_nft_settings
+nft() { return 0; }
+zapret2_stop
+load_nft_settings
+[ "$ZAPRET2_SERVICE_ENABLED" = false ]
 echo 'OK zapret2_v4'

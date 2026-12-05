@@ -67,6 +67,10 @@ web_only=true web_host=web.example.org
 check 'WEB-only keeps its own domain' 'web.example.org|8443|web.example.org'
 web_host=foreign.example.org
 check 'WEB-only using selfsigned Selfmask' '198.51.100.10|8443|foreign.example.org'
+web_host="" WEB_DOMAIN=only-web.example.org PROXY_DOMAIN=mtproto.example.org
+check 'WEB-only never falls back to MTProto PROXY_DOMAIN' 'only-web.example.org|8443|only-web.example.org'
+WEB_DOMAIN=""
+check 'WEB-only empty domain does not leak PROXY_DOMAIN into SNI' '198.51.100.10|8443|'
 
 reset
 MTPROXYL_MODE=reanimator DETECTED_PORT=7443

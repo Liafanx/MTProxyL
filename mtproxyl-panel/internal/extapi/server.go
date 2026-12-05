@@ -84,6 +84,7 @@ func New(cli CLI, keyHash [32]byte, allow []*net.IPNet, version string) *Server 
 	m := http.NewServeMux()
 	m.HandleFunc("GET /v1/health", s.health)
 	m.HandleFunc("GET /v1/status", s.status)
+	m.HandleFunc("GET /v1/zapret2", s.zapret2)
 	m.HandleFunc("POST /v1/proxy/restart", s.restart)
 	m.HandleFunc("GET /v1/users", s.listUsers)
 	m.HandleFunc("POST /v1/users", s.createUser)
@@ -665,6 +666,30 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, http.StatusOK, raw)
+}
+
+type Zapret2Info struct {
+	Applied       bool   `json:"applied"`
+	ServiceActive bool   `json:"service_active"`
+	RulesActive   bool   `json:"rules_active"`
+	Profile       string `json:"profile"`
+	Experimental  bool   `json:"experimental"`
+}
+
+func (s *Server) zapret2(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.stat.Get(r.Context())
+	if err != nil {
+		cliErr(w, err)
+		return
+	}
+	var env struct {
+		Zapret2 *Zapret2Info `json:"zapret2"`
+	}
+	if err := json.Unmarshal(raw, &env); err == nil && env.Zapret2 != nil {
+		writeOK(w, http.StatusOK, env.Zapret2)
+		return
+	}
+	writeOK(w, http.StatusOK, Zapret2Info{})
 }
 
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {

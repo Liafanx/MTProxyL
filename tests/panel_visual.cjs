@@ -288,6 +288,9 @@ async function mock(page) {
       { key: 'WEB_DECOY_RESOLVE', validator: 'enum:never,startup', desc: 'DNS для HTTP-origin', value: 'never' },
     ];
     else if (url.pathname.endsWith('/mtproxyl/mode')) data = { mode: 'manager' };
+    else if (url.pathname.endsWith('/mtproxyl/panel-access')) {
+      data = { installed: true, listen: '0.0.0.0:8080', port: 8080, base_path: '', username: 'admin', selfmask_enabled: false };
+    }
     else if (url.pathname.endsWith('/mtproxyl/settings')) {
       if (process.argv.includes('--listen-ip')) {
         if (route.request().method() === 'POST') {
@@ -955,7 +958,7 @@ async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on',
-    v4_win: '1400', v4_ack_win: '1280', v4_split: '400', v4_release: '1400',
+    v4_win: '500', v4_ack_win: '512', v4_split: '92', v4_release: '8192',
     v4_in_bytes: '15360', v4_out_bytes: '15360', v4_total_min: '52224', v4_total_max: '57344' };
   let operation = { phase: 'idle' };
   let entries = [];
@@ -1049,17 +1052,17 @@ async function checkZapret2(page, width) {
     { action: 'v3', hold: 600, total: 55296, chop: 96, other_fragment: 'off' },
     { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
-  await page.getByRole('button', { name: 'Zapret2 v4', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v4 (экспериментальный)', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v4' }).waitFor();
-  const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4', exact: true });
-  await v4.getByLabel('Окно SYN+ACK, байт', { exact: true }).fill('1600');
-  await v4.getByLabel('Целевое окно ACK, байт', { exact: true }).fill('600');
+  const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4 (экспериментальный)', exact: true });
+  await v4.getByLabel('Окно SYN+ACK (HOLD_WIN), байт', { exact: true }).fill('1600');
+  await v4.getByLabel('Целевое окно ACK (ACK_WIN), байт', { exact: true }).fill('600');
   await v4.getByLabel('Бюджет клиент → сервер, байт').fill('20000');
   await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true }).click();
   await page.getByRole('button', { name: 'Сохранить параметры v4', exact: true, disabled: true }).waitFor();
   assert.deepEqual(changes.slice(-2), [
     { action: 'profile', profile: 'v4' },
-    { action: 'v4', win: 1600, ack_win: 600, len: 400, release_at: 1400,
+    { action: 'v4', win: 1600, ack_win: 600, len: 92, release_at: 8192,
       in_bytes: 20000, out_bytes: 15360, total_min: 52224, total_max: 57344 },
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v4 overflow ${width}`);

@@ -221,9 +221,10 @@ _vless_parse_uri() {
         sni=$(_vless_q sni)
     fi
     fp=$(_vless_q fp)
+    fp=${fp,,}
     if [ -n "$fp" ]; then
         case "$fp" in
-            chrome|firefox|safari|ios|android|edge|360|qq|random|randomized) ;;
+            chrome|firefox|safari|ios|android|edge|360|qq|random|randomized|randomizednoalpn) ;;
             *) _vless_parse_fail "fp: неизвестный отпечаток ${fp}"; return 1 ;;
         esac
     fi
@@ -245,8 +246,8 @@ _vless_parse_uri() {
         [ -n "$pbk" ] || { _vless_parse_fail "Reality: нет pbk (публичный ключ)"; return 1; }
         _vless_check_b64key "$pbk" || return 1
         sid=$(_vless_q sid)
-        if [ -n "$sid" ] && { [[ ! "$sid" =~ ^[0-9a-fA-F]*$ ]] || [ $(( ${#sid} % 2 )) -ne 0 ] || [ ${#sid} -gt 16 ]; }; then
-            _vless_parse_fail "Reality: sid — hex чётной длины, не длиннее 16 символов"
+        if [ -n "$sid" ] && { [[ ! "$sid" =~ ^[0-9a-fA-F]*$ ]] || [ ${#sid} -gt 16 ]; }; then
+            _vless_parse_fail "Reality: sid — hex не длиннее 16 символов"
             return 1
         fi
         V_PBK=$pbk
@@ -651,11 +652,16 @@ _vless_parse_probe() {
         printf "\x05\x01\x00" >&3 || exit 2
         r=$(dd bs=1 count=2 <&3 2>/dev/null | od -An -tx1 | tr -d " \n")
         [ "$r" = "0500" ] || exit 2
-        n=${#host}
-        [ "$n" -ge 1 ] && [ "$n" -le 255 ] || exit 2
-        printf "\x05\x01\x00\x03" >&3 || exit 2
-        printf "%b" "\\x$(printf "%02x" "$n")" >&3 || exit 2
-        printf "%s" "$host" >&3 || exit 2
+        if [[ "$host" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+            printf "\x05\x01\x00\x01" >&3 || exit 2
+            printf "%b" "\\x$(printf "%02x" "${BASH_REMATCH[1]}")\\x$(printf "%02x" "${BASH_REMATCH[2]}")\\x$(printf "%02x" "${BASH_REMATCH[3]}")\\x$(printf "%02x" "${BASH_REMATCH[4]}")" >&3 || exit 2
+        else
+            n=${#host}
+            [ "$n" -ge 1 ] && [ "$n" -le 255 ] || exit 2
+            printf "\x05\x01\x00\x03" >&3 || exit 2
+            printf "%b" "\\x$(printf "%02x" "$n")" >&3 || exit 2
+            printf "%s" "$host" >&3 || exit 2
+        fi
         printf "%b" "\\x$(printf "%02x" $((tport / 256)))\\x$(printf "%02x" $((tport % 256)))" >&3 || exit 2
         r=$(dd bs=1 count=4 <&3 2>/dev/null | od -An -tx1 | tr -d " \n")
         [ "${r:2:2}" = "00" ] || exit 3

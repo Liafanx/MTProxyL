@@ -1547,14 +1547,15 @@ _web_reapply_geoblock() {
 # и наоборот. Отдаём то, что в конфиге цели, а раскладка портов там не наша.
 _web_status_json_target() {
     if web_is_mtdd; then mtdd_web_target_status; return; fi
-    local _en="false" _host="" _mode=""
+    local _en="false" _host="" _mode="" _carrier=""
     if web_target_enabled 2>/dev/null; then
         _en="true"
         _host=$(web_target_host 2>/dev/null)
         _mode=$(_web_target_secret_mode 2>/dev/null)
+        _carrier=$(web_target_carrier 2>/dev/null)
     fi
-    printf '{"enabled":%s,"proxy_mode":"target","mtproto_enabled":true,"frontend":"target","haproxy_ready":false,"haproxy_cert":"","layout":"target","public_port":%s,"proxy_port":%s,"domain":"%s","carrier":"","secret_mode":"%s","public_addr":"","listen_port":0,"tls_port":0,"mtproxy_port":0,"decoy_mode":"","decoy_dir":"","debug":false,"sideband":false,"base_path":"%s","base_path_saved":"","path_supported":false,"problems":"","owner":"target","reanimator":true,"hosts":%s}\n' \
-        "$_en" "${DETECTED_PORT:-443}" "${DETECTED_PORT:-443}" "$(json_escape "$_host")" "$(json_escape "$_mode")" \
+    printf '{"enabled":%s,"proxy_mode":"target","mtproto_enabled":true,"frontend":"target","haproxy_ready":false,"haproxy_cert":"","layout":"target","public_port":%s,"proxy_port":%s,"domain":"%s","carrier":"%s","secret_mode":"%s","public_addr":"","listen_port":0,"tls_port":0,"mtproxy_port":0,"decoy_mode":"","decoy_dir":"","debug":false,"sideband":false,"base_path":"%s","base_path_saved":"","path_supported":false,"problems":"","owner":"target","reanimator":true,"hosts":%s}\n' \
+        "$_en" "${DETECTED_PORT:-443}" "${DETECTED_PORT:-443}" "$(json_escape "$_host")" "$(json_escape "$_carrier")" "$(json_escape "$_mode")" \
         "$(json_escape "$(web_target_base_path 2>/dev/null)")" \
         "$(web_target_hosts | jq -Rsc 'split("\n") | map(select(length > 0))')"
 }
@@ -1880,8 +1881,14 @@ _web_status_print_target() {
     echo -e "  ${BOLD}🌐 WEB Proxy у цели${NC}"
     echo -e "  ──────────────────────────────────────────────"
     if web_target_enabled; then
+        local _th _tc _tp
+        _th=$(web_target_host 2>/dev/null)
+        _tc=$(web_target_carrier 2>/dev/null)
+        _tp=$(web_target_base_path 2>/dev/null)
         echo -e "   🟢 Состояние        ${GREEN}включён в конфиге цели${NC}"
-        echo -e "   🔗 Домен            $(web_target_host 2>/dev/null || echo '—')"
+        echo -e "   🔗 Домен            ${_th:-—}"
+        [ -n "$_tc" ] && echo -e "   🚚 Carrier          ${_tc}"
+        echo -e "   🛣  Путь WEB         $([ -n "$_tp" ] && echo "/${_tp#/}/" || echo "корень /")"
         local _u _m _n=0
         while IFS='|' read -r _u _m; do
             [ -n "$_u" ] || continue
@@ -1894,7 +1901,7 @@ _web_status_print_target() {
         echo -e "   🔴 Состояние        ${DIM}в конфиге цели не включён${NC}"
     fi
     echo ""
-    echo -e "  ${DIM}Конфигом владеет цель: включает и настраивает WEB её хозяин.${NC}"
+    echo -e "  ${DIM}Конфигом владеет цель (${DETECTED_CONFIG_PATH:-неизвестно}): включает и настраивает WEB её хозяин.${NC}"
     echo -e "  ${DIM}MTProxyL показывает состояние и собирает ссылки: mtproxyl web links${NC}"
     echo ""
 }
@@ -2369,7 +2376,8 @@ web_target_hosts() {
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 1
     awk '
-        /^[[:space:]]*\[\[web\.vhosts\]\][[:space:]]*$/ { if (seen++) exit; inv=1; next }
+        { sub(/\r$/, "") }
+        /^[[:space:]]*\[\[web\.vhosts\]\][[:space:]]*(#.*)?$/ { if (seen++) exit; inv=1; next }
         /^[[:space:]]*\[/ { if (inv) inv=0 }
         inv && /^[[:space:]]*hosts?[[:space:]]*=/ { reading=1 }
         inv && reading {
@@ -2385,20 +2393,55 @@ web_target_hosts() {
 
 web_target_host() { web_target_hosts | awk 'index($0,"*")==0 {print; exit}'; }
 
+# Транспорт carrier / carriers из секции [web] чужого конфига.
+web_target_carrier() {
+    local _f="${DETECTED_CONFIG_PATH:-}"
+    [ -f "$_f" ] || return 0
+    if web_is_mtdd; then
+        jq -r '.web.carrier // "websocket"' "$_f" 2>/dev/null
+        return
+    fi
+    awk '
+        { sub(/\r$/, "") }
+        /^[[:space:]]*\[web\][[:space:]]*(#.*)?$/ { inw=1; next }
+        /^[[:space:]]*\[/ { if (inw) exit; next }
+        inw && /^[[:space:]]*carriers[[:space:]]*=/ {
+            line=$0; sub(/^[^=]*=[[:space:]]*/, "", line); sub(/[[:space:]]*#.*$/, "", line)
+            out=""
+            while (match(line, /["\047][A-Za-z0-9_-]+["\047]/)) {
+                item=tolower(substr(line, RSTART+1, RLENGTH-2))
+                out = (out == "" ? item : out " → " item)
+                line=substr(line, RSTART+RLENGTH)
+            }
+            if (out != "") { carriers=out }
+            next
+        }
+        inw && /^[[:space:]]*carrier[[:space:]]*=/ {
+            line=$0; sub(/^[^=]*=[[:space:]]*/, "", line); sub(/[[:space:]]*#.*$/, "", line)
+            gsub(/^["\047]|["\047][[:space:]]*$/, "", line)
+            if (line != "") carrier=tolower(line)
+        }
+        END {
+            if (carriers != "") print carriers
+            else if (carrier != "") print carrier
+        }' "$_f"
+}
+
 # Пары «пользователь|secret_mode» из [[web.vhosts.profiles]].
 web_target_profiles() {
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 1
     awk '
-        /^[[:space:]]*\[\[web\.vhosts\.profiles\]\][[:space:]]*$/ {
+        { sub(/\r$/, "") }
+        /^[[:space:]]*\[\[web\.vhosts\.profiles\]\][[:space:]]*(#.*)?$/ {
             if (u != "") print u "|" (m == "" ? "dd" : m)
             inp=1; u=""; m=""; next
         }
         /^[[:space:]]*\[/ { if (inp) { if (u != "") print u "|" (m == "" ? "dd" : m); inp=0; u=""; m="" } }
         inp {
-            line=$0; sub(/^[[:space:]]+/, "", line)
-            if (line ~ /^user[[:space:]]*=/)        { sub(/^[^=]*=[[:space:]]*/, "", line); gsub(/"/, "", line); u=line }
-            if (line ~ /^secret_mode[[:space:]]*=/) { sub(/^[^=]*=[[:space:]]*/, "", line); gsub(/"/, "", line); m=line }
+            line=$0; sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]*#.*$/, "", line)
+            if (line ~ /^user[[:space:]]*=/)        { sub(/^[^=]*=[[:space:]]*/, "", line); gsub(/^["\047]|["\047][[:space:]]*$/, "", line); u=line }
+            if (line ~ /^secret_mode[[:space:]]*=/) { sub(/^[^=]*=[[:space:]]*/, "", line); gsub(/^["\047]|["\047][[:space:]]*$/, "", line); m=line }
         }
         END { if (u != "") print u "|" (m == "" ? "dd" : m) }' "$_f"
 }
@@ -2414,7 +2457,8 @@ web_target_base_path() {
     local _f="${DETECTED_CONFIG_PATH:-}"
     [ -f "$_f" ] || return 0
     awk '
-        /^[[:space:]]*\[\[web\.vhosts\]\][[:space:]]*$/ { n++; inv=(n==1); next }
+        { sub(/\r$/, "") }
+        /^[[:space:]]*\[\[web\.vhosts\]\][[:space:]]*(#.*)?$/ { n++; inv=(n==1); next }
         /^[[:space:]]*\[/ { inv=0 }
         inv && /^[[:space:]]*base_path[[:space:]]*=/ {
             line=$0; sub(/^[^=]*=[[:space:]]*/, "", line); sub(/[[:space:]]*#.*$/, "", line)
