@@ -239,7 +239,7 @@ _tui_traffic_menu_reanimator() {
         fi
 
         local _json _rc _rows=""
-        _json=$(_get_telemt_users_json 2>/dev/null); _rc=$?
+        _json=$(_get_telemt_users_json "" --no-links --no-ips 2>/dev/null); _rc=$?
         [ $_rc -eq 0 ] && _rows=$(_target_user_stats "$_json")
 
         echo ""

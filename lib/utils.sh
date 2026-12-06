@@ -956,8 +956,20 @@ _github_raw_download() {
 }
 
 check_for_update() {
-    local _remote_ver
-    _remote_ver=$(_github_raw_fetch "version" 5 | tr -d '[:space:]')
+    local _remote_ver="" _cache="${INSTALL_DIR:-/opt/mtproxyl}/relay_stats/.update_check_${GITHUB_BRANCH:-main}"
+    local _now="${EPOCHSECONDS:-$(date +%s)}" _ts=0 _cached=""
+    if [ -r "$_cache" ]; then
+        IFS='|' read -r _ts _cached < "$_cache" 2>/dev/null || true
+        if [[ "$_ts" =~ ^[0-9]+$ ]] && [ $(( _now - _ts )) -lt 900 ]; then
+            _remote_ver="$_cached"
+        fi
+    fi
+    if [ -z "$_remote_ver" ]; then
+        _remote_ver=$(_github_raw_fetch "version" 2 | tr -d '[:space:]')
+        if [ -n "$_remote_ver" ] && [ -d "$(dirname "$_cache")" ]; then
+            printf '%s|%s\n' "$_now" "$_remote_ver" > "$_cache" 2>/dev/null || true
+        fi
+    fi
     [ -z "$_remote_ver" ] && return 0
     # Только строго новее: на dev-сборке локальная версия обгоняет ветку, и
     # «доступно обновление 1.4.9 → 1.4.8» звалось бы откатом назад.

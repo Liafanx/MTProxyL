@@ -3,6 +3,8 @@
 
 _METRICS_CACHE=""
 _METRICS_CACHE_AGE=0
+_MTDD_USERS_FAST_CACHE=""
+_MTDD_USERS_FAST_CACHE_AGE=0
 
 # telemt 3.5.x переименовал счётчики октетов, добавив суффикс _total, и убрал
 # telemt_connections_current. Приводим выдачу к одному виду на входе, чтобы
@@ -30,12 +32,16 @@ _fetch_metrics() {
     # трафик цели по API сам — для него это «метрики недоступны».
     if engine_is_mtdd; then
         mtdd_mgr_active || return 1
-        _METRICS_CACHE=$(_mtdd_py users-telemt --no-links --no-ips 2>/dev/null | jq -r '
+        local _mj
+        _mj=$(_mtdd_py users-telemt --no-links --no-ips 2>/dev/null) || return 1
+        _MTDD_USERS_FAST_CACHE="$_mj"
+        _MTDD_USERS_FAST_CACHE_AGE=$now
+        _METRICS_CACHE=$(jq -r '
             .data[]? | (.username | gsub("[\\\"]"; "")) as $u
             | "telemt_user_octets_from_client{user=\"\($u)\"} \(.octets_from_client // 0)",
               "telemt_user_octets_to_client{user=\"\($u)\"} \(.octets_to_client // 0)",
               "telemt_user_connections_current{user=\"\($u)\"} \(.current_connections // 0)"
-        ' 2>/dev/null | _normalize_metrics)
+        ' <<< "$_mj" 2>/dev/null | _normalize_metrics)
         _METRICS_CACHE_AGE=$now
         [ -n "$_METRICS_CACHE" ] && echo "$_METRICS_CACHE" && return 0
         return 1
@@ -52,7 +58,10 @@ get_proxy_stats() {
     is_proxy_running || { echo "0 0 0"; return; }
     if engine_is_mtdd; then
         local _mj
-        _mj=$(_get_telemt_users_json 2>/dev/null) || { echo "0 0 0"; return; }
+        _mj=$(_get_telemt_users_json "" --no-links --no-ips 2>/dev/null) || { echo "0 0 0"; return; }
+        if command -v jq >/dev/null 2>&1; then
+            jq -r '(.data // []) | "\(map(.octets_from_client // 0) | add // 0) \(map(.octets_to_client // 0) | add // 0) \(map(.current_connections // 0) | add // 0)"' <<< "$_mj" 2>/dev/null && return
+        fi
         echo "$(_json_sum_field "$_mj" octets_from_client) $(_json_sum_field "$_mj" octets_to_client) $(_json_sum_field "$_mj" current_connections)"
         return
     fi
@@ -1001,14 +1010,14 @@ _traffic_json_reanimator() {
         done < <(_target_section_pairs "access.users" 2>/dev/null)
         # Уникальные адреса есть только у API — метрики их не считают.
         local _json _au _aen _ac _aips _aoct
-        if _json=$(_get_telemt_users_json 2>/dev/null); then
+        if _json=$(_get_telemt_users_json "" --no-links --no-ips 2>/dev/null); then
             while IFS='|' read -r _au _aen _ac _aips _aoct; do
                 [ -n "$_au" ] && _IPS["$_au"]="${_aips:-0}"
             done <<< "$(_target_user_stats "$_json")"
         fi
     else
         local _json _u _en _c _ips _oct
-        if _json=$(_get_telemt_users_json 2>/dev/null); then
+        if _json=$(_get_telemt_users_json "" --no-links --no-ips 2>/dev/null); then
             while IFS='|' read -r _u _en _c _ips _oct; do
                 [ -z "$_u" ] && continue
                 _CONNS["$_u"]="${_c:-0}"; _IPS["$_u"]="${_ips:-0}"
@@ -1382,7 +1391,7 @@ _health_check_reanimator() {
 
     # API управления цели
     local _json _rc
-    _json=$(_get_telemt_users_json 2>/dev/null); _rc=$?
+    _json=$(_get_telemt_users_json "" --no-links --no-ips 2>/dev/null); _rc=$?
     if [ $_rc -eq 0 ]; then
         local _act _dis
         _act=$(_json_count_bool_field "$_json" "enabled" "true")

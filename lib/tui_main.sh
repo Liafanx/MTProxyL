@@ -22,6 +22,8 @@ show_main_menu() {
         show_banner
 
         local _running=false
+        _RUNNING_CACHE=""
+        _RUNNING_CACHE_OK=1
         is_proxy_running && _running=true
         local _reanimator="false"
         [ "${MTPROXYL_MODE:-manager}" = "reanimator" ] && _reanimator="true"
@@ -32,6 +34,10 @@ show_main_menu() {
             local up_secs; up_secs=$(get_proxy_uptime)
             uptime_str=$(format_duration "$up_secs")
             if [ "$_reanimator" != "true" ]; then
+                # Прогреваем кэш метрик и API mtdd без сабшелла — дальше
+                # flush_traffic_to_disk, get_persistent_stats и _engine_unique_ips
+                # переиспользуют один и тот же снимок без повторных запросов.
+                _fetch_metrics >/dev/null 2>&1 || true
                 flush_traffic_to_disk 2>/dev/null || true
                 read -r t_in t_out conns <<< "$(get_persistent_stats)"
                 # Уникальные IP считает только API движка: в метриках их нет.
@@ -192,6 +198,8 @@ show_main_menu() {
         # Пункты нумеруются подряд, только цифрами, 0 — выход. Набор
         # пунктов зависит от режима: в reanimator скрыто всё, что требует
         # владения конфигом/движком цели, поэтому нумерация своя.
+        _RUNNING_CACHE_OK=0
+        _RUNNING_CACHE=""
         local choice
         if [ "$_reanimator" = "true" ] && [ "${TOOLS_ONLY:-false}" = "true" ]; then
             # Только то, что не требует движка. Пункты про пользователей,

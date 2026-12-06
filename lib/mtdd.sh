@@ -542,7 +542,7 @@ def cmd_probe(cfg):
 def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None):
     # Пользователи в форме /v1/users telemt: их разбирают _target_user_stats,
     # _target_links_ipv4, _target_user_ip_lists и панель.
-    if full is None:
+    if want_ips and full is None:
         full = full_api(cfg)
     lst, rev = users_doc(cfg)
     fast = local_links(cfg, lst, rev) if want_links else {}
@@ -968,6 +968,9 @@ _mtdd_execstart_argv() {
 }
 
 mtdd_bin() {
+    if [ "$MTDD_UNIT" = "${MTDD_MGR_SERVICE:-}.service" ] && [ -x "${MTDD_MGR_BIN:-}" ]; then
+        echo "$MTDD_MGR_BIN"; return
+    fi
     local _b; _b=$(_mtdd_execstart_argv | awk '{print $1}')
     [ -n "$_b" ] && [ -x "$_b" ] && { echo "$_b"; return; }
     echo "$MTDD_BIN_DEFAULT"
@@ -978,6 +981,9 @@ _mtdd_config_from_unit() {
 }
 
 mtdd_env_file() {
+    if [ "$MTDD_UNIT" = "${MTDD_MGR_SERVICE:-}.service" ] && [ -f "${MTDD_MGR_ENV:-}" ]; then
+        echo "$MTDD_MGR_ENV"; return
+    fi
     local _f
     _f=$(systemctl show "$MTDD_UNIT" -p EnvironmentFiles --value 2>/dev/null | awk '{print $1}' | head -1)
     _f="${_f#-}"
@@ -1272,7 +1278,26 @@ _mtdd_media_parse_burst() {
 }
 
 mtdd_media_status_json() {
-    local _out
+    local _cfg="${DETECTED_CONFIG_PATH:-$MTDD_CONFIG_DEFAULT}" _out
+    # Быстрый разбор через jq без запуска python3 и systemctl show (~5 мс вместо ~300 мс).
+    if [ -r "$_cfg" ] && command -v jq >/dev/null 2>&1; then
+        _out=$(jq -c '
+            def posint($v; $d): if ($v | type) == "number" and ($v | floor) == $v and $v >= 0 then $v else $d end;
+            def norm_dir($obj; $fbu; $fbt):
+                (if ($obj | type) == "object" then $obj else {} end) as $d |
+                {
+                    user_kbps: posint($d.user_kbps; posint($fbu; 0)),
+                    total_kbps: posint($d.total_kbps; posint($fbt; 0)),
+                    burst_kib: posint($d.burst_kib; 0),
+                    dcs: (if ($d.dcs | type) == "array" then [$d.dcs[] | select(type == "number" and floor == . and . >= -5 and . <= -1)] else [] end)
+                };
+            (if (.shaping | type) == "object" then .shaping else {} end) as $sh |
+            (($sh.media_download | type) == "object") as $has_dl |
+            norm_dir(if $has_dl then $sh.media_download else {} end; if $has_dl then 0 else .media_user_rate_kbps end; if $has_dl then 0 else .media_total_rate_kbps end) as $dl |
+            norm_dir($sh.media_upload; 0; 0) as $ul |
+            {available: true, user_kbps: $dl.user_kbps, total_kbps: $dl.total_kbps, download: $dl, upload: $ul}
+        ' "$_cfg" 2>/dev/null) && [ -n "$_out" ] && { printf '%s\n' "$_out"; return 0; }
+    fi
     if _out=$(_mtdd_py media-status 2>/dev/null) && [ -n "$_out" ]; then
         printf '%s\n' "$_out"
         return 0

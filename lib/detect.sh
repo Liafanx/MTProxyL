@@ -303,11 +303,27 @@ _telemt_api_probe_code() {
 # Коды: 0 — успех, 2 — API выключен в конфиге, 3 — включён, но не отвечает,
 # 4 — отвечает, но отклонил авторизацию ([server.api] auth_header).
 _get_telemt_users_json() {
-    local _cfg="${1:-$DETECTED_CONFIG_PATH}"
+    local _cfg="" _no_links=0 _no_ips=0
+    local -a _mtdd_flags=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --no-links) _no_links=1; _mtdd_flags+=("$1") ;;
+            --no-ips)   _no_ips=1; _mtdd_flags+=("$1") ;;
+            *) [ -z "$_cfg" ] && _cfg="$1" ;;
+        esac
+        shift
+    done
+    [ -n "$_cfg" ] || _cfg="$DETECTED_CONFIG_PATH"
     if _is_mtdd_cfg "$_cfg"; then
         # Тот же документ, что у telemt: его разбирают ссылки и статистика.
+        local _now="${EPOCHSECONDS:-$(date +%s)}"
+        if [ "$_no_links" = 1 ] && [ "$_no_ips" = 1 ] \
+           && [ -n "${_MTDD_USERS_FAST_CACHE:-}" ] \
+           && [ $(( _now - ${_MTDD_USERS_FAST_CACHE_AGE:-0} )) -lt 2 ]; then
+            echo "$_MTDD_USERS_FAST_CACHE"; return 0
+        fi
         local _mj _mrc
-        _mj=$(_mtdd_py users-telemt 2>/dev/null); _mrc=$?
+        _mj=$(_mtdd_py users-telemt "${_mtdd_flags[@]}" 2>/dev/null); _mrc=$?
         case "$_mrc" in
             0) echo "$_mj"; return 0 ;;
             2) return 2 ;;
@@ -437,7 +453,7 @@ _target_links_ipv4() {
 # и после настройки selfmask, когда домен/маскировка поменялись.
 show_target_links_ipv4() {
     local _json _rc
-    _json=$(_get_telemt_users_json 2>/dev/null); _rc=$?
+    _json=$(_get_telemt_users_json "" --no-ips 2>/dev/null); _rc=$?
     if [ $_rc -ne 0 ]; then
         log_warn "Ссылки недоступны: $(_telemt_api_unavailable_reason)"
         if ! _target_is_mtdd; then
@@ -589,7 +605,7 @@ _engine_config_path() {
 # поэтому в режиме менеджера без этого вызова колонка всегда была нулевой.
 _engine_user_stats() {
     local _json
-    _json=$(_get_telemt_users_json "$(_engine_config_path)" 2>/dev/null) || return 1
+    _json=$(_get_telemt_users_json "$(_engine_config_path)" --no-links --no-ips 2>/dev/null) || return 1
     _target_user_stats "$_json"
 }
 
@@ -597,7 +613,7 @@ _engine_user_stats() {
 # Ненулевой код возврата = API недоступен, показывать «н/д», а не ноль.
 _engine_unique_ips() {
     local _json
-    _json=$(_get_telemt_users_json "$(_engine_config_path)" 2>/dev/null) || return 1
+    _json=$(_get_telemt_users_json "$(_engine_config_path)" --no-links --no-ips 2>/dev/null) || return 1
     _json_sum_field "$_json" "active_unique_ips"
 }
 
@@ -712,7 +728,7 @@ _wait_target_links() {
     local _timeout="${1:-15}" _i=0 _json
     _telemt_api_enabled || return 1
     while [ "$_i" -lt "$_timeout" ]; do
-        _json=$(_get_telemt_users_json 2>/dev/null) \
+        _json=$(_get_telemt_users_json "" --no-ips 2>/dev/null) \
             && [ -n "$(_target_links_ipv4 "$_json")" ] && {
                 [ "$_i" -gt 0 ] && echo ""
                 return 0
@@ -733,7 +749,7 @@ _wait_target_api() {
     local _timeout="${1:-8}" _i=0
     _telemt_api_enabled || return 1
     while [ "$_i" -lt "$_timeout" ]; do
-        if _get_telemt_users_json >/dev/null 2>&1; then
+        if _get_telemt_users_json "" --no-links --no-ips >/dev/null 2>&1; then
             [ "$_i" -gt 0 ] && echo ""
             return 0
         fi
@@ -781,7 +797,7 @@ fetch_target_stats() {
     TARGET_STATS_DISABLED=0
     TARGET_STATS_IPS=0
     local _json
-    _json=$(_get_telemt_users_json) || return 1
+    _json=$(_get_telemt_users_json "" --no-links --no-ips) || return 1
     TARGET_STATS_OCTETS=$(_json_sum_field "$_json" "total_octets")
     TARGET_STATS_CONNS=$(_json_sum_field "$_json" "current_connections")
     TARGET_STATS_IPS=$(_json_sum_field "$_json" "active_unique_ips")

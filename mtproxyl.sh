@@ -127,7 +127,6 @@ cli_main() {
                 load_settings
                 load_secrets
                 load_upstreams
-                load_nft_settings
                 load_detect_settings
                 if [ "${MTPROXYL_MODE:-manager}" = "reanimator" ]; then
                     detect_telemt || true
