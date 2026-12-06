@@ -1,22 +1,27 @@
-import { Pencil, Trash2, RotateCcw, Power, PowerOff } from 'lucide-react';
+import { Pencil, Trash2, RotateCcw, Power, PowerOff, CalendarClock, Globe, Activity } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { cn } from '@/lib/utils';
+import { cn, formatBytes } from '@/lib/utils';
 import { QuotaBar } from '@/components/QuotaBar';
 import { ProxyLinkButtons, type ProxyLinkGroup } from '@/components/ProxyLinkButtons';
 
 export interface UserCardProps {
   username: string;
   detailHref: string;
+  /** Состояние навигации (откуда пришли), чтобы кнопка «Назад» возвращала на ту же страницу списка. */
+  detailState?: { from?: string };
   connections: number;
   activeUniqueIps: number;
+  maxUniqueIps?: number;
   totalTraffic: number;
   /** Накопленное за всё время (переживает рестарт); undefined — MTProxyL об этом пользователе не знает. */
   accumulatedTraffic?: number;
   online: boolean;
   /** Выключен в MTProxyL: без ссылки на подробности, с кнопкой «Включить». */
   disabled?: boolean;
+  notes?: string;
   expiration?: string;
   links?: ProxyLinkGroup[];
+  linksPending?: boolean;
   quotaUsed?: number;
   quotaLimit?: number;
   onEdit?: () => void;
@@ -45,23 +50,21 @@ function initials(name: string): string {
   return name.split(/[\s_-]+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  return `${(bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0)} ${units[i]}`;
-}
-
 export function UserCard({
   username,
   detailHref,
+  detailState,
   connections,
   activeUniqueIps,
+  maxUniqueIps,
   totalTraffic,
   accumulatedTraffic,
   online,
   disabled,
+  notes,
+  expiration,
   links,
+  linksPending,
   quotaUsed,
   quotaLimit,
   onEdit,
@@ -70,119 +73,175 @@ export function UserCard({
   onResetQuota,
   className,
 }: UserCardProps) {
+  const expDate = expiration ? new Date(expiration) : null;
+  const expValid = expDate && !Number.isNaN(expDate.getTime());
+  const expSoon = expValid && expDate.getTime() - Date.now() < 3 * 86400 * 1000;
+
   return (
     <div
       className={cn(
-        'bg-surface border border-border rounded-lg p-3 flex items-start gap-3',
-        'hover:border-border-hi hover:bg-surface-hover transition-colors',
-        disabled && 'opacity-60',
+        'bg-surface border border-border rounded-xl p-3.5 flex flex-col gap-2.5',
+        'hover:border-border-hi transition-colors',
+        online && !disabled && 'border-status-ok/35',
+        disabled && 'opacity-65',
         className,
       )}
     >
-      {/* Avatar */}
-      <div className="relative shrink-0">
-        <span
-          className={cn(
-            'inline-flex items-center justify-center rounded-full h-9 w-9 text-xs font-mono font-semibold',
-            colorFromName(username),
+      {/* Верхняя строка: аватар + имя/статус слева, компактные действия справа */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="relative shrink-0">
+            <span
+              className={cn(
+                'inline-flex items-center justify-center rounded-full h-9 w-9 text-xs font-mono font-semibold',
+                colorFromName(username),
+              )}
+            >
+              {initials(username)}
+            </span>
+            <span
+              className={cn(
+                'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface',
+                disabled ? 'bg-text-secondary/30' : online ? 'bg-status-ok' : 'bg-text-secondary/40',
+              )}
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {disabled ? (
+                <span className="text-[14.5px] font-semibold text-text-primary truncate">{username}</span>
+              ) : (
+                <Link
+                  to={detailHref}
+                  state={detailState}
+                  className="text-[14.5px] font-semibold text-accent hover:underline truncate"
+                >
+                  {username}
+                </Link>
+              )}
+              {disabled ? (
+                <span className="rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none shrink-0 bg-surface-2 text-text-secondary">
+                  выкл
+                </span>
+              ) : (
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-mono leading-none shrink-0 tabular-nums',
+                    online
+                      ? 'bg-status-ok/15 text-status-ok'
+                      : 'bg-surface-2 text-text-secondary',
+                  )}
+                  title="Активные соединения"
+                >
+                  <span className={cn('h-1.5 w-1.5 rounded-full', online ? 'bg-status-ok' : 'bg-text-secondary/40')} />
+                  {connections}
+                </span>
+              )}
+            </div>
+            {notes && (
+              <p className="text-xs text-text-secondary truncate mt-0.5" title={notes}>
+                {notes}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Компактные иконки действий в правом верхнем углу */}
+        <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5">
+          {onResetQuota && (
+            <button
+              type="button"
+              onClick={onResetQuota}
+              className="h-8 w-8 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
+              title="Сбросить квоту"
+              aria-label="Сбросить квоту"
+            >
+              <RotateCcw size={15} />
+            </button>
           )}
-        >
-          {initials(username)}
-        </span>
-        <span
-          className={cn(
-            'absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface',
-            online ? 'bg-status-ok' : 'bg-text-secondary/40',
+          {onToggle && (
+            <button
+              type="button"
+              onClick={onToggle}
+              className="h-8 w-8 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
+              title={disabled ? 'Включить' : 'Выключить'}
+              aria-label={disabled ? 'Включить' : 'Выключить'}
+            >
+              {disabled ? <Power size={15} /> : <PowerOff size={15} />}
+            </button>
           )}
-        />
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="h-8 w-8 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors flex items-center justify-center"
+              title="Изменить"
+              aria-label="Изменить"
+            >
+              <Pencil size={15} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            className="h-8 w-8 rounded-lg text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors flex items-center justify-center"
+            title="Удалить"
+            aria-label="Удалить"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1">
-          {disabled ? (
-            <span className="text-sm font-medium text-text-primary truncate">{username}</span>
-          ) : (
-            <Link to={detailHref} className="text-sm font-medium text-accent hover:underline truncate">
-              {username}
-            </Link>
-          )}
-          {disabled && (
-            <span className="rounded-full px-1.5 py-0.5 text-[10px] leading-none shrink-0 bg-surface-hover text-text-secondary">
-              выкл
-            </span>
-          )}
+      {/* Метрики на всю ширину карточки — без разрыва чисел и единиц */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-2/60 px-2.5 py-1.5 text-xs text-text-secondary tabular-nums">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap" title="Трафик за текущую сессию">
+          <Activity size={12} className="text-text-muted shrink-0" />
+          <span className="text-text-primary font-medium">{formatBytes(totalTraffic)}</span>
+        </span>
+        {accumulatedTraffic !== undefined && (
+          <span className="inline-flex items-center gap-1 whitespace-nowrap" title="Накоплено за всё время">
+            <span className="text-text-muted">Σ</span>
+            <span>{formatBytes(accumulatedTraffic)}</span>
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1 whitespace-nowrap" title="Активные уникальные IP">
+          <Globe size={12} className="text-text-muted shrink-0" />
+          <span>
+            {activeUniqueIps}
+            {maxUniqueIps != null && maxUniqueIps > 0 ? ` / ${maxUniqueIps}` : ''} IP
+          </span>
+        </span>
+        {expValid && (
           <span
             className={cn(
-              'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none shrink-0',
-              online
-                ? 'bg-status-ok/10 text-status-ok'
-                : 'bg-surface-hover text-text-secondary',
+              'inline-flex items-center gap-1 whitespace-nowrap',
+              expSoon && 'text-status-warn font-medium',
             )}
+            title="Срок действия"
           >
-            <span className={cn('h-1.5 w-1.5 rounded-full', online ? 'bg-status-ok' : 'bg-text-secondary/40')} />
-            {connections}
+            <CalendarClock size={12} className="shrink-0" />
+            <span>до {expDate.toLocaleDateString()}</span>
           </span>
-        </div>
+        )}
+      </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-text-secondary">
-          <span>{formatBytes(totalTraffic)}</span>
-          {accumulatedTraffic !== undefined && (
-            <span title="Накоплено за всё время">Σ {formatBytes(accumulatedTraffic)}</span>
-          )}
-          {activeUniqueIps > 0 && <span>{activeUniqueIps} IP</span>}
-        </div>
+      {/* Квота */}
+      {quotaLimit !== undefined && quotaLimit > 0 && quotaUsed !== undefined && (
+        <QuotaBar used={quotaUsed} limit={quotaLimit} />
+      )}
 
-        {links && links.length > 0 && (
-          <div className="mt-2">
+      {/* Ссылки на всю ширину карточки */}
+      {!disabled && (
+        linksPending ? (
+          <div className="text-xs text-text-secondary">Загрузка ссылок…</div>
+        ) : links && links.length > 0 ? (
+          <div className="pt-1 border-t border-border/60">
             <ProxyLinkButtons links={links} />
           </div>
-        )}
-
-        {quotaLimit !== undefined && quotaLimit > 0 && quotaUsed !== undefined && (
-          <div className="mt-2">
-            <QuotaBar used={quotaUsed} limit={quotaLimit} />
-          </div>
-        )}
-      </div>
-
-      {/* Actions */}
-      <div className="flex items-center gap-1 shrink-0">
-        {onResetQuota && (
-          <button
-            onClick={onResetQuota}
-            className="p-2.5 text-text-secondary hover:text-accent hover:bg-surface-hover rounded-lg transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
-            title="Сбросить квоту"
-          >
-            <RotateCcw size={14} />
-          </button>
-        )}
-        {onToggle && (
-          <button
-            onClick={onToggle}
-            className="p-2.5 text-text-secondary hover:text-accent hover:bg-surface-hover rounded-lg transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
-            title={disabled ? 'Включить' : 'Выключить'}
-          >
-            {disabled ? <Power size={14} /> : <PowerOff size={14} />}
-          </button>
-        )}
-        {onEdit && (
-          <button
-            onClick={onEdit}
-            className="p-2.5 text-text-secondary hover:text-text-primary hover:bg-surface-hover rounded-lg transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
-            title="Изменить"
-          >
-            <Pencil size={14} />
-          </button>
-        )}
-        <button
-          onClick={onDelete}
-          className="p-2.5 text-text-secondary hover:text-danger hover:bg-danger/10 rounded-lg transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
-          title="Удалить"
-        >
-          <Trash2 size={14} />
-        </button>
-      </div>
+        ) : null
+      )}
     </div>
   );
 }

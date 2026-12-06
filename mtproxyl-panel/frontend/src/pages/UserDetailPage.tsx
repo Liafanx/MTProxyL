@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useLocation, Link } from 'react-router-dom';
 import { Header } from '@/components/layout/Header';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { TrafficHistoryCard } from '@/components/TrafficHistoryCard';
@@ -13,7 +13,7 @@ import {
 import { usePolling } from '@/hooks/usePolling';
 import { useQuota, resetUserQuota } from '@/hooks/useQuota';
 import { telemt, panelApi, mtproxylUsersApi, ApiError, type MtproxylUserIP } from '@/lib/api';
-import { mergeUserStats } from './usersPage.helpers';
+import { mergeUserStats, USERS_BACK_URL_KEY } from './usersPage.helpers';
 import { formatBytes } from '@/lib/utils';
 import {
   ArrowLeft, ChevronDown, ChevronRight, Search, AlertTriangle, RotateCcw,
@@ -309,6 +309,18 @@ function CollapsibleSection({ title, count, defaultOpen, children }: {
 
 export function UserDetailPage() {
   const { username } = useParams<{ username: string }>();
+  const location = useLocation();
+  const backToUsers = useMemo(() => {
+    const fromState = (location.state as { from?: string } | null)?.from;
+    if (fromState && fromState.startsWith('/users')) return fromState;
+    try {
+      const saved = sessionStorage.getItem(USERS_BACK_URL_KEY);
+      if (saved && saved.startsWith('/users')) return saved;
+    } catch {
+      // ignore
+    }
+    return '/users';
+  }, [location.state]);
   const { data: users, error, loading, refresh } = usePolling<UserInfo[]>(
     () => telemt.get('/v1/users'),
     10000
@@ -414,7 +426,7 @@ export function UserDetailPage() {
 
       <div className="p-4 lg:p-6 space-y-4">
         <Link
-          to="/users"
+          to={backToUsers}
           className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary transition-colors"
         >
           <ArrowLeft size={14} />

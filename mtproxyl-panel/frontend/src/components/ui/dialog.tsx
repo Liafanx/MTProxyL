@@ -23,7 +23,9 @@ function Dialog({ open, onClose, children }: DialogProps) {
     if (!open) return
     const previouslyFocused = document.activeElement as HTMLElement | null
     const panel = panelRef.current
-    panel?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+    // Фокусируем контейнер диалога, а не первый input — иначе на мобильных
+    // при открытии формы редактирования сразу выпрыгивает экранная клавиатура.
+    panel?.focus({ preventScroll: true })
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
 
@@ -38,7 +40,7 @@ function Dialog({ open, onClose, children }: DialogProps) {
       if (focusable.length === 0) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
         e.preventDefault()
         last.focus()
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -59,7 +61,7 @@ function Dialog({ open, onClose, children }: DialogProps) {
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center lg:items-center">
       <div className="absolute inset-0 bg-scrim/60" onClick={onClose} aria-hidden="true" />
-      <div ref={panelRef} role="dialog" aria-modal="true" className="relative z-50 flex w-full justify-center lg:m-4 lg:w-auto">
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" className="relative z-50 flex w-full justify-center outline-none lg:m-4 lg:w-auto">
         {children}
       </div>
     </div>,

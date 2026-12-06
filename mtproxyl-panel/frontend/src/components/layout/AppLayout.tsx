@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { Sidebar, BottomNav } from './Sidebar';
 import { Shell } from './Shell';
 import { EngineGuardedOutlet } from './EngineGuardedOutlet';
@@ -13,12 +13,23 @@ import { activePanelBackgroundURL } from '@/lib/api';
 export function AppLayout() {
   const { username, loading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { pathname } = useLocation();
+  const navigationType = useNavigationType();
   // Показываем на всех страницах, а не только на дашборде: несоответствие
   // адреса API одинаково искажает и пользователей, и телеметрию, и статус.
   const { apiMismatch } = useMtproxyl();
   const { branding } = useBranding();
   const { layout } = useNavLayout();
   const backgroundURL = activePanelBackgroundURL(branding);
+
+  // При переходе в другой раздел сбрасываем прокрутку наверх, чтобы новая
+  // страница не открывалась внизу на уровне скролла предыдущего раздела.
+  useEffect(() => {
+    if (navigationType === 'POP') return;
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [pathname, navigationType]);
 
   if (loading) {
     return (

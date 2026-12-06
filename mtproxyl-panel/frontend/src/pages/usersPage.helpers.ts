@@ -210,3 +210,76 @@ export function extractSecret(links: UserLinks | undefined): string | undefined 
   if (/^ee[0-9a-fA-F]{32}/.test(secret)) bare = secret.slice(2, 34);
   return /^[0-9a-fA-F]{32}$/.test(bare) ? bare : undefined;
 }
+
+export type UsersSortKey =
+  | 'username'
+  | 'current_connections'
+  | 'active_unique_ips'
+  | 'total_octets'
+  | 'total_bytes'
+  | 'expiration_rfc3339';
+export type UsersSortDir = 'asc' | 'desc';
+export type UsersStatusFilter = 'all' | 'online' | 'active' | 'disabled';
+export type UsersDesktopView = 'table' | 'cards';
+
+export interface UsersListPrefs {
+  sortKey: UsersSortKey;
+  sortDir: UsersSortDir;
+  /** 0 — показывать всех пользователей без разбиения на страницы. */
+  perPage: number;
+  statusFilter: UsersStatusFilter;
+  desktopView: UsersDesktopView;
+}
+
+export const USERS_BACK_URL_KEY = 'mtproxyl-users-back-url';
+const USERS_PREFS_KEY = 'mtproxyl-users-prefs-v1';
+
+const VALID_SORT_KEYS: UsersSortKey[] = [
+  'username',
+  'current_connections',
+  'active_unique_ips',
+  'total_octets',
+  'total_bytes',
+  'expiration_rfc3339',
+];
+const VALID_PER_PAGE = [10, 25, 50, 100, 0];
+const VALID_STATUS: UsersStatusFilter[] = ['all', 'online', 'active', 'disabled'];
+
+export const DEFAULT_USERS_PREFS: UsersListPrefs = {
+  sortKey: 'username',
+  sortDir: 'asc',
+  perPage: 25,
+  statusFilter: 'all',
+  desktopView: 'table',
+};
+
+export function loadUsersPrefs(): UsersListPrefs {
+  try {
+    const raw = localStorage.getItem(USERS_PREFS_KEY);
+    if (!raw) return DEFAULT_USERS_PREFS;
+    const p = JSON.parse(raw) as Partial<UsersListPrefs>;
+    return {
+      sortKey: VALID_SORT_KEYS.includes(p.sortKey as UsersSortKey)
+        ? (p.sortKey as UsersSortKey)
+        : DEFAULT_USERS_PREFS.sortKey,
+      sortDir: p.sortDir === 'desc' ? 'desc' : 'asc',
+      perPage: VALID_PER_PAGE.includes(Number(p.perPage))
+        ? Number(p.perPage)
+        : DEFAULT_USERS_PREFS.perPage,
+      statusFilter: VALID_STATUS.includes(p.statusFilter as UsersStatusFilter)
+        ? (p.statusFilter as UsersStatusFilter)
+        : DEFAULT_USERS_PREFS.statusFilter,
+      desktopView: p.desktopView === 'cards' ? 'cards' : 'table',
+    };
+  } catch {
+    return DEFAULT_USERS_PREFS;
+  }
+}
+
+export function saveUsersPrefs(prefs: UsersListPrefs): void {
+  try {
+    localStorage.setItem(USERS_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Без localStorage продолжаем работу в рамках сессии.
+  }
+}

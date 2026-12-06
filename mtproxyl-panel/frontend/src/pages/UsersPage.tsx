@@ -13,16 +13,24 @@ import {
 import { usePolling } from '@/hooks/usePolling';
 import { telemt, panelApi, ApiError, mtproxylUsersApi, mtproxylApi } from '@/lib/api';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
-import { Link } from 'react-router-dom';
-import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Search, ChevronLeft, ChevronRight, RotateCcw, ArrowLeftRight, Power, PowerOff } from 'lucide-react';
+import { Link, useSearchParams, useLocation } from 'react-router-dom';
+import {
+  Plus, Pencil, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Search, X,
+  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw,
+  ArrowLeftRight, Power, PowerOff, LayoutGrid, Table as TableIcon,
+} from 'lucide-react';
 import { UsersTransfer } from '@/components/UsersTransfer';
-import { formatBytes } from '@/lib/utils';
+import { cn, formatBytes } from '@/lib/utils';
 import { useQuota, resetUserQuota, type QuotaEntry } from '@/hooks/useQuota';
 import { QuotaBar } from '@/components/QuotaBar';
-import { buildProxyLinks, disabledOnlyUsers, extractSecret, loadWebLinkConfig, mergeUserStats, saveWebLinkConfig, type UserLinks, type UserStats, type WebLinkConfig } from './usersPage.helpers';
+import {
+  buildProxyLinks, disabledOnlyUsers, extractSecret, loadWebLinkConfig, mergeUserStats,
+  saveWebLinkConfig, loadUsersPrefs, saveUsersPrefs, USERS_BACK_URL_KEY,
+  type UserLinks, type UserStats, type WebLinkConfig,
+  type UsersSortKey, type UsersStatusFilter, type UsersDesktopView,
+} from './usersPage.helpers';
 
-type SortKey = 'username' | 'current_connections' | 'active_unique_ips' | 'total_octets' | 'total_bytes' | 'expiration_rfc3339';
-type SortDir = 'asc' | 'desc';
+type SortKey = UsersSortKey;
 
 interface UserInfo {
   username: string;
@@ -137,29 +145,107 @@ export function UsersPage() {
   }, [users, mtproxylUsers]);
   const { quotaByUser, supported: quotaSupported, refresh: refreshQuota } = useQuota(10000);
 
-  const [sortKey, setSortKey] = useState<SortKey>('username');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(25);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const [prefs, setPrefs] = useState(loadUsersPrefs);
+  const { sortKey, sortDir, perPage, statusFilter, desktopView } = prefs;
 
-  const toggleSort = useCallback((key: SortKey) => {
-    setSortKey((prev) => {
-      if (prev === key) {
-        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-        return key;
-      }
-      setSortDir('asc');
-      return key;
+  const updatePrefs = useCallback((patch: Partial<typeof prefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveUsersPrefs(next);
+      return next;
     });
   }, []);
 
+  const urlSearch = searchParams.get('q') ?? '';
+  const [search, setSearch] = useState(urlSearch);
+  useEffect(() => {
+    setSearch((prev) => (prev === urlSearch ? prev : urlSearch));
+  }, [urlSearch]);
+  const rawPage = Number(searchParams.get('page') ?? '1');
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+
+  const setUrlParams = useCallback((nextPage: number, nextSearch: string) => {
+    const params = new URLSearchParams(searchParams);
+    if (nextPage > 1) params.set('page', String(nextPage));
+    else params.delete('page');
+    if (nextSearch) params.set('q', nextSearch);
+    else params.delete('q');
+    setSearchParams(params, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const setPage = useCallback((updater: number | ((p: number) => number)) => {
+    const next = typeof updater === 'function' ? updater(page) : updater;
+    const clamped = Math.max(1, next);
+    if (clamped !== page) {
+      setUrlParams(clamped, search);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [page, search, setUrlParams]);
+
+  const usersListUrl = `${location.pathname}${location.search}`;
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(USERS_BACK_URL_KEY, usersListUrl);
+    } catch {
+      // ignore
+    }
+  }, [usersListUrl]);
+
+  const toggleSort = useCallback((key: SortKey) => {
+    setPrefs((prev) => {
+      const next: typeof prev = prev.sortKey === key
+        ? { ...prev, sortDir: prev.sortDir === 'asc' ? 'desc' : 'asc' }
+        : { ...prev, sortKey: key, sortDir: key === 'username' ? 'asc' : 'desc' };
+      saveUsersPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const setSortKeyDirect = useCallback((key: SortKey) => {
+    setPrefs((prev) => {
+      const next: typeof prev = { ...prev, sortKey: key, sortDir: key === 'username' ? 'asc' : 'desc' };
+      saveUsersPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const toggleSortDir = useCallback(() => {
+    setPrefs((prev) => {
+      const next: typeof prev = { ...prev, sortDir: prev.sortDir === 'asc' ? 'desc' : 'asc' };
+      saveUsersPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const counts = useMemo(() => {
+    let online = 0;
+    let active = 0;
+    let disabled = 0;
+    for (const u of mergedUsers) {
+      if (!u.enabled) disabled++;
+      else {
+        active++;
+        if (u.current_connections > 0) online++;
+      }
+    }
+    return { all: mergedUsers.length, online, active, disabled };
+  }, [mergedUsers]);
+
   const filteredUsers = useMemo(() => {
     if (!users) return [];
-    if (!search.trim()) return mergedUsers;
     const q = search.trim().toLowerCase();
-    return mergedUsers.filter((u) => u.username.toLowerCase().includes(q) || (u.notes ?? '').toLowerCase().includes(q));
-  }, [users, mergedUsers, search]);
+    return mergedUsers.filter((u) => {
+      if (statusFilter === 'online' && (!u.enabled || u.current_connections <= 0)) return false;
+      if (statusFilter === 'active' && !u.enabled) return false;
+      if (statusFilter === 'disabled' && u.enabled) return false;
+      if (q && !u.username.toLowerCase().includes(q) && !(u.notes ?? '').toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [users, mergedUsers, search, statusFilter]);
 
   const sortedUsers = useMemo(() => {
     return [...filteredUsers].sort((a, b) => {
@@ -191,23 +277,33 @@ export function UsersPage() {
     });
   }, [filteredUsers, sortKey, sortDir]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedUsers.length / perPage));
-  const safePage = Math.min(page, totalPages);
+  const showAll = perPage === 0;
+  const totalPages = showAll ? 1 : Math.max(1, Math.ceil(sortedUsers.length / perPage));
+  const safePage = users === null ? page : Math.min(page, totalPages);
   const pagedUsers = useMemo(() => {
+    if (showAll) return sortedUsers;
     const start = (safePage - 1) * perPage;
     return sortedUsers.slice(start, start + perPage);
-  }, [sortedUsers, safePage, perPage]);
+  }, [sortedUsers, safePage, perPage, showAll]);
 
-  // Reset page when search or perPage changes
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
-    setPage(1);
-  }, []);
+    setUrlParams(1, value);
+  }, [setUrlParams]);
+
+  const handleStatusFilterChange = useCallback((value: UsersStatusFilter) => {
+    updatePrefs({ statusFilter: value });
+    if (page !== 1) setUrlParams(1, search);
+  }, [updatePrefs, page, search, setUrlParams]);
 
   const handlePerPageChange = useCallback((value: number) => {
-    setPerPage(value);
-    setPage(1);
-  }, []);
+    updatePrefs({ perPage: value });
+    if (page !== 1) setUrlParams(1, search);
+  }, [updatePrefs, page, search, setUrlParams]);
+
+  const handleDesktopViewChange = useCallback((value: UsersDesktopView) => {
+    updatePrefs({ desktopView: value });
+  }, [updatePrefs]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -404,18 +500,29 @@ export function UsersPage() {
         {error && <ErrorAlert message={error.message} onRetry={refresh} />}
         {actionError && <ErrorAlert message={actionError} />}
 
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
-          <div className="relative flex-1 max-w-sm">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
+        {/* Поиск + действия */}
+        <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
             <input
               type="text"
               placeholder="Поиск пользователей…"
               value={search}
               onChange={(e) => handleSearchChange(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 min-h-[44px] rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-accent/50"
+              className="w-full pl-9 pr-9 py-2 min-h-[42px] rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-accent/50"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => handleSearchChange('')}
+                aria-label="Очистить поиск"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-text-secondary hover:text-text-primary"
+              >
+                <X size={15} />
+              </button>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {quotaSupported && quotaUsers.length > 0 && (
               <Button variant="outline" onClick={() => setResetAllOpen(true)}>
                 <RotateCcw size={16} className="mr-1.5" />
@@ -438,38 +545,105 @@ export function UsersPage() {
           </div>
         </div>
 
-        {mtproxylEnabled && transferOpen && <UsersTransfer onImported={refresh} />}
-
-        {/* Mobile Sort Bar */}
-        <div className="lg:hidden flex items-center justify-between gap-2 bg-surface p-2 sm:p-3 rounded-lg border border-border">
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <span className="text-sm font-medium text-text-secondary whitespace-nowrap">Сортировка:</span>
-            <select
-              value={sortKey}
-              onChange={(e) => toggleSort(e.target.value as SortKey)}
-              aria-label="Сортировка"
-              className="flex-1 min-w-0 min-h-[44px] bg-background text-text-primary rounded-md px-2 py-1.5 text-sm border border-border focus:border-accent focus:outline-none"
-            >
-              <option value="username">Имя</option>
-              <option value="current_connections">Соединения</option>
-              <option value="active_unique_ips">Активные IP</option>
-              <option value="total_octets">Трафик (сессия)</option>
-              <option value="total_bytes">Накоплено</option>
-              <option value="expiration_rfc3339">Срок действия</option>
-            </select>
+        {/* Фильтры статуса + сортировка / переключатель вида */}
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Фильтр по статусу">
+            {(
+              [
+                { id: 'all', label: 'Все', count: counts.all },
+                { id: 'online', label: 'Онлайн', count: counts.online },
+                { id: 'active', label: 'Активные', count: counts.active },
+                ...(counts.disabled > 0 || statusFilter === 'disabled'
+                  ? [{ id: 'disabled' as const, label: 'Выкл', count: counts.disabled }]
+                  : []),
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleStatusFilterChange(tab.id)}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums',
+                    active
+                      ? 'border-accent/50 bg-accent/15 text-accent'
+                      : 'border-border bg-surface text-text-secondary hover:text-text-primary hover:bg-surface-hover',
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  <span className={cn('rounded-full px-1.5 py-0.2 text-[11px]', active ? 'bg-accent/20' : 'bg-surface-2')}>
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-          <button
-            onClick={() => toggleSort(sortKey)}
-            aria-label={sortDir === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
-            title={sortDir === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
-            className="p-2.5 rounded-md border border-border bg-background hover:bg-surface-hover text-text-secondary transition-colors flex-shrink-0"
-          >
-            {sortDir === 'asc' ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
-          </button>
+
+          <div className="flex items-center gap-2">
+            {/* Сортировка: всегда видна на мобилке и в режиме карточек на десктопе */}
+            <div className={cn('flex items-center gap-1.5 flex-1 min-w-0', desktopView === 'table' && 'lg:hidden')}>
+              <select
+                value={sortKey}
+                onChange={(e) => setSortKeyDirect(e.target.value as SortKey)}
+                aria-label="Сортировка"
+                className="flex-1 min-w-0 min-h-[38px] bg-surface text-text-primary rounded-lg px-2.5 py-1.5 text-xs sm:text-sm border border-border focus:border-accent focus:outline-none"
+              >
+                <option value="username">Сортировка: имя</option>
+                <option value="current_connections">Сортировка: соединения</option>
+                <option value="active_unique_ips">Сортировка: активные IP</option>
+                <option value="total_octets">Сортировка: трафик (сессия)</option>
+                <option value="total_bytes">Сортировка: накоплено</option>
+                <option value="expiration_rfc3339">Сортировка: срок действия</option>
+              </select>
+              <button
+                type="button"
+                onClick={toggleSortDir}
+                aria-label={sortDir === 'asc' ? 'Сортировать по убыванию' : 'Сортировать по возрастанию'}
+                title={sortDir === 'asc' ? 'По возрастанию (нажмите для убывания)' : 'По убыванию (нажмите для возрастания)'}
+                className="h-[38px] w-[38px] rounded-lg border border-border bg-surface hover:bg-surface-hover text-text-secondary flex items-center justify-center shrink-0 transition-colors"
+              >
+                {sortDir === 'asc' ? <ArrowUp size={15} /> : <ArrowDown size={15} />}
+              </button>
+            </div>
+
+            {/* Переключатель Таблица / Карточки на десктопе */}
+            <div className="hidden lg:inline-flex items-center rounded-lg border border-border bg-surface p-0.5 shrink-0" role="group" aria-label="Вид списка">
+              <button
+                type="button"
+                onClick={() => handleDesktopViewChange('table')}
+                aria-pressed={desktopView === 'table'}
+                title="Таблица"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  desktopView === 'table' ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:text-text-primary',
+                )}
+              >
+                <TableIcon size={14} />
+                Таблица
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDesktopViewChange('cards')}
+                aria-pressed={desktopView === 'cards'}
+                title="Карточки"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  desktopView === 'cards' ? 'bg-accent/15 text-accent' : 'text-text-secondary hover:text-text-primary',
+                )}
+              >
+                <LayoutGrid size={14} />
+                Карточки
+              </button>
+            </div>
+          </div>
         </div>
 
+        {mtproxylEnabled && transferOpen && <UsersTransfer onImported={refresh} />}
+
         {/* Desktop Table */}
-        <div className="hidden lg:block border border-border rounded-lg overflow-hidden">
+        <div className={cn('border border-border rounded-lg overflow-hidden', desktopView === 'table' ? 'hidden lg:block' : 'hidden')}>
           <div className="overflow-x-auto">
             <Table className="table-fixed min-w-[1320px] [&_th]:whitespace-nowrap [&_td]:tabular-nums">
               <colgroup>
@@ -541,7 +715,7 @@ export function UsersPage() {
                               <Badge variant="outline">выкл</Badge>
                             </span>
                           ) : (
-                            <Link to={`/users/${u.username}`} title={u.username} className="block truncate text-accent hover:underline">{u.username}</Link>
+                            <Link to={`/users/${u.username}`} state={{ from: usersListUrl }} title={u.username} className="block truncate text-accent hover:underline">{u.username}</Link>
                           )}
                           {u.notes && (
                             <span title={u.notes} className="block truncate text-xs font-normal text-text-secondary">{u.notes}</span>
@@ -633,11 +807,14 @@ export function UsersPage() {
           </div>
         </div>
 
-        {/* Mobile Cards */}
-        <div className="lg:hidden space-y-3">
+        {/* Cards (всегда на мобильных/планшетах, на десктопе — в режиме «Карточки») */}
+        <div className={cn(
+          'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3',
+          desktopView === 'table' && 'lg:hidden',
+        )}>
           {pagedUsers.length === 0 ? (
-            <div className="text-center text-text-secondary py-8 bg-surface border border-border rounded-lg">
-              {search ? 'Пользователи не найдены' : 'Пользователи не заданы'}
+            <div className="col-span-full text-center text-text-secondary py-8 bg-surface border border-border rounded-xl">
+              {search || statusFilter !== 'all' ? 'Пользователи не найдены' : 'Пользователи не заданы'}
             </div>
           ) : (
             pagedUsers.map((u) => {
@@ -646,12 +823,17 @@ export function UsersPage() {
                   key={u.username}
                   username={u.username}
                   detailHref={`/users/${u.username}`}
+                  detailState={{ from: usersListUrl }}
                   connections={u.current_connections}
                   activeUniqueIps={u.active_unique_ips}
+                  maxUniqueIps={u.max_unique_ips}
                   totalTraffic={u.total_octets}
                   accumulatedTraffic={u.total_bytes}
                   online={u.current_connections > 0}
                   disabled={!u.enabled}
+                  notes={u.notes}
+                  expiration={u.expiration_rfc3339}
+                  linksPending={linksPending}
                   links={linksPending || !u.enabled ? [] : buildProxyLinks(u.links, webStatus ?? undefined)}
                   onEdit={!u.enabled && !usersOwnedByMtproxyl ? undefined : () => setEditUser(u)}
                   onToggle={mtproxylEnabled
@@ -679,31 +861,60 @@ export function UsersPage() {
               <select
                 value={perPage}
                 onChange={(e) => handlePerPageChange(Number(e.target.value))}
-                className="rounded border border-border bg-surface px-2 py-1 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50"
+                aria-label="Количество пользователей на странице"
+                className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50"
               >
                 {[10, 25, 50, 100].map((n) => (
                   <option key={n} value={n}>{n}</option>
                 ))}
+                <option value={0}>Все</option>
               </select>
-              <span>из {sortedUsers.length}{search && ` (отфильтровано из ${users?.length ?? 0})`}</span>
+              <span className="tabular-nums">
+                из {sortedUsers.length}
+                {(search || statusFilter !== 'all') && ` (всего ${mergedUsers.length})`}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={safePage <= 1}
-                className="p-2.5 rounded border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <span>{safePage} / {totalPages}</span>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={safePage >= totalPages}
-                className="p-2.5 rounded border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
+            {!showAll && totalPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPage(1)}
+                  disabled={safePage <= 1}
+                  aria-label="Первая страница"
+                  className="p-2 rounded-lg border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronsLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={safePage <= 1}
+                  aria-label="Предыдущая страница"
+                  className="p-2 rounded-lg border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span className="px-2 tabular-nums font-medium text-text-primary">{safePage} / {totalPages}</span>
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={safePage >= totalPages}
+                  aria-label="Следующая страница"
+                  className="p-2 rounded-lg border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage(totalPages)}
+                  disabled={safePage >= totalPages}
+                  aria-label="Последняя страница"
+                  className="p-2 rounded-lg border border-border bg-surface hover:bg-surface-hover disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ChevronsRight size={16} />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

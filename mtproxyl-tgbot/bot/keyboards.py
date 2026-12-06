@@ -15,6 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 USERS_PER_PAGE = 8
+TRAFFIC_PER_PAGE = 25
 
 _labels: dict[str, str] = {}
 
@@ -99,6 +100,25 @@ def users_page(users: list[dict], page: int, action: str = "u") -> InlineKeyboar
         tail.button(text="➕ Добавить", callback_data="u:add")
     tail.button(text="⬅️ Меню", callback_data="m:root")
     tail.adjust(2 if action == "u" else 1)
+    kb.attach(tail)
+    return kb.as_markup()
+
+
+def traffic_page(total: int, page: int, per_page: int = TRAFFIC_PER_PAGE) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = max(0, min(page, pages - 1))
+    if pages > 1:
+        nav = InlineKeyboardBuilder()
+        nav.button(text="◀️", callback_data=f"tr:page:{(page - 1) % pages}")
+        nav.button(text=f"{page + 1}/{pages}", callback_data="noop")
+        nav.button(text="▶️", callback_data=f"tr:page:{(page + 1) % pages}")
+        nav.adjust(3)
+        kb.attach(nav)
+    tail = InlineKeyboardBuilder()
+    tail.button(text="🔃 Обновить", callback_data=f"tr:page:{page}")
+    tail.button(text="⬅️ Меню", callback_data="m:root")
+    tail.adjust(2)
     kb.attach(tail)
     return kb.as_markup()
 

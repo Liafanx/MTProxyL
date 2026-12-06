@@ -155,15 +155,20 @@ async def cmd_proxy_restart(message: Message) -> None:
 
 # ── Трафик ───────────────────────────────────────────────────────────────────
 
-async def show_traffic(event: Message | CallbackQuery) -> None:
+async def show_traffic(event: Message | CallbackQuery, page: int = 0) -> None:
     report = await cli.traffic()
-    await render(event, traffic_text(report), kb.back_only())
+    total = len(report.get("users") or [])
+    await render(
+        event,
+        traffic_text(report, page, kb.TRAFFIC_PER_PAGE),
+        kb.traffic_page(total, page, kb.TRAFFIC_PER_PAGE),
+    )
 
 
 @router.message(Command("traffic"))
 async def cmd_traffic(message: Message) -> None:
     try:
-        await show_traffic(message)
+        await show_traffic(message, 0)
     except Exception as exc:
         await report_error(message, exc)
 
@@ -172,7 +177,20 @@ async def cmd_traffic(message: Message) -> None:
 async def cb_traffic(call: CallbackQuery) -> None:
     await ack(call)
     try:
-        await show_traffic(call)
+        await show_traffic(call, 0)
+    except Exception as exc:
+        await report_error(call, exc)
+
+
+@router.callback_query(F.data.startswith("tr:page:"))
+async def cb_traffic_page(call: CallbackQuery) -> None:
+    await ack(call)
+    try:
+        page = int(call.data.split(":")[2])
+    except (IndexError, ValueError):
+        page = 0
+    try:
+        await show_traffic(call, page)
     except Exception as exc:
         await report_error(call, exc)
 

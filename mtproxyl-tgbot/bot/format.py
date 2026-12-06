@@ -231,13 +231,16 @@ def web_link(tg_link: str) -> str:
     return f"https://t.me/proxy?{parts.query}" if parts.query else tg_link
 
 
-def traffic_text(report: dict) -> str:
+def traffic_text(report: dict, page: int = 0, per_page: int = 25) -> str:
     users = report.get("users") or []
     rows = sorted(users, key=lambda u: u.get("total") or 0, reverse=True)
     if not rows:
         return "<b>Трафик по пользователям</b>\n\nДанных пока нет."
 
-    shown = rows[:25]
+    pages = max(1, (len(rows) + per_page - 1) // per_page)
+    page = max(0, min(page, pages - 1))
+    start = page * per_page
+    shown = rows[start:start + per_page]
     table = _table(
         [("", 1, False), ("Имя", 13, False), ("Трафик", 9, True), ("Соед", 4, True), ("IP", 3, True)],
         [
@@ -256,16 +259,19 @@ def traffic_text(report: dict) -> str:
     total_ips = sum(int(u.get("unique_ips") or 0) for u in rows)
     total_bytes = sum(int(u.get("total") or 0) for u in rows)
 
-    lines = ["<b>Трафик по пользователям</b>", table]
+    head = "<b>Трафик по пользователям</b>"
+    if pages > 1:
+        head += f" · стр. {page + 1}/{pages}"
+    lines = [head, table]
     lines.append(
         f"Всего: {human_bytes(total_bytes)} · соединений {total_conns} · адресов {total_ips}"
     )
-    if len(rows) > len(shown):
-        lines.append(f"Показаны {len(shown)} из {len(rows)} по объёму трафика.")
+    if pages > 1:
+        lines.append(f"Показаны {start + 1}–{start + len(shown)} из {len(rows)} по объёму трафика.")
     if report.get("directional"):
         # Первой строкой может стоять сборная «удалённые пользователи» — она в
         # пример по направлениям не годится, это не один человек.
-        top = next((u for u in shown if not u.get("deleted")), None)
+        top = next((u for u in rows if not u.get("deleted")), None)
         if top:
             lines.append(
                 f"<i>{esc(top.get('user', '?'))}: ↓ {human_bytes(top.get('in'))}"
