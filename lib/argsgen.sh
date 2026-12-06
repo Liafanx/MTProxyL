@@ -538,8 +538,7 @@ tui_args_export_menu() {
         echo -e "  ${DIM}Токен Telegram-бота сюда намеренно не добавляется: команда видна на экране и в history.${NC}"
         _argsgen_print_command
 
-        echo -e "  ${DIM}────────────────────────────────────────${NC}"
-        echo ""
+        tui_section "Параметры команды"
         local _i=1 _row _key _label _editable _state
         for _row in "${_AG_ITEMS[@]}"; do
             IFS='|' read -r _key _label _editable <<< "$_row"

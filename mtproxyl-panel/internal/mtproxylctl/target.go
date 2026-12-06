@@ -118,7 +118,7 @@ func validateMediaDir(d MediaDirectionInput) (string, error) {
 		return "", fmt.Errorf("лимит: от 0 до 100000 Мбит/с")
 	}
 	if d.BurstKib != 0 && (d.BurstKib < 16 || d.BurstKib > 1048576) {
-		return "", fmt.Errorf("бёрст: 0 (авто) или от 16 до 1048576 КиБ")
+		return "", fmt.Errorf("объём всплеска (burst): 0 (авто) или от 16 до 1048576 КиБ")
 	}
 	return formatMediaDCs(d.DCs)
 }

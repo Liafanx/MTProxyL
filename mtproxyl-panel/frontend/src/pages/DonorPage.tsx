@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { CopyButton } from '@/components/CopyButton';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
@@ -196,6 +197,17 @@ function StateCard({ status }: { status: DonorStatus }) {
         <Cell label="Пинг до донора" value={status.check.rtt_ms !== null ? `${status.check.rtt_ms} мс` : '—'} />
         <Cell label="Последняя проверка" value={`${checkedAt}${status.check.result ? ` · ${status.check.result}` : ''}`} />
         <Cell label="Интерфейс на доноре" value={status.remote_iface || '—'} />
+        <Cell
+          label="Маскировка I1"
+          value={
+            status.i1_mode === 'quic' ? `QUIC Initial (${status.i1_value || ''})`
+              : status.i1_mode === 'dtls' ? `DTLS 1.2 (${status.i1_value || ''})`
+              : status.i1_mode === 'dns' ? `DNS (${status.i1_value || ''})`
+              : status.i1_mode === 'custom' ? 'Свой CPS'
+              : status.i1_mode === 'off' ? 'Выключена'
+              : 'По умолчанию'
+          }
+        />
         {status.check.error && <Cell label="Причина" value={status.check.error} />}
       </div>
       {status.egress_ip && status.public_ip && status.egress_ip !== status.public_ip && (
@@ -229,6 +241,9 @@ function ControlsCard({
   const [password, setPassword] = useState('');
   const [changingHost, setChangingHost] = useState(false);
   const [newHost, setNewHost] = useState(status.host);
+  const [changingI1, setChangingI1] = useState(false);
+  const [i1Mode, setI1Mode] = useState(status.i1_mode || 'default');
+  const [i1Value, setI1Value] = useState(status.i1_value || '');
   const needRoutes = !status.enabled && status.default_upstreams !== '' && status.engine_mode !== 'manual';
 
   return (
@@ -254,6 +269,9 @@ function ControlsCard({
         <Button size="sm" variant="outline" disabled={locked} onClick={() => setChangingHost((v) => !v)}>
           Сменить адрес
         </Button>
+        <Button size="sm" variant="outline" disabled={locked} onClick={() => setChangingI1((v) => !v)}>
+          Маскировка I1
+        </Button>
         <Button size="sm" variant="outline" disabled={locked} onClick={onReconfigure}>
           {reconfiguring ? 'Скрыть перенастройку' : 'Перенастроить'}
         </Button>
@@ -278,6 +296,38 @@ function ControlsCard({
             <Button size="sm" disabled={locked || !newHost.trim()}
               onClick={() => { setChangingHost(false); onAct(() => donorApi.setHost(newHost.trim())); }}>
               Сохранить
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {changingI1 && (
+        <div className="rounded-md border border-border p-3 space-y-3 text-sm">
+          <div className="text-text-secondary">
+            Маскировка первого пакета AmneziaWG (I1 CPS) применяется только на этом сервере — перенастраивать донор не нужно.
+            Для сетей с белым списком протоколов выберите QUIC Initial или DTLS с нужным доменом.
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={i1Mode} onChange={(e) => setI1Mode(e.target.value)} disabled={locked} className="max-w-xs">
+              <option value="default">По умолчанию (короткая сигнатура)</option>
+              <option value="quic">QUIC Initial с доменом (SNI)</option>
+              <option value="dtls">DTLS 1.2 с доменом (SNI)</option>
+              <option value="dns">DNS-запрос с доменом</option>
+              <option value="custom">Своя строка CPS (&lt;b 0x...&gt;)</option>
+              <option value="off">Выключена (без I1)</option>
+            </Select>
+            {(i1Mode === 'quic' || i1Mode === 'dtls' || i1Mode === 'dns') && (
+              <Input value={i1Value} onChange={(e) => setI1Value(e.target.value)}
+                placeholder="Домен, напр. vk.com или yandex.ru" disabled={locked} className="max-w-xs" />
+            )}
+            {i1Mode === 'custom' && (
+              <Input value={i1Value} onChange={(e) => setI1Value(e.target.value)}
+                placeholder="<b 0x...><r 16><t><c>" disabled={locked} className="min-w-64 flex-1" />
+            )}
+            <Button size="sm"
+              disabled={locked || ((i1Mode === 'quic' || i1Mode === 'dtls' || i1Mode === 'dns' || i1Mode === 'custom') && !i1Value.trim())}
+              onClick={() => { setChangingI1(false); onAct(() => donorApi.setI1(i1Mode, i1Value.trim())); }}>
+              Применить I1
             </Button>
           </div>
         </div>

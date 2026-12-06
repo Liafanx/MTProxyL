@@ -7,35 +7,40 @@ tui_proxy_menu() {
         draw_header "УПРАВЛЕНИЕ ПРОКСИ"
         echo ""
         local _st; is_proxy_running && _st="$(draw_status running)" || _st="$(draw_status stopped)"
-        echo -e "  Статус: ${_st}"
+        echo -e "  ${BOLD}Статус:${NC}    ${_st}"
         local _manager="false"
         [ "${MTPROXYL_MODE:-manager}" = "manager" ] && _manager="true"
         if [ "$_manager" = "true" ]; then
             local _cst; _cst=$(own_container_state 2>/dev/null)
             if engine_is_binary; then
-                echo -e "  Движок:    ${_cst} ${DIM}(${ENGINE_SERVICE}.service)${NC}"
+                echo -e "  ${BOLD}Движок:${NC}    ${_cst} ${DIM}(${ENGINE_SERVICE}.service)${NC}"
             else
-                echo -e "  Контейнер: ${_cst}"
+                echo -e "  ${BOLD}Контейнер:${NC} ${_cst}"
             fi
             if [ "$_cst" != "running" ] && [ "$_cst" != "absent" ]; then
                 local _prob; _prob=$(own_container_problem 2>/dev/null)
-                [ -n "$_prob" ] && echo -e "  ${RED}Проблема:${NC} ${_prob}"
+                [ -n "$_prob" ] && echo -e "  ${RED}Проблема:${NC}  ${_prob}"
             fi
         fi
         echo ""
-        echo -e "  ${DIM}[1]${NC} Запустить"
-        echo -e "  ${DIM}[2]${NC} Остановить"
-        echo -e "  ${DIM}[3]${NC} Перезапустить"
-        echo -e "  ${DIM}[4]${NC} Логи"
-        echo -e "  ${DIM}[5]${NC} Диагностика"
+        tui_section "Управление"
+        echo -e "  ${GREEN}[1]${NC}  Запустить"
+        echo -e "  ${YELLOW}[2]${NC}  Остановить"
+        echo -e "  ${CYAN}[3]${NC}  Перезапустить"
+        echo ""
+        tui_section "Диагностика и обслуживание"
+        echo -e "  ${CYAN}[4]${NC}  Логи"
+        echo -e "  ${CYAN}[5]${NC}  Диагностика"
         if [ "$_manager" = "true" ]; then
             if engine_is_binary; then
-                echo -e "  ${DIM}[6]${NC} Снять службу движка ${DIM}(бинарник и конфиг сохранятся)${NC}"
+                echo -e "  ${RED}[6]${NC}  Снять службу движка ${DIM}(бинарник и конфиг сохранятся)${NC}"
             else
-                echo -e "  ${DIM}[6]${NC} Удалить контейнер ${DIM}(образ и конфиг сохранятся)${NC}"
+                echo -e "  ${RED}[6]${NC}  Удалить контейнер ${DIM}(образ и конфиг сохранятся)${NC}"
             fi
         fi
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) start_target || true; press_any_key ;;

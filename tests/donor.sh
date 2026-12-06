@@ -269,7 +269,62 @@ d = json.loads(sys.argv[1])
 assert d["configured"] and d["stage"] == "ready" and d["host"] == "198.51.100.27", d
 assert d["socks"] == "10.222.3.9:1080" and d["awg_port"] == 47321, d
 assert d["engine_mode"] == "manager" and d["tunnel_up"] is False and d["check"]["rtt_ms"] is None, d
+assert d["i1_mode"] == "default" and d["i1_value"] == "", d
 PY
+
+# Маскировка первого пакета I1 (QUIC / DTLS / DNS / custom / default / off).
+_awg_i1_parse_spec "quic:example.org"
+[ "$_AWG_I1_PARSED_MODE" = quic ] && [ "$_AWG_I1_PARSED_VALUE" = example.org ]
+_sig=$(_awg_i1_build_signature quic example.org)
+grep -q '^I1 = <b 0x' <<< "$_sig"
+_sig_dtls=$(_awg_i1_build_signature dtls example.org)
+grep -q '^I1 = <b 0x16feff' <<< "$_sig_dtls"
+_sig_dns=$(_awg_i1_build_signature dns example.org)
+grep -q '^I1 = <r 2><b 0x01000001000000000000' <<< "$_sig_dns"
+_sig_off=$(_awg_i1_build_signature off "")
+[ -z "$_sig_off" ]
+_sig_cust=$(_awg_i1_build_signature custom "<b 0x1603010005><r 16><t><c>")
+[ "$_sig_cust" = "I1 = <b 0x1603010005><r 16><t><c>" ]
+fails _awg_i1_parse_spec "quic:bad host"
+fails _awg_i1_parse_spec "custom:invalid"
+fails _awg_i1_parse_spec "unknown:example.org"
+# Обновление I1 через donor_set_i1 меняет локальный конфиг и params без касания донора.
+_donor_awg_conf() { echo "$test_dir/mtpdonor.conf"; }
+_donor_awg_key() { echo "$test_dir/mtpdonor.key"; }
+printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n' > "$test_dir/mtpdonor.key"
+cat > "$test_dir/mtpdonor.conf" <<'EOF'
+[Interface]
+PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+Address = 10.222.3.10/30
+MTU = 1280
+Jc = 4
+Jmin = 40
+Jmax = 70
+S1 = 20
+S2 = 30
+S3 = 40
+S4 = 50
+H1 = 100001
+H2 = 100002
+H3 = 100003
+H4 = 100004
+
+[Peer]
+PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=
+Endpoint = 198.51.100.27:47321
+AllowedIPs = 10.222.3.9/32
+EOF
+DONOR_ENABLED=false; donor_save
+donor_set_i1 "quic:example.org" >/dev/null
+donor_load
+[ "$DONOR_I1_MODE" = quic ] && [ "$DONOR_I1_VALUE" = example.org ]
+grep -q '^I1 = <b 0x' "$(_donor_awg_conf)"
+donor_set_i1 "off" >/dev/null
+donor_load
+[ "$DONOR_I1_MODE" = off ] && ! grep -q '^I1 =' "$(_donor_awg_conf)"
+donor_set_i1 "default" >/dev/null
+donor_load
+[ "$DONOR_I1_MODE" = default ] && grep -q '^I1 =' "$(_donor_awg_conf)"
 
 # Хук DKMS: макросы udp_tunnel зависят от заголовков ядра, повторный запуск
 # ничего не дублирует, чужие исходники не ломает.

@@ -714,6 +714,13 @@ draw_header() {
     echo -e "  ${DIM}$(_repeat '─' $((${#title} + 2)))${NC}"
 }
 
+tui_section() {
+    local title="$1" width="${2:-49}" pad
+    pad=$(( width - ${#title} - 4 ))
+    [ "$pad" -lt 3 ] && pad=3
+    echo -e "  ${DIM}── ${title} $(_repeat '─' "$pad")${NC}"
+}
+
 draw_status() {
     local status="$1" label="${2:-}"
     case "$status" in

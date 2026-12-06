@@ -43,14 +43,19 @@ tui_mtdd_mgr_engine_menu() {
         echo -e "  ${BOLD}Бинарник:${NC}  ${MTDD_MGR_BIN} ${DIM}(из релизов ${MTDD_REPO})${NC}"
         echo -e "  ${BOLD}Служба:${NC}    ${MTDD_MGR_SERVICE}.service"
         echo ""
-        echo -e "  ${DIM}[1]${NC} Список версий mtdd"
-        echo -e "  ${DIM}[2]${NC} Установить версию mtdd"
-        echo -e "  ${DIM}[3]${NC} Откатить на предыдущую сборку"
-        echo -e "  ${DIM}[4]${NC} Экспертные параметры mtdd"
-        echo -e "  ${DIM}[5]${NC} Медиа-лимиты mtdd"
-        echo -e "  ${DIM}[6]${NC} Сменить движок на telemt ${DIM}(ключи и ссылки сохранятся)${NC}"
-        echo -e "  ${DIM}[7]${NC} Сетевая оптимизация mtdd"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Версии и сборки"
+        echo -e "  ${CYAN}[1]${NC}  Список версий mtdd"
+        echo -e "  ${GREEN}[2]${NC}  Установить версию mtdd"
+        echo -e "  ${YELLOW}[3]${NC}  Откатить на предыдущую сборку"
+        echo ""
+        tui_section "Параметры и движок"
+        echo -e "  ${CYAN}[4]${NC}  Экспертные параметры mtdd"
+        echo -e "  ${CYAN}[5]${NC}  Медиа-лимиты mtdd"
+        echo -e "  ${CYAN}[7]${NC}  Сетевая оптимизация mtdd"
+        echo -e "  ${YELLOW}[6]${NC}  Сменить движок на telemt   ${DIM}(ключи и ссылки сохранятся)${NC}"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) handle_engine_command list; press_any_key ;;
@@ -73,11 +78,18 @@ tui_mtdd_suspects_menu() {
         local _on _ban; _on=$(mtdd_cfg_get suspects 2>/dev/null); _ban=$(mtdd_cfg_get suspect_ban_score 2>/dev/null)
         echo -e "  ${DIM}Учёт: $([ "$_on" = true ] && echo включён || echo выключен) · теневой бан: $([ "${_ban:-0}" -gt 0 ] 2>/dev/null && echo "score ≥ ${_ban}" || echo выкл) · в «Блокировке IP»: $(mtdd_suspects_blocked | wc -l | tr -d ' ')${NC}"
         echo ""
-        echo -e "  ${DIM}[1]${NC} $([ "$_on" = true ] && echo Выключить || echo Включить) учёт"
-        echo -e "  ${DIM}[2]${NC} Теневой бан по score ${DIM}(такие соединения уходят на маскировку)${NC}"
-        echo -e "  ${DIM}[3]${NC} Добавить в «Блокировку IP» по score ${DIM}(все порты, переживает перезагрузку)${NC}"
-        echo -e "  ${DIM}[4]${NC} Убрать их из «Блокировки IP»"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Управление"
+        if [ "$_on" = true ]; then
+            echo -e "  ${YELLOW}[1]${NC}  Выключить учёт"
+        else
+            echo -e "  ${GREEN}[1]${NC}  Включить учёт"
+        fi
+        echo -e "  ${CYAN}[2]${NC}  Теневой бан по score       ${DIM}(уходят на маскировку)${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Добавить в «Блокировку IP» ${DIM}(по score, переживает перезагрузку)${NC}"
+        echo -e "  ${YELLOW}[4]${NC}  Убрать их из «Блокировки IP»"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local _c; _c=$(read_choice "выбор" "0")
         case "$_c" in
             1) if [ "$_on" = true ]; then handle_suspects_command off || true; else handle_suspects_command on || true; fi
@@ -114,22 +126,30 @@ tui_engine_menu() {
             echo -e "  ${BOLD}Закреплён:${NC} commit ${TELEMT_COMMIT}"
         fi
         echo ""
-        echo -e "  ${DIM}[1]${NC} Список версий"
-        echo -e "  ${DIM}[2]${NC} Обновить до версии"
-        echo -e "  ${DIM}[3]${NC} Откатить"
+        tui_section "Версии и обновления"
+        echo -e "  ${CYAN}[1]${NC}  Список версий"
+        echo -e "  ${GREEN}[2]${NC}  Обновить до версии"
+        echo -e "  ${YELLOW}[3]${NC}  Откатить"
         if engine_is_binary; then
-            echo -e "  ${DIM}[4]${NC} Перекачать текущую версию"
-            echo -e "  ${DIM}[5]${NC} Перейти на Docker-образ"
+            echo -e "  ${CYAN}[4]${NC}  Перекачать текущую версию"
         else
-            echo -e "  ${DIM}[4]${NC} Пересобрать"
-            echo -e "  ${DIM}[5]${NC} Перейти на бинарник (без Docker)"
+            echo -e "  ${CYAN}[4]${NC}  Пересобрать"
         fi
-        command -v docker >/dev/null && echo -e "  ${DIM}[6]${NC} Очистить неиспользуемые Docker-образы"
-        command -v systemctl >/dev/null && echo -e "  ${DIM}[7]${NC} Свой бинарник telemt по ссылке"
-        command -v systemctl >/dev/null && echo -e "  ${DIM}[8]${NC} Имя службы движка"
+        command -v systemctl >/dev/null && echo -e "  ${CYAN}[7]${NC}  Свой бинарник telemt по ссылке"
+        echo ""
+        tui_section "Носитель и служба"
+        if engine_is_binary; then
+            echo -e "  ${CYAN}[5]${NC}  Перейти на Docker-образ"
+        else
+            echo -e "  ${CYAN}[5]${NC}  Перейти на бинарник        ${DIM}(без Docker)${NC}"
+        fi
+        command -v systemctl >/dev/null && echo -e "  ${CYAN}[8]${NC}  Имя службы движка"
+        command -v docker >/dev/null && echo -e "  ${YELLOW}[6]${NC}  Очистить неиспользуемые Docker-образы"
         [ -z "$(mtdd_mgr_unsupported_reason)" ] && \
-            echo -e "  ${DIM}[9]${NC} Сменить движок на mtdd ${DIM}(ключи и ссылки сохранятся)${NC}"
-        echo -e "  ${DIM}[0]${NC} Назад"
+            echo -e "  ${CYAN}[9]${NC}  Сменить движок на mtdd     ${DIM}(ключи и ссылки сохранятся)${NC}"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) handle_engine_command list; press_any_key ;;

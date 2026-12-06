@@ -15,14 +15,17 @@ _tui_target_engine() {
     echo -e "  ${DIM}Меняется только бинарник, конфиг цели не трогается. Если новая версия${NC}"
     echo -e "  ${DIM}не поднимется с этим конфигом, прежняя вернётся сама.${NC}"
     echo ""
+    tui_section "Действия"
     if _target_is_mtdd; then
-        echo -e "  ${DIM}[1]${NC} Поставить свежую сборку канала ${DIM}(main / dev, с датами)${NC}"
+        echo -e "  ${GREEN}[1]${NC}  Поставить свежую сборку    ${DIM}(main / dev, с датами)${NC}"
     else
-        echo -e "  ${DIM}[1]${NC} Поставить версию из списка"
+        echo -e "  ${GREEN}[1]${NC}  Поставить версию из списка"
     fi
-    echo -e "  ${DIM}[2]${NC} Откатить на предыдущую"
-    _target_is_mtdd && echo -e "  ${DIM}[3]${NC} Сетевая оптимизация mtdd"
-    echo -e "  ${DIM}[0]${NC} Назад"
+    echo -e "  ${YELLOW}[2]${NC}  Откатить на предыдущую"
+    _target_is_mtdd && echo -e "  ${CYAN}[3]${NC}  Сетевая оптимизация mtdd"
+    echo ""
+    echo -e "  ${DIM}[0]${NC}  Назад"
+    echo ""
     local _c; _c=$(read_choice "выбор" "0")
     case "$_c" in
         1) handle_engine_command update || true; press_any_key ;;
@@ -48,33 +51,38 @@ tui_target_menu() {
         local _telemt_item="false"
         [ "${MTPROXYL_MODE:-manager}" = "reanimator" ] && _telemt_item="true"
 
-        echo -e "  ${DIM}[1]${NC} Повторить обнаружение цели"
+        tui_section "Режим и обнаружение"
+        echo -e "  ${CYAN}[1]${NC}  Повторить обнаружение цели"
         if [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
-            echo -e "  ${DIM}[2]${NC} Переключиться в Reanimator"
+            echo -e "  ${CYAN}[2]${NC}  Переключиться в Reanimator"
         else
-            echo -e "  ${DIM}[2]${NC} Переключиться в Manager"
+            echo -e "  ${CYAN}[2]${NC}  Переключиться в Manager"
         fi
         local _eng_name="telemt"
         _target_is_mtdd && _eng_name="mtdd"
         if [ "$_telemt_item" = "true" ]; then
-            if [ "$_eng_name" = "mtdd" ]; then
-                echo -e "  ${DIM}[3]${NC} Обновить mtdd ${DIM}(свежая сборка канала main / dev)${NC}"
-                echo -e "  ${DIM}[4]${NC} Удалить mtdd (штатная команда mtdd)"
-            else
-                echo -e "  ${DIM}[3]${NC} Установить / обновить telemt (официальный установщик)"
-                echo -e "  ${DIM}[4]${NC} Удалить telemt (официальный установщик)"
-            fi
             if [ "${TOOLS_ONLY:-false}" = "true" ]; then
-                echo -e "  ${DIM}[5]${NC} Только оптимизация: ${GREEN}включена${NC} — вернуть работу с движком"
+                echo -e "  ${GREEN}[5]${NC}  Только оптимизация         ${GREEN}вкл${NC} ${DIM}(вернуть работу с движком)${NC}"
             else
-                echo -e "  ${DIM}[5]${NC} Только оптимизация ${DIM}(без движка: фиксы, лимитер, оптимизация)${NC}"
+                echo -e "  ${CYAN}[5]${NC}  Только оптимизация         ${DIM}(без движка: только фиксы)${NC}"
             fi
-            echo -e "  ${DIM}[6]${NC} Версия ${_eng_name}: обновить или откатить ${DIM}(только бинарник)${NC}"
+            echo ""
+            tui_section "Движок цели (${_eng_name})"
+            if [ "$_eng_name" = "mtdd" ]; then
+                echo -e "  ${GREEN}[3]${NC}  Обновить mtdd              ${DIM}(свежая сборка main / dev)${NC}"
+                echo -e "  ${RED}[4]${NC}  Удалить mtdd               ${DIM}(штатная команда mtdd)${NC}"
+            else
+                echo -e "  ${GREEN}[3]${NC}  Установить / обновить telemt ${DIM}(официальный установщик)${NC}"
+                echo -e "  ${RED}[4]${NC}  Удалить telemt             ${DIM}(официальный установщик)${NC}"
+            fi
+            echo -e "  ${CYAN}[6]${NC}  Версия ${_eng_name}              ${DIM}(обновить или откатить бинарник)${NC}"
             if [ "$_eng_name" = "telemt" ] && ! mtdd_unit_exists; then
-                echo -e "  ${DIM}[7]${NC} Установить mtdd вместо telemt ${DIM}(официальный установщик; без WEB и upstream)${NC}"
+                echo -e "  ${CYAN}[7]${NC}  Установить mtdd вместо telemt ${DIM}(без WEB и upstream)${NC}"
             fi
         fi
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) run_target_detection; save_detect_settings; sync_port_from_target; press_any_key ;;

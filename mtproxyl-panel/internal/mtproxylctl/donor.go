@@ -54,6 +54,8 @@ type DonorStatus struct {
 	DisabledUpstreams string     `json:"disabled_upstreams"`
 	DefaultUpstreams  string     `json:"default_upstreams"`
 	WarpEnabled       bool       `json:"warp_enabled"`
+	I1Mode            string     `json:"i1_mode"`
+	I1Value           string     `json:"i1_value"`
 	SetupAt           int64      `json:"setup_at"`
 	Check             DonorCheck `json:"check"`
 	ManualScript      bool       `json:"manual_script"`
@@ -89,6 +91,7 @@ var (
 	donorHostKeyRe = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 	donorPubKeyRe  = regexp.MustCompile(`^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$`)
 	donorNameRe    = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$`)
+	donorCpsRe     = regexp.MustCompile(`^(?:<b 0x(?:[0-9a-fA-F]{2})+>|<r[cd]? [1-9][0-9]{0,3}>|<[ct]>)+$`)
 )
 
 // ValidateDonorHost accepts a public IPv4 address or a domain name: a domain
@@ -277,6 +280,48 @@ func (c *Client) DonorSetHost(ctx context.Context, host string) (string, error) 
 	}
 	out, err := c.run(ctx, "donor", "host", strings.TrimSpace(host))
 	return stripANSI(out), err
+}
+
+// ValidateDonorI1 checks mode/value for AmneziaWG I1 packet masquerading.
+func ValidateDonorI1(mode, value string) error {
+	m := strings.TrimSpace(mode)
+	v := strings.TrimSpace(value)
+	switch m {
+	case "default", "off":
+		return nil
+	case "quic", "dtls", "dns":
+		if len(v) == 0 || len(v) > 253 || !donorNameRe.MatchString(v) {
+			return fmt.Errorf("для I1 (%s) укажите корректный домен, например example.org", m)
+		}
+		return nil
+	case "custom":
+		if v == "" || len(v) > 4096 || strings.ContainsAny(v, "\r\n\x00") || !donorCpsRe.MatchString(v) {
+			return fmt.Errorf("укажите строку CPS (теги <b 0x...>, <r N>, <rc N>, <rd N>, <c>, <t>) без переводов строк")
+		}
+		return nil
+	default:
+		return fmt.Errorf("неизвестный режим I1: %s", m)
+	}
+}
+
+// DonorSetI1 updates client-side AmneziaWG I1 signature without reconfiguring the donor.
+func (c *Client) DonorSetI1(ctx context.Context, mode, value string) (string, error) {
+	m := strings.TrimSpace(mode)
+	v := strings.TrimSpace(value)
+	if err := ValidateDonorI1(m, v); err != nil {
+		return "", err
+	}
+	switch m {
+	case "default", "off":
+		out, err := c.run(ctx, "donor", "i1", m)
+		return stripANSI(out), err
+	case "quic", "dtls", "dns":
+		out, err := c.run(ctx, "donor", "i1", m, v)
+		return stripANSI(out), err
+	default:
+		out, err := c.runWithStdin(ctx, v+"\n", "donor", "i1", "custom", "--stdin")
+		return stripANSI(out), err
+	}
 }
 
 func (c *Client) DonorCheck(ctx context.Context) (*DonorStatus, error) {

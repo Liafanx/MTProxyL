@@ -101,6 +101,36 @@ _tui_awg_remove() {
     awg_remove "${_names[$((_c - 1))]}"
 }
 
+_tui_awg_i1() {
+    local -a _names=()
+    mapfile -t _names < <(_awg_list_names)
+    [ ${#_names[@]} -gt 0 ] || { log_info "Сначала импортируйте хотя бы один конфиг AWG"; return 0; }
+    local _target=""
+    if [ ${#_names[@]} -eq 1 ]; then
+        _target="${_names[0]}"
+    else
+        echo ""
+        local _i
+        for _i in "${!_names[@]}"; do
+            local _mark=""
+            [ "${_names[$_i]}" = "${AWG_ACTIVE:-}" ] && _mark=" ${GREEN}[активен]${NC}"
+            echo -e "  ${CYAN}[$((_i + 1))]${NC}  ${_names[$_i]}${_mark}"
+        done
+        echo ""
+        local _c; read_line _c "  ${BOLD}Для какого конфига настроить I1 (пусто — отмена):${NC} "
+        [[ "$_c" =~ ^[0-9]+$ ]] && [ "$_c" -ge 1 ] && [ "$_c" -le ${#_names[@]} ] || return 0
+        _target="${_names[$((_c - 1))]}"
+    fi
+    _tui_awg_i1_pick --no-default || return 0
+    local _m="${_TUI_I1_SPEC%%:*}" _v=""
+    [[ "$_TUI_I1_SPEC" == *:* ]] && _v="${_TUI_I1_SPEC#*:}"
+    if [ "$_m" = "off" ]; then
+        awg_set_i1 "$_target" off
+    else
+        awg_set_i1 "$_target" "$_m" "$_v"
+    fi
+}
+
 tui_awg_menu() {
     while true; do
         clear_screen
@@ -110,20 +140,30 @@ tui_awg_menu() {
         echo -e "  ${DIM}идут только подсети Telegram, SSH и остальной трафик — напрямую.${NC}"
         awg_status
         awg_load
+        local _n_confs; _n_confs=$(_awg_list_names | wc -l)
+
+        tui_section "Туннель"
         if [ "$AWG_ENABLED" = true ]; then
-            echo -e "  ${DIM}[1]${NC} Сменить конфиг"
-            echo -e "  ${DIM}[2]${NC} Проверить туннель"
-            echo -e "  ${DIM}[3]${NC} Выключить — движок пойдёт к Telegram напрямую"
+            echo -e "  ${CYAN}[1]${NC}  Сменить конфиг"
+            echo -e "  ${CYAN}[2]${NC}  Проверить туннель"
+            echo -e "  ${YELLOW}[3]${NC}  Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
         else
-            echo -e "  ${DIM}[1]${NC} Включить — выбрать конфиг"
+            echo -e "  ${GREEN}[1]${NC}  Включить                   ${DIM}(выбрать конфиг)${NC}"
         fi
-        echo -e "  ${DIM}[4]${NC} Найти конфиги на сервере"
-        echo -e "  ${DIM}[5]${NC} Удалить импортированный конфиг"
-        if [ "$(_awg_list_names | wc -l)" -gt 1 ]; then
-            echo -e "  ${DIM}[6]${NC} Порядок выходов — основной и запасные"
-            echo -e "  ${DIM}[7]${NC} Когда переключаться — сейчас $(_awg_human_sec "$(_awg_failover_after)") сбоя, проверка основного раз в $(_awg_human_sec "$(_awg_failback_every)")"
+        echo ""
+        tui_section "Конфиги и маскировка"
+        echo -e "  ${CYAN}[4]${NC}  Найти конфиги на сервере"
+        echo -e "  ${RED}[5]${NC}  Удалить импортированный конфиг"
+        [ "$_n_confs" -gt 0 ] && echo -e "  ${CYAN}[8]${NC}  Маскировка первого пакета I1 ${DIM}(QUIC / DTLS / DNS / CPS)${NC}"
+        if [ "$_n_confs" -gt 1 ]; then
+            echo ""
+            tui_section "Отказоустойчивость"
+            echo -e "  ${CYAN}[6]${NC}  Порядок выходов            ${DIM}(основной и запасные)${NC}"
+            echo -e "  ${CYAN}[7]${NC}  Таймеры переключения       ${DIM}(сбой $(_awg_human_sec "$(_awg_failover_after)"), возврат раз в $(_awg_human_sec "$(_awg_failback_every)"))${NC}"
         fi
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local _c; _c=$(read_choice "выбор" "0")
         case "$_c" in
             1) _tui_awg_enable; press_any_key ;;
@@ -140,6 +180,7 @@ tui_awg_menu() {
                 _tui_awg_pick_many "Выходы по порядку — номера через пробел:" && awg_order "${_TUI_AWG_NAMES[@]}"
                 press_any_key ;;
             7) _tui_awg_timers; press_any_key ;;
+            8) [ "$_n_confs" -gt 0 ] && { _tui_awg_i1; press_any_key; } ;;
             0|"") return ;;
         esac
     done

@@ -17,25 +17,33 @@ tui_backup_menu() {
             echo -e "  ${GREEN}${SYM_CHECK}${NC} ${DIM}Версия актуальна (v${VERSION})${NC}"
         fi
         echo ""
-        echo -e "  ${DIM}[1]${NC} Обновление, выбор версии и откат"
+        tui_section "Обновление"
+        echo -e "  ${GREEN}[1]${NC}  Обновление, выбор версии и откат"
         if [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
-            echo -e "  ${DIM}[2]${NC} Создать бэкап"
-            echo -e "  ${DIM}[3]${NC} Восстановить бэкап"
-            echo -e "  ${DIM}[4]${NC} Список бэкапов"
-            echo -e "  ${DIM}[5]${NC} Зашифрованный бэкап"
-            echo -e "  ${DIM}[6]${NC} Восстановить зашифрованный"
-            echo -e "  ${DIM}[7]${NC} Экспорт (миграция)"
-            echo -e "  ${DIM}[8]${NC} Импорт (миграция)"
-            echo -e "  ${DIM}[9]${NC} Автоочистка"
-            echo -e "  ${DIM}[10]${NC} Переезд на другой сервер ${DIM}(по SSH, копия целиком)${NC}"
-            echo -e "  ${DIM}[11]${NC} Перенос аргументами ${DIM}(готовая команда для новой машины)${NC}"
+            echo ""
+            tui_section "Бэкапы"
+            echo -e "  ${GREEN}[2]${NC}  Создать бэкап"
+            echo -e "  ${CYAN}[3]${NC}  Восстановить бэкап"
+            echo -e "  ${CYAN}[4]${NC}  Список бэкапов"
+            echo -e "  ${GREEN}[5]${NC}  Зашифрованный бэкап"
+            echo -e "  ${CYAN}[6]${NC}  Восстановить зашифрованный"
+            echo -e "  ${YELLOW}[9]${NC}  Автоочистка"
+            echo ""
+            tui_section "Миграция и перенос"
+            echo -e "  ${CYAN}[7]${NC}  Экспорт (миграция)"
+            echo -e "  ${CYAN}[8]${NC}  Импорт (миграция)"
+            echo -e "  ${CYAN}[10]${NC} Переезд на другой сервер   ${DIM}(по SSH, копия целиком)${NC}"
+            echo -e "  ${CYAN}[11]${NC} Перенос аргументами        ${DIM}(команда для новой машины)${NC}"
         else
-            echo -e "  ${DIM}Бэкапы и миграция работают с собственным конфигом${NC}"
-            echo -e "  ${DIM}и секретами менеджера — в режиме reanimator недоступны.${NC}"
+            echo ""
+            echo -e "  ${DIM}Бэкапы и миграция работают с конфигом менеджера —${NC}"
+            echo -e "  ${DIM}в режиме reanimator недоступны.${NC}"
             _target_is_mtdd && \
-                echo -e "  ${DIM}[11]${NC} Перенос аргументами ${DIM}(команда, которая поставит такой же mtdd)${NC}"
+                echo -e "  ${CYAN}[11]${NC} Перенос аргументами        ${DIM}(команда для такого же mtdd)${NC}"
         fi
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) tui_update_menu ;;
@@ -99,11 +107,14 @@ tui_update_menu() {
         [ -n "$_prev" ] && echo -e "  ${BOLD}Прошлая:${NC}     v${_prev}"
         [ -n "$_UPDATE_AVAILABLE" ] && echo -e "  ${YELLOW}${BOLD}⬆ Доступна:${NC}   v${_UPDATE_AVAILABLE}"
         echo ""
-        echo -e "  ${DIM}[1]${NC} Обновить до последней"
-        echo -e "  ${DIM}[2]${NC} Установить конкретную версию"
-        echo -e "  ${DIM}[3]${NC} Откатить на прошлую${_prev:+ (v${_prev})}"
-        echo -e "  ${DIM}[4]${NC} Список версий"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Действия"
+        echo -e "  ${GREEN}[1]${NC}  Обновить до последней"
+        echo -e "  ${CYAN}[2]${NC}  Установить конкретную версию"
+        echo -e "  ${YELLOW}[3]${NC}  Откатить на прошлую${_prev:+ ${DIM}(v${_prev})${NC}}"
+        echo -e "  ${CYAN}[4]${NC}  Список версий"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) self_update || true; press_any_key ;;

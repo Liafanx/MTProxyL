@@ -1267,7 +1267,7 @@ _mtdd_media_parse_burst() {
         printf '%s' "$_b"
         return 0
     fi
-    log_error "Бёрст: 0 (авто) или 16..1048576 КиБ"
+    log_error "Объём всплеска (burst): 0 (авто) или 16..1048576 КиБ"
     return 1
 }
 
@@ -1307,11 +1307,11 @@ mtdd_media_status() {
     echo -e "  ${BOLD}Скачивание (download):${NC}"
     echo -e "    На пользователя: $(_mtdd_kbps_human "$_du") ${DIM}— все IP и устройства секрета вместе${NC}"
     echo -e "    На весь сервер:  $(_mtdd_kbps_human "$_dt")"
-    echo -e "    Бёрст:           $(_mtdd_burst_human "$_db") · Медиа-DC: $(_mtdd_media_dcs_human "$_dd")"
+    echo -e "    Всплеск (burst): $(_mtdd_burst_human "$_db") · Медиа-DC: $(_mtdd_media_dcs_human "$_dd")"
     echo -e "  ${BOLD}Отправка (upload):${NC}"
     echo -e "    На пользователя: $(_mtdd_kbps_human "$_uu") ${DIM}— все IP и устройства секрета вместе${NC}"
     echo -e "    На весь сервер:  $(_mtdd_kbps_human "$_ut")"
-    echo -e "    Бёрст:           $(_mtdd_burst_human "$_ub") · Медиа-DC: $(_mtdd_media_dcs_human "$_ud")"
+    echo -e "    Всплеск (burst): $(_mtdd_burst_human "$_ub") · Медиа-DC: $(_mtdd_media_dcs_human "$_ud")"
     echo ""
 }
 
@@ -1742,13 +1742,13 @@ tui_mtdd_media_menu() {
         echo -e "  ${DIM}── Скачивание медиа (download) ──────────────────${NC}"
         echo -e "  ${CYAN}[1]${NC}  На пользователя          [$(_mtdd_kbps_human "$_du")]$(_tui_mtdd_media_mark "$_du" "$_o_du")"
         echo -e "  ${CYAN}[2]${NC}  На весь сервер           [$(_mtdd_kbps_human "$_dt")]$(_tui_mtdd_media_mark "$_dt" "$_o_dt")"
-        echo -e "  ${CYAN}[3]${NC}  Бёрст (burst_kib)        [$(_mtdd_burst_human "$_db")]$(_tui_mtdd_media_mark "$_db" "$_o_db")"
+        echo -e "  ${CYAN}[3]${NC}  Объём всплеска (burst)   [$(_mtdd_burst_human "$_db")]$(_tui_mtdd_media_mark "$_db" "$_o_db")"
         echo -e "  ${CYAN}[4]${NC}  Медиа-DC (dcs)           [$(_mtdd_media_dcs_human "$_dd")]$(_tui_mtdd_media_mark "$_dd" "$_o_dd")"
         echo ""
         echo -e "  ${DIM}── Отправка медиа (upload) ──────────────────────${NC}"
         echo -e "  ${CYAN}[5]${NC}  На пользователя          [$(_mtdd_kbps_human "$_uu")]$(_tui_mtdd_media_mark "$_uu" "$_o_uu")"
         echo -e "  ${CYAN}[6]${NC}  На весь сервер           [$(_mtdd_kbps_human "$_ut")]$(_tui_mtdd_media_mark "$_ut" "$_o_ut")"
-        echo -e "  ${CYAN}[7]${NC}  Бёрст (burst_kib)        [$(_mtdd_burst_human "$_ub")]$(_tui_mtdd_media_mark "$_ub" "$_o_ub")"
+        echo -e "  ${CYAN}[7]${NC}  Объём всплеска (burst)   [$(_mtdd_burst_human "$_ub")]$(_tui_mtdd_media_mark "$_ub" "$_o_ub")"
         echo -e "  ${CYAN}[8]${NC}  Медиа-DC (dcs)           [$(_mtdd_media_dcs_human "$_ud")]$(_tui_mtdd_media_mark "$_ud" "$_o_ud")"
         echo ""
         echo -e "  ${DIM}── Действия ─────────────────────────────────────${NC}"
@@ -1766,11 +1766,11 @@ tui_mtdd_media_menu() {
         case "$_c" in
             1) _tui_mtdd_media_read_mbps _du "Скачивание на пользователя, Мбит/с (0 — без лимита)" || press_any_key ;;
             2) _tui_mtdd_media_read_mbps _dt "Скачивание на весь сервер, Мбит/с (0 — без лимита)" || press_any_key ;;
-            3) _tui_mtdd_media_read_burst _db "Бёрст скачивания" || press_any_key ;;
+            3) _tui_mtdd_media_read_burst _db "Объём всплеска трафика (burst) при скачивании" || press_any_key ;;
             4) _tui_mtdd_media_read_dcs _dd "Медиа-DC скачивания" || press_any_key ;;
             5) _tui_mtdd_media_read_mbps _uu "Отправка на пользователя, Мбит/с (0 — без лимита)" || press_any_key ;;
             6) _tui_mtdd_media_read_mbps _ut "Отправка на весь сервер, Мбит/с (0 — без лимита)" || press_any_key ;;
-            7) _tui_mtdd_media_read_burst _ub "Бёрст отправки" || press_any_key ;;
+            7) _tui_mtdd_media_read_burst _ub "Объём всплеска трафика (burst) при отправке" || press_any_key ;;
             8) _tui_mtdd_media_read_dcs _ud "Медиа-DC отправки" || press_any_key ;;
             9|a|A)
                 if [ "$_dirty" != true ]; then

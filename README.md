@@ -774,7 +774,7 @@ mtproxyl install --mode reanimator --target mtdd --mtdd-channel main \
 горячо (SIGHUP) без обрыва клиентов. Лимит «на пользователя» — на секрет целиком:
 все его IP и устройства делят его вместе, это не лимит на IP. Лимит «на сервер» —
 на всех пользователей вместе. Дополнительно для каждого направления настраиваются
-бёрст (`burst_kib`) и список медиа-DC (`dcs`). Записывается в актуальную схему
+объём всплеска трафика (`burst_kib`) и список медиа-DC (`dcs`). Записывается в актуальную схему
 `shaping.media_download` / `shaping.media_upload` с автоматическим снятием
 устаревших `media_user_rate_kbps` / `media_total_rate_kbps`.
 
@@ -803,11 +803,11 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | `--mtdd-channel main\|dev\|X.Y.Z` | Канал или номер версии mtdd; по умолчанию последняя стабильная. Также доступен `--engine-version`. |
 | `--mtdd-media-user-mbps N` | Скачивание медиа на профиль суммарно по его IP и устройствам (также `--mtdd-media-download-user-mbps`) |
 | `--mtdd-media-total-mbps N` | Скачивание медиа всех пользователей на сервере (также `--mtdd-media-download-total-mbps`) |
-| `--mtdd-media-burst-kib N` | Бёрст скачивания медиа на профиль, КиБ (также `--mtdd-media-download-burst-kib`) |
+| `--mtdd-media-burst-kib N` | Объём всплеска трафика (burst) скачивания медиа на профиль, КиБ (также `--mtdd-media-download-burst-kib`) |
 | `--mtdd-media-dcs -2,-4` | Список DC для шейпинга скачивания медиа (`-1..-5` через запятую или `all`; также `--mtdd-media-download-dcs`) |
 | `--mtdd-media-upload-user-mbps N` | Отправка медиа на профиль, Мбит/с |
 | `--mtdd-media-upload-total-mbps N` | Отправка медиа всех пользователей, Мбит/с |
-| `--mtdd-media-upload-burst-kib N` | Бёрст отправки медиа на профиль, КиБ |
+| `--mtdd-media-upload-burst-kib N` | Объём всплеска трафика (burst) отправки медиа на профиль, КиБ |
 | `--mtdd-media-upload-dcs -2,-4` | Список DC для шейпинга отправки медиа (`-1..-5` через запятую) |
 | `--mtdd-tune ключ=значение` | Любой доступный ключ каталога `mtproxyl expert list`; аргумент повторяется для разных ключей |
 
@@ -3878,11 +3878,12 @@ ssh root@IP_ДОНОРА bash /root/donor-setup.sh
 ```bash
 mtproxyl donor status [--json]            # Состояние туннеля и маршрута движка
 mtproxyl donor setup 203.0.113.10         # Автонастройка (спросит пароль и ключ хоста)
-mtproxyl donor setup 203.0.113.10 --user root --ssh-port 22 --awg-port 51820 --mtu 1280
+mtproxyl donor setup 203.0.113.10 --user root --ssh-port 22 --awg-port 51820 --mtu 1280 --i1 quic:example.org
 mtproxyl donor hostkey 203.0.113.10       # Отпечатки ключа хоста донора
-mtproxyl donor manual 203.0.113.10 [порт] [--mtu N] # Ручная настройка: скрипт для донора
+mtproxyl donor manual 203.0.113.10 [порт] [--mtu N] [--i1 <режим>] # Ручная настройка: скрипт для донора
 mtproxyl donor setup donor.example.com    # Донор по домену — вместо IP везде
 mtproxyl donor host 198.51.100.20         # Новый адрес того же донора, без перенастройки
+mtproxyl donor i1 quic example.org        # Маскировка первого пакета I1 (quic/dtls/dns/custom/default/off)
 mtproxyl donor finish <ключ донора>       # Завершить ручную настройку
 mtproxyl donor check                      # Рукопожатие, адрес выхода, ответ Telegram
 mtproxyl donor off                        # Вернуть прямые маршруты, опустить туннель
@@ -3896,8 +3897,10 @@ SHA256:…` (без вопроса о ключе хоста), `--allow-disable-d
 `--yes`.
 
 В панели — раздел **«Туннель AWG до донора»**: автоматическая настройка с
-получением ключа хоста, ручная со скачиванием скрипта, проверка, выключение и
-удаление.
+получением ключа хоста, ручная со скачиванием скрипта, маскировка первого
+пакета `I1` (QUIC / DTLS / DNS с выбранным доменом или произвольная строка CPS),
+проверка, выключение и удаление. Изменение `I1` применяется локально на клиенте
+без перенастройки сервера-донора.
 
 ### Донор по домену
 
@@ -3992,6 +3995,7 @@ mtproxyl awg on home spare1 spare2      # основной и запасные �
 mtproxyl awg order spare1 home          # сменить порядок без перезапуска
 mtproxyl awg timers 60 120              # запасной после 60 с сбоя, основной — раз в 120 с
 mtproxyl awg on home --mtu 1280         # если через туннель зависает TLS
+mtproxyl awg i1 home quic example.org   # маскировка первого пакета I1 (quic/dtls/dns/custom/off)
 mtproxyl awg status                     # туннель, рукопожатие, адрес выхода
 mtproxyl awg check                      # проверить, что Telegram отвечает
 mtproxyl awg off                        # выключить

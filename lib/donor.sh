@@ -26,6 +26,7 @@ _donor_awg_key()     { echo "${DONOR_AWG_DIR}/${DONOR_IFACE}.key"; }
 _DONOR_KEYS="DONOR_ENABLED DONOR_STAGE DONOR_SETUP_MODE DONOR_HOST DONOR_SSH_PORT DONOR_SSH_USER
 DONOR_AWG_PORT DONOR_NET DONOR_MTU DONOR_REMOTE_IFACE DONOR_SOCKS_PORT DONOR_REMOTE_PUB DONOR_EGRESS_IP
 DONOR_PUBLIC_IP DONOR_RESOLVED_IP DONOR_IPV6 DONOR_DISABLED_UPSTREAMS DONOR_ENGINE_ROUTED DONOR_TARGET_TLS_SCOPE
+DONOR_I1_MODE DONOR_I1_VALUE
 DONOR_SETUP_AT DONOR_CHECK_AT DONOR_CHECK_RESULT DONOR_CHECK_EGRESS DONOR_CHECK_RTT DONOR_CHECK_ERROR"
 
 _donor_reset_vars() {
@@ -33,6 +34,7 @@ _donor_reset_vars() {
     for _k in $_DONOR_KEYS; do printf -v "$_k" '%s' ""; done
     DONOR_ENABLED="false"; DONOR_SSH_PORT="22"; DONOR_SSH_USER="root"
     DONOR_SOCKS_PORT="$DONOR_SOCKS_PORT_DEFAULT"; DONOR_MTU="$DONOR_MTU_DEFAULT"
+    DONOR_I1_MODE="default"
 }
 
 donor_load() {
@@ -774,6 +776,242 @@ donor_hostkey() {
 
 _donor_rand31() { echo $(( ((RANDOM << 16) | (RANDOM << 1) | (RANDOM & 1)) % 2147483643 + 5 )); }
 
+# ── Маскировка первого пакета AmneziaWG (I1 CPS) ───────────────────────────
+# Переиспользуется и в доноре (lib/donor.sh), и в своём AWG (lib/awg.sh).
+# I1 задаётся только на клиентской стороне и не требует перенастройки сервера.
+
+_awg_i1_valid_domain() {
+    local _d="${1:-}"
+    [ -n "$_d" ] && [ "${#_d}" -le 253 ] &&
+        [[ "$_d" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]
+}
+
+_awg_i1_valid_cps() {
+    local _raw="${1:-}"
+    [ -n "$_raw" ] || return 1
+    python3 -I - "$_raw" <<'PY' >/dev/null 2>&1
+import re, sys
+s = sys.argv[1].strip()
+if not s or "\n" in s or "\r" in s or len(s) > 4096:
+    sys.exit(1)
+pos, total_bytes, count = 0, 0, 0
+pat = re.compile(r'\s*(<b 0x([0-9a-fA-F]+)>|<r (\d+)>|<rc (\d+)>|<rd (\d+)>|<c>|<t>)\s*')
+while pos < len(s):
+    m = pat.match(s, pos)
+    if not m:
+        sys.exit(1)
+    if m.group(2) is not None:
+        hx = m.group(2)
+        if len(hx) % 2 != 0:
+            sys.exit(1)
+        total_bytes += len(hx) // 2
+    elif m.group(3) is not None or m.group(4) is not None or m.group(5) is not None:
+        n = int(m.group(3) or m.group(4) or m.group(5))
+        if n < 1 or n > 1000:
+            sys.exit(1)
+        total_bytes += n
+    else:
+        total_bytes += 4
+    count += 1
+    pos = m.end()
+if count == 0 or total_bytes == 0 or total_bytes > 1400:
+    sys.exit(1)
+PY
+}
+
+# Генерация валидного CPS-пакета (QUIC v1 Initial / DTLS 1.2 / DNS A) с доменом.
+_awg_i1_gen_packet() {
+    local _proto="$1" _domain="$2"
+    _awg_i1_valid_domain "$_domain" || { log_error "Некорректный домен для I1: ${_domain}"; return 1; }
+    python3 -I - "$_proto" "$_domain" <<'PY'
+import hashlib, hmac, os, struct, sys
+
+proto, domain = sys.argv[1], sys.argv[2]
+
+_SBOX = bytes([
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16,
+])
+_RCON = [0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36]
+def _xt(a): return ((a << 1) ^ 0x1b) & 0xff if a & 0x80 else (a << 1)
+
+def _aes_expand(key):
+    w = [list(key[i:i+4]) for i in range(0, 16, 4)]
+    for i in range(4, 44):
+        t = w[i-1][:]
+        if i % 4 == 0:
+            t = [_SBOX[t[1]] ^ _RCON[i//4 - 1], _SBOX[t[2]], _SBOX[t[3]], _SBOX[t[0]]]
+        w.append([w[i-4][j] ^ t[j] for j in range(4)])
+    return [bytes(sum(w[r*4:(r+1)*4], [])) for r in range(11)]
+
+def _aes_enc(rk, blk):
+    s = [blk[i] ^ rk[0][i] for i in range(16)]
+    for r in range(1, 11):
+        s = [_SBOX[b] for b in s]
+        s = [s[0],s[5],s[10],s[15], s[4],s[9],s[14],s[3], s[8],s[13],s[2],s[7], s[12],s[1],s[6],s[11]]
+        if r < 10:
+            for c in range(0, 16, 4):
+                a0,a1,a2,a3 = s[c:c+4]
+                t = a0 ^ a1 ^ a2 ^ a3
+                s[c] ^= t ^ _xt(a0 ^ a1); s[c+1] ^= t ^ _xt(a1 ^ a2)
+                s[c+2] ^= t ^ _xt(a2 ^ a3); s[c+3] ^= t ^ _xt(a3 ^ a0)
+        k = rk[r]
+        s = [s[i] ^ k[i] for i in range(16)]
+    return bytes(s)
+
+def _gf_mul(x, y):
+    z = 0
+    for i in range(127, -1, -1):
+        if (y >> i) & 1: z ^= x
+        x = (x >> 1) ^ (0xe1 << 120) if (x & 1) else (x >> 1)
+    return z
+
+def _ghash(h, aad, ct):
+    y = 0
+    for data in (aad, ct):
+        for i in range(0, len(data), 16):
+            y = _gf_mul(y ^ int.from_bytes(data[i:i+16].ljust(16, b'\x00'), 'big'), h)
+    return _gf_mul(y ^ int.from_bytes(struct.pack('!QQ', len(aad)*8, len(ct)*8), 'big'), h).to_bytes(16, 'big')
+
+def _gcm(key, nonce, pt, aad):
+    rk = _aes_expand(key)
+    h = int.from_bytes(_aes_enc(rk, b'\x00'*16), 'big')
+    ct = bytearray()
+    ctr = 2
+    for i in range(0, len(pt), 16):
+        ks = _aes_enc(rk, nonce + struct.pack('!I', ctr))
+        blk = pt[i:i+16]
+        ct.extend(blk[j] ^ ks[j] for j in range(len(blk)))
+        ctr += 1
+    s = _ghash(h, aad, bytes(ct))
+    e0 = _aes_enc(rk, nonce + b'\x00\x00\x00\x01')
+    return bytes(ct) + bytes(s[i] ^ e0[i] for i in range(16))
+
+def _hkdf_label(secret, label, n):
+    full = b"tls13 " + label
+    info = struct.pack("!HB", n, len(full)) + full + b"\x00"
+    return hmac.new(secret, info + b"\x01", hashlib.sha256).digest()[:n]
+
+def _varint(n):
+    return bytes([n]) if n < 64 else struct.pack("!H", 0x4000 | n)
+
+def _quic_initial(dom):
+    d = dom.encode("ascii")
+    sni_b = struct.pack("!BH", 0, len(d)) + d
+    sni = struct.pack("!HHH", 0x0000, len(sni_b)+2, len(sni_b)) + sni_b
+    ver = struct.pack("!HHBH", 0x002b, 3, 2, 0x0304)
+    grp = struct.pack("!HHHHH", 0x000a, 6, 4, 0x001d, 0x0017)
+    sig = struct.pack("!HHHHHH", 0x000d, 8, 6, 0x0403, 0x0804, 0x0401)
+    alpn = struct.pack("!HHH", 0x0010, 5, 3) + b"\x02h3"
+    ks_e = struct.pack("!HH", 0x001d, 32) + os.urandom(32)
+    ks = struct.pack("!HHH", 0x0033, len(ks_e)+2, len(ks_e)) + ks_e
+    tp = b"\x04\x04\x80\x01\x00\x00\x0f\x00"
+    tp_e = struct.pack("!HH", 0x0039, len(tp)) + tp
+    exts = sni + ver + grp + sig + alpn + ks + tp_e
+    ch_b = b"\x03\x03" + os.urandom(32) + b"\x00" + struct.pack("!HHHH", 6, 0x1301, 0x1302, 0x1303) + b"\x01\x00" + struct.pack("!H", len(exts)) + exts
+    ch = b"\x01" + struct.pack("!I", len(ch_b))[1:] + ch_b
+    cf = b"\x06\x00" + _varint(len(ch)) + ch
+    dcid = os.urandom(8)
+    pn = b"\x00\x00"
+    hdr = bytes([0xc1]) + struct.pack("!I", 1) + bytes([len(dcid)]) + dcid + b"\x00\x00"
+    pt = cf.ljust(max(len(cf), 1200 - (len(hdr) + 2 + len(pn) + 16)), b"\x00")
+    pl = _varint(len(pn) + len(pt) + 16)
+    aad = hdr + pl + pn
+    init_s = hmac.new(bytes.fromhex("38762cf7f55934b34d179ae6a4c80cadccbb7f0a"), dcid, hashlib.sha256).digest()
+    cli_s = _hkdf_label(init_s, b"client in", 32)
+    enc = _gcm(_hkdf_label(cli_s, b"quic key", 16), _hkdf_label(cli_s, b"quic iv", 12), pt, aad)
+    mask = _aes_enc(_aes_expand(_hkdf_label(cli_s, b"quic hp", 16)), enc[2:18])
+    return "<b 0x" + (bytes([aad[0] ^ (mask[0] & 0x0f)]) + hdr[1:] + pl + bytes(pn[i] ^ mask[1+i] for i in range(2)) + enc).hex() + ">"
+
+def _dtls_ch(dom):
+    d = dom.encode("ascii")
+    sni_b = struct.pack("!BH", 0, len(d)) + d
+    sni = struct.pack("!HHH", 0x0000, len(sni_b)+2, len(sni_b)) + sni_b
+    body = b"\xfe\xfd" + os.urandom(32) + b"\x00\x00" + struct.pack("!HHHH", 6, 0xc02f, 0xc02b, 0xcca9) + b"\x01\x00" + struct.pack("!H", len(sni)) + sni
+    bl = struct.pack("!I", len(body))[1:]
+    hs = b"\x01" + bl + b"\x00\x00\x00\x00\x00" + bl + body
+    pkt = b"\x16\xfe\xff\x00\x00\x00\x00\x00\x00\x00\x00" + struct.pack("!H", len(hs)) + hs
+    return "<b 0x" + pkt.hex() + ">"
+
+def _dns_query(dom):
+    qn = b"".join(bytes([len(p)]) + p.encode("ascii") for p in dom.split(".")) + b"\x00"
+    rest = b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + qn + b"\x00\x01\x00\x01"
+    return "<r 2><b 0x" + rest.hex() + ">"
+
+if proto == "quic": print(_quic_initial(domain))
+elif proto == "dtls": print(_dtls_ch(domain))
+elif proto == "dns": print(_dns_query(domain))
+else: sys.exit(1)
+PY
+}
+
+_awg_i1_build_signature() {
+    local _mode="${1:-default}" _val="${2:-}" _pkt _id
+    case "$_mode" in
+        ""|default)
+            _id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+            printf 'I1 = <b 0xc10000000108%s00>\nI2 = <b 0xc20000000108%s00>\nI3 = <b 0xc30000000108%s00>\nI4 = <b 0x43%s>\nI5 = <b 0x43%s>\n' \
+                "$_id" "$_id" "$_id" "$_id" "$_id" ;;
+        off)
+            return 0 ;;
+        quic|dtls|dns)
+            _pkt=$(_awg_i1_gen_packet "$_mode" "$_val") || return 1
+            printf 'I1 = %s\n' "$_pkt" ;;
+        custom)
+            _awg_i1_valid_cps "$_val" || { log_error "Некорректная строка CPS I1 (допустимы <b 0x...>, <r N>, <rc N>, <rd N>, <c>, <t>)"; return 1; }
+            printf 'I1 = %s\n' "$_val" ;;
+        *)
+            log_error "Неизвестный режим I1: ${_mode} (default|off|quic|dtls|dns|custom)"
+            return 1 ;;
+    esac
+}
+
+_awg_i1_parse_spec() {
+    local _spec="${1:-}"
+    _AWG_I1_PARSED_MODE="" _AWG_I1_PARSED_VALUE=""
+    case "$_spec" in
+        ""|default) _AWG_I1_PARSED_MODE="default" ;;
+        off|none)   _AWG_I1_PARSED_MODE="off" ;;
+        quic:*|dtls:*|dns:*)
+            _AWG_I1_PARSED_MODE="${_spec%%:*}"
+            _AWG_I1_PARSED_VALUE="${_spec#*:}"
+            _awg_i1_valid_domain "$_AWG_I1_PARSED_VALUE" || { log_error "I1 ${_AWG_I1_PARSED_MODE}: укажите корректный домен (напр. example.org)"; return 1; } ;;
+        custom:*)
+            _AWG_I1_PARSED_MODE="custom"
+            _AWG_I1_PARSED_VALUE="${_spec#*:}"
+            _awg_i1_valid_cps "$_AWG_I1_PARSED_VALUE" || { log_error "Некорректная строка CPS для --i1 custom:..."; return 1; } ;;
+        *)
+            log_error "Неверный формат --i1: default, off, quic:<домен>, dtls:<домен>, dns:<домен> или custom:<CPS>"
+            return 1 ;;
+    esac
+}
+
+_awg_i1_human() {
+    local _m="${1:-default}" _v="${2:-}"
+    case "$_m" in
+        quic)    echo "QUIC Initial (${_v})" ;;
+        dtls)    echo "DTLS 1.2 (${_v})" ;;
+        dns)     echo "DNS-запрос (${_v})" ;;
+        custom)  echo "свой CPS (${#_v} симв.)" ;;
+        off)     echo "выключена" ;;
+        *)       echo "по умолчанию" ;;
+    esac
+}
+
 # Обфускация AWG: S1..S4 и H1..H4 обязаны совпадать на обеих сторонах,
 # I1..I5 (сигнатура первых пакетов) задаются только у клиента.
 _donor_gen_params() {
@@ -800,12 +1038,7 @@ H1 = ${_h[0]}
 H2 = ${_h[1]}
 H3 = ${_h[2]}
 H4 = ${_h[3]}"
-    local _id; _id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-    _DONOR_SIGNATURE="I1 = <b 0xc10000000108${_id}00>
-I2 = <b 0xc20000000108${_id}00>
-I3 = <b 0xc30000000108${_id}00>
-I4 = <b 0x43${_id}>
-I5 = <b 0x43${_id}>"
+    _DONOR_SIGNATURE=$(_awg_i1_build_signature "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}") || return 1
 }
 
 # Подсети /30 в 10.200.0.0–10.249.255.0, свободные здесь; донор возьмёт
@@ -865,7 +1098,8 @@ _donor_write_local_conf() {
         echo "Address = $(_donor_local_ip)/30"
         echo "MTU = ${DONOR_MTU:-$DONOR_MTU_DEFAULT}"
         echo "PrivateKey = ${_key}"
-        printf '%s\n' "$_DONOR_PARAMS" "$_DONOR_SIGNATURE"
+        printf '%s\n' "$_DONOR_PARAMS"
+        [ -n "${_DONOR_SIGNATURE:-}" ] && printf '%s\n' "$_DONOR_SIGNATURE"
         echo ""
         echo "[Peer]"
         echo "PublicKey = ${DONOR_REMOTE_PUB}"
@@ -1311,7 +1545,7 @@ _donor_take_over() {
 
 donor_setup() (
     check_root
-    local _host="" _port="22" _user="root" _awg_port="0" _fp="" _mtu="" _pw_stdin=false _allow=false _replace=false _arg
+    local _host="" _port="22" _user="root" _awg_port="0" _fp="" _mtu="" _i1_spec="" _pw_stdin=false _allow=false _replace=false _arg
     while [ $# -gt 0 ]; do
         _arg="$1"; shift
         case "$_arg" in
@@ -1320,6 +1554,7 @@ donor_setup() (
             --awg-port) _awg_port="${1:-}"; shift ;;
             --host-key) _fp="${1:-}"; shift ;;
             --mtu) _mtu="${1:-}"; shift ;;
+            --i1) _i1_spec="${1:-}"; shift ;;
             --password-stdin) _pw_stdin=true ;;
             --allow-disable-default-upstreams) _allow=true ;;
             --replace) _replace=true ;;
@@ -1335,6 +1570,7 @@ donor_setup() (
     [ "$_awg_port" = 0 ] || _donor_valid_port "$_awg_port" || { log_error "Неверный порт AmneziaWG: ${_awg_port}"; return 1; }
     [ -z "$_fp" ] || _donor_valid_fp "$_fp" || { log_error "Отпечаток ключа хоста: SHA256:…"; return 1; }
     [ -z "$_mtu" ] || _donor_valid_mtu "$_mtu" || { log_error "MTU туннеля: 1200–1420"; return 1; }
+    [ -z "$_i1_spec" ] || _awg_i1_parse_spec "$_i1_spec" || return 1
     # Пароль со stdin читаем первым: подтверждение ниже тоже читает stdin.
     if [ "$_pw_stdin" = true ]; then
         IFS= read -r _DONOR_PW || true
@@ -1357,6 +1593,7 @@ donor_setup() (
     fi
     DONOR_HOST="$_host"; DONOR_SSH_PORT="$_port"; DONOR_SSH_USER="$_user"
     [ -n "$_mtu" ] && DONOR_MTU="$_mtu"
+    [ -n "$_i1_spec" ] && { DONOR_I1_MODE="$_AWG_I1_PARSED_MODE"; DONOR_I1_VALUE="$_AWG_I1_PARSED_VALUE"; }
     [ "$_same_host" = true ] || { DONOR_REMOTE_IFACE=$(_donor_new_iface_name); DONOR_NET=""; DONOR_AWG_PORT=""; }
     [ "$_awg_port" = 0 ] && [ "$_same_host" = true ] && [ -n "$DONOR_AWG_PORT" ] && _awg_port="$DONOR_AWG_PORT"
 
@@ -1465,11 +1702,12 @@ _donor_finish_local() {
 # Ручная настройка: скрипт для донора и ключ, который надо вернуть сюда.
 donor_manual() (
     check_root
-    local _host="" _awg_port="" _mtu="" _arg
+    local _host="" _awg_port="" _mtu="" _i1_spec="" _arg
     while [ $# -gt 0 ]; do
         _arg="$1"; shift
         case "$_arg" in
             --mtu) _mtu="${1:-}"; shift ;;
+            --i1) _i1_spec="${1:-}"; shift ;;
             --yes) MTPROXYL_ASSUME_YES=1 ;;
             -*) log_error "Неизвестный параметр: ${_arg}"; return 1 ;;
             *) if [ -z "$_host" ]; then _host="$_arg"; else _awg_port="$_arg"; fi ;;
@@ -1478,6 +1716,7 @@ donor_manual() (
     _donor_valid_host "$_host" || { log_error "Нужен IPv4-адрес или домен донора"; return 1; }
     _donor_resolve "$_host" >/dev/null || { log_error "Домен ${_host} не разрешается в IPv4"; return 1; }
     [ -z "$_mtu" ] || _donor_valid_mtu "$_mtu" || { log_error "MTU туннеля: 1200–1420"; return 1; }
+    [ -z "$_i1_spec" ] || _awg_i1_parse_spec "$_i1_spec" || return 1
     if [ -n "$_awg_port" ]; then
         _donor_valid_port "$_awg_port" || { log_error "Неверный порт AmneziaWG"; return 1; }
     else
@@ -1498,6 +1737,7 @@ donor_manual() (
     DONOR_HOST="$_host"; DONOR_AWG_PORT="$_awg_port"; DONOR_SETUP_MODE="manual"; DONOR_STAGE="pending"
     DONOR_REMOTE_PUB=""
     [ -n "$_mtu" ] && DONOR_MTU="$_mtu"
+    [ -n "$_i1_spec" ] && { DONOR_I1_MODE="$_AWG_I1_PARSED_MODE"; DONOR_I1_VALUE="$_AWG_I1_PARSED_VALUE"; }
     [ -n "$DONOR_NET" ] || DONOR_NET=$(_donor_pick_net) || { log_error "Не нашлось свободной подсети"; return 1; }
     # Скрипт запускают со своего компьютера: SSH_CLIENT там не наш адрес.
     _DONOR_CLIENT_FROM_SSH=0; _DONOR_NET_CANDIDATES="$DONOR_NET"
@@ -1894,6 +2134,8 @@ donor_status_json() {
     printf '"engine_mode":"%s","engine_routed":"%s","disabled_upstreams":"%s","default_upstreams":"%s","warp_enabled":%s,' \
         "$_mode_engine" "$(json_escape "$_routed")" "$(json_escape "$DONOR_DISABLED_UPSTREAMS")" \
         "$(json_escape "$_others")" "$([ "${WARP_ENABLED:-false}" = true ] && echo true || echo false)"
+    printf '"i1_mode":"%s","i1_value":"%s",' \
+        "$(json_escape "${DONOR_I1_MODE:-default}")" "$(json_escape "${DONOR_I1_VALUE:-}")"
     printf '"setup_at":%s,"check":{"at":%s,"result":"%s","egress_ip":"%s","rtt_ms":%s,"error":"%s"},"manual_script":%s}\n' \
         "${DONOR_SETUP_AT:-0}" "${DONOR_CHECK_AT:-0}" "$(json_escape "$DONOR_CHECK_RESULT")" \
         "$(json_escape "$DONOR_CHECK_EGRESS")" "${DONOR_CHECK_RTT:-null}" "$(json_escape "$DONOR_CHECK_ERROR")" \
@@ -1911,6 +2153,7 @@ donor_status() {
     _donor_host_is_name "$DONOR_HOST" && [ -n "$DONOR_RESOLVED_IP" ] \
         && echo -e "  ${BOLD}Адрес:${NC}        ${DONOR_RESOLVED_IP} ${DIM}(домен проверяется раз в минуту)${NC}"
     echo -e "  ${BOLD}Туннель:${NC}      ${DONOR_IFACE} $(_donor_local_ip) ⇄ $(_donor_remote_ip) (${DONOR_REMOTE_IFACE} на доноре), MTU ${DONOR_MTU}"
+    echo -e "  ${BOLD}Маскировка I1:${NC} $(_awg_i1_human "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}")"
     if [ "$DONOR_STAGE" = "pending" ]; then
         echo -e "  ${BOLD}Состояние:${NC}    ${YELLOW}ждёт публичный ключ донора${NC}"
         _donor_manual_instructions
@@ -1938,6 +2181,59 @@ donor_status() {
     echo ""
 }
 
+donor_set_i1() (
+    donor_load
+    local _mode="${1:-status}" _val="${2:-}"
+    if [ -z "$_val" ]; then
+        case "$_mode" in
+            quic:*|dtls:*|dns:*|custom:*)
+                _val="${_mode#*:}"
+                _mode="${_mode%%:*}" ;;
+        esac
+    fi
+    if [ "$_mode" = status ]; then
+        echo "Маскировка I1 донора: $(_awg_i1_human "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}")"
+        return 0
+    fi
+    check_root
+    donor_configured || { log_error "Туннель до донора ещё не настроен"; return 1; }
+    if [ "$_mode" = custom ] && [ "$_val" = "--stdin" ]; then
+        IFS= read -r _val || true
+        _val="${_val%$'\r'}"
+    fi
+    case "$_mode" in
+        default|off) _val="" ;;
+        quic|dtls|dns)
+            _awg_i1_valid_domain "$_val" || { log_error "Укажите корректный домен (напр. example.org)"; return 1; } ;;
+        custom)
+            _awg_i1_valid_cps "$_val" || { log_error "Некорректная строка CPS I1"; return 1; } ;;
+        *)
+            log_error "Использование: mtproxyl donor i1 status|default|off|quic <домен>|dtls <домен>|dns <домен>|custom <CPS|--stdin>"
+            return 1 ;;
+    esac
+    local _sig
+    _sig=$(_awg_i1_build_signature "$_mode" "$_val") || return 1
+    DONOR_I1_MODE="$_mode"
+    DONOR_I1_VALUE="$_val"
+    if [ "$DONOR_STAGE" = pending ] && [ -f "$(_donor_dir)/params.pending" ]; then
+        _DONOR_PARAMS=$(grep -E '^(Jc|Jmin|Jmax|S[1-4]|H[1-4]) = ' "$(_donor_dir)/params.pending")
+        printf '%s\n' "$_DONOR_PARAMS" > "$(_donor_dir)/params.pending"
+        [ -n "$_sig" ] && printf '%s\n' "$_sig" >> "$(_donor_dir)/params.pending"
+        chmod 600 "$(_donor_dir)/params.pending"
+    elif [ -f "$(_donor_awg_conf)" ]; then
+        _donor_read_local_params || { log_error "Не удалось прочитать параметры обфускации из $(_donor_awg_conf)"; return 1; }
+        _DONOR_SIGNATURE="$_sig"
+        _donor_write_local_conf || return 1
+    fi
+    donor_save || return 1
+    log_success "Маскировка I1 донора: $(_awg_i1_human "$DONOR_I1_MODE" "$DONOR_I1_VALUE")"
+    if [ "$DONOR_ENABLED" = true ] && [ "$DONOR_STAGE" = ready ]; then
+        log_info "Перезапускаем локальный туннель ${DONOR_IFACE} (донора перенастраивать не нужно)..."
+        _donor_tunnel_up || return 1
+        log_success "Туннель переподключён с новой маскировкой I1"
+    fi
+)
+
 donor_help() {
     echo -e "  ${BOLD}Туннель AWG до сервера-донора:${NC}"
     echo -e "    ${GREEN}donor status${NC} [--json]                       Состояние"
@@ -1947,6 +2243,8 @@ donor_help() {
     echo -e "    ${GREEN}donor hostkey${NC} <IP|домен> [порт SSH] [--json] Отпечаток ключа хоста донора"
     echo -e "    ${GREEN}donor manual${NC} <IP|домен> [порт AWG] [--mtu N] Ручная настройка: скрипт для донора"
     echo -e "    ${GREEN}donor host${NC} <IP|домен>                      Новый адрес того же донора, без перенастройки"
+    echo -e "    ${GREEN}donor i1${NC} <default|off|quic|dtls|dns <домен>|custom <CPS>>"
+    echo -e "                                                  Сменить маскировку первого пакета I1 без перенастройки донора"
     echo -e "    ${GREEN}donor manual-script${NC}                        Показать этот скрипт"
     echo -e "    ${GREEN}donor finish${NC} <ключ донора>                  Завершить ручную настройку"
     echo -e "    ${GREEN}donor check${NC} [--json]                        Проверить туннель и выход"
@@ -1984,6 +2282,7 @@ handle_donor_command() {
         remove)        donor_remove "$@" ;;
         cleanup)       donor_cleanup "$@" ;;
         host)          donor_set_host "$@" ;;
+        i1)            donor_set_i1 "$@" ;;
         reresolve)     donor_reresolve ;;
         help|-h|--help) donor_help ;;
         *) log_error "Неизвестная команда: donor ${_sub}"; donor_help; return 1 ;;

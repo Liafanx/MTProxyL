@@ -178,7 +178,7 @@ show_main_menu() {
         _shaping_summary=$(shaping_home_summary 2>/dev/null) || _shaping_summary=""
         if [ -n "$_shaping_summary" ]; then
             IFS=$'\t' read -r _shape_calc _shape_applied <<< "$_shaping_summary"
-            echo -e "  ${BOLD}Шейпинг:${NC}   ${_shape_calc}"
+            echo -e "  ${BOLD}Шейпинг:${NC}     ${_shape_calc}"
             echo -e "  ${DIM}  ${_shape_applied}${NC}"
         fi
 
@@ -189,8 +189,6 @@ show_main_menu() {
         fi
 
         echo ""
-        echo -e "  ${DIM}────────────────────────────────────────${NC}"
-        echo ""
         # Пункты нумеруются подряд, только цифрами, 0 — выход. Набор
         # пунктов зависит от режима: в reanimator скрыто всё, что требует
         # владения конфигом/движком цели, поэтому нумерация своя.
@@ -198,16 +196,19 @@ show_main_menu() {
         if [ "$_reanimator" = "true" ] && [ "${TOOLS_ONLY:-false}" = "true" ]; then
             # Только то, что не требует движка. Пункты про пользователей,
             # ссылки и трафик цели здесь показывать нечем.
-            echo -e "  ${BRIGHT_CYAN}[1]${NC}   NFT лимитер, Zapret2 и фиксы"
-            echo -e "  ${BRIGHT_CYAN}[2]${NC}   Безопасность и маршрутизация"
-            echo -e "  ${BRIGHT_CYAN}[3]${NC}   Дополнения (утилиты)"
-            echo -e "  ${BRIGHT_CYAN}[4]${NC}   Обновление MTProxyL"
-            echo -e "  ${BRIGHT_CYAN}[5]${NC}   Информация"
-            echo -e "  ${BRIGHT_CYAN}[6]${NC}   Цель / режим — вернуться к работе с движком"
+            tui_section "Инструменты"
+            echo -e "  ${CYAN}[1]${NC}  NFT лимитер, Zapret2 и фиксы"
+            echo -e "  ${CYAN}[2]${NC}  Безопасность и маршрутизация"
+            echo -e "  ${CYAN}[3]${NC}  Дополнения (утилиты)"
             echo ""
-            echo -e "  ${BRIGHT_CYAN}[7]${NC}   Установка / переустановка"
-            echo -e "  ${RED}[8]${NC}   Удаление"
-            echo -e "  ${BRIGHT_CYAN}[0]${NC}   Выход"
+            tui_section "Система"
+            echo -e "  ${CYAN}[4]${NC}  Обновление MTProxyL"
+            echo -e "  ${CYAN}[5]${NC}  Информация"
+            echo -e "  ${CYAN}[6]${NC}  Цель / режим ${DIM}(вернуться к работе с движком)${NC}"
+            echo -e "  ${GREEN}[7]${NC}  Установка / переустановка"
+            echo -e "  ${RED}[8]${NC}  Удаление"
+            echo ""
+            echo -e "  ${DIM}[0]${NC}  Выход"
             echo ""
             choice=$(read_choice "выбор" "0")
             case "$choice" in
@@ -229,29 +230,36 @@ show_main_menu() {
             if _no_telemt_target; then
                 _n_telemt=14; _n_setup=15; _n_uninstall=16
             fi
-            echo -e "  ${BRIGHT_CYAN}[1]${NC}   Управление прокси"
-            echo -e "  ${BRIGHT_CYAN}[2]${NC}   Пользователи цели"
-            echo -e "  ${BRIGHT_CYAN}[3]${NC}   Ссылки на прокси"
-            echo -e "  ${BRIGHT_CYAN}[4]${NC}   Безопасность и маршрутизация"
-            echo -e "  ${BRIGHT_CYAN}[5]${NC}   Логи и трафик"
-            echo -e "  ${BRIGHT_CYAN}[6]${NC}   NFT лимитер, Zapret2 и фиксы"
-            echo -e "  ${BRIGHT_CYAN}[7]${NC}   Обновление MTProxyL"
-            echo -e "  ${BRIGHT_CYAN}[8]${NC}   Телеграм бот  ${DIM}$(tgbot_status_line)${NC}"
-            echo -e "  ${BRIGHT_CYAN}[9]${NC}   Дополнения (утилиты)"
-            echo -e "  ${BRIGHT_CYAN}[10]${NC}  Цель / режим (Manager ⇄ Reanimator)"
-            echo -e "  ${BRIGHT_CYAN}[11]${NC}  Редактировать конфиг цели"
-            echo -e "  ${BRIGHT_CYAN}[12]${NC}  Информация"
+            tui_section "Прокси и пользователи"
+            echo -e "  ${CYAN}[1]${NC}  Управление прокси"
+            echo -e "  ${CYAN}[2]${NC}  Пользователи цели"
+            echo -e "  ${CYAN}[3]${NC}  Ссылки на прокси"
+            echo ""
+            tui_section "Сеть, защита и аналитика"
+            echo -e "  ${CYAN}[4]${NC}  Безопасность и маршрутизация"
+            echo -e "  ${CYAN}[5]${NC}  Логи и трафик"
+            echo -e "  ${CYAN}[6]${NC}  NFT лимитер, Zapret2 и фиксы"
+            echo ""
+            tui_section "Обслуживание и инструменты"
+            echo -e "  ${CYAN}[7]${NC}  Обновление MTProxyL"
+            echo -e "  ${CYAN}[8]${NC}  Телеграм бот  ${DIM}$(tgbot_status_line)${NC}"
+            echo -e "  ${CYAN}[9]${NC}  Дополнения (утилиты)"
+            echo -e "  ${CYAN}[10]${NC} Цель / режим ${DIM}(Manager ⇄ Reanimator)${NC}"
+            echo -e "  ${CYAN}[11]${NC} Редактировать конфиг цели"
+            echo -e "  ${CYAN}[12]${NC} Информация"
             if _target_is_mtdd; then
-                echo -e "  ${BRIGHT_CYAN}[13]${NC}  WEB Proxy mtdd ${DIM}(настройки и ссылки)${NC}"
+                echo -e "  ${CYAN}[13]${NC} WEB Proxy mtdd ${DIM}(настройки и ссылки)${NC}"
             else
-                echo -e "  ${BRIGHT_CYAN}[13]${NC}  WEB Proxy  ${DIM}$(web_status_line)${NC}"
+                echo -e "  ${CYAN}[13]${NC} WEB Proxy  ${DIM}$(web_status_line)${NC}"
             fi
             echo ""
+            tui_section "Система"
             [ "$_n_telemt" != "__none__" ] && \
-                echo -e "  ${GREEN}[${_n_telemt}]${NC}  Установить telemt или mtdd (официальный установщик)"
-            echo -e "  ${BRIGHT_CYAN}[${_n_setup}]${NC}  Установка / переустановка"
-            echo -e "  ${RED}[${_n_uninstall}]${NC}  Удаление"
-            echo -e "  ${BRIGHT_CYAN}[0]${NC}   Выход"
+                echo -e "  ${GREEN}[${_n_telemt}]${NC} Установить telemt или mtdd ${DIM}(официальный установщик)${NC}"
+            echo -e "  ${GREEN}[${_n_setup}]${NC} Установка / переустановка"
+            echo -e "  ${RED}[${_n_uninstall}]${NC} Удаление"
+            echo ""
+            echo -e "  ${DIM}[0]${NC}  Выход"
             echo ""
             choice=$(read_choice "выбор" "0")
             case "$choice" in
@@ -274,42 +282,45 @@ show_main_menu() {
                 0)  exit 0 ;;
             esac
         else
-            echo -e "  ${BRIGHT_CYAN}[1]${NC}   Управление прокси"
-            echo -e "  ${BRIGHT_CYAN}[2]${NC}   Управление секретами (пользователями)"
-            echo -e "  ${BRIGHT_CYAN}[3]${NC}   Ссылки на прокси"
-            echo -e "  ${BRIGHT_CYAN}[4]${NC}   Настройки"
             # У mtdd собственный каталог ключей и формат конфигурации:
             # те же номера ведут к его медиа-лимитам, тюнингу и смене движка.
             local _mm=false; mtdd_mgr_active && _mm=true
-            if [ "$_mm" = true ]; then
-                echo -e "  ${BRIGHT_CYAN}[5]${NC}   WEB Proxy  ${DIM}$(web_status_line)${NC}"
-            else
-                echo -e "  ${BRIGHT_CYAN}[5]${NC}   WEB Proxy  ${DIM}$(web_status_line)${NC}"
-            fi
-            echo -e "  ${BRIGHT_CYAN}[6]${NC}   Безопасность и маршрутизация"
-            echo -e "  ${BRIGHT_CYAN}[7]${NC}   Логи и трафик"
-            echo -e "  ${BRIGHT_CYAN}[8]${NC}   NFT лимитер, Zapret2 и фиксы"
-            if [ "$_mm" = true ]; then
-                echo -e "  ${BRIGHT_CYAN}[9]${NC}   Движок mtdd  ${DIM}$(mtdd_mgr_version)${NC}"
-            else
-                echo -e "  ${BRIGHT_CYAN}[9]${NC}   Движок Telemt"
-            fi
-            echo -e "  ${BRIGHT_CYAN}[10]${NC}   Обновление, бэкапы и миграция"
-            if [ "$_mm" = true ]; then
-                echo -e "  ${BRIGHT_CYAN}[11]${NC}  Экспертные параметры mtdd"
-                echo -e "  ${BRIGHT_CYAN}[12]${NC}  Сменить движок на telemt"
-            else
-                echo -e "  ${BRIGHT_CYAN}[11]${NC}  Режим эксперта (override поверх конфига движка)"
-                echo -e "  ${BRIGHT_CYAN}[12]${NC}  Режим супер эксперта (свой конфиг движка)"
-            fi
-            echo -e "  ${BRIGHT_CYAN}[13]${NC}  Телеграм бот  ${DIM}$(tgbot_status_line)${NC}"
-            echo -e "  ${BRIGHT_CYAN}[14]${NC}  Дополнения (утилиты)"
-            echo -e "  ${BRIGHT_CYAN}[15]${NC}  Цель / режим (Manager ⇄ Reanimator)"
-            echo -e "  ${BRIGHT_CYAN}[16]${NC}  Информация"
+            tui_section "Прокси и пользователи"
+            echo -e "  ${CYAN}[1]${NC}  Управление прокси"
+            echo -e "  ${CYAN}[2]${NC}  Управление секретами (пользователями)"
+            echo -e "  ${CYAN}[3]${NC}  Ссылки на прокси"
+            echo -e "  ${CYAN}[4]${NC}  Настройки"
+            echo -e "  ${CYAN}[5]${NC}  WEB Proxy  ${DIM}$(web_status_line)${NC}"
             echo ""
-            echo -e "  ${BRIGHT_CYAN}[17]${NC}  Установка / переустановка"
-            echo -e "  ${RED}[18]${NC}  Удаление"
-            echo -e "  ${BRIGHT_CYAN}[0]${NC}   Выход"
+            tui_section "Сеть, защита и аналитика"
+            echo -e "  ${CYAN}[6]${NC}  Безопасность и маршрутизация"
+            echo -e "  ${CYAN}[7]${NC}  Логи и трафик"
+            echo -e "  ${CYAN}[8]${NC}  NFT лимитер, Zapret2 и фиксы"
+            echo ""
+            tui_section "Движок и обслуживание"
+            if [ "$_mm" = true ]; then
+                echo -e "  ${CYAN}[9]${NC}  Движок mtdd  ${DIM}$(mtdd_mgr_version)${NC}"
+            else
+                echo -e "  ${CYAN}[9]${NC}  Движок Telemt"
+            fi
+            echo -e "  ${CYAN}[10]${NC} Обновление, бэкапы и миграция"
+            if [ "$_mm" = true ]; then
+                echo -e "  ${CYAN}[11]${NC} Экспертные параметры mtdd"
+                echo -e "  ${CYAN}[12]${NC} Сменить движок на telemt"
+            else
+                echo -e "  ${CYAN}[11]${NC} Режим эксперта ${DIM}(override поверх конфига движка)${NC}"
+                echo -e "  ${CYAN}[12]${NC} Режим супер эксперта ${DIM}(свой конфиг движка)${NC}"
+            fi
+            echo -e "  ${CYAN}[13]${NC} Телеграм бот  ${DIM}$(tgbot_status_line)${NC}"
+            echo -e "  ${CYAN}[14]${NC} Дополнения (утилиты)"
+            echo -e "  ${CYAN}[15]${NC} Цель / режим ${DIM}(Manager ⇄ Reanimator)${NC}"
+            echo -e "  ${CYAN}[16]${NC} Информация"
+            echo ""
+            tui_section "Система"
+            echo -e "  ${GREEN}[17]${NC} Установка / переустановка"
+            echo -e "  ${RED}[18]${NC} Удаление"
+            echo ""
+            echo -e "  ${DIM}[0]${NC}  Выход"
             echo ""
             choice=$(read_choice "выбор" "0")
             case "$choice" in

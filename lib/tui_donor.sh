@@ -15,7 +15,7 @@ _tui_donor_auto() {
     echo -e "  ${DIM}Нужен сервер, откуда Telegram открывается: Debian или Ubuntu на KVM,${NC}"
     echo -e "  ${DIM}вход root по паролю или ключу. Пароль нужен только на время настройки.${NC}"
     echo ""
-    local _host _port _user _awg
+    local _host _port _user _awg _i1
     read_line _host "  ${BOLD}IP или домен донора:${NC} "
     _host="${_host// /}"
     [ -n "$_host" ] || return 0
@@ -23,8 +23,10 @@ _tui_donor_auto() {
     read_line _port "  ${BOLD}Порт SSH [22]:${NC} "
     read_line _user "  ${BOLD}Пользователь [root]:${NC} "
     read_line _awg "  ${BOLD}UDP-порт туннеля на доноре [случайный]:${NC} "
+    read_line _i1 "  ${BOLD}Маскировка I1 (quic:домен / dtls:домен / dns:домен / off) [по умолчанию]:${NC} "
     local -a _args=("$_host" --ssh-port "${_port:-22}" --user "${_user:-root}")
     [ -n "$_awg" ] && _args+=(--awg-port "$_awg")
+    [ -n "$_i1" ] && _args+=(--i1 "$_i1")
     donor_setup "${_args[@]}"
 }
 
@@ -33,13 +35,94 @@ _tui_donor_manual() {
     echo -e "  ${DIM}Скрипт настройки донора будет сохранён в файл — его запускают на доноре${NC}"
     echo -e "  ${DIM}от root сами. Пароль донора сюда вводить не нужно.${NC}"
     echo ""
-    local _host _awg
+    local _host _awg _i1
     read_line _host "  ${BOLD}IP или домен донора:${NC} "
     _host="${_host// /}"
     [ -n "$_host" ] || return 0
     read_line _awg "  ${BOLD}UDP-порт туннеля на доноре [случайный]:${NC} "
-    donor_manual "$_host" "$_awg" || return 1
+    read_line _i1 "  ${BOLD}Маскировка I1 (quic:домен / dtls:домен / dns:домен / off) [по умолчанию]:${NC} "
+    local -a _margs=("$_host" "$_awg")
+    [ -n "$_i1" ] && _margs+=(--i1 "$_i1")
+    donor_manual "${_margs[@]}" || return 1
     _tui_donor_finish
+}
+
+# Интерактивный выбор режима I1 для донора и своего AWG; результат в _TUI_I1_SPEC.
+_tui_awg_i1_pick() {
+    local _allow_default=true
+    [ "${1:-}" = "--no-default" ] && _allow_default=false
+    _TUI_I1_SPEC=""
+
+    echo ""
+    tui_section "Маскировка первого пакета (I1)"
+    echo -e "  ${DIM}Пакет I1 уходит перед рукопожатием AmneziaWG, чтобы поток${NC}"
+    echo -e "  ${DIM}начинался как обычный QUIC / DTLS / DNS с выбранным доменом.${NC}"
+    echo -e "  ${DIM}Настраивается только на клиенте — сервер-донор трогать не нужно.${NC}"
+    echo ""
+    echo -e "  ${GREEN}[1]${NC}  QUIC Initial с доменом   ${DIM}(SNI + ALPN h3, рекомендуется)${NC}"
+    echo -e "  ${CYAN}[2]${NC}  DTLS 1.2 с доменом       ${DIM}(открытый SNI в ClientHello)${NC}"
+    echo -e "  ${CYAN}[3]${NC}  DNS-запрос к домену      ${DIM}(UDP DNS query)${NC}"
+    echo -e "  ${CYAN}[4]${NC}  Своя строка CPS          ${DIM}(<b 0x...>, <r N>, <t>, <c>)${NC}"
+    if [ "$_allow_default" = true ]; then
+        echo -e "  ${CYAN}[5]${NC}  Стандартная сигнатура    ${DIM}(по умолчанию)${NC}"
+        echo -e "  ${YELLOW}[6]${NC}  Выключить I1             ${DIM}(без пакетов маскировки)${NC}"
+    else
+        echo -e "  ${YELLOW}[5]${NC}  Убрать I1                ${DIM}(очистить I1–I5 в конфиге)${NC}"
+    fi
+    echo ""
+    echo -e "  ${DIM}[0]${NC}  Назад"
+    echo ""
+
+    local _mc; _mc=$(read_choice "выбор" "0")
+    local _proto=""
+    case "$_mc" in
+        1) _proto="quic" ;;
+        2) _proto="dtls" ;;
+        3) _proto="dns" ;;
+        4)
+            echo ""
+            echo -e "  ${DIM}Теги CPS: <b 0xHEX>, <r N>, <rc N>, <rd N>, <c>, <t> (до 1400 байт).${NC}"
+            local _cps; read_line _cps "  ${BOLD}Строка CPS:${NC} "
+            [ -n "$_cps" ] || return 1
+            _TUI_I1_SPEC="custom:${_cps}"
+            return 0 ;;
+        5)
+            if [ "$_allow_default" = true ]; then
+                _TUI_I1_SPEC="default"
+            else
+                _TUI_I1_SPEC="off"
+            fi
+            return 0 ;;
+        6)
+            [ "$_allow_default" = true ] || return 1
+            _TUI_I1_SPEC="off"
+            return 0 ;;
+        *) return 1 ;;
+    esac
+
+    echo ""
+    tui_section "Домен для ${_proto^^}"
+    echo -e "  ${CYAN}[1]${NC}  vk.com"
+    echo -e "  ${CYAN}[2]${NC}  yandex.ru"
+    echo -e "  ${CYAN}[3]${NC}  google.com"
+    echo -e "  ${CYAN}[4]${NC}  cloudflare.com"
+    echo -e "  ${GREEN}[5]${NC}  Ввести свой домен"
+    echo ""
+    echo -e "  ${DIM}[0]${NC}  Отмена"
+    echo ""
+    local _dc _dom=""
+    _dc=$(read_choice "выбор" "0")
+    case "$_dc" in
+        1) _dom="vk.com" ;;
+        2) _dom="yandex.ru" ;;
+        3) _dom="google.com" ;;
+        4) _dom="cloudflare.com" ;;
+        5) read_line _dom "  ${BOLD}Домен (например, example.org):${NC} " ;;
+        *) return 1 ;;
+    esac
+    _dom="${_dom// /}"
+    [ -n "$_dom" ] || return 1
+    _TUI_I1_SPEC="${_proto}:${_dom}"
 }
 
 _tui_donor_finish() {
@@ -68,30 +151,38 @@ tui_donor_menu() {
         draw_header "ТУННЕЛЬ AWG ДО СЕРВЕРА-ДОНОРА"
         echo ""
         echo -e "  ${DIM}Для серверов, откуда не открываются Telegram или его дата-центры.${NC}"
-        echo -e "  ${DIM}Движок выходит к Telegram через второй сервер — донор — по туннелю${NC}"
-        echo -e "  ${DIM}AmneziaWG. Адрес выхода один, поэтому middle proxy (ME) работает.${NC}"
+        echo -e "  ${DIM}Движок выходит к Telegram через донор по AmneziaWG (ME работает).${NC}"
         donor_status
         donor_load
         local _ready=false _pending=false
         [ "$DONOR_STAGE" = ready ] && donor_configured && _ready=true
         [ "$DONOR_STAGE" = pending ] && _pending=true
-        echo -e "  ${DIM}[1]${NC} Настроить автоматически — адрес, логин и пароль донора"
-        echo -e "  ${DIM}[2]${NC} Ручная настройка — скрипт для донора и инструкция"
+
+        tui_section "Настройка"
+        echo -e "  ${GREEN}[1]${NC}  Настроить автоматически    ${DIM}(SSH к донору)${NC}"
+        echo -e "  ${CYAN}[2]${NC}  Ручная настройка           ${DIM}(скрипт для донора)${NC}"
+        [ "$_pending" = true ] && echo -e "  ${GREEN}[5]${NC}  Ввести ключ донора         ${DIM}(завершить ручную настройку)${NC}"
         if [ "$_ready" = true ]; then
-            echo -e "  ${DIM}[3]${NC} Проверить туннель"
+            echo ""
+            tui_section "Управление туннелем"
+            echo -e "  ${CYAN}[3]${NC}  Проверить туннель"
             if [ "$DONOR_ENABLED" = true ]; then
-                echo -e "  ${DIM}[4]${NC} Выключить — движок пойдёт к Telegram напрямую"
+                echo -e "  ${YELLOW}[4]${NC}  Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
             else
-                echo -e "  ${DIM}[4]${NC} Включить — движок пойдёт через донор"
+                echo -e "  ${GREEN}[4]${NC}  Включить                   ${DIM}(направить движок через донор)${NC}"
             fi
         fi
-        [ "$_pending" = true ] && echo -e "  ${DIM}[5]${NC} Ввести ключ донора — завершить ручную настройку"
+        echo ""
+        tui_section "Параметры и обслуживание"
         if donor_configured; then
-            echo -e "  ${DIM}[6]${NC} Удалить туннель"
-            echo -e "  ${DIM}[7]${NC} Сменить адрес донора — IP или домен, без перенастройки"
+            echo -e "  ${CYAN}[7]${NC}  Сменить адрес донора       ${DIM}(IP или домен, без перенастройки)${NC}"
+            echo -e "  ${CYAN}[9]${NC}  Маскировка I1              ${DIM}($( _awg_i1_human "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}" ))${NC}"
+            echo -e "  ${RED}[6]${NC}  Удалить туннель"
         fi
-        echo -e "  ${DIM}[8]${NC} Очистить призрачные интерфейсы mtpl* на доноре"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo -e "  ${CYAN}[8]${NC}  Очистить призрачные интерфейсы mtpl* на доноре"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local _c; _c=$(read_choice "выбор" "0")
         case "$_c" in
             1) _tui_donor_auto; press_any_key ;;
@@ -128,6 +219,12 @@ tui_donor_menu() {
                     local -a _cargs=("$_ch" --ssh-port "${_cp:-${DONOR_SSH_PORT:-22}}" --user "${_cu:-${DONOR_SSH_USER:-root}}")
                     [ "$_all_yn" = "2" ] && _cargs+=(--all)
                     donor_cleanup "${_cargs[@]}"
+                fi
+                press_any_key ;;
+            9)
+                donor_configured || continue
+                if _tui_awg_i1_pick; then
+                    donor_set_i1 "$_TUI_I1_SPEC"
                 fi
                 press_any_key ;;
             0|"") return ;;

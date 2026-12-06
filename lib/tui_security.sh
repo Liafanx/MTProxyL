@@ -13,57 +13,51 @@ tui_security_menu() {
             mask)             sni_label="${YELLOW}Mask${NC} (перенаправление)" ;;
             *)                sni_label="${GREEN}Reject handshake${NC} (TLS-отказ)" ;;
         esac
-        echo -e "  ${DIM}[1]${NC} Гео-блокировка"
-        # Работает в любом режиме: правила в ядре, а не в конфиге движка.
-        # _mtdd — любой mtdd (нет SNI-политики); _mtdd_noroute — цель mtdd в
-        # реаниматоре: маршруты mtdd MTProxyL пишет только в свой конфиг (Manager).
         local _mtdd=false _mtdd_noroute=false
         engine_is_mtdd && _mtdd=true
         [ "$_mtdd" = true ] && ! mtdd_mgr_active && _mtdd_noroute=true
+
+        tui_section "Блокировки и скорость"
+        echo -e "  ${CYAN}[1]${NC}  Гео-блокировка"
+        echo -e "  ${CYAN}[5]${NC}  Блокировка IP адресов        $(_tui_ipblock_state_label)"
+        echo -e "  ${CYAN}[6]${NC}  Ограничение скорости клиентов"
+        echo ""
+        tui_section "Выход в Telegram (туннели)"
         if [ "$_mtdd_noroute" = true ]; then
-            echo -e "  ${DIM}[2]${NC} Telegram через WARP: ${DIM}у цели mtdd — нет (есть в Manager)${NC}"
+            echo -e "  ${DIM}[2]  Telegram через WARP          (у цели mtdd нет — есть в Manager)${NC}"
+            echo -e "  ${DIM}[7]  Туннель AWG до донора        (у цели mtdd нет — есть в Manager)${NC}"
+            echo -e "  ${DIM}[8]  Telegram через свой AWG      (у цели mtdd нет — есть в Manager)${NC}"
+            echo -e "  ${DIM}[9]  Telegram через VLESS         (у цели mtdd нет — есть в Manager)${NC}"
         else
-            echo -e "  ${DIM}[2]${NC} Telegram через WARP: $(_tui_warp_state_label)"
+            echo -e "  ${CYAN}[2]${NC}  Telegram через WARP          $(_tui_warp_state_label)"
+            echo -e "  ${CYAN}[7]${NC}  Туннель AWG до донора        $(_tui_donor_state_label)"
+            echo -e "  ${CYAN}[8]${NC}  Telegram через свой AWG      $(_tui_awg_state_label)"
+            echo -e "  ${CYAN}[9]${NC}  Telegram через VLESS         $(_tui_vless_state_label)"
         fi
+        echo ""
+        tui_section "Маршруты и политики движка"
         if [ "$_mtdd" = true ] && [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
-            echo -e "  ${DIM}[3]${NC} Upstream-маршруты ${DIM}(у mtdd: direct и socks5)${NC}"
-            echo -e "  ${DIM}[4]${NC} SNI-политика: ${DIM}у mtdd чужой SNI уходит на маскировку${NC}"
+            echo -e "  ${CYAN}[3]${NC}  Upstream-маршруты            ${DIM}(у mtdd: direct и socks5)${NC}"
+            echo -e "  ${DIM}[4]  SNI-политика                 (у mtdd чужой SNI идёт на маскировку)${NC}"
         elif [ "${MTPROXYL_MODE:-manager}" = "manager" ] && ! _superexpert_active; then
-            echo -e "  ${DIM}[3]${NC} Upstream-маршруты"
-            echo -e "  ${DIM}[4]${NC} SNI-политика: ${sni_label}"
+            echo -e "  ${CYAN}[3]${NC}  Upstream-маршруты"
+            echo -e "  ${CYAN}[4]${NC}  SNI-политика                 ${sni_label}"
         elif _superexpert_active; then
             # Оба пункта пишут в генерируемый config.toml, который в этом
             # режиме всё равно заменяется файлом пользователя.
-            echo -e "  ${DIM}────────────────────────────────────${NC}"
-            echo -e "  ${DIM}Upstream-маршруты и SNI-политика правят конфиг движка —${NC}"
-            echo -e "  ${DIM}в режиме супер эксперта задаются в вашем конфиге:${NC}"
+            echo -e "  ${DIM}Upstream-маршруты и SNI-политика задаются в вашем конфиге:${NC}"
             echo -e "  ${DIM}${SUPEREXPERT_FILE}${NC}"
         else
-            echo -e "  ${DIM}────────────────────────────────────${NC}"
-            echo -e "  ${DIM}Upstream-маршруты и SNI-политика правят только${NC}"
-            echo -e "  ${DIM}собственный генерируемый конфиг менеджера — в режиме${NC}"
-            echo -e "  ${DIM}reanimator недоступны (конфиг цели чужой).${NC}"
-        fi
-        echo -e "  ${DIM}[5]${NC} Блокировка IP адресов: $(_tui_ipblock_state_label)"
-        echo -e "  ${DIM}[6]${NC} Ограничение скорости клиентов"
-        # Туннель — в любом режиме; конфиг цели правится с копией.
-        if [ "$_mtdd_noroute" = true ]; then
-            echo -e "  ${DIM}[7]${NC} Туннель AWG до сервера-донора: ${DIM}у цели mtdd — нет (есть в Manager)${NC}"
-            echo -e "  ${DIM}[8]${NC} Telegram через свой AWG (конфиг): ${DIM}у цели mtdd — нет (есть в Manager)${NC}"
-        else
-            echo -e "  ${DIM}[7]${NC} Туннель AWG до сервера-донора: $(_tui_donor_state_label)"
-            echo -e "  ${DIM}[8]${NC} Telegram через свой AWG (конфиг): $(_tui_awg_state_label)"
-        fi
-        if [ "$_mtdd_noroute" = true ]; then
-            echo -e "  ${DIM}[9]${NC} Telegram через VLESS: ${DIM}у цели mtdd — нет (есть в Manager)${NC}"
-        else
-            echo -e "  ${DIM}[9]${NC} Telegram через VLESS: $(_tui_vless_state_label)"
+            echo -e "  ${DIM}Upstream-маршруты и SNI-политика недоступны в режиме reanimator${NC}"
+            echo -e "  ${DIM}(конфиг цели чужой).${NC}"
         fi
         if [ "$_mtdd" = true ]; then
-            echo -e "  ${DIM}[10]${NC} Медиа-лимиты mtdd ${DIM}(скачивание и отправка)${NC}"
-            echo -e "  ${DIM}[11]${NC} Подозрительные адреса ${DIM}(детектор mtdd: $([ "$(mtdd_cfg_get suspects 2>/dev/null)" = true ] && echo вкл || echo выкл))${NC}"
+            echo -e "  ${CYAN}[10]${NC} Медиа-лимиты mtdd            ${DIM}(скачивание и отправка)${NC}"
+            echo -e "  ${CYAN}[11]${NC} Подозрительные адреса        ${DIM}(детектор: $([ "$(mtdd_cfg_get suspects 2>/dev/null)" = true ] && echo вкл || echo выкл))${NC}"
         fi
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) tui_geoblock_menu ;;
@@ -123,31 +117,34 @@ tui_geoblock_menu() {
         clear_screen
         draw_header "ГЕО-БЛОКИРОВКА"
         echo ""
-        echo -e "  ${BOLD}Режим:${NC}   $(geoblock_mode_title)"
-        echo -e "  ${BOLD}Страны:${NC}  ${BLOCKLIST_COUNTRIES:-${DIM}нет${NC}}"
+        echo -e "  ${BOLD}Режим:${NC}          $(geoblock_mode_title)"
+        echo -e "  ${BOLD}Страны:${NC}         ${BLOCKLIST_COUNTRIES:-${DIM}нет${NC}}"
         echo -e "  ${BOLD}После загрузки:${NC} $(geoblock_service_enabled && echo -e "${GREEN}восстановятся${NC}" || echo -e "${YELLOW}служба не включена${NC}")"
         if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ] && [ -z "${BLOCKLIST_COUNTRIES:-}" ]; then
-            echo -e "  ${BOLD}Ограничения:${NC} ${YELLOW}не активны до добавления первой страны${NC}"
+            echo -e "  ${BOLD}Ограничения:${NC}    ${YELLOW}не активны до добавления первой страны${NC}"
         fi
         if [ -n "${BLOCKLIST_COUNTRIES:-}" ]; then
             if geoblock_rules_active; then
                 local _gp; _gp=$(geoblock_rules_ports | paste -sd, -)
                 if ! geoblock_rules_match_ports; then
-                    echo -e "  ${BOLD}Правила:${NC} ${YELLOW}на портах ${_gp:-—}, нужны $(geoblock_ports_label) — переприменить${NC}"
+                    echo -e "  ${BOLD}Правила:${NC}        ${YELLOW}на портах ${_gp:-—}, нужны $(geoblock_ports_label) — переприменить${NC}"
                 else
-                    echo -e "  ${BOLD}Правила:${NC} ${GREEN}активны${NC}"
+                    echo -e "  ${BOLD}Правила:${NC}        ${GREEN}активны${NC}"
                 fi
             else
-                echo -e "  ${BOLD}Правила:${NC} ${RED}отсутствуют${NC} ${DIM}(сброшены перезагрузкой?)${NC}"
+                echo -e "  ${BOLD}Правила:${NC}        ${RED}отсутствуют${NC} ${DIM}(сброшены перезагрузкой?)${NC}"
             fi
         fi
         echo ""
-        echo -e "  ${DIM}[1]${NC} Сменить режим"
-        echo -e "  ${DIM}[2]${NC} Добавить страну"
-        echo -e "  ${DIM}[3]${NC} Удалить страну"
-        echo -e "  ${DIM}[4]${NC} Переприменить правила"
-        echo -e "  ${DIM}[5]${NC} Очистить все"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Управление"
+        echo -e "  ${CYAN}[1]${NC}  Сменить режим"
+        echo -e "  ${GREEN}[2]${NC}  Добавить страну"
+        echo -e "  ${YELLOW}[3]${NC}  Удалить страну"
+        echo -e "  ${CYAN}[4]${NC}  Переприменить правила"
+        echo -e "  ${RED}[5]${NC}  Очистить все"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) local _next="blacklist"
@@ -180,11 +177,14 @@ tui_upstream_menu() {
     while true; do
         clear_screen
         upstream_list
-        echo -e "  ${DIM}[1]${NC} Добавить"
-        echo -e "  ${DIM}[2]${NC} Удалить"
-        echo -e "  ${DIM}[3]${NC} Вкл/выкл"
-        echo -e "  ${DIM}[4]${NC} Тест"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Управление"
+        echo -e "  ${GREEN}[1]${NC}  Добавить"
+        echo -e "  ${RED}[2]${NC}  Удалить"
+        echo -e "  ${CYAN}[3]${NC}  Вкл / выкл"
+        echo -e "  ${CYAN}[4]${NC}  Тест"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n

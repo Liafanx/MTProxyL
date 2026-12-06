@@ -1575,30 +1575,37 @@ tui_panel_menu() {
             _p_port="${_p_listen##*:}"
             _p_base=$(_panel_config_value base_path)
             _p_user=$(_panel_auth_value username)
+            tui_section "Служба"
             echo -e "  ${CYAN}[1]${NC}  Перезапустить"
-            echo -e "  ${CYAN}[2]${NC}  Переустановить / перенастроить"
-            echo -e "  ${CYAN}[3]${NC}  Сменить пароль администратора"
-            echo -e "  ${CYAN}[11]${NC} Сменить логин администратора [${_p_user:-admin}]"
-            echo -e "  ${CYAN}[12]${NC} Сменить порт панели [${_p_port:-?}]"
-            echo -e "  ${CYAN}[13]${NC} Сменить путь (директорию) панели [${_p_base:-/}]"
-            echo -e "  ${CYAN}[4]${NC}  Показать логи"
-            echo -e "  ${CYAN}[5]${NC}  Удалить"
-            echo -e "  ${CYAN}[6]${NC}  Выпустить сертификат Let's Encrypt"
-            echo -e "  ${CYAN}[7]${NC}  ${_toggle}"
-            if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
-                echo -e "      ${DIM}порт 80 занят Selfmask — выпуск это учитывает${NC}"
+            if panel_autostart_on; then
+                echo -e "  ${YELLOW}[7]${NC}  ${_toggle}"
+            else
+                echo -e "  ${GREEN}[7]${NC}  ${_toggle}"
             fi
+            echo -e "  ${CYAN}[4]${NC}  Показать логи"
+            echo ""
+            tui_section "Доступ и сеть"
+            echo -e "  ${CYAN}[3]${NC}  Сменить пароль администратора"
+            echo -e "  ${CYAN}[11]${NC} Сменить логин              ${DIM}(${_p_user:-admin})${NC}"
+            echo -e "  ${CYAN}[12]${NC} Сменить порт панели        ${DIM}(${_p_port:-?})${NC}"
+            echo -e "  ${CYAN}[13]${NC} Сменить путь панели        ${DIM}(${_p_base:-/})${NC}"
+            echo -e "  ${CYAN}[6]${NC}  Сертификат Let's Encrypt$([ "${SELFMASK_ENABLED:-false}" = "true" ] && echo "   ${DIM}(учитывает порт 80 Selfmask)${NC}")"
             if [ "${SELFMASK_ENABLED:-false}" = "true" ] || web_is_enabled ||
                [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
-                local _selfmask_action="Открыть через Selfmask / WEB  ${DIM}— задать путь панели на домене (https://домен/путь/)${NC}"
+                local _selfmask_action="Открыть через Selfmask / WEB ${DIM}(https://домен/путь/)${NC}"
                 [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ] && \
-                    _selfmask_action="Путь панели на домене Selfmask / WEB  ${DIM}— сменить или выключить${NC}"
+                    _selfmask_action="Путь на домене Selfmask/WEB ${DIM}(сменить / выключить)${NC}"
                 echo -e "  ${CYAN}[8]${NC}  ${_selfmask_action}"
             fi
-            echo -e "  ${CYAN}[9]${NC}  Порт REST API движка [$(api_port_current)] ${DIM}— через него панель работает с движком${NC}"
-            echo -e "  ${CYAN}[10]${NC} Заголовок авторизации API [$([ -n "$(api_auth_current 2>/dev/null)" ] && echo задан || echo 'не задан')]"
+            echo -e "  ${CYAN}[9]${NC}  Порт REST API движка       ${DIM}($(api_port_current))${NC}"
+            echo -e "  ${CYAN}[10]${NC} Авторизация API            ${DIM}($([ -n "$(api_auth_current 2>/dev/null)" ] && echo задана || echo 'не задана'))${NC}"
+            echo ""
+            tui_section "Установка и удаление"
+            echo -e "  ${GREEN}[2]${NC}  Переустановить / перенастроить"
+            echo -e "  ${RED}[5]${NC}  Удалить панель"
         else
-            echo -e "  ${CYAN}[1]${NC}  Установить"
+            tui_section "Установка"
+            echo -e "  ${GREEN}[1]${NC}  Установить"
             echo ""
             echo -e "  ${DIM}Панель даёт веб-интерфейс: пользователи, трафик, режим,${NC}"
             echo -e "  ${DIM}Selfmask, лимитер, бэкапы — всё то же, что и в этом меню.${NC}"

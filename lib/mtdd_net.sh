@@ -279,9 +279,12 @@ tui_mtdd_net_menu() {
     while true; do
         clear_screen; draw_header 'СЕТЕВАЯ ОПТИМИЗАЦИЯ MTDD'
         mtdd_net_status
-        echo -e "  ${DIM}[1]${NC} Применить"
-        echo -e "  ${DIM}[2]${NC} Отключить и восстановить свои изменения"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Управление"
+        echo -e "  ${GREEN}[1]${NC}  Применить"
+        echo -e "  ${YELLOW}[2]${NC}  Отключить и восстановить свои изменения"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local _c; _c=$(read_choice выбор 0)
         case "$_c" in
             1) mtdd_net_enable; press_any_key ;;

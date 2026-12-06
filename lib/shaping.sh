@@ -835,13 +835,21 @@ _shaping_read_number() {
 shaping_menu() {
     local cfg mode channel reserve expected ip_limit total answer profiles ips
     cfg=$(shaping_config)
-    echo '  Ограничение скорости: отключено по умолчанию; только отдача IPv4 клиентам.'
-    shaping_status_json | jq -r '"  Режим: \(.config.mode), активных IP: \(.state.active_ips // 0), лимит одного IP: \(.rates.ip_bps / 1000000) Мбит/с"'
-    echo '  [1] Ручной лимит'
-    echo '  [2] Формула по ожидаемому числу пользователей'
-    echo '  [3] Динамический расчёт по активным IP'
-    echo '  [4] Выключить'
-    read -r -p 'Выбор [0]: ' answer
+    clear_screen
+    draw_header "ОГРАНИЧЕНИЕ СКОРОСТИ КЛИЕНТОВ"
+    echo ""
+    echo -e "  ${DIM}Отключено по умолчанию; ограничивает только отдачу IPv4 клиентам.${NC}"
+    shaping_status_json | jq -r '"  Режим: \(.config.mode) · активных IP: \(.state.active_ips // 0) · лимит на IP: \(.rates.ip_bps / 1000000) Мбит/с"'
+    echo ""
+    tui_section "Режим шейпинга"
+    echo -e "  ${CYAN}[1]${NC}  Ручной лимит"
+    echo -e "  ${CYAN}[2]${NC}  Формула по ожидаемому числу пользователей"
+    echo -e "  ${GREEN}[3]${NC}  Динамический расчёт по активным IP"
+    echo -e "  ${YELLOW}[4]${NC}  Выключить"
+    echo ""
+    echo -e "  ${DIM}[0]${NC}  Назад"
+    echo ""
+    answer=$(read_choice "выбор" "0")
     case "$answer" in
         1) mode=manual ;;
         2) mode=fixed ;;

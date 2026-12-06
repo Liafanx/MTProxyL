@@ -178,3 +178,56 @@ func TestDonorHostByDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDonorSetI1(t *testing.T) {
+	script, argsFile, stdinFile := recordingScript(t)
+	mux, runner := newDonorMux(t, script)
+
+	for _, body := range []string{
+		`{"mode":"unknown","value":"example.org"}`,
+		`{"mode":"quic","value":""}`,
+		`{"mode":"quic","value":"example.org; id"}`,
+		`{"mode":"dtls","value":"bad_host"}`,
+		`{"mode":"custom","value":"not-cps"}`,
+		`{"mode":"custom","value":"<b 0x1603>\nid"}`,
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/donor/i1", body))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/donor/i1", `{"mode":"quic","value":"example.org"}`))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("quic: %d %s", rec.Code, rec.Body.String())
+	}
+	waitRunner(runner)
+	if got, _ := os.ReadFile(argsFile); string(got) != "donor\ni1\nquic\nexample.org\n" {
+		t.Fatalf("quic args: %q", got)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/donor/i1", `{"mode":"custom","value":"<b 0x1603010005><r 16><t><c>"}`))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("custom: %d %s", rec.Code, rec.Body.String())
+	}
+	waitRunner(runner)
+	if got, _ := os.ReadFile(argsFile); string(got) != "donor\ni1\ncustom\n--stdin\n" {
+		t.Fatalf("custom args: %q", got)
+	}
+	if got, _ := os.ReadFile(stdinFile); string(got) != "<b 0x1603010005><r 16><t><c>\n" {
+		t.Fatalf("custom stdin: %q", got)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/donor/i1", `{"mode":"off"}`))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("off: %d %s", rec.Code, rec.Body.String())
+	}
+	waitRunner(runner)
+	if got, _ := os.ReadFile(argsFile); string(got) != "donor\ni1\noff\n" {
+		t.Fatalf("off args: %q", got)
+	}
+}

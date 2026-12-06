@@ -251,6 +251,26 @@ func (s *Server) registerDonorRoutes(
 		})
 	}))
 
+	mux.Handle("POST /api/donor/i1", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		var req struct {
+			Mode  string `json:"mode"`
+			Value string `json:"value"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		if err := mtproxylctl.ValidateDonorI1(req.Mode, req.Value); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
+		start(w, "donor:i1", func(ctx context.Context) (string, error) {
+			return client.DonorSetI1(ctx, req.Mode, req.Value)
+		})
+	}))
+
 	mux.Handle("POST /api/donor/remove", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return

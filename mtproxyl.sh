@@ -63,6 +63,8 @@ _stdin_is_payload="false"
 [ "${1:-}" = "selfmask" ] && [ "${2:-}" = "nginx-config" ] && [ "${3:-}" = "write" ] && _stdin_is_payload="true"
 [ "${1:-}" = "web" ] && [ "${2:-}" = "nginx-config" ] && [ "${3:-}" = "write" ] && _stdin_is_payload="true"
 [ "${1:-}" = "shaping" ] && [ "${2:-}" = "apply" ] && _stdin_is_payload="true"
+[ "${1:-}" = "donor" ] && [ "${2:-}" = "i1" ] && _stdin_is_payload="true"
+[ "${1:-}" = "awg" ] && [ "${2:-}" = "i1" ] && _stdin_is_payload="true"
 
 if [ "$_stdin_is_payload" != "true" ] \
    && [[ ! -t 0 ]] && [[ -e /dev/tty ]] && ps -p $$ -o stat= | grep -q "+"; then

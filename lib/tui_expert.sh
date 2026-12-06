@@ -20,15 +20,18 @@ tui_superexpert_menu() {
         superexpert_show_rules
         echo ""
 
+        tui_section "Управление"
         if [ "${SUPEREXPERT_ENABLED:-false}" = "true" ]; then
-            echo -e "  ${DIM}[1]${NC} Выключить режим ${DIM}(файл сохраняется)${NC}"
+            echo -e "  ${YELLOW}[1]${NC}  Выключить режим            ${DIM}(файл сохраняется)${NC}"
         else
-            echo -e "  ${DIM}[1]${NC} Включить режим"
+            echo -e "  ${GREEN}[1]${NC}  Включить режим"
         fi
-        echo -e "  ${DIM}[2]${NC} Редактировать конфиг"
-        echo -e "  ${DIM}[3]${NC} Показать конфиг"
-        echo -e "  ${DIM}[4]${NC} Пересоздать файл из текущего конфига менеджера"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo -e "  ${CYAN}[2]${NC}  Редактировать конфиг"
+        echo -e "  ${CYAN}[3]${NC}  Показать конфиг"
+        echo -e "  ${YELLOW}[4]${NC}  Пересоздать из конфига менеджера"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
 
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in

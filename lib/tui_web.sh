@@ -210,45 +210,55 @@ tui_web_menu() {
             continue
         fi
 
-        echo -e "  ${CYAN}[1]${NC}  $(web_is_enabled && ! web_can_disable && echo "Применить заново" || { web_is_enabled && echo "Выключить" || echo "Включить"; })"
-        # У цели обычный MTProto остаётся всегда, frontend — только наш nginx,
-        # а раскладка следует из её порта.
         local _rean=false
         web_is_reanimator && _rean=true
+
+        tui_section "Управление"
+        if web_is_enabled && ! web_can_disable; then
+            echo -e "  ${CYAN}[1]${NC}  Применить заново"
+        elif web_is_enabled; then
+            echo -e "  ${YELLOW}[1]${NC}  Выключить"
+        else
+            echo -e "  ${GREEN}[1]${NC}  Включить"
+        fi
+        web_is_enabled && web_can_disable && echo -e "  ${CYAN}[15]${NC} Применить заново           ${DIM}(пересобрать конфиги без выключения)${NC}"
+        echo -e "  ${CYAN}[7]${NC}  Ссылки tg://webproxy"
+        echo ""
+        tui_section "Транспорт, домены и frontend"
         if [ "$_rean" = false ]; then
-            echo -e "  ${CYAN}[2]${NC}  Режим  ${DIM}$(proxy_transport_mode_title)${NC}"
+            echo -e "  ${CYAN}[2]${NC}  Режим                      ${DIM}($(proxy_transport_mode_title))${NC}"
             if mtproto_is_enabled; then
-                echo -e "  ${CYAN}[3]${NC}  Раскладка портов  ${DIM}${WEB_LAYOUT:-shared}${NC}"
+                echo -e "  ${CYAN}[3]${NC}  Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
             else
                 echo -e "  ${DIM}[3]  Раскладка не нужна без обычного MTProto${NC}"
             fi
         fi
-        echo -e "  ${CYAN}[4]${NC}  Транспорт carrier  ${DIM}$(web_carriers_chain)${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[5]${NC}  Frontend  ${DIM}$(web_frontend_title)${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Домен  ${DIM}$(web_domain 2>/dev/null || echo '—')${NC}"
-        echo -e "  ${CYAN}[7]${NC}  Ссылки tg://webproxy"
-        ! web_is_mtdd && echo -e "  ${CYAN}[8]${NC}  Диагностика /web-status  ${DIM}$([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена")${NC}"
-        if web_frontend_has_haproxy; then
-            echo -e "  ${CYAN}[9]${NC}  Конфигурация HAProxy"
-        else
-            echo -e "  ${CYAN}[9]${NC}  Свой конфиг $(front_title)  ${DIM}$(nginx_custom_status_line)${NC}"
-        fi
+        echo -e "  ${CYAN}[4]${NC}  Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
+        [ "$_rean" = false ] && echo -e "  ${CYAN}[5]${NC}  Frontend                   ${DIM}($(web_frontend_title))${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
+        echo -e "  ${CYAN}[16]${NC} Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
+        echo -e "  ${CYAN}[12]${NC} Путь WEB                   ${DIM}($([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /"))${NC}"
+        [ "$_rean" = false ] && echo -e "  ${CYAN}[14]${NC} Проверка A-записи домена   ${DIM}($(web_dns_check_disabled && echo "выключена" || echo "включена"))${NC}"
+        echo ""
+        tui_section "Заглушка, конфиг и диагностика"
         local _decoy_label="выключена"
         case "${WEB_DECOY_MODE:-empty}" in
             static_directory) _decoy_label=$(_selfmask_template_label "${SELFMASK_SITE_SOURCE:-stub}") ;;
             http_upstream) _decoy_label="HTTP-origin" ;;
         esac
-        echo -e "  ${CYAN}[10]${NC} Заглушка  ${DIM}${_decoy_label}${NC}"
-        echo -e "  ${CYAN}[11]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал запросов nginx")"
-        echo -e "  ${CYAN}[12]${NC} Путь WEB  ${DIM}$([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /")${NC}"
-        ! web_is_mtdd && echo -e "  ${CYAN}[13]${NC} Отчёты bridge в /web-status  ${DIM}$([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены")${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[14]${NC} Проверка A-записи домена  ${DIM}$(web_dns_check_disabled && echo "выключена (CDN/балансировщик)" || echo "включена")${NC}"
-        web_is_enabled && web_can_disable && echo -e "  ${CYAN}[15]${NC} Применить заново  ${DIM}пересобрать конфиг движка и держателя без выключения WEB${NC}"
+        echo -e "  ${CYAN}[10]${NC} Заглушка                   ${DIM}(${_decoy_label})${NC}"
+        if web_frontend_has_haproxy; then
+            echo -e "  ${CYAN}[9]${NC}  Конфигурация HAProxy"
+        else
+            echo -e "  ${CYAN}[9]${NC}  Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
+        fi
+        echo -e "  ${CYAN}[11]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
+        ! web_is_mtdd && echo -e "  ${CYAN}[8]${NC}  Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
+        ! web_is_mtdd && echo -e "  ${CYAN}[13]${NC} Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
         if web_is_mtdd; then
             echo -e "  ${CYAN}[17]${NC} Экспертные параметры WEB mtdd"
-            echo -e "  ${CYAN}[18]${NC} Встроенный TLS mtdd (PEM-файлы)"
+            echo -e "  ${CYAN}[18]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
         fi
-        echo -e "  ${CYAN}[16]${NC} Дополнительные WEB-домены  ${DIM}${WEB_HOSTS:-нет}${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""

@@ -1400,6 +1400,68 @@ awg_status() {
     echo ""
 }
 
+awg_set_i1() {
+    awg_load
+    local _name="${1:-active}"
+    if [ "$_name" = status ] || [ "$_name" = off ] || [ "$_name" = quic ] || [ "$_name" = dtls ] || [ "$_name" = dns ] || [ "$_name" = custom ]; then
+        _name="active"
+    else
+        shift
+    fi
+    [ "$_name" = active ] && _name="${AWG_ACTIVE:-}"
+    [ -n "$_name" ] || { log_error "Укажите имя импортированного конфига (или включите AWG)"; return 1; }
+    local _src; _src="$(_awg_store)/${_name}.conf"
+    [ -f "$_src" ] || { log_error "Импортированный конфиг «${_name}» не найден"; return 1; }
+
+    local _mode="${1:-status}" _val="${2:-}"
+    if [ "$_mode" = status ]; then
+        local _cur; _cur=$(grep -E '^I1[[:space:]]*=' "$_src" 2>/dev/null | head -1)
+        if [ -n "$_cur" ]; then
+            echo "Конфиг «${_name}»: ${_cur:0:80}$([ "${#_cur}" -gt 80 ] && echo '…')"
+        else
+            echo "Конфиг «${_name}»: I1 не задан"
+        fi
+        return 0
+    fi
+    if [ "$_mode" = custom ] && [ "$_val" = "--stdin" ]; then
+        IFS= read -r _val || true
+        _val="${_val%$'\r'}"
+    fi
+    local _sig=""
+    case "$_mode" in
+        off) _sig="" ;;
+        quic|dtls|dns)
+            _sig=$(_awg_i1_build_signature "$_mode" "$_val") || return 1 ;;
+        custom)
+            _sig=$(_awg_i1_build_signature custom "$_val") || return 1 ;;
+        *)
+            log_error "Использование: mtproxyl awg i1 [конфиг] status|off|quic <домен>|dtls <домен>|dns <домен>|custom <CPS|--stdin>"
+            return 1 ;;
+    esac
+
+    local _tmp; _tmp=$(mktemp "$(_awg_store)/.${_name}.XXXXXX") || return 1
+    awk -v sig="$_sig" '
+        /^\[/ { in_if = ($0 == "[Interface]") }
+        in_if && /^I[1-5][[:space:]]*=/ { next }
+        { print }
+        in_if && /^\[Interface\]$/ && sig != "" { print sig }
+    ' "$_src" > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    chmod 600 "$_tmp"
+    if ! _awg_check_file "$_tmp" >/dev/null 2>&1; then
+        rm -f "$_tmp"
+        log_error "Не удалось применить I1 к конфигу «${_name}»: ${_AWG_FILE_ERR:-ошибка проверки}"
+        return 1
+    fi
+    mv -f "$_tmp" "$_src"
+    log_success "Конфиг «${_name}»: маскировка I1 обновлена ($(_awg_i1_human "$_mode" "$_val"))"
+    if [ "$AWG_ENABLED" = true ] && [ "$AWG_ACTIVE" = "$_name" ]; then
+        _awg_write_sys_conf || return 1
+        log_info "Перезапускаем локальный туннель ${AWG_IFACE}..."
+        _awg_tunnel_up || return 1
+        log_success "Туннель переподключён с новой маскировкой I1"
+    fi
+}
+
 awg_help() {
     echo -e "  ${BOLD}Выход к Telegram через свой сервер AmneziaWG:${NC}"
     echo -e "    ${GREEN}awg status${NC} [--json]                 Состояние"
@@ -1410,6 +1472,8 @@ awg_help() {
     echo -e "                                        Включить: Telegram через туннель"
     echo -e "    ${GREEN}awg order${NC} <основной> [запасной ...]  Порядок выходов без перезапуска"
     echo -e "    ${GREEN}awg timers${NC} [сбой_с [проверка_с]]     Когда уходить на запасной и проверять основной"
+    echo -e "    ${GREEN}awg i1${NC} [конфиг] <quic|dtls|dns <домен>|custom <CPS>|off>"
+    echo -e "                                        Задать или снять маскировку первого пакета I1"
     echo -e "    ${GREEN}awg off${NC}                             Выключить"
     echo -e "    ${GREEN}awg check${NC} [--json]                  Проверить туннель и выход"
     echo -e "    ${GREEN}awg remove${NC} <имя>                    Удалить импортированный конфиг"
@@ -1450,6 +1514,7 @@ handle_awg_command() (
         on|enable)     awg_enable "$@" ;;
         order)         awg_order "$@" ;;
         timers)        awg_timers "$@" ;;
+        i1)            awg_set_i1 "$@" ;;
         off|disable)   awg_disable ;;
         check)         awg_check "$@" ;;
         remove)        awg_remove "$@" ;;

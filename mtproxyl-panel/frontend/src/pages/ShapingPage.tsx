@@ -50,7 +50,7 @@ const validateMediaDraft = (d: MediaDirDraft): string => {
   }
   const b = Number(d.burstKib);
   if (d.burstKib.trim() === '' || !Number.isInteger(b) || (b !== 0 && (b < 16 || b > 1048576))) {
-    return 'Бёрст: 0 (авто) или целое от 16 до 1048576 КиБ';
+    return 'Объём всплеска (burst): 0 (авто) или целое от 16 до 1048576 КиБ';
   }
   return '';
 };
@@ -85,7 +85,7 @@ function MediaDirectionSection({
             value={draft.totalMbps} onChange={(e) => onChange({ ...draft, totalMbps: e.target.value })} />
         </div>
         <div className="space-y-1">
-          <Label htmlFor={`${prefix}-burst`}>Бёрст, КиБ</Label>
+          <Label htmlFor={`${prefix}-burst`}>Объём всплеска (burst), КиБ</Label>
           <Input id={`${prefix}-burst`} type="number" min="0" max="1048576" step="1" disabled={disabled}
             value={draft.burstKib} onChange={(e) => onChange({ ...draft, burstKib: e.target.value })} />
         </div>
@@ -184,7 +184,7 @@ function MtddMediaCard() {
           <MediaDirectionSection title="Скачивание медиа (download)" prefix="media-dl" draft={download} disabled={disabled} onChange={setDownload} />
           <MediaDirectionSection title="Отправка медиа (upload)" prefix="media-ul" draft={upload} disabled={disabled} onChange={setUpload} />
         </div>
-        <p className="text-xs text-text-secondary">0 в скорости — без лимита. 0 в бёрсте — авто (1 секунда доли, не меньше 64 КиБ). Пустой выбор DC — все медиа-DC.</p>
+        <p className="text-xs text-text-secondary">0 в скорости — без лимита. 0 в объёме всплеска (burst) — авто (1 секунда доли, не меньше 64 КиБ). Пустой выбор DC — все медиа-DC.</p>
         {validation && <p className="text-sm text-danger">{validation}</p>}
         <div className="flex flex-wrap gap-2">
           <Button disabled={disabled || !!validation} onClick={() => { void save(false, 'Медиа-лимиты mtdd применены'); }}>Сохранить</Button>

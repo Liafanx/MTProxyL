@@ -1767,6 +1767,8 @@ export interface DonorStatus {
   disabled_upstreams: string;
   default_upstreams: string;
   warp_enabled: boolean;
+  i1_mode?: string;
+  i1_value?: string;
   setup_at: number;
   check: DonorCheck;
   manual_script: boolean;
@@ -1820,6 +1822,8 @@ export const donorApi = {
   check: () => request<DonorStatusResponse>(DONOR_BASE, '/check', { method: 'POST' }),
   setHost: (host: string) =>
     request<MtproxylOperation>(DONOR_BASE, '/host', { method: 'POST', body: JSON.stringify({ host }) }),
+  setI1: (mode: string, value: string) =>
+    request<MtproxylOperation>(DONOR_BASE, '/i1', { method: 'POST', body: JSON.stringify({ mode, value }) }),
   enable: (allowDisableDefaultUpstreams: boolean, replace = false) =>
     request<MtproxylOperation>(DONOR_BASE, '/enable', {
       method: 'POST',

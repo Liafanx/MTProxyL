@@ -14,9 +14,12 @@ _tui_ip_history_line() {
 # Сокращённый экран для остановленного прокси: статистики нет, но логи и
 # история IP работают. Возвращает 0, если надо остаться в меню.
 _tui_traffic_actions() {
-    echo -e "  ${DIM}[1]${NC} Потоковые логи"
-    echo -e "  ${DIM}[5]${NC} История IP: ${1}"
-    echo -e "  ${DIM}[0]${NC} Назад"
+    tui_section "Действия"
+    echo -e "  ${CYAN}[1]${NC}  Потоковые логи"
+    echo -e "  ${CYAN}[5]${NC}  История IP                 ${DIM}(${1})${NC}"
+    echo ""
+    echo -e "  ${DIM}[0]${NC}  Назад"
+    echo ""
     local choice; choice=$(read_choice "выбор" "0")
     case "$choice" in
         1) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30; return 0 ;;
@@ -50,15 +53,18 @@ tui_ip_history_menu() {
         echo -e "  ${BOLD}Записей:${NC}    $(count_lines '^USER|' "$_db")"
         echo -e "  ${BOLD}Хранить:${NC}    $(_user_ip_history_cap) адресов на пользователя"
         echo ""
-        echo -e "  ${DIM}[1]${NC} Снять адреса сейчас"
-        echo -e "  ${DIM}[2]${NC} Интервал снимков"
+        tui_section "Управление"
+        echo -e "  ${GREEN}[1]${NC}  Снять адреса сейчас"
+        echo -e "  ${CYAN}[2]${NC}  Интервал снимков"
         if [ "$_min" -gt 0 ]; then
-            echo -e "  ${DIM}[3]${NC} Выключить снимки"
+            echo -e "  ${YELLOW}[3]${NC}  Выключить снимки"
         else
-            echo -e "  ${DIM}[3]${NC} Включить снимки"
+            echo -e "  ${GREEN}[3]${NC}  Включить снимки"
         fi
-        echo -e "  ${DIM}[4]${NC} Сколько адресов хранить"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        echo -e "  ${CYAN}[4]${NC}  Сколько адресов хранить"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
 
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
@@ -190,13 +196,18 @@ tui_traffic_menu() {
         done
         printf '%b' "$_rows"
         echo ""
-        echo -e "  ${DIM}[1]${NC} Потоковые логи"
-        echo -e "  ${DIM}[2]${NC} Метрики движка"
-        echo -e "  ${DIM}[3]${NC} Метрики движка (live)"
-        echo -e "  ${DIM}[4]${NC} Активные соединения"
-        echo -e "  ${DIM}[5]${NC} История IP: $(_tui_ip_history_line)"
-        echo -e "  ${DIM}[6]${NC} Сбросить накопленное"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Логи и метрики"
+        echo -e "  ${CYAN}[1]${NC}  Потоковые логи"
+        echo -e "  ${CYAN}[2]${NC}  Метрики движка"
+        echo -e "  ${CYAN}[3]${NC}  Метрики движка (live)"
+        echo -e "  ${CYAN}[4]${NC}  Активные соединения"
+        echo ""
+        tui_section "История и сброс"
+        echo -e "  ${CYAN}[5]${NC}  История IP                 ${DIM}($( _tui_ip_history_line ))${NC}"
+        echo -e "  ${YELLOW}[6]${NC}  Сбросить накопленное"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30; ;;
@@ -262,13 +273,18 @@ _tui_traffic_menu_reanimator() {
         fi
 
         echo ""
-        echo -e "  ${DIM}[1]${NC} Потоковые логи"
-        echo -e "  ${DIM}[2]${NC} Обновить статистику"
-        echo -e "  ${DIM}[3]${NC} Метрики движка цели"
-        echo -e "  ${DIM}[4]${NC} Метрики движка цели (live)"
-        echo -e "  ${DIM}[5]${NC} История IP: $(_tui_ip_history_line)"
-        echo -e "  ${DIM}[6]${NC} Сбросить накопленное"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Логи и метрики"
+        echo -e "  ${CYAN}[1]${NC}  Потоковые логи"
+        echo -e "  ${CYAN}[2]${NC}  Обновить статистику"
+        echo -e "  ${CYAN}[3]${NC}  Метрики движка цели"
+        echo -e "  ${CYAN}[4]${NC}  Метрики движка цели (live)"
+        echo ""
+        tui_section "История и сброс"
+        echo -e "  ${CYAN}[5]${NC}  История IP                 ${DIM}($( _tui_ip_history_line ))${NC}"
+        echo -e "  ${YELLOW}[6]${NC}  Сбросить накопленное"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30 ;;
@@ -317,12 +333,15 @@ tui_stats_reset_menu() {
         clear_screen
         draw_header "СБРОС НАКОПЛЕННОГО"
         stats_overview
-        echo -e "  ${DIM}[1]${NC} Всё: трафик и история IP"
-        echo -e "  ${DIM}[2]${NC} Только счётчики трафика"
-        echo -e "  ${DIM}[3]${NC} Только историю IP"
-        echo -e "  ${DIM}[4]${NC} Только данные удалённых пользователей"
-        echo -e "  ${DIM}[5]${NC} По одному пользователю"
-        echo -e "  ${DIM}[0]${NC} Назад"
+        tui_section "Что сбросить"
+        echo -e "  ${RED}[1]${NC}  Всё: трафик и история IP"
+        echo -e "  ${YELLOW}[2]${NC}  Только счётчики трафика"
+        echo -e "  ${YELLOW}[3]${NC}  Только историю IP"
+        echo -e "  ${CYAN}[4]${NC}  Только данные удалённых пользователей"
+        echo -e "  ${CYAN}[5]${NC}  По одному пользователю"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) _tui_stats_confirm "Сбросить трафик и историю IP?" || { press_any_key; continue; }
