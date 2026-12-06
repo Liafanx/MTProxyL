@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { Header } from '@/components/layout/Header';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -13,7 +13,7 @@ import {
 import { usePolling } from '@/hooks/usePolling';
 import { telemt, panelApi, ApiError, mtproxylUsersApi, mtproxylApi } from '@/lib/api';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
-import { Link, useSearchParams, useLocation } from 'react-router-dom';
+import { Link, useSearchParams, useLocation, useNavigationType } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Search, X,
   ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, RotateCcw,
@@ -25,7 +25,7 @@ import { useQuota, resetUserQuota, type QuotaEntry } from '@/hooks/useQuota';
 import { QuotaBar } from '@/components/QuotaBar';
 import {
   buildProxyLinks, disabledOnlyUsers, extractSecret, loadWebLinkConfig, mergeUserStats,
-  saveWebLinkConfig, loadUsersPrefs, saveUsersPrefs, USERS_BACK_URL_KEY,
+  saveWebLinkConfig, loadUsersPrefs, saveUsersPrefs, USERS_BACK_URL_KEY, USERS_SCROLL_KEY,
   type UserLinks, type UserStats, type WebLinkConfig,
   type UsersSortKey, type UsersStatusFilter, type UsersDesktopView,
 } from './usersPage.helpers';
@@ -147,6 +147,7 @@ export function UsersPage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const [prefs, setPrefs] = useState(loadUsersPrefs);
   const { sortKey, sortDir, perPage, statusFilter, desktopView } = prefs;
 
@@ -192,6 +193,41 @@ export function UsersPage() {
       // ignore
     }
   }, [usersListUrl]);
+
+  const saveScrollPosition = useCallback(() => {
+    try {
+      sessionStorage.setItem(
+        USERS_SCROLL_KEY,
+        JSON.stringify({ url: usersListUrl, y: window.scrollY }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [usersListUrl]);
+
+  // При возврате из карточки пользователя (кнопкой «К пользователям» или
+  // системной кнопкой «Назад») ждём отрисовку карточек и восстанавливаем скролл.
+  const pendingScrollYRef = useRef<number | null>(null);
+  const scrollRestoredOnMountRef = useRef(false);
+  if (!scrollRestoredOnMountRef.current) {
+    scrollRestoredOnMountRef.current = true;
+    const shouldRestore =
+      navigationType === 'POP' ||
+      Boolean((location.state as { restoreScroll?: boolean } | null)?.restoreScroll);
+    if (shouldRestore) {
+      try {
+        const raw = sessionStorage.getItem(USERS_SCROLL_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { url?: string; y?: number };
+          if (typeof parsed.y === 'number' && parsed.y > 0) {
+            pendingScrollYRef.current = parsed.y;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   const toggleSort = useCallback((key: SortKey) => {
     setPrefs((prev) => {
@@ -285,6 +321,44 @@ export function UsersPage() {
     const start = (safePage - 1) * perPage;
     return sortedUsers.slice(start, start + perPage);
   }, [sortedUsers, safePage, perPage, showAll]);
+
+  // Восстанавливаем сохранённый скролл после того как карточки/таблица
+  // реально появились в DOM (учитываем и догрузку заметок/выключенных из MTProxyL).
+  const userScrolledManuallyRef = useRef(false);
+  useEffect(() => {
+    if (pendingScrollYRef.current === null) return;
+    const onInput = () => { userScrolledManuallyRef.current = true; };
+    window.addEventListener('wheel', onInput, { passive: true });
+    window.addEventListener('touchstart', onInput, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onInput);
+      window.removeEventListener('touchstart', onInput);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const targetY = pendingScrollYRef.current;
+    if (targetY === null || users === null || pagedUsers.length === 0) return;
+    if (userScrolledManuallyRef.current) {
+      pendingScrollYRef.current = null;
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, left: 0, behavior: 'instant' as ScrollBehavior });
+      if (mtproxylUsers !== null) {
+        pendingScrollYRef.current = null;
+        try { sessionStorage.removeItem(USERS_SCROLL_KEY); } catch { /* ignore */ }
+      }
+    });
+    const timer = window.setTimeout(() => {
+      pendingScrollYRef.current = null;
+      try { sessionStorage.removeItem(USERS_SCROLL_KEY); } catch { /* ignore */ }
+    }, 1200);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [users, mtproxylUsers, pagedUsers.length]);
 
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
@@ -715,7 +789,7 @@ export function UsersPage() {
                               <Badge variant="outline">выкл</Badge>
                             </span>
                           ) : (
-                            <Link to={`/users/${u.username}`} state={{ from: usersListUrl }} title={u.username} className="block truncate text-accent hover:underline">{u.username}</Link>
+                            <Link to={`/users/${u.username}`} state={{ from: usersListUrl }} onClick={saveScrollPosition} title={u.username} className="block truncate text-accent hover:underline">{u.username}</Link>
                           )}
                           {u.notes && (
                             <span title={u.notes} className="block truncate text-xs font-normal text-text-secondary">{u.notes}</span>
@@ -824,6 +898,7 @@ export function UsersPage() {
                   username={u.username}
                   detailHref={`/users/${u.username}`}
                   detailState={{ from: usersListUrl }}
+                  onOpenDetail={saveScrollPosition}
                   connections={u.current_connections}
                   activeUniqueIps={u.active_unique_ips}
                   maxUniqueIps={u.max_unique_ips}

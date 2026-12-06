@@ -13,7 +13,7 @@ import { activePanelBackgroundURL } from '@/lib/api';
 export function AppLayout() {
   const { username, loading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const navigationType = useNavigationType();
   // Показываем на всех страницах, а не только на дашборде: несоответствие
   // адреса API одинаково искажает и пользователей, и телеметрию, и статус.
@@ -24,12 +24,15 @@ export function AppLayout() {
 
   // При переходе в другой раздел сбрасываем прокрутку наверх, чтобы новая
   // страница не открывалась внизу на уровне скролла предыдущего раздела.
+  // При возврате «Назад» (POP) или явном restoreScroll даём странице самой
+  // восстановить позицию списка.
   useEffect(() => {
-    if (navigationType === 'POP') return;
+    const restore = Boolean((state as { restoreScroll?: boolean } | null)?.restoreScroll);
+    if (navigationType === 'POP' || restore) return;
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
-  }, [pathname, navigationType]);
+  }, [pathname, navigationType, state]);
 
   if (loading) {
     return (

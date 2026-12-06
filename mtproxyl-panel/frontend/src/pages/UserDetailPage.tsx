@@ -427,10 +427,11 @@ export function UserDetailPage() {
       <div className="p-4 lg:p-6 space-y-4">
         <Link
           to={backToUsers}
+          state={{ restoreScroll: true }}
           className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary transition-colors"
         >
           <ArrowLeft size={14} />
-          Back to Users
+          К пользователям
         </Link>
 
         {error && <ErrorAlert message={error.message} onRetry={refresh} />}

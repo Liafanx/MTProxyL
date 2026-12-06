@@ -9,6 +9,7 @@ export interface UserCardProps {
   detailHref: string;
   /** Состояние навигации (откуда пришли), чтобы кнопка «Назад» возвращала на ту же страницу списка. */
   detailState?: { from?: string };
+  onOpenDetail?: () => void;
   connections: number;
   activeUniqueIps: number;
   maxUniqueIps?: number;
@@ -54,6 +55,7 @@ export function UserCard({
   username,
   detailHref,
   detailState,
+  onOpenDetail,
   connections,
   activeUniqueIps,
   maxUniqueIps,
@@ -115,6 +117,7 @@ export function UserCard({
                 <Link
                   to={detailHref}
                   state={detailState}
+                  onClick={onOpenDetail}
                   className="text-[14.5px] font-semibold text-accent hover:underline truncate"
                 >
                   {username}

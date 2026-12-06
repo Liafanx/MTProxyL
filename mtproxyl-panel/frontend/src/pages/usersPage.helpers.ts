@@ -232,6 +232,7 @@ export interface UsersListPrefs {
 }
 
 export const USERS_BACK_URL_KEY = 'mtproxyl-users-back-url';
+export const USERS_SCROLL_KEY = 'mtproxyl-users-scroll-v1';
 const USERS_PREFS_KEY = 'mtproxyl-users-prefs-v1';
 
 const VALID_SORT_KEYS: UsersSortKey[] = [
