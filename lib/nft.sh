@@ -22,7 +22,7 @@ NFT_TABLE="mtproxyl_limit"
 NFT_SERVER_IP=""
 NFT_OTHER_ACTION="icmp-host-unreachable"
 
-# Оптимизация By-MEKO
+# Базовая сетевая оптимизация
 MEKO_OPT_FILE="/etc/sysctl.d/99-mtproxyl-meko-opt.conf"
 MEKO_OPT_APPLIED="false"
 MEKO_ORIG_KEEPALIVE_TIME=""
@@ -45,6 +45,29 @@ NFT_OTHER_BURST="1"
 NFT_IOS_LIMIT_ENABLED="false"
 NFT_OTHER_LIMIT_ENABLED="true"
 NFT_IOS_DETECT="fingerprint"
+
+# Smart Limiter December 2026 (чистый nftables, 6-set state machine)
+NFT_DEC2026_DEFAULT_ACTION="icmp-host-unreachable"
+NFT_DEC2026_DEFAULT_BURST="3"
+NFT_DEC2026_DEFAULT_BURST_WINDOW_MS="7100"
+NFT_DEC2026_DEFAULT_WINDOW_MS="6100"
+NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS="32000"
+NFT_DEC2026_DEFAULT_BURST_MID="2"
+NFT_DEC2026_DEFAULT_IDLE_RESET_MS="66000"
+NFT_DEC2026_DEFAULT_IOS_MODE="bypass_mss"
+NFT_DEC2026_DEFAULT_IOS_MSS="92"
+NFT_DEC2026_DEFAULT_IOS_DETECT="fingerprint"
+
+NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
+NFT_DEC2026_BURST="$NFT_DEC2026_DEFAULT_BURST"
+NFT_DEC2026_BURST_WINDOW_MS="$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS"
+NFT_DEC2026_WINDOW_MS="$NFT_DEC2026_DEFAULT_WINDOW_MS"
+NFT_DEC2026_IDLE_RESET_MID_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS"
+NFT_DEC2026_BURST_MID="$NFT_DEC2026_DEFAULT_BURST_MID"
+NFT_DEC2026_IDLE_RESET_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MS"
+NFT_DEC2026_IOS_MODE="$NFT_DEC2026_DEFAULT_IOS_MODE"
+NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
+NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
 
 # iOS Fix v1
 IOS_FIX_ENABLED="false"
@@ -142,6 +165,21 @@ ZAPRET2_DEFAULT_V4_TOTAL_MIN=52224
 ZAPRET2_DEFAULT_V4_TOTAL_MAX=57344
 ZAPRET2_DEFAULT_V4_IN_BYTES=15360
 ZAPRET2_DEFAULT_V4_OUT_BYTES=15360
+ZAPRET2_V5_PREV_PROFILE=v3
+ZAPRET2_V5_IOS=split
+ZAPRET2_V5_IOS_MSS=92
+ZAPRET2_V5_RULES_REV=1
+ZAPRET2_DEFAULT_V5_BURST="3"
+ZAPRET2_DEFAULT_V5_BURST_WINDOW="7100"
+ZAPRET2_DEFAULT_V5_WINDOW="6100"
+ZAPRET2_DEFAULT_V5_IDLE_RESET_MID="32000"
+ZAPRET2_DEFAULT_V5_BURST_MID="2"
+ZAPRET2_DEFAULT_V5_IDLE_RESET="66000"
+ZAPRET2_DEFAULT_V5_SH_CHOP="92"
+ZAPRET2_DEFAULT_V5_SH_LIMIT="8192"
+ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT="off"
+ZAPRET2_DEFAULT_V5_IN_BYTES="15360"
+ZAPRET2_DEFAULT_V5_OUT_BYTES="15360"
 ZAPRET2_DEFAULT_PREV_PROFILE="v2"
 # nobody:nogroup — под них nfqws2 сбрасывает привилегии. Без явного --uid он
 # берёт своё значение по умолчанию и в LXC падает на setgroups.
@@ -177,6 +215,17 @@ ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN"
 ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
 ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES"
 ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
+ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST"
+ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
+ZAPRET2_V5_WINDOW="$ZAPRET2_DEFAULT_V5_WINDOW"
+ZAPRET2_V5_IDLE_RESET_MID="$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID"
+ZAPRET2_V5_BURST_MID="$ZAPRET2_DEFAULT_V5_BURST_MID"
+ZAPRET2_V5_IDLE_RESET="$ZAPRET2_DEFAULT_V5_IDLE_RESET"
+ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP"
+ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
+ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
+ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES"
+ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
 ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
 ZAPRET2_UID="$ZAPRET2_DEFAULT_UID"
 ZAPRET2_GID="$ZAPRET2_DEFAULT_GID"
@@ -247,6 +296,16 @@ NFT_OTHER_BURST='${NFT_OTHER_BURST}'
 NFT_IOS_LIMIT_ENABLED='${NFT_IOS_LIMIT_ENABLED}'
 NFT_OTHER_LIMIT_ENABLED='${NFT_OTHER_LIMIT_ENABLED}'
 NFT_IOS_DETECT='${NFT_IOS_DETECT}'
+NFT_DEC2026_ACTION='${NFT_DEC2026_ACTION}'
+NFT_DEC2026_BURST='${NFT_DEC2026_BURST}'
+NFT_DEC2026_BURST_WINDOW_MS='${NFT_DEC2026_BURST_WINDOW_MS}'
+NFT_DEC2026_WINDOW_MS='${NFT_DEC2026_WINDOW_MS}'
+NFT_DEC2026_IDLE_RESET_MID_MS='${NFT_DEC2026_IDLE_RESET_MID_MS}'
+NFT_DEC2026_BURST_MID='${NFT_DEC2026_BURST_MID}'
+NFT_DEC2026_IDLE_RESET_MS='${NFT_DEC2026_IDLE_RESET_MS}'
+NFT_DEC2026_IOS_MODE='${NFT_DEC2026_IOS_MODE}'
+NFT_DEC2026_IOS_MSS='${NFT_DEC2026_IOS_MSS}'
+NFT_DEC2026_IOS_DETECT='${NFT_DEC2026_IOS_DETECT}'
 IOS_FIX_ENABLED='${IOS_FIX_ENABLED}'
 IOS_KA_TIME='${IOS_KA_TIME}'
 IOS_KA_INTVL='${IOS_KA_INTVL}'
@@ -303,6 +362,20 @@ ZAPRET2_V4_TOTAL_MIN='${ZAPRET2_V4_TOTAL_MIN}'
 ZAPRET2_V4_TOTAL_MAX='${ZAPRET2_V4_TOTAL_MAX}'
 ZAPRET2_V4_IN_BYTES='${ZAPRET2_V4_IN_BYTES}'
 ZAPRET2_V4_OUT_BYTES='${ZAPRET2_V4_OUT_BYTES}'
+ZAPRET2_V5_PREV_PROFILE='${ZAPRET2_V5_PREV_PROFILE}'
+ZAPRET2_V5_IOS='${ZAPRET2_V5_IOS}'
+ZAPRET2_V5_IOS_MSS='${ZAPRET2_V5_IOS_MSS}'
+ZAPRET2_V5_BURST='${ZAPRET2_V5_BURST}'
+ZAPRET2_V5_BURST_WINDOW='${ZAPRET2_V5_BURST_WINDOW}'
+ZAPRET2_V5_WINDOW='${ZAPRET2_V5_WINDOW}'
+ZAPRET2_V5_IDLE_RESET_MID='${ZAPRET2_V5_IDLE_RESET_MID}'
+ZAPRET2_V5_BURST_MID='${ZAPRET2_V5_BURST_MID}'
+ZAPRET2_V5_IDLE_RESET='${ZAPRET2_V5_IDLE_RESET}'
+ZAPRET2_V5_SH_CHOP='${ZAPRET2_V5_SH_CHOP}'
+ZAPRET2_V5_SH_LIMIT='${ZAPRET2_V5_SH_LIMIT}'
+ZAPRET2_V5_OTHER_FRAGMENT='${ZAPRET2_V5_OTHER_FRAGMENT}'
+ZAPRET2_V5_IN_BYTES='${ZAPRET2_V5_IN_BYTES}'
+ZAPRET2_V5_OUT_BYTES='${ZAPRET2_V5_OUT_BYTES}'
 ZAPRET2_PREV_PROFILE='${ZAPRET2_PREV_PROFILE}'
 ZAPRET2_EXTRA_PORTS='${ZAPRET2_EXTRA_PORTS}'
 ZAPRET2_PORT='${ZAPRET2_PORT}'
@@ -333,6 +406,16 @@ EOF
 }
 
 load_nft_settings() {
+    NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
+    NFT_DEC2026_BURST="$NFT_DEC2026_DEFAULT_BURST"
+    NFT_DEC2026_BURST_WINDOW_MS="$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS"
+    NFT_DEC2026_WINDOW_MS="$NFT_DEC2026_DEFAULT_WINDOW_MS"
+    NFT_DEC2026_IDLE_RESET_MID_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS"
+    NFT_DEC2026_BURST_MID="$NFT_DEC2026_DEFAULT_BURST_MID"
+    NFT_DEC2026_IDLE_RESET_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MS"
+    NFT_DEC2026_IOS_MODE="$NFT_DEC2026_DEFAULT_IOS_MODE"
+    NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
+    NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
     ZAPRET2_PROFILE="$ZAPRET2_DEFAULT_PROFILE"
     ZAPRET2_V4_IOS=split ZAPRET2_V4_IOS_MSS=92
     ZAPRET2_V4_SCHEMA_REV=2
@@ -344,6 +427,19 @@ load_nft_settings() {
     ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
     ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES"
     ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
+    ZAPRET2_V5_PREV_PROFILE=v3
+    ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
+    ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST"
+    ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
+    ZAPRET2_V5_WINDOW="$ZAPRET2_DEFAULT_V5_WINDOW"
+    ZAPRET2_V5_IDLE_RESET_MID="$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID"
+    ZAPRET2_V5_BURST_MID="$ZAPRET2_DEFAULT_V5_BURST_MID"
+    ZAPRET2_V5_IDLE_RESET="$ZAPRET2_DEFAULT_V5_IDLE_RESET"
+    ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP"
+    ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
+    ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
+    ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES"
+    ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
     ZAPRET2_IOS="$ZAPRET2_DEFAULT_IOS" ZAPRET2_IOS_MSS="$ZAPRET2_DEFAULT_IOS_MSS"
     ZAPRET2_V3_OTHER_FRAGMENT=on
     ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
@@ -363,6 +459,10 @@ load_nft_settings() {
                 NFT_REJECT_MODE|NFT_IOS_RATE|NFT_IOS_BURST|\
                 NFT_OTHER_RATE|NFT_OTHER_BURST|\
                 NFT_IOS_LIMIT_ENABLED|NFT_OTHER_LIMIT_ENABLED|NFT_IOS_DETECT|\
+                NFT_DEC2026_ACTION|NFT_DEC2026_BURST|NFT_DEC2026_BURST_WINDOW_MS|\
+                NFT_DEC2026_WINDOW_MS|NFT_DEC2026_IDLE_RESET_MID_MS|NFT_DEC2026_BURST_MID|\
+                NFT_DEC2026_IDLE_RESET_MS|NFT_DEC2026_IOS_MODE|NFT_DEC2026_IOS_MSS|\
+                NFT_DEC2026_IOS_DETECT|\
                 IOS_FIX_ENABLED|IOS_KA_TIME|IOS_KA_INTVL|IOS_KA_PROBES|\
                 IOS_ORIG_TIME|IOS_ORIG_INTVL|IOS_ORIG_PROBES|\
                 IOS2_FIX_ENABLED|IOS2_EXTERNAL_PORT|IOS2_TARGET_PORT|IOS2_MSS|\
@@ -378,6 +478,7 @@ load_nft_settings() {
                 ZAPRET2_WIN_SYNACK|ZAPRET2_WIN_ACK|ZAPRET2_EXTRA_PORTS|\
                 ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_IOS|ZAPRET2_IOS_MSS|\
                 ZAPRET2_V4_PREV_PROFILE|ZAPRET2_V4_IOS|ZAPRET2_V4_IOS_MSS|ZAPRET2_V4_WIN|ZAPRET2_V4_SPLIT|ZAPRET2_V4_RELEASE|ZAPRET2_V4_TOTAL_MIN|ZAPRET2_V4_TOTAL_MAX|ZAPRET2_V4_IN_BYTES|ZAPRET2_V4_OUT_BYTES|\
+                ZAPRET2_V5_PREV_PROFILE|ZAPRET2_V5_IOS|ZAPRET2_V5_IOS_MSS|ZAPRET2_V5_BURST|ZAPRET2_V5_BURST_WINDOW|ZAPRET2_V5_WINDOW|ZAPRET2_V5_IDLE_RESET_MID|ZAPRET2_V5_BURST_MID|ZAPRET2_V5_IDLE_RESET|ZAPRET2_V5_SH_CHOP|ZAPRET2_V5_SH_LIMIT|ZAPRET2_V5_OTHER_FRAGMENT|ZAPRET2_V5_IN_BYTES|ZAPRET2_V5_OUT_BYTES|\
                 ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_V3_OTHER_FRAGMENT|ZAPRET2_V3_IN_BYTES|ZAPRET2_V3_OUT_BYTES|ZAPRET2_PREV_PROFILE|\
                 ZAPRET2_PORT|ZAPRET2_FILTER_IP_ENABLED|ZAPRET2_FILTER_IP|\
                 ZAPRET2_EXCLUDE_IFACES|\
@@ -403,7 +504,7 @@ load_nft_settings() {
                     _legacy_v2_ios_mss="$_val"
                     ;;
                 ZAPRET2_PROFILE)
-                    if [[ "$_val" == v1 || "$_val" == v2 || "$_val" == v3 || "$_val" == v4 ]]; then
+                    if [[ "$_val" == v1 || "$_val" == v2 || "$_val" == v3 || "$_val" == v4 || "$_val" == v5 ]]; then
                         ZAPRET2_PROFILE="$_val"
                         _have_zapret2_profile=true
                     fi
@@ -426,7 +527,22 @@ load_nft_settings() {
     if [ "$_have_zapret2_profile" = false ] && [ "$ZAPRET2_APPLIED" = true ]; then ZAPRET2_PROFILE=v1; fi
     [[ "$NFT_EXTRA_COUNT" =~ ^[0-9]+$ ]] || NFT_EXTRA_COUNT=0
     # Совместимость со старыми конфигами без NFT_MODE
-    [ "$NFT_MODE" != "classic" ] && [ "$NFT_MODE" != "smart" ] && NFT_MODE="classic"
+    case "$NFT_MODE" in
+        classic|smart|smart_dec2026) ;;
+        *) NFT_MODE="classic" ;;
+    esac
+    nft_dec2026_validate || {
+        NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
+        NFT_DEC2026_BURST="$NFT_DEC2026_DEFAULT_BURST"
+        NFT_DEC2026_BURST_WINDOW_MS="$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS"
+        NFT_DEC2026_WINDOW_MS="$NFT_DEC2026_DEFAULT_WINDOW_MS"
+        NFT_DEC2026_IDLE_RESET_MID_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS"
+        NFT_DEC2026_BURST_MID="$NFT_DEC2026_DEFAULT_BURST_MID"
+        NFT_DEC2026_IDLE_RESET_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MS"
+        NFT_DEC2026_IOS_MODE="$NFT_DEC2026_DEFAULT_IOS_MODE"
+        NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
+        NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
+    }
     [ "$NFT_REJECT_MODE" != "reset" ] && [ "$NFT_REJECT_MODE" != "drop" ] && NFT_REJECT_MODE="reset"
     case "$NFT_OTHER_ACTION" in
         reject|drop|icmp-host-unreachable) ;;
@@ -505,11 +621,34 @@ load_nft_settings() {
         zapret2_validate_v3_bytes "${!_bytes_key}" || printf -v "$_bytes_key" '%s' "$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
     done
     case "$ZAPRET2_V4_PREV_PROFILE" in
-        v1|v2|v3) ;;
+        v1|v2|v3|v5) ;;
         *) ZAPRET2_V4_PREV_PROFILE=v3 ;;
     esac
+    zapret2_validate_ios "$ZAPRET2_V5_IOS" "$ZAPRET2_V5_IOS_MSS" || {
+        ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
+    }
+    zapret2_validate_v5 "$ZAPRET2_V5_BURST" "$ZAPRET2_V5_BURST_WINDOW" "$ZAPRET2_V5_WINDOW" \
+        "$ZAPRET2_V5_IDLE_RESET_MID" "$ZAPRET2_V5_BURST_MID" "$ZAPRET2_V5_IDLE_RESET" \
+        "$ZAPRET2_V5_SH_CHOP" "$ZAPRET2_V5_SH_LIMIT" "$ZAPRET2_V5_OTHER_FRAGMENT" \
+        "$ZAPRET2_V5_IN_BYTES" "$ZAPRET2_V5_OUT_BYTES" || {
+        ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST"
+        ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
+        ZAPRET2_V5_WINDOW="$ZAPRET2_DEFAULT_V5_WINDOW"
+        ZAPRET2_V5_IDLE_RESET_MID="$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID"
+        ZAPRET2_V5_BURST_MID="$ZAPRET2_DEFAULT_V5_BURST_MID"
+        ZAPRET2_V5_IDLE_RESET="$ZAPRET2_DEFAULT_V5_IDLE_RESET"
+        ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP"
+        ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
+        ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
+        ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES"
+        ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
+    }
+    case "$ZAPRET2_V5_PREV_PROFILE" in
+        v1|v2|v3|v4) ;;
+        *) ZAPRET2_V5_PREV_PROFILE=v3 ;;
+    esac
     case "$ZAPRET2_PREV_PROFILE" in
-        v1|v2|v4) ;;
+        v1|v2|v4|v5) ;;
         *) ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE" ;;
     esac
 }
@@ -571,13 +710,15 @@ NFTEOF
         _ip_match='${SERVER_SET:+ip daddr $SERVER_SET }'
     fi
 
-    if [ "$NFT_MODE" = "smart" ]; then
+    if [ "$NFT_MODE" = "smart_dec2026" ]; then
+        _generate_smart_dec2026_rules "$_ip_match" "$_port"
+    elif [ "$NFT_MODE" = "smart" ]; then
         _generate_smart_rules "$_ip_match" "$_port" "$_timeout"
     else
         _generate_classic_rules "$_ip_match" "$_port" "$_timeout"
     fi
 
-    # Доп. правила (работают в обоих режимах)
+    # Доп. правила (работают во всех режимах)
     local _i
     for _i in $(seq 1 "$NFT_EXTRA_COUNT"); do
         local _eport="${NFT_EXTRA_PORT[$_i]:-}"
@@ -588,6 +729,11 @@ NFTEOF
 
         local _extra_ip_match=""
         [ -n "$_eip" ] && _extra_ip_match="ip daddr ${_eip} "
+
+        if [ "$NFT_MODE" = "smart_dec2026" ]; then
+            _dec2026_emit_prerouting_rules "$_extra_ip_match" "$_eport" "extra_${_i}"
+            continue
+        fi
 
         local _extra_action="drop"
         if [ "$NFT_MODE" = "smart" ]; then
@@ -704,6 +850,253 @@ SMART3NOLIMEOF
     fi
 }
 
+# ── Валидация параметров Smart Limiter December 2026 ──────────
+nft_dec2026_validate() {
+    case "${NFT_DEC2026_ACTION:-}" in
+        icmp-host-unreachable|drop|reject) ;;
+        *) return 1 ;;
+    esac
+    case "${NFT_DEC2026_IOS_MODE:-}" in
+        bypass_mss|limit|bypass) ;;
+        *) return 1 ;;
+    esac
+    case "${NFT_DEC2026_IOS_DETECT:-}" in
+        fingerprint|ttl) ;;
+        *) return 1 ;;
+    esac
+    local _b="${NFT_DEC2026_BURST:-}" _bw="${NFT_DEC2026_BURST_WINDOW_MS:-}" \
+          _w="${NFT_DEC2026_WINDOW_MS:-}" _irm="${NFT_DEC2026_IDLE_RESET_MID_MS:-}" \
+          _bm="${NFT_DEC2026_BURST_MID:-}" _ir="${NFT_DEC2026_IDLE_RESET_MS:-}" \
+          _mss="${NFT_DEC2026_IOS_MSS:-}"
+    [[ "$_b" =~ ^[0-9]+$ ]] && [ "$_b" -ge 1 ] && [ "$_b" -le 5 ] || return 1
+    [[ "$_bw" =~ ^[0-9]+$ ]] && [ "$_bw" -ge 1000 ] && [ "$_bw" -le 60000 ] || return 1
+    [[ "$_w" =~ ^[0-9]+$ ]] && [ "$_w" -ge 1000 ] && [ "$_w" -le 60000 ] || return 1
+    [[ "$_irm" =~ ^[0-9]+$ ]] && [ "$_irm" -ge 0 ] && [ "$_irm" -le 300000 ] || return 1
+    [[ "$_bm" =~ ^[0-9]+$ ]] && [ "$_bm" -ge 1 ] && [ "$_bm" -le 4 ] || return 1
+    [[ "$_ir" =~ ^[0-9]+$ ]] && [ "$_ir" -ge 5000 ] && [ "$_ir" -le 600000 ] || return 1
+    [[ "$_mss" =~ ^[0-9]+$ ]] && [ "$_mss" -ge 64 ] && [ "$_mss" -le 1460 ] || return 1
+    if [ "$_irm" -gt 0 ]; then
+        [ "$_ir" -gt "$_irm" ] || return 1
+        if [ "$_b" -gt 1 ] && [ "$_bm" -ge "$_b" ]; then
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Правила prerouting (iOS bypass/MSS + пометка 0x20000000) для одного порта.
+_dec2026_emit_prerouting_rules() {
+    local _ip_match="$1" _port="$2" _tag="${3:-main}"
+    local _ios_mode="${NFT_DEC2026_IOS_MODE:-$NFT_DEC2026_DEFAULT_IOS_MODE}"
+    local _ios_mss="${NFT_DEC2026_IOS_MSS:-$NFT_DEC2026_DEFAULT_IOS_MSS}"
+    local _ios_detect="${NFT_DEC2026_IOS_DETECT:-$NFT_DEC2026_DEFAULT_IOS_DETECT}"
+
+    local _ios_match
+    if [ "$_ios_detect" = "ttl" ]; then
+        _ios_match="ip ttl < 65 meta length 64"
+    else
+        _ios_match="@th,108,20 0x2ffff @th,160,16 0x204 @th,192,16 0x103 @th,224,24 0x10108 @th,320,32 0x4020000"
+    fi
+
+    local _sfx=""
+    [ "$_tag" != "main" ] && _sfx="_${_tag}"
+
+    case "$_ios_mode" in
+        bypass_mss)
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026IOSEOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv4 ${_ip_match}tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn ${_ios_match} tcp option maxseg size set ${_ios_mss} counter accept comment \\"mtproxyl_dec2026_ios_mss${_sfx}\\""
+DEC2026IOSEOF
+            ;;
+        bypass)
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026IOSEOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv4 ${_ip_match}tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn ${_ios_match} counter accept comment \\"mtproxyl_dec2026_ios_bypass${_sfx}\\""
+DEC2026IOSEOF
+            ;;
+        limit)
+            ;;
+    esac
+
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026MARKEOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv4 ${_ip_match}tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn meta mark set meta mark | 0x20000000 counter accept comment \\"mtproxyl_dec2026_mark_other${_sfx}\\""
+DEC2026MARKEOF
+}
+
+# ── Генерация Smart Limiter December 2026 (6-set state machine) ─
+_generate_smart_dec2026_rules() {
+    local _ip_match="$1" _port="$2"
+    local _action="${NFT_DEC2026_ACTION:-$NFT_DEC2026_DEFAULT_ACTION}"
+    local _B="${NFT_DEC2026_BURST:-$NFT_DEC2026_DEFAULT_BURST}"
+    local _BW="${NFT_DEC2026_BURST_WINDOW_MS:-$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS}"
+    local _W="${NFT_DEC2026_WINDOW_MS:-$NFT_DEC2026_DEFAULT_WINDOW_MS}"
+    local _IRM="${NFT_DEC2026_IDLE_RESET_MID_MS:-$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS}"
+    local _M="${NFT_DEC2026_BURST_MID:-$NFT_DEC2026_DEFAULT_BURST_MID}"
+    local _IR="${NFT_DEC2026_IDLE_RESET_MS:-$NFT_DEC2026_DEFAULT_IDLE_RESET_MS}"
+
+    local _action_cmd
+    case "$_action" in
+        drop)   _action_cmd="drop" ;;
+        reject) _action_cmd="reject with tcp reset" ;;
+        *)      _action_cmd="reject with icmp type host-unreachable" ;;
+    esac
+
+    local _use_mid=0
+    if [ "$_B" -ge 2 ] && [ "$_IRM" -gt 0 ] && [ "$_M" -ge 1 ] && [ "$_M" -lt "$_B" ]; then
+        _use_mid=1
+    fi
+
+    # Динамические наборы и цепочки (prerouting до DNAT, input+forward для host и Docker bridge)
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026SETEOF
+nft "add set inet \$TABLE syn_cool { type ipv4_addr; size 65536; flags dynamic, timeout; }"
+DEC2026SETEOF
+
+    local _k _n _j _upd _del
+    if [ "$_B" -ge 2 ]; then
+        for ((_k = 1; _k <= _B; _k++)); do
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026BEOF
+nft "add set inet \$TABLE syn_b${_k} { type ipv4_addr; size 65536; flags dynamic, timeout; }"
+DEC2026BEOF
+        done
+    fi
+    if [ "$_use_mid" -eq 1 ]; then
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026MIDEOF
+nft "add set inet \$TABLE syn_mid { type ipv4_addr; size 65536; flags dynamic, timeout; }"
+DEC2026MIDEOF
+        if [ "$_M" -ge 2 ]; then
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026MWEOF
+nft "add set inet \$TABLE syn_mw { type ipv4_addr; size 65536; flags dynamic, timeout; }"
+DEC2026MWEOF
+        fi
+    fi
+
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026CHAINEOF
+nft "add chain inet \$TABLE syn_lim"
+nft "add chain inet \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
+nft "add chain inet \$TABLE forward { type filter hook forward priority 0; policy accept; }"
+DEC2026CHAINEOF
+
+    # Правило 1: активный cooldown (meta l4proto tcp обязателен для reject with tcp reset в table inet)
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026R1EOF
+nft "add rule inet \$TABLE syn_lim meta l4proto tcp ip saddr @syn_cool counter ${_action_cmd} comment \\"mtproxyl_dec2026_reject\\""
+DEC2026R1EOF
+
+    if [ "$_B" -eq 1 ]; then
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026B1EOF
+nft "add rule inet \$TABLE syn_lim add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
+DEC2026B1EOF
+    elif [ "$_use_mid" -eq 0 ]; then
+        # Случай 2: BURST >= 2, без промежуточного сброса
+        _upd=""
+        for ((_n = 1; _n <= _B; _n++)); do
+            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026P1EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_B} ${_upd}add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced\\""
+DEC2026P1EOF
+
+        _upd=""
+        for ((_n = 1; _n <= _B - 1; _n++)); do
+            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026P2EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } add @syn_cool { ip saddr timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}\\""
+DEC2026P2EOF
+
+        for ((_k = _B - 2; _k >= 1; _k--)); do
+            _upd=""
+            for ((_n = 1; _n <= _k; _n++)); do
+                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+            done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026PKEOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_k} ${_upd}add @syn_b$((_k + 1)) { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))\\""
+DEC2026PKEOF
+        done
+
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026PFEOF
+nft "add rule inet \$TABLE syn_lim add @syn_b1 { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
+DEC2026PFEOF
+    else
+        # Случай 3: BURST >= 2, ступенчатый сброс (K = B - M)
+        local _K=$((_B - _M))
+
+        # 2. Установившийся paced-режим
+        _upd=""
+        for ((_n = 1; _n <= _B; _n++)); do
+            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M1EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_B} ip saddr @syn_mid ${_upd}update @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced\\""
+DEC2026M1EOF
+
+        # 3. Промежуточный сброс при истечении @syn_mid (j = B .. K+1)
+        for ((_j = _B; _j >= _K + 1; _j--)); do
+            if [ "$_M" -eq 1 ]; then
+                _upd=""
+                for ((_n = 1; _n <= _B; _n++)); do
+                    _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+                done
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2AEOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_j} ip saddr != @syn_mid ${_upd}add @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}\\""
+DEC2026M2AEOF
+            else
+                _upd=""
+                for ((_n = 1; _n <= _K + 1; _n++)); do
+                    _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+                done
+                _del=""
+                for ((_n = _K + 2; _n <= _j; _n++)); do
+                    _del+="delete @syn_b${_n} { ip saddr } "
+                done
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2BEOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_j} ip saddr != @syn_mid ${_upd}${_del}add @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_mw { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}\\""
+DEC2026M2BEOF
+            fi
+        done
+
+        # 4. Последний пакет всплеска после mid-reset (M >= 2)
+        if [ "$_M" -ge 2 ]; then
+            _upd=""
+            for ((_n = 1; _n <= _B - 1; _n++)); do
+                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+            done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026M3EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ip saddr @syn_mw ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } delete @syn_mw { ip saddr } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_b${_M}\\""
+DEC2026M3EOF
+        fi
+
+        # 5. Последний пакет первичного burst
+        _upd=""
+        for ((_n = 1; _n <= _B - 1; _n++)); do
+            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M4EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}\\""
+DEC2026M4EOF
+
+        # 6. Промежуточные шаги первичного burst (k = B-2 .. 1)
+        for ((_k = _B - 2; _k >= 1; _k--)); do
+            _upd=""
+            for ((_n = 1; _n <= _k; _n++)); do
+                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
+            done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026M5EOF
+nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_k} ${_upd}add @syn_b$((_k + 1)) { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))\\""
+DEC2026M5EOF
+        done
+
+        # 7. Первый SYN нового IP (или после > IDLE_RESET_MS тишины)
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M6EOF
+nft "add rule inet \$TABLE syn_lim add @syn_b1 { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
+DEC2026M6EOF
+    fi
+
+    # Prerouting + переходы из input и forward
+    _dec2026_emit_prerouting_rules "$_ip_match" "$_port" "main"
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026JMPEOF
+nft "add rule inet \$TABLE input meta nfproto ipv4 meta mark & 0x20000000 != 0 jump syn_lim comment \\"mtproxyl_dec2026_in\\""
+nft "add rule inet \$TABLE forward meta nfproto ipv4 meta mark & 0x20000000 != 0 jump syn_lim comment \\"mtproxyl_dec2026_fwd\\""
+DEC2026JMPEOF
+}
+
 # ── Применение / удаление правил ──────────────────────────────
 ensure_nftables_installed() {
     command -v nft &>/dev/null && return 0
@@ -741,6 +1134,9 @@ apply_nft_rules() {
     if unshare -n true 2>/dev/null && ! unshare -n /bin/sh "$_new" >/dev/null 2>&1; then
         rm -f "$_new"
         log_error "Новые NFT правила не прошли проверку — оставлены прежние"
+        if [ "$NFT_MODE" = "smart_dec2026" ]; then
+            log_info "Smart Limiter December 2026 требует ядро Linux >= 5.10 и nftables >= 1.0"
+        fi
         return 1
     fi
     chmod 755 "$_new" && mv -f "$_new" "$NFT_SCRIPT_FILE" || { rm -f "$_new"; return 1; }
@@ -935,14 +1331,98 @@ apply_nft_preset() {
             NFT_IOS_DETECT="fingerprint"
             NFT_OTHER_ACTION="icmp-host-unreachable"
             ;;
+        smart_dec2026|dec2026)
+            NFT_MODE="smart_dec2026"
+            NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
+            NFT_DEC2026_BURST="$NFT_DEC2026_DEFAULT_BURST"
+            NFT_DEC2026_BURST_WINDOW_MS="$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS"
+            NFT_DEC2026_WINDOW_MS="$NFT_DEC2026_DEFAULT_WINDOW_MS"
+            NFT_DEC2026_IDLE_RESET_MID_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS"
+            NFT_DEC2026_BURST_MID="$NFT_DEC2026_DEFAULT_BURST_MID"
+            NFT_DEC2026_IDLE_RESET_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MS"
+            NFT_DEC2026_IOS_MODE="$NFT_DEC2026_DEFAULT_IOS_MODE"
+            NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
+            NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
+            ;;
         *) log_error "Неизвестный пресет: $1"; return 1 ;;
     esac
     save_nft_settings
-    if [ "$1" = "smart" ]; then
+    if [ "$1" = "smart_dec2026" ] || [ "$1" = "dec2026" ]; then
+        log_success "Пресет: Smart Limiter December 2026 (burst=${NFT_DEC2026_BURST}, burst_win=${NFT_DEC2026_BURST_WINDOW_MS}ms, win=${NFT_DEC2026_WINDOW_MS}ms, mid=${NFT_DEC2026_IDLE_RESET_MID_MS}ms/${NFT_DEC2026_BURST_MID}, idle=${NFT_DEC2026_IDLE_RESET_MS}ms, ios=${NFT_DEC2026_IOS_MODE})"
+    elif [ "$1" = "smart" ]; then
         log_success "Пресет: Smart By-MEKO (iOS: ${NFT_IOS_RATE} burst ${NFT_IOS_BURST} / Other: ${NFT_OTHER_RATE} burst ${NFT_OTHER_BURST})"
     else
         log_success "Classic лимитер: rate=$NFT_RATE burst=$NFT_BURST"
     fi
+}
+
+# ── Smart Limiter December 2026: включение ────────────────────
+enable_smart_dec2026_mode() {
+    echo ""
+    echo -e "  ${BOLD}Smart Limiter December 2026${NC}"
+    echo ""
+    echo -e "  ${DIM}Как работает:${NC}"
+    echo -e "  ${DIM}  • Чистый nftables (6-set state machine), без NFQUEUE и userspace${NC}"
+    echo -e "  ${DIM}  • Первые ${NFT_DEC2026_BURST} SYN без задержки, пауза ${NFT_DEC2026_BURST_WINDOW_MS}ms, далее 1 SYN / ${NFT_DEC2026_WINDOW_MS}ms${NC}"
+    echo -e "  ${DIM}  • Ступенчатый сброс: ${NFT_DEC2026_BURST_MID} SYN после ${NFT_DEC2026_IDLE_RESET_MID_MS}ms тишины, полный после ${NFT_DEC2026_IDLE_RESET_MS}ms${NC}"
+    echo -e "  ${DIM}  • iOS (${NFT_DEC2026_IOS_MODE}, MSS ${NFT_DEC2026_IOS_MSS}) — мимо лимитера, без iOS Fix v2${NC}"
+    echo -e "  ${DIM}  • Рекомендуется для WEB Proxy; работает в host-network и Docker bridge${NC}"
+    echo ""
+
+    if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
+        echo -e "  ${YELLOW}⚠ iOS Fix v2 сейчас активен (порт ${IOS2_EXTERNAL_PORT}).${NC}"
+        echo -e "  ${YELLOW}  Smart Limiter December 2026 заменяет его — iOS Fix v2 будет отключён.${NC}"
+        echo ""
+    fi
+
+    local _zapret_was_running="false"
+    if zapret2_is_running || zapret2_in_effect 2>/dev/null; then
+        _zapret_was_running="true"
+        echo -e "  ${YELLOW}⚠ Zapret2 сейчас работает — Smart Limiter December 2026 его заменит и остановит.${NC}"
+        echo ""
+    fi
+
+    local _yn; read_line _yn "  ${BOLD}Включить Smart Limiter December 2026? [Y/n]:${NC} "
+    [[ "$_yn" =~ ^[nN] ]] && { log_info "Отменено"; return 0; }
+
+    if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
+        IOS2_FIX_ENABLED="false"
+        nft delete table inet "${IOS2_NFT_TABLE}" 2>/dev/null || true
+        log_info "iOS Fix v2 отключён (Smart Limiter December 2026 его заменяет)"
+    fi
+
+    [ "$_zapret_was_running" = "true" ] && zapret2_yield
+
+    local _prev_mode="${NFT_MODE:-classic}"
+    NFT_MODE="smart_dec2026"
+    # Не затираем уже настроенные пользователем NFT_DEC2026_* — лишь проверяем целостность.
+    if ! nft_dec2026_validate; then
+        NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
+        NFT_DEC2026_BURST="$NFT_DEC2026_DEFAULT_BURST"
+        NFT_DEC2026_BURST_WINDOW_MS="$NFT_DEC2026_DEFAULT_BURST_WINDOW_MS"
+        NFT_DEC2026_WINDOW_MS="$NFT_DEC2026_DEFAULT_WINDOW_MS"
+        NFT_DEC2026_IDLE_RESET_MID_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MID_MS"
+        NFT_DEC2026_BURST_MID="$NFT_DEC2026_DEFAULT_BURST_MID"
+        NFT_DEC2026_IDLE_RESET_MS="$NFT_DEC2026_DEFAULT_IDLE_RESET_MS"
+        NFT_DEC2026_IOS_MODE="$NFT_DEC2026_DEFAULT_IOS_MODE"
+        NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
+        NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
+    fi
+    save_nft_settings
+    if ! apply_nft_rules; then
+        NFT_MODE="$_prev_mode"
+        save_nft_settings
+        log_error "Не удалось применить правила"
+        if [ "$_zapret_was_running" = "true" ]; then
+            log_info "Возвращаю Zapret2..."
+            zapret2_start_existing || true
+        fi
+        return 1
+    fi
+    install_nft_service || true
+
+    echo ""
+    log_success "Smart Limiter December 2026 активирован"
 }
 
 # ── Smart режим: включение ────────────────────────────────────
@@ -1275,7 +1755,7 @@ nft_extra_remove() {
     log_success "Доп. правило удалено"
 }
 
-# ── Оптимизация By-MEKO ───────────────────────────────────────
+# ── Базовая сетевая оптимизация ───────────────────────────────
 meko_opt_status() {
     if [ -f "$MEKO_OPT_FILE" ]; then
         local _ka _ki _kp
@@ -1290,9 +1770,9 @@ meko_opt_status() {
 
 meko_opt_apply() {
     echo ""
-    echo -e "  ${BRIGHT_CYAN}${BOLD}Оптимизация системы By-MEKO${NC}"
+    echo -e "  ${BRIGHT_CYAN}${BOLD}Базовая сетевая оптимизация${NC}"
     echo ""
-    echo -e "  ${DIM}Применяет набор sysctl-параметров из проекта MTPROTO-FIX-By-MEKO:${NC}"
+    echo -e "  ${DIM}Применяет набор базовых sysctl-параметров сети:${NC}"
     echo ""
     echo -e "  ${BOLD}TCP keepalive${NC} — ускоряет обнаружение мёртвых сокетов:"
     echo -e "    tcp_keepalive_time   = ${YELLOW}45${NC}      ${DIM}(текущее: $(sysctl -n net.ipv4.tcp_keepalive_time 2>/dev/null), дефолт: 7200)${NC}"
@@ -1337,8 +1817,7 @@ meko_opt_apply() {
     fi
 
     cat > "$MEKO_OPT_FILE" << 'SYSEOF'
-# MTProxyL: оптимизация By-MEKO
-# Источник: github.com/Mekotofeuka/MTPR-FIX-By-MEKO
+# MTProxyL: базовая сетевая оптимизация
 net.ipv4.tcp_keepalive_time = 45
 net.ipv4.tcp_keepalive_intvl = 15
 net.ipv4.tcp_keepalive_probes = 3
@@ -1378,20 +1857,20 @@ SYSEOF
     MEKO_OPT_APPLIED="true"
     save_nft_settings
     echo ""
-    log_success "Оптимизация By-MEKO применена"
-    echo -e "  ${DIM}Для отката: меню NFT → [m] Оптимизация By-MEKO → Откатить${NC}"
+    log_success "Базовая сетевая оптимизация применена"
+    echo -e "  ${DIM}Для отката: меню NFT → [11] Базовая сетевая оптимизация → Откатить${NC}"
 }
 
 meko_opt_remove() {
     echo ""
     if [ ! -f "$MEKO_OPT_FILE" ]; then
-        log_info "Оптимизация By-MEKO не установлена"
+        log_info "Базовая сетевая оптимизация не установлена"
         MEKO_OPT_APPLIED="false"
         save_nft_settings
         return 0
     fi
 
-    echo -e "  ${BOLD}Откат оптимизации By-MEKO${NC}"; echo ""
+    echo -e "  ${BOLD}Откат базовой сетевой оптимизации${NC}"; echo ""
     echo -e "  ${DIM}Будет удалён: ${MEKO_OPT_FILE}${NC}"
     echo -e "  ${DIM}Значения будут восстановлены к тем, что были до применения:${NC}"
     echo ""
@@ -1435,7 +1914,7 @@ meko_opt_remove() {
     echo -e "    tcp_keepalive_intvl  = $(sysctl -n net.ipv4.tcp_keepalive_intvl 2>/dev/null)"
     echo -e "    congestion_control   = $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
     echo ""
-    log_success "Оптимизация By-MEKO откачена"
+    log_success "Базовая сетевая оптимизация откачена"
 }
 
 # ── Полная очистка при удалении MTProxyL ──────────────────────
@@ -1445,7 +1924,7 @@ nft_full_cleanup() {
     ios_fix_remove true 2>/dev/null || true
     ios2_fix_remove true 2>/dev/null || true
     zapret2_full_cleanup 2>/dev/null || true
-    # Откат оптимизации By-MEKO при удалении
+    # Откат базовой сетевой оптимизации при удалении
     if [ -f "${MEKO_OPT_FILE}" ]; then
         rm -f "$MEKO_OPT_FILE"
         sysctl -w "net.ipv4.tcp_keepalive_time=${MEKO_ORIG_KEEPALIVE_TIME:-7200}" &>/dev/null || true
@@ -1459,7 +1938,7 @@ nft_full_cleanup() {
         sysctl -w "net.core.default_qdisc=${MEKO_ORIG_DEFAULT_QDISC:-pfifo_fast}" &>/dev/null || true
         sysctl -w "net.ipv4.tcp_congestion_control=${MEKO_ORIG_TCP_CONGESTION:-cubic}" &>/dev/null || true
         sysctl --system &>/dev/null || true
-        log_info "Оптимизация By-MEKO откачена"
+        log_info "Базовая сетевая оптимизация откачена"
     fi
     rm -f "$NFT_CONF"
 }
@@ -1487,6 +1966,8 @@ show_nft_drop_counter() {
         echo -e "  ${BOLD}Счётчики всех активных правил (Zapret2 + SYN limiter) (Ctrl+C для выхода):${NC}"
     elif [ "$_zapret_active" = "true" ]; then
         echo -e "  ${BOLD}Счётчик правил Zapret2 (Ctrl+C для выхода):${NC}"
+    elif [ "$NFT_MODE" = "smart_dec2026" ]; then
+        echo -e "  ${BOLD}Счётчик правил Smart Limiter December 2026 (Ctrl+C для выхода):${NC}"
     elif [ "$NFT_MODE" = "smart" ]; then
         echo -e "  ${BOLD}Счётчик правил Smart By-MEKO (Ctrl+C для выхода):${NC}"
     else
@@ -1514,8 +1995,18 @@ fi
 
 if nft list table inet "\$TABLE" >/dev/null 2>&1; then
     [ "\$_has_output" = "true" ] && echo ""
-    echo "=== SYN limiter (inet \$TABLE / chain input) ==="
-    nft list chain inet "\$TABLE" input 2>/dev/null | grep -E 'counter|comment' | sed 's/^/  /'
+    if nft list chain inet "\$TABLE" syn_lim >/dev/null 2>&1; then
+        echo "=== Smart Limiter December 2026 (inet \$TABLE) ==="
+        for _ch in prerouting input forward syn_lim; do
+            if nft list chain inet "\$TABLE" "\$_ch" >/dev/null 2>&1; then
+                echo "  -- chain \$_ch --"
+                nft list chain inet "\$TABLE" "\$_ch" 2>/dev/null | grep -E 'counter|comment' | sed 's/^/    /'
+            fi
+        done
+    else
+        echo "=== SYN limiter (inet \$TABLE / chain input) ==="
+        nft list chain inet "\$TABLE" input 2>/dev/null | grep -E 'counter|comment' | sed 's/^/  /'
+    fi
     _has_output="true"
 fi
 
@@ -1581,7 +2072,7 @@ zapret2_find_free_queue() {
 
 # Число экземпляров nfqws2 из ZAPRET2_INSTANCES.
 zapret2_instance_count() {
-    { [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v4 ]; } && { echo 1; return 0; }
+    { [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ]; } && { echo 1; return 0; }
     local _n="${ZAPRET2_INSTANCES:-auto}"
     if [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ]; then
         [ "$_n" -le 16 ] || _n=16
@@ -1595,7 +2086,7 @@ zapret2_instance_count() {
 
 # Правило потолка пакетов перед очередью; пусто — потолок выключен.
 zapret2_limit_match() {
-    [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v4 ] || return 0
+    [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] || return 0
     local _l="${ZAPRET2_QUEUE_LIMIT:-64}"
     [[ "$_l" =~ ^[0-9]+$ ]] && [ "$_l" -gt 0 ] || return 0
     echo "tcp flags & (fin | syn | rst) == 0 ct packets > ${_l}"
@@ -1711,6 +2202,10 @@ zapret2_status() {
         [ "${ZAPRET2_HOOK:-auto}" = "auto" ] || _br="${_br} hook=${ZAPRET2_HOOK}"
         local _params="len=${ZAPRET2_SPLIT_LEN} win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}"
         [ "$ZAPRET2_PROFILE" != v2 ] || _params="len=${ZAPRET2_V2_LEN} win=${ZAPRET2_V2_WIN}"
+        if [ "$ZAPRET2_PROFILE" = v5 ]; then
+            echo -e "${GREEN}активен${NC} (v5 для WEB: burst=${ZAPRET2_V5_BURST}/${ZAPRET2_V5_BURST_WINDOW}ms win=${ZAPRET2_V5_WINDOW}ms sh=${ZAPRET2_V5_SH_CHOP} iOS=${ZAPRET2_V5_IOS}${_extra}${_br})${_dbg}"
+            return
+        fi
         if [ "$ZAPRET2_PROFILE" = v4 ]; then
             echo -e "${GREEN}активен${NC} (v4 экспериментальный: hold=${ZAPRET2_V4_WIN} ack=${ZAPRET2_V4_ACK_WIN} sh=${ZAPRET2_V4_SPLIT}${_extra}${_br})${_dbg}"
             return
@@ -2008,7 +2503,7 @@ zapret2_write_instance_conf() {
     local _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
     local _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
     local _conf _live _source _excludes _exclude_file _managed
-    if [ "$_profile" = v2 ] || [ "$_profile" = v3 ] || [ "$_profile" = v4 ]; then _out=a; _in=a; fi
+    if [ "$_profile" = v2 ] || [ "$_profile" = v3 ] || [ "$_profile" = v4 ] || [ "$_profile" = v5 ]; then _out=a; _in=a; fi
     [ "$_i" -eq 0 ] || _log="${ZAPRET2_DEBUG_LOG%.log}-${_i}.log"
     [ "${ZAPRET2_DEBUG:-false}" = "true" ] && _debug_line="--debug=@${_log}"
 
@@ -2052,6 +2547,33 @@ ${_excludes}
 --in-range=a
 --payload-disable=all
 --lua-desync=paws:mode=ts:hold=${_hold}:total=${_total}:seg=1300:tsback=120000:seqoff=1073741824:sh=${_chop}:shlimit=8192:ios=${_ios}${_bridge}${_other_fragment}
+--new
+EOF
+        return
+    fi
+    if [ "$_profile" = v5 ]; then
+        local _burst="$ZAPRET2_V5_BURST" _bw="$ZAPRET2_V5_BURST_WINDOW" _win="$ZAPRET2_V5_WINDOW"
+        local _irm="$ZAPRET2_V5_IDLE_RESET_MID" _bm="$ZAPRET2_V5_BURST_MID" _ir="$ZAPRET2_V5_IDLE_RESET"
+        local _chop="$ZAPRET2_V5_SH_CHOP" _shlim="$ZAPRET2_V5_SH_LIMIT" _other="$ZAPRET2_V5_OTHER_FRAGMENT"
+        local _ios="$ZAPRET2_V5_IOS" _bridge=""
+        if zapret2_is_bridge_target; then
+            _bridge=":bridge=1"
+            _port=$(zapret2_v3_bridge_filter_ports "$_port")
+        fi
+        cat > "$_conf" << EOF
+--qnum $(( ZAPRET2_QNUM + _i ))
+--fwmark=${ZAPRET2_FWMARK}
+--server
+--uid=${ZAPRET2_UID}:${ZAPRET2_GID}
+${_debug_line}
+--lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
+--lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--filter-tcp=${_port}
+${_excludes}
+--out-range=a
+--in-range=a
+--payload-disable=all
+--lua-desync=syn_limit:burst=${_burst}:burst_window=${_bw}:window=${_win}:idle_reset_mid=${_irm}:burst_mid=${_bm}:idle_reset=${_ir}:sh_chop=${_chop}:sh_limit=${_shlim}:ios=${_ios}:other_fragment=${_other}${_bridge}
 --new
 EOF
         return
@@ -2147,6 +2669,10 @@ LUAEOF
 zapret2_write_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     mkdir -p "$(dirname "$_dst")" || return 1
+    if [ "$ZAPRET2_PROFILE" = v5 ]; then
+        zapret2_write_v5_lua "$_dst"
+        return
+    fi
     if [ "$ZAPRET2_PROFILE" = v4 ]; then
         zapret2_write_v4_lua "$_dst"
         return
@@ -2228,6 +2754,305 @@ function lets_resend(ctx, desync)
     rawsend_payload_segmented(desync, second, len)
     instance_cutoff(ctx, false)
     return VERDICT_DROP
+end
+LUAEOF
+    [ "$?" -eq 0 ] || return 1
+    if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
+}
+
+zapret2_write_v5_lua() {
+    local _dst="${1:-$ZAPRET2_LUA}"
+    cat > "$_dst" << 'LUAEOF'
+-- Zapret2 MTProto fix v5 — безопасный SYN-лимитер + нарезка ServerHello (MTProxyL)
+-- Рекомендуется для WEB Proxy: без зажима окна и модификации ClientHello.
+local SEQ_SPACE = 4294967296
+
+local ip_state = {}
+local calls = 0
+local pending, pending_count, sweep_at = {}, 0, 0
+
+local function is_ios_syn(tcp)
+	if tcp.th_win ~= 65535 or not tcp.options then return false end
+	local o, n = tcp.options, #tcp.options
+	if n == 8 and o[8].kind == 0 then n = 7 end
+	return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
+		o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
+end
+
+local function sweep_pending(now)
+	if now < sweep_at then return end
+	for key, entry in pairs(pending) do
+		if entry.expires <= now then
+			pending[key] = nil
+			pending_count = pending_count - 1
+		end
+	end
+	sweep_at = now + 5
+end
+
+-- В Docker bridge вход до DNAT и ответ после SNAT имеют разные ключи conntrack nfqws2.
+local function register_bridge_flow(dis, state, use_bridge)
+	if not use_bridge or not dis.ip or not state then return state end
+	local tcp, now = dis.tcp, os.time()
+	sweep_pending(now)
+	if state.v5_flow then return state.v5_flow end
+	local key = dis.ip.ip_src .. ":" .. tcp.th_sport .. ":" .. ((tcp.th_seq + 1) % SEQ_SPACE)
+	if pending[key] then
+		state.v5_flow = pending[key].flow
+		return state.v5_flow
+	end
+	if pending_count >= 4096 then return state end
+	local flow = {}
+	pending[key] = { flow = flow, expires = now + 30 }
+	pending_count = pending_count + 1
+	state.v5_flow = flow
+	return flow
+end
+
+local function lookup_bridge_flow(dis, state, use_bridge)
+	if not use_bridge or not dis.ip or not state then return state end
+	local tcp, now = dis.tcp, os.time()
+	sweep_pending(now)
+	local key = dis.ip.ip_dst .. ":" .. tcp.th_dport .. ":" .. tcp.th_ack
+	local entry = pending[key]
+	if entry and entry.expires > now and (not state.v5_flow or state.v5_flow == entry.flow) then
+		pending[key] = nil
+		pending_count = pending_count - 1
+		state.v5_flow = entry.flow
+	end
+	return state.v5_flow or state
+end
+
+local function record_client_header(state, offset, payload)
+	if state.hdr_done or offset >= 6 then return end
+	local h = state.hdr or {}
+	state.hdr = h
+	for i = 1, math.min(#payload, 6 - offset) do
+		h[offset + i] = payload:byte(i)
+	end
+	if h[1] and h[1] ~= 22 then
+		state.hdr_done = true
+		state.is_tls = false
+		state.hdr = nil
+		return
+	end
+	if h[1] and h[2] and h[3] and h[4] and h[5] and h[6] then
+		state.hdr_done = true
+		local size = h[4] * 256 + h[5]
+		if h[1] == 22 and h[2] == 3 and h[6] == 1 and size >= 4 and size <= 16384 then
+			state.is_tls = true
+			state.hello_end = 5 + size
+		else
+			state.is_tls = false
+		end
+		state.hdr = nil
+	end
+end
+
+local function chop_server_data(ctx, desync, state, tcp, payload, sh_chop, sh_limit)
+	if #payload == 0 then return VERDICT_PASS end
+	local offset = (tcp.th_seq - state.server_seq) % SEQ_SPACE
+	if offset >= sh_limit then
+		instance_cutoff(ctx, nil)
+		return VERDICT_PASS
+	end
+	state.reply_chopped = true
+	local limit = math.min(#payload, sh_limit - offset)
+	if limit <= sh_chop then return VERDICT_PASS end
+	for off = 0, limit - 1, sh_chop do
+		local chunk = payload:sub(off + 1, math.min(off + sh_chop, limit))
+		if not rawsend_payload_segmented(desync, chunk, off) then return VERDICT_PASS end
+	end
+	if limit < #payload and not rawsend_payload_segmented(desync, payload:sub(limit + 1), limit) then
+		return VERDICT_PASS
+	end
+	return VERDICT_DROP
+end
+
+local function prune_old(now, idle_reset)
+	local dead = {}
+	local idle_ttl = math.max(idle_reset * 3, 90000)
+	for ip, st in pairs(ip_state) do
+		if now >= st.block_until and (now - st.last_pass) >= idle_ttl then
+			dead[#dead + 1] = ip
+		end
+	end
+	for i = 1, #dead do
+		ip_state[dead[i]] = nil
+	end
+end
+
+function syn_limit(ctx, desync)
+	local dis = desync.dis
+	local tcp = dis and dis.tcp
+	if not tcp then return VERDICT_PASS end
+
+	local arg = desync.arg or {}
+	local sh_chop = tonumber(arg.sh_chop) or tonumber(arg.ios_chop) or 0
+	local sh_limit = tonumber(arg.sh_limit) or 8192
+	local ios_mode = arg.ios or "split"
+	local other_fragment = arg.other_fragment == "on"
+	local use_bridge = arg.bridge ~= nil and arg.bridge ~= "0" and arg.bridge ~= false
+	local flags = tcp.th_flags
+	local syn = bitand(flags, TH_SYN + TH_ACK)
+	local raw_state = desync.track and desync.track.lua_state
+	local flow_st = raw_state and (raw_state.v5_flow or raw_state) or nil
+
+	-- Исходящие пакеты: нарезаем ServerHello только для помеченных потоков (chop).
+	if desync.outgoing then
+		if use_bridge and syn == TH_SYN + TH_ACK then
+			flow_st = lookup_bridge_flow(dis, raw_state, use_bridge)
+		end
+		if sh_chop <= 0 or not flow_st or not flow_st.chop then
+			instance_cutoff(ctx, nil)
+			return VERDICT_PASS
+		end
+		if bitand(flags, TH_FIN + TH_RST) ~= 0 then
+			return VERDICT_PASS
+		end
+		if syn == TH_SYN + TH_ACK then
+			if not flow_st.ack0 then
+				flow_st.ack0 = tcp.th_ack
+				flow_st.server_seq = (tcp.th_seq + 1) % SEQ_SPACE
+			end
+			return VERDICT_PASS
+		end
+		if not flow_st.ack0 then return VERDICT_PASS end
+		if not flow_st.hello_end then
+			if flow_st.hdr_done then instance_cutoff(ctx, nil) end
+			return VERDICT_PASS
+		end
+		return chop_server_data(ctx, desync, flow_st, tcp, dis.payload or "", sh_chop, sh_limit)
+	end
+
+	-- Входящие не-SYN пакеты: для потоков с нарезкой читаем заголовок ClientHello.
+	if syn ~= TH_SYN then
+		if sh_chop > 0 and flow_st and flow_st.chop then
+			if bitand(flags, TH_FIN + TH_RST) ~= 0 then return VERDICT_PASS end
+			local payload = dis.payload or ""
+			if #payload == 0 or not flow_st.ack0 then return VERDICT_PASS end
+			local offset = (tcp.th_seq - flow_st.ack0) % SEQ_SPACE
+			if offset >= SEQ_SPACE / 2 then return VERDICT_PASS end
+			if flow_st.hello_end then
+				if flow_st.reply_chopped and offset >= flow_st.hello_end then
+					instance_cutoff(ctx, nil)
+				end
+				return VERDICT_PASS
+			end
+			record_client_header(flow_st, offset, payload)
+			if flow_st.hdr_done and not flow_st.is_tls then
+				instance_cutoff(ctx, nil)
+			end
+			return VERDICT_PASS
+		end
+		instance_cutoff(ctx, nil)
+		return VERDICT_PASS
+	end
+
+	-- Входящий SYN: обработка iOS по выбранному режиму.
+	if is_ios_syn(tcp) then
+		if ios_mode == "bypass" or ios_mode == "exclude" then
+			instance_cutoff(ctx, nil)
+			return VERDICT_PASS
+		end
+		if ios_mode == "split" then
+			if sh_chop > 0 and raw_state then
+				flow_st = register_bridge_flow(dis, raw_state, use_bridge)
+				flow_st.chop = true
+			else
+				instance_cutoff(ctx, nil)
+			end
+			if b_debug then
+				DLOG("syn_limit: iOS split (" .. tostring(sh_chop) .. "B)")
+			end
+			return VERDICT_PASS
+		end
+	end
+
+	local ip
+	if dis.ip then
+		ip = ntop(dis.ip.ip_src)
+	elseif dis.ip6 then
+		ip = ntop(dis.ip6.ip6_src)
+	else
+		return VERDICT_PASS
+	end
+
+	local burst = tonumber(arg.burst) or 3
+	local window = tonumber(arg.window) or 6100
+	local burst_window = tonumber(arg.burst_window) or window
+	local idle_reset = tonumber(arg.idle_reset) or 66000
+	local idle_reset_mid = tonumber(arg.idle_reset_mid) or 0
+	local burst_mid = tonumber(arg.burst_mid) or 2
+	local now = clock_getfloattime() * 1000
+
+	-- Повторный SYN уже пропущенного сокета (если потерялся SYN+ACK) — без штрафа.
+	if raw_state and raw_state.syn_passed_seq == tcp.th_seq and raw_state.syn_passed_at and (now - raw_state.syn_passed_at) < 15000 then
+		if other_fragment and sh_chop > 0 then
+			flow_st = register_bridge_flow(dis, raw_state, use_bridge)
+			flow_st.chop = true
+		end
+		return VERDICT_PASS
+	end
+
+	calls = calls + 1
+	if calls % 512 == 0 then
+		prune_old(now, idle_reset)
+	end
+
+	local st = ip_state[ip]
+	if not st then
+		st = { burst_left = burst, wave_burst = burst, last_pass = 0, block_until = 0 }
+		ip_state[ip] = st
+	elseif st.last_pass > 0 then
+		local idle = now - st.last_pass
+		if idle >= idle_reset then
+			st.burst_left = burst
+			st.wave_burst = burst
+			st.block_until = 0
+		elseif idle_reset_mid > 0 and idle >= idle_reset_mid then
+			if st.burst_left < burst_mid then
+				st.burst_left = burst_mid
+				st.wave_burst = burst_mid
+			end
+			st.block_until = 0
+		end
+	end
+
+	if now < st.block_until then
+		if b_debug then
+			DLOG("syn_limit: drop " .. ip .. " wait " .. string.format("%.0f", st.block_until - now) .. "ms")
+		end
+		return VERDICT_DROP
+	end
+
+	if raw_state then
+		raw_state.syn_passed_seq = tcp.th_seq
+		raw_state.syn_passed_at = now
+		if other_fragment and sh_chop > 0 then
+			flow_st = register_bridge_flow(dis, raw_state, use_bridge)
+			flow_st.chop = true
+		end
+	end
+
+	st.last_pass = now
+	if st.burst_left > 0 then
+		st.burst_left = st.burst_left - 1
+		if st.burst_left == 0 then
+			local cd = (st.wave_burst >= burst) and burst_window or window
+			st.block_until = now + cd
+		end
+		if b_debug then
+			DLOG("syn_limit: pass " .. ip .. " burst_left=" .. tostring(st.burst_left))
+		end
+		return VERDICT_PASS
+	end
+
+	st.block_until = now + window
+	if b_debug then
+		DLOG("syn_limit: pass " .. ip .. " paced 1 SYN -> next in " .. tostring(window) .. "ms")
+	end
+	return VERDICT_PASS
 end
 LUAEOF
     [ "$?" -eq 0 ] || return 1
@@ -3114,6 +3939,25 @@ zapret2_validate_v4() {
             { [ "$((10#$7))" -ge 2600 ] && [ "$((10#$8))" -le 200000 ]; }; }
 }
 
+zapret2_validate_v5() {
+    [ "$#" -eq 11 ] || return 1
+    local _v
+    for _v in "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "${10}" "${11}"; do
+        [[ "$_v" =~ ^[0-9]{1,7}$ ]] || return 1
+    done
+    case "$9" in on|off) ;; *) return 1 ;; esac
+    local _b=$((10#$1)) _bw=$((10#$2)) _w=$((10#$3)) _irm=$((10#$4)) _bm=$((10#$5)) _ir=$((10#$6)) _sc=$((10#$7)) _sl=$((10#$8))
+    [ "$_b" -ge 1 ] && [ "$_b" -le 4 ] &&
+        [ "$_bw" -ge 4000 ] && [ "$_bw" -le 15000 ] &&
+        [ "$_w" -ge 4000 ] && [ "$_w" -le 12000 ] &&
+        { [ "$_irm" -eq 0 ] || { [ "$_irm" -ge 15000 ] && [ "$_irm" -le 60000 ]; }; } &&
+        [ "$_bm" -ge 1 ] && [ "$_bm" -le "$_b" ] &&
+        [ "$_ir" -ge 20000 ] && [ "$_ir" -le 120000 ] && [ "$_ir" -ge "$_irm" ] &&
+        { [ "$_sc" -eq 0 ] || { [ "$_sc" -ge 32 ] && [ "$_sc" -le 1460 ]; }; } &&
+        [ "$_sl" -ge 512 ] && [ "$_sl" -le 65535 ] &&
+        zapret2_validate_v3_bytes "${10}" && zapret2_validate_v3_bytes "${11}"
+}
+
 zapret2_set_profile() (
     local _profile="$1" _win="$2" _len="$3"
     local _release="${4-$ZAPRET2_V2_RELEASE}" _ios="${5-$ZAPRET2_IOS}" _mss="${6-$ZAPRET2_IOS_MSS}"
@@ -3128,7 +3972,7 @@ zapret2_set_profile() (
     local _n_target _n_current _port _i _prev_profile
     local -a _changed=() _created=() _removed=()
     case "$_profile" in
-        v1|v2|v3|v4) ;;
+        v1|v2|v3|v4|v5) ;;
         *) log_error "Неизвестный профиль Zapret2: $_profile"; return 1 ;;
     esac
     zapret2_validate_v2_extra "$_release" "$_ios" "$_mss" ||
@@ -3155,6 +3999,16 @@ zapret2_set_profile() (
         fi
         if [ "$ZAPRET2_APPLIED" = true ] && [ "$_v4_in:$_v4_out" != "$ZAPRET2_V4_IN_BYTES:$ZAPRET2_V4_OUT_BYTES" ]; then _update_nft=true; fi
     fi
+    if [ "$_profile" = v5 ]; then
+        zapret2_validate_v5 "$ZAPRET2_V5_BURST" "$ZAPRET2_V5_BURST_WINDOW" "$ZAPRET2_V5_WINDOW" \
+            "$ZAPRET2_V5_IDLE_RESET_MID" "$ZAPRET2_V5_BURST_MID" "$ZAPRET2_V5_IDLE_RESET" \
+            "$ZAPRET2_V5_SH_CHOP" "$ZAPRET2_V5_SH_LIMIT" "$ZAPRET2_V5_OTHER_FRAGMENT" \
+            "$ZAPRET2_V5_IN_BYTES" "$ZAPRET2_V5_OUT_BYTES" || {
+            log_error "Некорректные параметры профиля Zapret2 v5"
+            return 1
+        }
+        _out=a _in=a _reload=true
+    fi
     if [ "$_profile" != "$ZAPRET2_PROFILE" ] ||
         [ "$_release:$_ios:$_mss" != "$ZAPRET2_V2_RELEASE:$ZAPRET2_IOS:$ZAPRET2_IOS_MSS" ] ||
         { [ "$_profile" = v2 ] && [ "$_win:$_len" != "$ZAPRET2_V2_WIN:$ZAPRET2_V2_LEN" ]; } ||
@@ -3164,7 +4018,7 @@ zapret2_set_profile() (
     fi
     if [ "$ZAPRET2_APPLIED" = true ] &&
         { ! zapret2_nft_profile_current "$_profile" ||
-            { [ "$_profile" != v3 ] && ! zapret2_nft_ios_current "$([ "$_profile" = v4 ] && echo "$ZAPRET2_V4_IOS" || echo "$_ios")"; }; }; then
+            { [ "$_profile" != v3 ] && ! zapret2_nft_ios_current "$(case "$_profile" in v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$_ios" ;; esac)"; }; }; then
         _reload=true
         _update_nft=true
     fi
@@ -3180,6 +4034,9 @@ zapret2_set_profile() (
     fi
     if [ "$_profile" = v4 ] && [ "$ZAPRET2_PROFILE" != v4 ]; then
         ZAPRET2_V4_PREV_PROFILE="$ZAPRET2_PROFILE"
+    fi
+    if [ "$_profile" = v5 ] && [ "$ZAPRET2_PROFILE" != v5 ]; then
+        ZAPRET2_V5_PREV_PROFILE="$ZAPRET2_PROFILE"
     fi
     ZAPRET2_V4_WIN="$((10#$_v4_win))" ZAPRET2_V4_ACK_WIN="$((10#$_v4_ack))"
     ZAPRET2_V4_SPLIT="$((10#$_v4_split))" ZAPRET2_V4_RELEASE="$((10#$_v4_release))"
@@ -3272,7 +4129,9 @@ zapret2_set_profile() (
     if [ "$_updated" = true ] && { [ "$_running" = false ] ||
         { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; } &&
         save_nft_settings; then
-        if [ "$_profile" = v4 ]; then
+        if [ "$_profile" = v5 ]; then
+            log_success "$(zapret2_v5_command status)"
+        elif [ "$_profile" = v4 ]; then
             log_success "$(zapret2_v4_command status)"
         elif [ "$_profile" = v3 ]; then
             log_success "$(zapret2_v3_command status)"
@@ -3356,7 +4215,9 @@ zapret2_v2_command() {
 zapret2_ios_command() {
     case "${1:-status}" in
         status)
-            if [ "$ZAPRET2_PROFILE" = v4 ]; then
+            if [ "$ZAPRET2_PROFILE" = v5 ]; then
+                printf 'iOS v5: %s · sh=%s\n' "$ZAPRET2_V5_IOS" "$ZAPRET2_V5_SH_CHOP"
+            elif [ "$ZAPRET2_PROFILE" = v4 ]; then
                 printf 'iOS v4: %s · MSS=%s\n' "$ZAPRET2_V4_IOS" "$ZAPRET2_V4_IOS_MSS"
             else
                 printf 'iOS: %s · MSS=%s\n' "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS"
@@ -3369,7 +4230,12 @@ zapret2_ios_command() {
                 log_error "Режим bypass|exclude|split|normal, MSS 64–1460. Использование: mtproxyl nft zapret2-ios set <режим> [mss]"
                 return 1
             fi
-            if [ "$ZAPRET2_PROFILE" = v4 ]; then
+            if [ "$ZAPRET2_PROFILE" = v5 ]; then
+                (
+                    ZAPRET2_V5_IOS="$2" ZAPRET2_V5_IOS_MSS="${3-$ZAPRET2_V5_IOS_MSS}"
+                    zapret2_set_profile v5 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
+                )
+            elif [ "$ZAPRET2_PROFILE" = v4 ]; then
                 (
                     ZAPRET2_V4_IOS="$2" ZAPRET2_V4_IOS_MSS="${3-$ZAPRET2_V4_IOS_MSS}"
                     zapret2_set_profile v4 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
@@ -3380,6 +4246,64 @@ zapret2_ios_command() {
             fi
             ;;
         *) log_error "Использование: mtproxyl nft zapret2-ios status|set <bypass|exclude|split|normal> [mss]"; return 1 ;;
+    esac
+}
+
+zapret2_v5_command() {
+    case "${1:-status}" in
+        status)
+            local _other_note="только iOS"
+            [ "$ZAPRET2_V5_OTHER_FRAGMENT" != on ] || _other_note="всем"
+            printf 'Zapret2 %s · v5 (для WEB) burst=%s · пауза=%s/%s мс · сброс=%s/%s мс (mid=%s) · sh=%s/%s (%s) · бюджет=%s/%s · iOS=%s\n' \
+                "$ZAPRET2_PROFILE" "$ZAPRET2_V5_BURST" "$ZAPRET2_V5_BURST_WINDOW" "$ZAPRET2_V5_WINDOW" \
+                "$ZAPRET2_V5_IDLE_RESET_MID" "$ZAPRET2_V5_IDLE_RESET" "$ZAPRET2_V5_BURST_MID" \
+                "$ZAPRET2_V5_SH_CHOP" "$ZAPRET2_V5_SH_LIMIT" "$_other_note" \
+                "$ZAPRET2_V5_IN_BYTES" "$ZAPRET2_V5_OUT_BYTES" "$ZAPRET2_V5_IOS"
+            ;;
+        on)
+            check_root
+            [ "$#" -eq 1 ] || { log_error "Использование: mtproxyl nft zapret2-v5 on"; return 1; }
+            zapret2_set_profile v5 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
+            ;;
+        off)
+            check_root
+            [ "$#" -eq 1 ] && [ "$ZAPRET2_PROFILE" = v5 ] || { log_error "Профиль v5 не включён"; return 1; }
+            local _back="$ZAPRET2_V5_PREV_PROFILE"
+            case "$_back" in v1|v2|v3|v4) ;; *) _back=v3 ;; esac
+            zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
+            ;;
+        set)
+            check_root
+            if [ "$#" -lt 8 ] || [ "$#" -gt 12 ]; then
+                log_error "Использование: mtproxyl nft zapret2-v5 set <burst> <burst_window> <window> <idle_reset_mid> <burst_mid> <idle_reset> <sh_chop> [sh_limit] [other_fragment on|off] [in_bytes] [out_bytes]"
+                return 1
+            fi
+            local _b="$2" _bw="$3" _w="$4" _irm="$5" _bm="$6" _ir="$7" _sc="$8"
+            local _sl="${9-$ZAPRET2_V5_SH_LIMIT}" _of="${10-$ZAPRET2_V5_OTHER_FRAGMENT}"
+            local _in="${11-$ZAPRET2_V5_IN_BYTES}" _out="${12-$ZAPRET2_V5_OUT_BYTES}"
+            if ! zapret2_validate_v5 "$_b" "$_bw" "$_w" "$_irm" "$_bm" "$_ir" "$_sc" "$_sl" "$_of" "$_in" "$_out"; then
+                log_error "Параметры v5: burst 1–4, burst_window 4000–15000, window 4000–12000, idle_reset_mid 0 или 15000–60000, burst_mid 1..burst, idle_reset 20000–120000 (>= mid), sh_chop 0 или 32–1460, sh_limit 512–65535, other_fragment on|off, бюджет 0–1048576"
+                return 1
+            fi
+            ZAPRET2_V5_BURST="$((10#$_b))"
+            ZAPRET2_V5_BURST_WINDOW="$((10#$_bw))"
+            ZAPRET2_V5_WINDOW="$((10#$_w))"
+            ZAPRET2_V5_IDLE_RESET_MID="$((10#$_irm))"
+            ZAPRET2_V5_BURST_MID="$((10#$_bm))"
+            ZAPRET2_V5_IDLE_RESET="$((10#$_ir))"
+            ZAPRET2_V5_SH_CHOP="$((10#$_sc))"
+            ZAPRET2_V5_SH_LIMIT="$((10#$_sl))"
+            ZAPRET2_V5_OTHER_FRAGMENT="$_of"
+            ZAPRET2_V5_IN_BYTES="$((10#$_in))"
+            ZAPRET2_V5_OUT_BYTES="$((10#$_out))"
+            if [ "$ZAPRET2_PROFILE" = v5 ]; then
+                zapret2_set_profile v5 "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
+            else
+                save_nft_settings
+                log_success "$(zapret2_v5_command status)"
+            fi
+            ;;
+        *) log_error "Использование: mtproxyl nft zapret2-v5 status|on|off|set ..."; return 1 ;;
     esac
 }
 
@@ -3442,7 +4366,7 @@ zapret2_v3_command() {
             [ "$ZAPRET2_PROFILE" = v3 ] ||
                 { log_error "Профиль Zapret2 v3 не включён"; return 1; }
             local _back="$ZAPRET2_PREV_PROFILE"
-            case "$_back" in v1|v2|v4) ;; *) _back=v2 ;; esac
+            case "$_back" in v1|v2|v4|v5) ;; *) _back=v2 ;; esac
             zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
                 "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" \
                 "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP"
@@ -3494,6 +4418,11 @@ zapret2_start_exec_lines() {
 
 zapret2_nft_profile_current() {
     [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
+    if [ "$1" = v5 ]; then
+        grep -qxF "V5_RULES_REV=$ZAPRET2_V5_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
+            grep -qxF "V4_IN_MATCH=\"$(zapret2_v5_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" &&
+            grep -qxF "V4_OUT_MATCH=\"$(zapret2_v5_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+    fi
     if [ "$1" = v4 ]; then
         grep -qxF "V4_RULES_REV=$ZAPRET2_V4_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
             grep -qxF "V4_IN_MATCH=\"$(zapret2_v4_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" &&
@@ -3588,6 +4517,31 @@ zapret2_v4_bytes_match() {
     printf 'ct %s bytes > %s' "$1" "$((10#$_limit))"
 }
 
+zapret2_v5_bytes_match() {
+    local _limit="$ZAPRET2_V5_IN_BYTES"
+    [ "$1" != reply ] || _limit="$ZAPRET2_V5_OUT_BYTES"
+    [ "$((10#$_limit))" -gt 0 ] || return 0
+    printf 'ct %s bytes > %s' "$1" "$((10#$_limit))"
+}
+
+zapret2_v5_apply_nft() (
+    local TABLE="$ZAPRET2_NFT_TABLE" PORT QNUM FWMARK="$ZAPRET2_FWMARK"
+    local CT_MARK="0x00040000" COMBINED_MARK BYPASS_MATCH="$ZAPRET2_BYPASS_MATCH"
+    local IOS_MODE="$ZAPRET2_V5_IOS" IOS_MARK=0x00080000 IOS_FP SYN_MATCH
+    local IS_BRIDGE=false IS_PRECISE=false CONTAINER="${DETECTED_CONTAINER:-}"
+    local SADDR DADDR V4_IN_MATCH V4_OUT_MATCH
+    printf -v COMBINED_MARK '0x%08x' "$(( FWMARK | CT_MARK ))"
+    PORT=$(zapret2_nft_port_spec); QNUM=$(zapret2_queue_spec)
+    IOS_FP=$(zapret2_ios_fingerprint)
+    SYN_MATCH='tcp flags & (fin | syn | rst | ack) == syn'
+    SADDR=$(zapret2_ip_match saddr); DADDR=$(zapret2_ip_match daddr)
+    V4_IN_MATCH=$(zapret2_v5_bytes_match original); V4_OUT_MATCH=$(zapret2_v5_bytes_match reply)
+    zapret2_is_bridge_target && IS_BRIDGE=true
+    [ "${DETECT_BRIDGE_STRATEGY:-simple}" != precise ] || IS_PRECISE=true
+    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2"; }
+    _zapret2_v4_rules
+)
+
 zapret2_v4_apply_nft() (
     local TABLE="$ZAPRET2_NFT_TABLE" PORT QNUM FWMARK="$ZAPRET2_FWMARK"
     local CT_MARK="0x00040000" COMBINED_MARK BYPASS_MATCH="$ZAPRET2_BYPASS_MATCH"
@@ -3654,15 +4608,16 @@ QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
 V4_RULES_REV=${ZAPRET2_V4_RULES_REV}
-V4_IN_MATCH="$(zapret2_v4_bytes_match original)"
-V4_OUT_MATCH="$(zapret2_v4_bytes_match reply)"
+V5_RULES_REV=${ZAPRET2_V5_RULES_REV}
+V4_IN_MATCH="$(if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_bytes_match original; else zapret2_v4_bytes_match original; fi)"
+V4_OUT_MATCH="$(if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_bytes_match reply; else zapret2_v4_bytes_match reply; fi)"
 V3_IN_MATCH="$(zapret2_v3_bytes_match original)"
 V3_OUT_MATCH="$(zapret2_v3_bytes_match reply)"
 CT_MARK="${_ct_mark}"
 COMBINED_MARK="${_combined_mark}"
 # iOS: exclude — мимо очереди, split — только дробление ServerHello,
 # normal — общая обработка профиля; в v3 обрабатываются все клиенты.
-IOS_MODE="$(case "$ZAPRET2_PROFILE" in v3) echo all ;; v4) echo "$ZAPRET2_V4_IOS" ;; *) echo "$ZAPRET2_IOS" ;; esac)"
+IOS_MODE="$(case "$ZAPRET2_PROFILE" in v3) echo all ;; v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$ZAPRET2_IOS" ;; esac)"
 IOS_MARK="${_ios_mark}"
 IOS_FP="${_ios_fp}"
 # Мимо очереди — только пакеты с данными: FIN/SYN/RST нужны самому nfqws2,
@@ -3699,15 +4654,15 @@ iface_accept() {
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
 $(declare -f _zapret2_enable_conntrack_accounting)
 $(declare -f _zapret2_v3_queue_rules)
-$([ "$ZAPRET2_PROFILE" != v4 ] || declare -f _zapret2_v4_rules)
-if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v4 ]; then
+$([ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] || declare -f _zapret2_v4_rules)
+if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
     _zapret2_enable_conntrack_accounting || {
         echo "Zapret2: не удалось включить учёт пакетов conntrack" >&2
         exit 1
     }
 fi
 
-if [ "\$PROFILE" = v4 ]; then
+if [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
     V4_WAIT_CONTAINER=30
     _zapret2_v4_rules
     $(zapret2_start_exec_lines)
@@ -4121,6 +5076,7 @@ _zapret2_apply_nft_now() {
         return 1
     fi
 
+    if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_apply_nft; return; fi
     if [ "$ZAPRET2_PROFILE" = v4 ]; then zapret2_v4_apply_nft; return; fi
     nft delete table ip "$_table" 2>/dev/null || true
     nft add table ip "$_table"
@@ -4435,7 +5391,7 @@ _zapret2_enable_conntrack_accounting() {
 }
 
 zapret2_conntrack_acct() {
-    if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v4 ]; then
+    if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
         _zapret2_enable_conntrack_accounting ||
             { log_error "Zapret2: не удалось включить учёт пакетов conntrack"; return 1; }
         return 0
@@ -4712,6 +5668,11 @@ zapret2_check_wscale() {
     echo ""
     echo -e "  Рассчитанный wscale:      ${_wscale}"
     echo -e "  2^wscale (гранулярность): ${_scale} байт"
+    if [ "$ZAPRET2_PROFILE" = v5 ]; then
+        echo -e "  Zapret2 v5 (для WEB):     окно TCP не зажимается, wscale не влияет"
+        echo -e "  Параметры лимитера:       burst=${ZAPRET2_V5_BURST}, пауза=${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW} мс, sh=${ZAPRET2_V5_SH_CHOP}/${ZAPRET2_V5_SH_LIMIT}, iOS=${ZAPRET2_V5_IOS}"
+        return 0
+    fi
     if [ "$ZAPRET2_PROFILE" = v4 ]; then
         local _raw=$(( (ZAPRET2_V4_ACK_WIN + _scale - 1) / _scale ))
         [ "$_raw" -ge 1 ] || _raw=1
@@ -4827,7 +5788,22 @@ zapret2_full_cleanup() {
 # ── Статусы для шапки ─────────────────────────────────────────
 nft_status_line() {
     if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null; then
-        if [ "$NFT_MODE" = "smart" ]; then
+        if [ "$NFT_MODE" = "smart_dec2026" ]; then
+            local _ip_info
+            if [ -n "${NFT_SERVER_IP:-}" ]; then
+                _ip_info=" ip=${NFT_SERVER_IP}"
+            else
+                _ip_info=" все IP"
+            fi
+            local _act_short="icmp"
+            case "${NFT_DEC2026_ACTION:-icmp-host-unreachable}" in
+                drop)   _act_short="drop" ;;
+                reject) _act_short="rst" ;;
+            esac
+            local _ios_short="${NFT_DEC2026_IOS_MODE:-bypass_mss}"
+            [ "$_ios_short" = "bypass_mss" ] && _ios_short="mss=${NFT_DEC2026_IOS_MSS:-92}"
+            echo -e "${GREEN}Smart Limiter December 2026${NC} (burst:${NFT_DEC2026_BURST}/${NFT_DEC2026_BURST_WINDOW_MS}ms win:${NFT_DEC2026_WINDOW_MS}ms action:${_act_short} iOS:${_ios_short}${_ip_info})"
+        elif [ "$NFT_MODE" = "smart" ]; then
             local _ip_info=""
             [ -n "${NFT_SERVER_IP:-}" ] && _ip_info=" ip=${NFT_SERVER_IP}"
 
@@ -4882,13 +5858,13 @@ ios_fix_status_line() {
 
 ios2_fix_status_line() {
     if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
-        if [ "$NFT_MODE" = "smart" ]; then
+        if [ "$NFT_MODE" = "smart" ] || [ "$NFT_MODE" = "smart_dec2026" ]; then
             echo -e "${YELLOW}v2 активен${NC} (${IOS2_EXTERNAL_PORT}→${IOS2_TARGET_PORT:-${PROXY_PORT:-443}}) ${DIM}[Smart делает это ненужным]${NC}"
         else
             echo -e "${GREEN}v2 активен${NC} (${IOS2_EXTERNAL_PORT}→${IOS2_TARGET_PORT:-${PROXY_PORT:-443}} mss=${IOS2_MSS})"
         fi
     else
-        if [ "$NFT_MODE" = "smart" ]; then
+        if [ "$NFT_MODE" = "smart" ] || [ "$NFT_MODE" = "smart_dec2026" ]; then
             echo -e "${DIM}не нужен (Smart режим)${NC}"
         else
             echo -e "${DIM}не применён${NC}"
@@ -4914,6 +5890,16 @@ _NFT_SETTABLE=(
     "NFT_OTHER_ACTION|enum:icmp-host-unreachable,reject,drop|Действие при превышении"
     "NFT_SERVER_IP|custom:_validate_nft_addr_list|Адреса назначения правил: IPv4, список через запятую или server (SERVER_IPS); пусто — все IP сервера"
     "NFT_REJECT_MODE|enum:reset,icmp|Вид отказа"
+    "NFT_DEC2026_ACTION|enum:icmp-host-unreachable,drop,reject|Действие при превышении (Smart Limiter December 2026)"
+    "NFT_DEC2026_BURST|range:1:5|Первичный всплеск SYN до cooldown (burst)"
+    "NFT_DEC2026_BURST_WINDOW_MS|range:1000:60000|Окно cooldown после первичного burst (мс)"
+    "NFT_DEC2026_WINDOW_MS|range:1000:60000|Окно cooldown в установившемся режиме (мс)"
+    "NFT_DEC2026_IDLE_RESET_MID_MS|range:0:300000|Пауза тишины для мягкого сброса burst_mid (мс, 0 — выкл)"
+    "NFT_DEC2026_BURST_MID|range:1:4|Размер всплеска после мягкого сброса (burst_mid)"
+    "NFT_DEC2026_IDLE_RESET_MS|range:5000:600000|Пауза тишины для полного сброса состояния IP (мс)"
+    "NFT_DEC2026_IOS_MODE|enum:bypass_mss,limit,bypass|Обработка iOS: bypass_mss (мимо + MSS), bypass (мимо), limit (лимитировать)"
+    "NFT_DEC2026_IOS_MSS|range:64:1460|MSS для iOS в режиме bypass_mss (байт)"
+    "NFT_DEC2026_IOS_DETECT|enum:fingerprint,ttl|Способ определения iOS (December 2026)"
     "IOS_KA_TIME|range:1:86400|tcp_keepalive_time (сек)"
     "IOS_KA_INTVL|range:1:3600|tcp_keepalive_intvl (сек)"
     "IOS_KA_PROBES|range:1:100|tcp_keepalive_probes"
@@ -5032,6 +6018,13 @@ nft_set_param() {
         return 1
     fi
 
+    if [[ "$_key" == NFT_DEC2026_* ]] && ! (
+        printf -v "$_key" '%s' "$_val"
+        nft_dec2026_validate
+    ); then
+        log_error "Несовместимые параметры Smart Limiter December 2026 (нужно IDLE_RESET_MS > IDLE_RESET_MID_MS и при BURST > 1: BURST_MID < BURST)"
+        return 1
+    fi
     if [[ "$_key" == ZAPRET2_V4_* ]] && ! (
         printf -v "$_key" '%s' "$_val"
         zapret2_validate_v4 "$ZAPRET2_V4_WIN" "$ZAPRET2_V4_ACK_WIN" "$ZAPRET2_V4_SPLIT" "$ZAPRET2_V4_RELEASE" \
@@ -5082,6 +6075,7 @@ nft_status_json() {
     local _syn_active="false" _zapret_active="false"
     local _ios="$ZAPRET2_IOS" _mss="$ZAPRET2_IOS_MSS"
     [ "$ZAPRET2_PROFILE" != v4 ] || { _ios="$ZAPRET2_V4_IOS"; _mss="$ZAPRET2_V4_IOS_MSS"; }
+    [ "$ZAPRET2_PROFILE" != v5 ] || { _ios="$ZAPRET2_V5_IOS"; _mss="$ZAPRET2_V5_IOS_MSS"; }
     systemctl is-active "$NFT_SYSTEMD_UNIT" &>/dev/null && _syn_active="true"
     systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null && _zapret_active="true"
 
@@ -5091,7 +6085,7 @@ nft_status_json() {
     printf '"ios_fix_v1":{"enabled":%s},"ios_fix_v2":{"enabled":%s},' \
         "$([ "${IOS_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)" \
         "$([ "${IOS2_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)"
-    printf '"zapret2":{"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s"},' \
+    printf '"zapret2":{"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s","v5_burst":"%s","v5_burst_window":"%s","v5_window":"%s","v5_idle_reset_mid":"%s","v5_burst_mid":"%s","v5_idle_reset":"%s","v5_sh_chop":"%s","v5_sh_limit":"%s","v5_other_fragment":"%s","v5_in_bytes":"%s","v5_out_bytes":"%s"},' \
         "$([ "${ZAPRET2_APPLIED:-false}" = "true" ] && echo true || echo false)" \
         "$_zapret_active" "$(json_escape "$ZAPRET2_PROFILE")" \
         "$(json_escape "$ZAPRET2_V2_WIN")" "$(json_escape "$ZAPRET2_V2_LEN")" \
@@ -5099,7 +6093,8 @@ nft_status_json() {
         "$(json_escape "$_ios")" "$(json_escape "$_mss")" \
         "$([ "$_ios" = split ] && echo true || echo false)" "$(json_escape "$_mss")" \
         "$(json_escape "$ZAPRET2_V3_HOLD")" "$(json_escape "$ZAPRET2_V3_TOTAL")" "$(json_escape "$ZAPRET2_V3_CHOP")" "$ZAPRET2_V3_OTHER_FRAGMENT" \
-        "$(json_escape "$ZAPRET2_V4_WIN")" "$(json_escape "$ZAPRET2_V4_ACK_WIN")" "$(json_escape "$ZAPRET2_V4_SPLIT")" "$(json_escape "$ZAPRET2_V4_RELEASE")" "$(json_escape "$ZAPRET2_V4_TOTAL_MIN")" "$(json_escape "$ZAPRET2_V4_TOTAL_MAX")" "$(json_escape "$ZAPRET2_V4_IN_BYTES")" "$(json_escape "$ZAPRET2_V4_OUT_BYTES")"
+        "$(json_escape "$ZAPRET2_V4_WIN")" "$(json_escape "$ZAPRET2_V4_ACK_WIN")" "$(json_escape "$ZAPRET2_V4_SPLIT")" "$(json_escape "$ZAPRET2_V4_RELEASE")" "$(json_escape "$ZAPRET2_V4_TOTAL_MIN")" "$(json_escape "$ZAPRET2_V4_TOTAL_MAX")" "$(json_escape "$ZAPRET2_V4_IN_BYTES")" "$(json_escape "$ZAPRET2_V4_OUT_BYTES")" \
+        "$(json_escape "$ZAPRET2_V5_BURST")" "$(json_escape "$ZAPRET2_V5_BURST_WINDOW")" "$(json_escape "$ZAPRET2_V5_WINDOW")" "$(json_escape "$ZAPRET2_V5_IDLE_RESET_MID")" "$(json_escape "$ZAPRET2_V5_BURST_MID")" "$(json_escape "$ZAPRET2_V5_IDLE_RESET")" "$(json_escape "$ZAPRET2_V5_SH_CHOP")" "$(json_escape "$ZAPRET2_V5_SH_LIMIT")" "$ZAPRET2_V5_OTHER_FRAGMENT" "$(json_escape "$ZAPRET2_V5_IN_BYTES")" "$(json_escape "$ZAPRET2_V5_OUT_BYTES")"
     printf '"meko_opt":{"applied":%s},' \
         "$([ "${MEKO_OPT_APPLIED:-false}" = "true" ] && echo true || echo false)"
     printf '"server_ips":%s,' "$(server_ips_show --json 2>/dev/null || echo null)"

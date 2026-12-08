@@ -389,12 +389,7 @@ run_installer() {
     # Главный скрипт уже скачан корневым install.sh, здесь только обновляем симлинк
     ln -sf "${INSTALL_DIR}/mtproxyl.sh" /usr/local/bin/mtproxyl
 
-    if mtproto_is_enabled; then
-        run_fix_arsenal_wizard
-    else
-        log_info "MTProto-фиксы пропущены: выбран режим «Только WEB»"
-        run_meko_optimization_wizard
-    fi
+    run_fix_arsenal_wizard
 
     mtdd_net_install_wizard || return 1
 
@@ -723,10 +718,152 @@ offer_tgbot_install() {
     tgbot_install
 }
 
+# Установка и запуск Zapret2 внутри мастера первичной настройки.
+_wizard_install_zapret2() {
+    if ! zapret2_download_bundle; then
+        log_error "Не удалось скачать zapret2 — можно установить позже: меню NFT → [2]"
+        return 1
+    fi
+    if zapret2_range_in_use "${ZAPRET2_QNUM}"; then
+        local _new_q
+        _new_q=$(zapret2_find_free_range)
+        if [ -n "$_new_q" ]; then
+            log_warn "NFQUEUE ${ZAPRET2_QNUM} занята — используем ${_new_q}"
+            ZAPRET2_QNUM="$_new_q"
+            save_nft_settings
+        else
+            log_error "Не удалось найти свободную NFQUEUE в диапазоне 201..299"
+        fi
+    fi
+
+    nft_limiter_yield
+    zapret2_autoconfigure_scope
+    zapret2_write_conf
+    zapret2_write_lua
+    zapret2_write_service
+    zapret2_apply_nft
+    systemctl enable "$ZAPRET2_SERVICE" 2>/dev/null || true
+    systemctl start "$ZAPRET2_SERVICE" 2>/dev/null || true
+    sleep 1
+    if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null; then
+        ZAPRET2_APPLIED="true"
+        ZAPRET2_SERVICE_ENABLED="true"
+        save_nft_settings
+        log_success "Zapret2 MTProto fix ${ZAPRET2_PROFILE} установлен и запущен"
+        zapret2_check_wscale "false"
+        return 0
+    fi
+    log_error "zapret2 не запустился"
+    journalctl -u "$ZAPRET2_SERVICE" -n 5 --no-pager 2>/dev/null || true
+    return 1
+}
+
+# Выбор действия при превышении и применение правил выбранного NFT-лимитера.
+_wizard_finalize_nft_limiter() {
+    if [ "$NFT_MODE" = "smart_dec2026" ] || [ "$NFT_MODE" = "smart" ]; then
+        echo ""
+        echo -e "  ${BOLD}Действие для non-iOS устройств (Android / Desktop):${NC}"
+        echo ""
+        echo -e "    ${GREEN}[1]${NC} ${BOLD}icmp-host-unreachable${NC} ${DIM}(рекомендуется)${NC}"
+        echo -e "         ${DIM}Мгновенное переключение Telegram, медиа без задержек.${NC}"
+        echo -e "    ${CYAN}[2]${NC} reject (tcp reset)"
+        echo -e "    ${YELLOW}[3]${NC} drop  ${DIM}(не рекомендуется)${NC}"
+        echo ""
+        echo -en "  Выбор [1]: "
+        local _action_choice; _fix_read _action_choice "${_FIX_ANS_OTHER_ACTION-}"
+        local _chosen_action="icmp-host-unreachable"
+        case "${_action_choice:-1}" in
+            2) _chosen_action="reject" ;;
+            3) _chosen_action="drop" ;;
+            *) _chosen_action="icmp-host-unreachable" ;;
+        esac
+        if [ "$NFT_MODE" = "smart_dec2026" ]; then
+            NFT_DEC2026_ACTION="$_chosen_action"
+            log_success "Action: ${NFT_DEC2026_ACTION}"
+        else
+            NFT_OTHER_ACTION="$_chosen_action"
+            log_success "Other Action: ${NFT_OTHER_ACTION}"
+        fi
+        save_nft_settings
+    fi
+
+    # Без привязки к IP: правило для всех адресов сервера. Выбраны адреса
+    # прокси — только для них. Изменить — в настройках NFT.
+    if [ -n "${SERVER_IPS:-}" ]; then
+        NFT_SERVER_IP="server"
+        log_info "Правило NFT — для адресов прокси: $(server_ips | paste -sd, - | sed 's/,/, /g')"
+    else
+        NFT_SERVER_IP=""
+        log_info "Правило NFT — для всех IP сервера (привязка к IP — в настройках NFT)"
+    fi
+
+    save_nft_settings
+    apply_nft_rules || log_warn "Не удалось применить NFT правила"
+    install_nft_service || log_warn "Не удалось установить службу NFT"
+}
+
 # ── Общий блок фиксов (NFT/Zapret2/MEKO) — manager и reanimator ──
 run_fix_arsenal_wizard() {
     load_nft_settings 2>/dev/null || true
-    # Zapret2 MTProto fix
+
+    # При установке с WEB Proxy предлагаем по умолчанию Smart Limiter December 2026 или Zapret2 v5.
+    if [ "${PROXY_MODE:-mtproto}" != "mtproto" ]; then
+        echo ""
+        echo -e "  ${DIM}────────────────────────────────────────${NC}"
+        echo ""
+        echo -e "  ${BRIGHT_GREEN}${BOLD}Защита и лимитер для WEB Proxy${NC}"
+        echo ""
+        echo -e "  ${DIM}Оба варианта безопасны для WEB Proxy и iOS:${NC}"
+        echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(по умолчанию — чистый nftables, нулевая нагрузка)${NC}"
+        echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v5${NC} ${DIM}(безопасный лимитер + фрагментация ServerHello)${NC}"
+        echo -e "    ${DIM}[0]${NC} Не применять"
+        echo ""
+
+        local _web_fix_choice=""
+        if [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ ! "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
+            _web_fix_choice="2"
+        elif [ "${_FIX_ANS_LIMITER_SET:-false}" = "true" ]; then
+            case "${_FIX_ANS_LIMITER:-}" in
+                0) _web_fix_choice="0" ;;
+                2) _web_fix_choice="classic" ;;
+                3) _web_fix_choice="smart" ;;
+                *) _web_fix_choice="1" ;;
+            esac
+        elif [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
+            _web_fix_choice="0"
+        else
+            echo -en "  ${BOLD}Выбор [1 по умолчанию]:${NC} "
+            _fix_read _web_fix_choice "1"
+        fi
+
+        case "${_web_fix_choice:-1}" in
+            2)
+                [ -z "${_IA_ZAPRET2_PROFILE:-}" ] && ZAPRET2_PROFILE="v5"
+                save_nft_settings
+                _wizard_install_zapret2 || true
+                ;;
+            0)
+                log_info "Лимитер / Zapret2 не применён. Можно включить позже: меню NFT"
+                ;;
+            classic)
+                apply_nft_preset classic
+                _wizard_finalize_nft_limiter
+                ;;
+            smart)
+                apply_nft_preset smart
+                _wizard_finalize_nft_limiter
+                ;;
+            *)
+                apply_nft_preset smart_dec2026
+                _wizard_finalize_nft_limiter
+                ;;
+        esac
+
+        run_meko_optimization_wizard
+        return 0
+    fi
+
+    # Обычная установка MTProto: Zapret2 v3 или Smart Limiter December 2026
     echo ""
     echo -e "  ${DIM}────────────────────────────────────────${NC}"
     echo ""
@@ -737,7 +874,7 @@ run_fix_arsenal_wizard() {
             exclude|split) echo -e "  ${DIM}Для распознанных iOS включена только фрагментация ответа.${NC}" ;;
         esac
     fi
-    echo -e "  ${DIM}Серверный обход MTProto прокси на уровне TCP-пакетов.${NC}"
+    echo -e "  ${DIM}Серверная обработка MTProto прокси на уровне TCP-пакетов.${NC}"
     echo -e "  ${DIM}Метод: disorder + badsum + TCP window control.${NC}"
     echo -e "  ${DIM}Работает на сервере — клиент ничего не устанавливает.${NC}"
     echo -e "  ${DIM}При установке заменяет SYN limiter.${NC}"
@@ -746,125 +883,53 @@ run_fix_arsenal_wizard() {
     local _yn_zapret2; _fix_read _yn_zapret2 "${_FIX_ANS_ZAPRET2-}"
     local _zapret2_installed="false"
     if [[ ! "$_yn_zapret2" =~ ^[nN] ]]; then
-        zapret2_download_bundle
-        if [ $? -eq 0 ]; then
-            # Проверяем занятость NFQUEUE
-            if zapret2_range_in_use "${ZAPRET2_QNUM}"; then
-                local _new_q
-                _new_q=$(zapret2_find_free_range)
-
-                if [ -n "$_new_q" ]; then
-                    log_warn "NFQUEUE ${ZAPRET2_QNUM} занята — используем ${_new_q}"
-                    ZAPRET2_QNUM="$_new_q"
-                    save_nft_settings
-                else
-                    log_error "Не удалось найти свободную NFQUEUE в диапазоне 201..299"
-                fi
-            fi
-
-            nft_limiter_yield
-            zapret2_autoconfigure_scope
-            zapret2_write_conf
-            zapret2_write_lua
-            zapret2_write_service
-            zapret2_apply_nft
-            systemctl enable "$ZAPRET2_SERVICE" 2>/dev/null || true
-            systemctl start "$ZAPRET2_SERVICE" 2>/dev/null || true
-            sleep 1
-            if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null; then
-                ZAPRET2_APPLIED="true"
-                ZAPRET2_SERVICE_ENABLED="true"
-                save_nft_settings
-                _zapret2_installed="true"
-                log_success "Zapret2 MTProto fix ${ZAPRET2_PROFILE} установлен и запущен"
-                zapret2_check_wscale "false"
-            else
-                log_error "zapret2 не запустился"
-                journalctl -u "$ZAPRET2_SERVICE" -n 5 --no-pager 2>/dev/null || true
-            fi
-        else
-            log_error "Не удалось скачать zapret2 — можно установить позже: меню NFT → [2]"
-        fi
+        _wizard_install_zapret2 && _zapret2_installed="true"
     else
         log_info "Zapret2 fix не установлен. Можно установить позже: меню NFT → [2]"
     fi
 
     # NFT SYN limiter (только если zapret2 не установлен)
     if [ "$_zapret2_installed" != "true" ]; then
-      echo ""
-      echo -e "  ${BOLD}NFT SYN Limiter${NC}"
-      echo -e "  ${DIM}Ограничение входящих SYN-пакетов клиента.${NC}"
-      echo -e "  ${DIM}Без этого прокси нестабилен в ~90% случаев.${NC}"
-      echo ""
-    echo -e "  ${DIM}Режимы:${NC}"
-    echo -e "    ${BRIGHT_GREEN}[1]${NC} ★ Smart By-MEKO ${DIM}(рекомендуется — iOS/Android авторазделение + REJECT)${NC}"
-    echo -e "    ${RED}[2]${NC} Classic — 1/sec burst 1"
-    echo -e "    ${DIM}[0]${NC} Не применять"
-    echo ""
-    echo -en "  ${BOLD}Применить NFT limiter? [1 по умолчанию]:${NC} "
-    local _nft_choice; _fix_read _nft_choice "${_FIX_ANS_LIMITER-}"
+        echo ""
+        echo -e "  ${BOLD}NFT SYN Limiter${NC}"
+        echo -e "  ${DIM}Ограничение входящих SYN-пакетов клиента.${NC}"
+        echo ""
+        echo -e "  ${DIM}Режимы:${NC}"
+        echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(по умолчанию — 6-set state machine в nftables)${NC}"
+        echo -e "    ${RED}[2]${NC} Classic — 1/sec burst 1"
+        echo -e "    ${DIM}[3] Smart By-MEKO (устаревший — iOS/Android + REJECT)${NC}"
+        echo -e "    ${DIM}[0] Не применять${NC}"
+        echo ""
+        echo -en "  ${BOLD}Применить NFT limiter? [1 по умолчанию]:${NC} "
+        local _nft_choice; _fix_read _nft_choice "${_FIX_ANS_LIMITER-}"
 
-    # Отказ — это отказ: без флага ниже применялись правила режима по
-    # умолчанию, и каскад через реаниматор ломался.
-    local _nft_applied="true"
-    case "$_nft_choice" in
-        2) apply_nft_preset classic ;;
-        0) _nft_applied="false"; log_info "NFT limiter не применён" ;;
-        *) apply_nft_preset smart ;;
-    esac
-
-      # Выбор Other Action для Smart режима
-      if [ "$_nft_applied" = "true" ] && [ "$NFT_MODE" = "smart" ]; then
-        echo ""
-        echo -e "  ${BOLD}Действие для non-iOS устройств (Android / Desktop):${NC}"
-        echo ""
-        echo -e "    ${GREEN}[1]${NC} ${BOLD}icmp-host-unreachable${NC} ${DIM}(рекомендуется)${NC}"
-        echo -e "         ${DIM}Мгновенное переключение Telegram, медиа без задержек.${NC}"
-        echo -e "    ${CYAN}[2]${NC} reject (tcp reset)  ${DIM}(оригинал By-MEKO)${NC}"
-        echo -e "    ${YELLOW}[3]${NC} drop  ${DIM}(не рекомендуется)${NC}"
-        echo ""
-        echo -en "  Выбор [1]: "
-        local _action_choice; _fix_read _action_choice "${_FIX_ANS_OTHER_ACTION-}"
-        case "${_action_choice:-1}" in
-            2) NFT_OTHER_ACTION="reject" ;;
-            3) NFT_OTHER_ACTION="drop" ;;
-            *) NFT_OTHER_ACTION="icmp-host-unreachable" ;;
+        local _nft_applied="true"
+        case "$_nft_choice" in
+            2) apply_nft_preset classic ;;
+            3) apply_nft_preset smart ;;
+            0) _nft_applied="false"; log_info "NFT limiter не применён" ;;
+            *) apply_nft_preset smart_dec2026 ;;
         esac
-        save_nft_settings
-        log_success "Other Action: ${NFT_OTHER_ACTION}"
-      fi
 
-      if [ "$_nft_applied" = "true" ]; then
-        # Без привязки к IP: правило для всех адресов сервера. Выбраны адреса
-        # прокси — только для них. Изменить — в настройках NFT.
-        if [ -n "${SERVER_IPS:-}" ]; then
-            NFT_SERVER_IP="server"
-            log_info "Правило NFT — для адресов прокси: $(server_ips | paste -sd, - | sed 's/,/, /g')"
-        else
-            NFT_SERVER_IP=""
-            log_info "Правило NFT — для всех IP сервера (привязка к IP — в настройках NFT)"
+        if [ "$_nft_applied" = "true" ]; then
+            _wizard_finalize_nft_limiter
         fi
-
-        save_nft_settings
-        apply_nft_rules || log_warn "Не удалось применить NFT правила"
-        install_nft_service || log_warn "Не удалось установить службу NFT"
-      fi
-    fi 
+    fi
 
     run_meko_optimization_wizard
 }
 
 run_meko_optimization_wizard() {
     echo ""
-    echo -e "  ${BOLD}Оптимизация системы By-MEKO${NC}"
+    echo -e "  ${BOLD}Базовая сетевая оптимизация${NC}"
     echo -e "  ${DIM}TCP keepalive 45s, BBR, расширенные очереди.${NC}"
     echo -e "  ${DIM}Текущие значения ядра будут сохранены для отката.${NC}"
     echo ""
-    echo -en "  ${BOLD}Применить оптимизацию By-MEKO? [Y/n]:${NC} "
+    echo -en "  ${BOLD}Применить базовую сетевую оптимизацию? [Y/n]:${NC} "
     local _meko_choice; _fix_read _meko_choice "${_FIX_ANS_MEKO-}"
     if [[ ! "$_meko_choice" =~ ^[nN] ]]; then
         load_nft_settings 2>/dev/null || true
-        meko_opt_apply || log_warn "Не удалось применить оптимизацию By-MEKO"
+        meko_opt_apply || log_warn "Не удалось применить базовую сетевую оптимизацию"
     fi
 }
 

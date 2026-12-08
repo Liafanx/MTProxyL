@@ -168,7 +168,7 @@ show_main_menu() {
             echo -e "  ${BOLD}iOS фикс v2:${NC} $(ios2_fix_status_line 2>/dev/null || echo "${DIM}—${NC}")"
         fi
 
-        echo -e "  ${BOLD}MEKO оптим.:${NC} $(meko_opt_status 2>/dev/null || echo "${DIM}—${NC}")"
+        echo -e "  ${BOLD}Сет. оптим.:${NC} $(meko_opt_status 2>/dev/null || echo "${DIM}—${NC}")"
         echo -e "  ${BOLD}Selfmask:${NC}    $(selfmask_status_line 2>/dev/null || echo "${DIM}—${NC}")"
         if engine_is_mtdd; then
             echo -e "  ${BOLD}Медиа mtdd:${NC}  $(mtdd_media_summary 2>/dev/null || echo 'без лимита')"

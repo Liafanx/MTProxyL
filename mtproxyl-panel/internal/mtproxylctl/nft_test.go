@@ -44,6 +44,16 @@ func TestValidateNftParamAcceptsRealValues(t *testing.T) {
 		// travels as one argv element.
 		{"ZAPRET2_EXCLUDE_IFACES", "awg* wg* tun*"},
 		{"ZAPRET2_FILTER_IP", "10.0.0.5"},
+		{"NFT_DEC2026_ACTION", "icmp-host-unreachable"},
+		{"NFT_DEC2026_BURST", "3"},
+		{"NFT_DEC2026_BURST_WINDOW_MS", "7100"},
+		{"NFT_DEC2026_WINDOW_MS", "6100"},
+		{"NFT_DEC2026_IDLE_RESET_MID_MS", "32000"},
+		{"NFT_DEC2026_BURST_MID", "2"},
+		{"NFT_DEC2026_IDLE_RESET_MS", "66000"},
+		{"NFT_DEC2026_IOS_MODE", "bypass_mss"},
+		{"NFT_DEC2026_IOS_MSS", "92"},
+		{"NFT_DEC2026_IOS_DETECT", "fingerprint"},
 	}
 	for _, c := range good {
 		if err := ValidateNftParam(c.key, c.value); err != nil {
@@ -63,7 +73,7 @@ func TestValidateNftParamRejectsOverlongValue(t *testing.T) {
 }
 
 func TestNftActionAllowlist(t *testing.T) {
-	for _, a := range []NftAction{NftApply, NftSmart, NftIos1On, Zapret2Install, Zapret2Stop} {
+	for _, a := range []NftAction{NftApply, NftSmart, NftSmartDec2026, NftIos1On, Zapret2Install, Zapret2Stop} {
 		if !ValidNftAction(a) {
 			t.Errorf("%q should be allowed", a)
 		}
@@ -79,6 +89,9 @@ func TestNftPresetRejectsUnknown(t *testing.T) {
 	c := newStubClient(t)
 	if _, err := c.NftPreset(t.Context(), "evil"); err == nil {
 		t.Error("unknown preset accepted")
+	}
+	if _, err := c.NftPreset(t.Context(), "smart_dec2026"); err != nil {
+		t.Errorf("smart_dec2026 preset rejected: %v", err)
 	}
 }
 

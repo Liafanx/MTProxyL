@@ -85,6 +85,9 @@ case "$1 $2 $3" in
   "panel api-auth clear")
     echo "  [✓] cleared"
     ;;
+  "nft preset smart_dec2026"|"nft preset smart"|"nft preset classic")
+    echo "  [✓] Пресет: $3"
+    ;;
   "superexpert write ")
     # Отражаем stdin, чтобы тест мог убедиться: он действительно доходит.
     cat

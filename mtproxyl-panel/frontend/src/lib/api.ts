@@ -1045,7 +1045,7 @@ export interface NftStatus {
   zapret2: {
     applied: boolean;
     service_active: boolean;
-    profile?: 'v1' | 'v2' | 'v3' | 'v4';
+    profile?: 'v1' | 'v2' | 'v3' | 'v4' | 'v5';
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
@@ -1069,6 +1069,17 @@ export interface NftStatus {
     v4_total_max?: string;
     v4_in_bytes?: string;
     v4_out_bytes?: string;
+    v5_burst?: string;
+    v5_burst_window?: string;
+    v5_window?: string;
+    v5_idle_reset_mid?: string;
+    v5_burst_mid?: string;
+    v5_idle_reset?: string;
+    v5_sh_chop?: string;
+    v5_sh_limit?: string;
+    v5_other_fragment?: 'on' | 'off';
+    v5_in_bytes?: string;
+    v5_out_bytes?: string;
 
   };
   meko_opt: { applied: boolean };
@@ -1091,14 +1102,15 @@ export interface NftServerIPs {
 }
 
 export type NftAction =
-  | 'apply' | 'remove' | 'service' | 'smart'
+  | 'apply' | 'remove' | 'service' | 'smart' | 'smart-dec2026'
   | 'ios1' | 'ios1-off' | 'ios2' | 'ios2-off'
   | 'zapret2' | 'zapret2-start' | 'zapret2-stop' | 'zapret2-rm' | 'zapret2-wscale'
   | 'drop';
 
 export type Zapret2Change =
   | { action: 'v4'; win: number; ack_win: number; len: number; release_at: number; in_bytes: number; out_bytes: number; total_min: number; total_max: number }
-  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v4' }
+  | { action: 'v5'; burst: number; burst_window: number; window: number; idle_reset_mid: number; burst_mid: number; idle_reset: number; sh_chop: number; sh_limit: number; other_fragment: 'on' | 'off'; in_bytes: number; out_bytes: number }
+  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: NonNullable<NftStatus['zapret2']['ios']> | 'on' | 'off'; mss: number }
   | { action: 'v3'; hold: number; total: number; chop: number; other_fragment?: NftStatus['zapret2']['v3_other_fragment'] }
@@ -1204,7 +1216,7 @@ export const mtproxylNetApi = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
-  nftPreset: (preset: 'classic' | 'smart') =>
+  nftPreset: (preset: 'classic' | 'smart' | 'smart_dec2026') =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/nft/preset', {
       method: 'POST',
       body: JSON.stringify({ preset }),

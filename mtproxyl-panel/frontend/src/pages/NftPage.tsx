@@ -16,6 +16,7 @@ import { useMtproxylOperation } from '@/hooks/useMtproxyl';
 // Порядок групп повторяет порядок разделов страницы.
 const GROUPS: { title: string; prefixes: string[]; legacy?: boolean }[] = [
   { title: 'Zapret2', prefixes: ['ZAPRET2_'] },
+  { title: 'Smart Limiter December 2026', prefixes: ['NFT_DEC2026_'] },
   {
     title: 'Smart-режим (By-MEKO)',
     prefixes: [
@@ -23,6 +24,7 @@ const GROUPS: { title: string; prefixes: string[]; legacy?: boolean }[] = [
       'NFT_OTHER_RATE', 'NFT_OTHER_BURST', 'NFT_OTHER_LIMIT_ENABLED',
       'NFT_OTHER_ACTION', 'NFT_REJECT_MODE',
     ],
+    legacy: true,
   },
   { title: 'Classic-режим', prefixes: ['NFT_RATE', 'NFT_BURST', 'NFT_METER_TIMEOUT'], legacy: true },
   { title: 'iOS Fix v1 (keepalive)', prefixes: ['IOS_KA_'], legacy: true },
@@ -44,11 +46,12 @@ function groupOf(key: string): string {
  * лимитер, а включение Smart останавливает Zapret2. Страница показывает это
  * как выбор одного из двух, а не как два независимых переключателя.
  */
-type Defense = 'zapret2' | 'smart' | 'classic' | 'none';
+type Defense = 'zapret2' | 'smart_dec2026' | 'smart' | 'classic' | 'none';
 
 function activeDefense(status: NftStatus): Defense {
   if (status.zapret2.service_active) return 'zapret2';
   if (status.nft.service_active || status.nft.enabled) {
+    if (status.nft.mode === 'smart_dec2026') return 'smart_dec2026';
     return status.nft.mode === 'smart' ? 'smart' : 'classic';
   }
   return 'none';
@@ -56,7 +59,8 @@ function activeDefense(status: NftStatus): Defense {
 
 const DEFENSE_LABEL: Record<Defense, string> = {
   zapret2: 'Zapret2',
-  smart: 'Smart-режим (By-MEKO)',
+  smart_dec2026: 'Smart Limiter December 2026',
+  smart: 'Smart-режим (By-MEKO, устар.)',
   classic: 'Classic-лимитер',
   none: 'ничего',
 };
@@ -106,16 +110,26 @@ export function NftPage() {
   const applyActionFor = (keys: string[]): NftAction | null => {
     const zapret = keys.some((k) => k.startsWith('ZAPRET2_'));
     const limiter = keys.some((k) => !k.startsWith('ZAPRET2_'));
-    const limiterAction: NftAction = status?.nft.mode === 'smart' ? 'smart' : 'apply';
+    const current = status ? activeDefense(status) : 'none';
+    const dec2026Touched = keys.some((k) => k.startsWith('NFT_DEC2026_'));
+    const limiterAction: NftAction =
+      current === 'smart_dec2026'
+        ? 'apply'
+        : dec2026Touched || status?.nft.mode === 'smart_dec2026'
+          ? 'smart-dec2026'
+          : status?.nft.mode === 'smart'
+            ? (current === 'smart' ? 'apply' : 'smart')
+            : 'apply';
     if (zapret && !limiter) return status?.zapret2.applied ? 'zapret2-start' : null;
     if (limiter && !zapret) return limiterAction;
     // Задели обе стороны — переприменяем ту, что защищает сейчас: включать
     // выключенную защиту молча, за компанию с сохранением, нельзя.
-    switch (status ? activeDefense(status) : 'none') {
-      case 'zapret2': return 'zapret2-start';
-      case 'smart':   return 'smart';
-      case 'classic': return 'apply';
-      default:        return null;
+    switch (current) {
+      case 'zapret2':       return 'zapret2-start';
+      case 'smart_dec2026': return 'apply';
+      case 'smart':         return 'apply';
+      case 'classic':       return 'apply';
+      default:              return null;
     }
   };
 
@@ -164,7 +178,7 @@ export function NftPage() {
     }
   };
 
-  const runPreset = async (preset: 'classic' | 'smart') => {
+  const runPreset = async (preset: 'classic' | 'smart' | 'smart_dec2026') => {
     try {
       start(await mtproxylNetApi.nftPreset(preset));
       setError(null);
@@ -204,10 +218,9 @@ export function NftPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Лимитер и защита</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Два основных способа: Zapret2 обходит DPI, Smart-режим ограничивает SYN-флуд.
-          Они обрабатывают один и тот же трафик и мешают друг другу, поэтому работает
-          что-то одно — включение любого из них снимает второй. Изменённые параметры
-          можно сохранить и сразу применить одной кнопкой либо применить правила позже.
+          Два основных способа: Zapret2 (v3 для MTProto / v5 для WEB) и Smart Limiter December 2026
+          (чистый nftables, рекомендуется для WEB Proxy). Они обрабатывают один и тот же трафик и
+          мешают друг другу, поэтому работает что-то одно — включение любого снимает второй.
         </p>
       </div>
 
@@ -237,10 +250,10 @@ export function NftPage() {
                       Ни один способ не активен — сервер работает без защиты от SYN-флуда и DPI.
                     </p>
                   )}
-                  {active === 'classic' && (
+                  {(active === 'classic' || active === 'smart') && (
                     <p className="text-xs text-text-secondary mt-1">
-                      Classic отнесён к устаревшим методам — Smart-режим делает то же самое,
-                      не роняя iOS-клиентов.
+                      Этот режим отнесён к устаревшим — Smart Limiter December 2026 или Zapret2
+                      обеспечивают более предсказуемую работу.
                     </p>
                   )}
                 </div>
@@ -254,7 +267,7 @@ export function NftPage() {
                   on={status.nft.enabled}
                   extra={status.nft.service_active ? 'служба активна' : 'служба не запущена'}
                 />
-                <StateRow label="Оптимизация By-MEKO" on={status.meko_opt.applied} />
+                <StateRow label="Базовая сетевая оптимизация" on={status.meko_opt.applied} />
                 <StateRow label="iOS Fix v1 (устар.)" on={status.ios_fix_v1.enabled} />
                 <StateRow label="iOS Fix v2 (устар.)" on={status.ios_fix_v2.enabled} />
               </CardContent>
@@ -274,7 +287,7 @@ export function NftPage() {
               }
               activateLabel={status.zapret2.applied ? 'Активировать Zapret2' : 'Установить и активировать Zapret2'}
               note={
-                active === 'smart' || active === 'classic'
+                active === 'smart_dec2026' || active === 'smart' || active === 'classic'
                   ? 'Сейчас работает лимитер — при активации Zapret2 он будет снят.'
                   : undefined
               }
@@ -310,36 +323,50 @@ export function NftPage() {
             <Zapret2SettingsCard status={status.zapret2} busy={loading || running || saving} onChange={changeZapret2} />
 
             <DefenseCard
-              title="Smart-режим (By-MEKO)"
-              subtitle="SYN-лимитер, который сам различает iOS и остальных по TTL и отвечает RST вместо молчания — клиент переподключается за секунды. Отдельный порт и iOS Fix v2 не нужны."
-              active={active === 'smart'}
+              title="Smart Limiter December 2026"
+              subtitle="Чистый nftables (6-set state machine) без NFQUEUE: burst 3 → 7.1с → 1 SYN / 6.1с, ступенчатый сброс 32с/66с и iOS bypass + MSS 92. Рекомендуется для WEB Proxy; работает в host-network и Docker bridge."
+              active={active === 'smart_dec2026'}
               activeLabel="Работает"
               installed
               running={running}
-              onActivate={() => runAction('smart')}
-              activateLabel="Активировать Smart-режим"
+              onActivate={() => runAction('smart-dec2026')}
+              activateLabel="Активировать December 2026"
               note={
                 active === 'zapret2'
-                  ? 'Сейчас работает Zapret2 — при активации Smart он будет остановлен.'
+                  ? 'Сейчас работает Zapret2 — при активации Smart Limiter December 2026 он будет остановлен.'
                   : undefined
               }
               extra={
-                (status.nft.enabled || status.nft.service_active) && (
+                <>
+                  {active === 'smart_dec2026' && (
+                    <Button variant="outline" disabled={running} onClick={() => runAction('apply')}>
+                      Применить правила
+                    </Button>
+                  )}
                   <Button
-                    variant="danger"
+                    variant="outline"
                     disabled={running}
-                    onClick={() =>
-                      setConfirmAction({
-                        action: 'remove',
-                        title: 'Снять правила лимитера',
-                        message:
-                          'Правила nftables будут сняты, ограничение SYN перестанет действовать. Продолжить?',
-                      })
-                    }
+                    onClick={() => runPreset('smart_dec2026')}
                   >
-                    Снять правила лимитера
+                    Сбросить к дефолту
                   </Button>
-                )
+                  {(status.nft.enabled || status.nft.service_active) && (
+                    <Button
+                      variant="danger"
+                      disabled={running}
+                      onClick={() =>
+                        setConfirmAction({
+                          action: 'remove',
+                          title: 'Снять правила лимитера',
+                          message:
+                            'Правила nftables будут сняты, ограничение SYN перестанет действовать. Продолжить?',
+                        })
+                      }
+                    >
+                      Снять правила лимитера
+                    </Button>
+                  )}
+                </>
               }
             />
 
@@ -362,13 +389,44 @@ export function NftPage() {
                 <div className="h-px flex-1 bg-border" />
               </div>
               <p className="text-xs text-text-secondary/70 mb-3">
-                Оставлены для совместимости и особых случаев. Smart-режим покрывает то же самое:
-                classic ограничивает всех одинаково и роняет iOS-клиентов, iOS Fix v2 требует
-                отдельного порта, а iOS Fix v1 правит sysctl всей системы. Если работает Smart или
-                Zapret2, включать что-то отсюда не нужно.
+                Оставлены для обратной совместимости. Smart Limiter December 2026 и Zapret2
+                заменяют Smart By-MEKO, Classic и отдельные iOS-фиксы — если активен один из
+                основных режимов, включать что-то отсюда не нужно.
               </p>
 
               <div className="space-y-3">
+                <CollapsibleSection
+                  title={`Smart-режим (By-MEKO)${active === 'smart' ? ' · активен' : ''}`}
+                  defaultOpen={active === 'smart'}
+                >
+                  <div className="space-y-3">
+                    <p className="text-xs text-text-secondary">
+                      Предыдущий SYN-лимитер (rate/burst с авторазделением iOS). Оставлен для
+                      совместимости со старыми конфигами и серверами на старых ядрах.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant={active === 'smart' ? 'default' : 'outline'}
+                        disabled={running || active === 'smart'}
+                        onClick={() => runAction('smart')}
+                      >
+                        {active === 'smart' ? 'Уже активен' : 'Активировать Smart By-MEKO'}
+                      </Button>
+                      <Button variant="outline" disabled={running} onClick={() => runPreset('smart')}>
+                        Сбросить к дефолту By-MEKO
+                      </Button>
+                      <Button variant="outline" disabled={running} onClick={() => runAction('apply')}>
+                        Применить правила
+                      </Button>
+                    </div>
+                    <ParamRows
+                      params={grouped.get('Smart-режим (By-MEKO)')}
+                      edits={edits}
+                      setEdits={setEdits}
+                    />
+                  </div>
+                </CollapsibleSection>
+
                 <CollapsibleSection title="Classic-лимитер" defaultOpen={false}>
                   <div className="space-y-3">
                     <p className="text-xs text-text-secondary">

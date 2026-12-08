@@ -27,6 +27,15 @@ type Zapret2Change struct {
 	Chop      int    `json:"chop"`
 
 	OtherFragment string `json:"other_fragment,omitempty"`
+
+	Burst        int `json:"burst"`
+	BurstWindow  int `json:"burst_window"`
+	Window       int `json:"window"`
+	IdleResetMid int `json:"idle_reset_mid"`
+	BurstMid     int `json:"burst_mid"`
+	IdleReset    int `json:"idle_reset"`
+	ShChop       int `json:"sh_chop"`
+	ShLimit      int `json:"sh_limit"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -46,8 +55,10 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v3", "on"}, nil
 		case "v4":
 			return []string{"zapret2-v4", "on"}, nil
+		case "v5":
+			return []string{"zapret2-v5", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2, v3 или v4")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2, v3, v4 или v5")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {
@@ -105,6 +116,49 @@ func (z Zapret2Change) args() ([]string, error) {
 		}
 		return []string{"zapret2-v4", "set", strconv.Itoa(z.Win), strconv.Itoa(z.ACKWin), strconv.Itoa(z.Len),
 			strconv.Itoa(z.ReleaseAt), strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes), strconv.Itoa(z.TotalMin), strconv.Itoa(z.TotalMax)}, nil
+	case "v5":
+		if z.Burst < 1 || z.Burst > 4 {
+			return nil, fmt.Errorf("Укажите стартовый всплеск (burst) от 1 до 4 SYN")
+		}
+		if z.BurstWindow < 4000 || z.BurstWindow > 15000 || z.Window < 4000 || z.Window > 12000 {
+			return nil, fmt.Errorf("Укажите паузу после burst 4000–15000 мс и интервал window 4000–12000 мс")
+		}
+		if z.IdleResetMid != 0 && (z.IdleResetMid < 15000 || z.IdleResetMid > 60000) {
+			return nil, fmt.Errorf("Укажите промежуточный сброс 0 или от 15000 до 60000 мс")
+		}
+		if z.BurstMid < 1 || z.BurstMid > z.Burst {
+			return nil, fmt.Errorf("Укажите burst_mid от 1 до burst (%d)", z.Burst)
+		}
+		if z.IdleReset < 20000 || z.IdleReset > 120000 || z.IdleReset < z.IdleResetMid {
+			return nil, fmt.Errorf("Укажите полный сброс 20000–120000 мс (не меньше промежуточного)")
+		}
+		if z.ShChop != 0 && (z.ShChop < 32 || z.ShChop > 1460) {
+			return nil, fmt.Errorf("Укажите фрагмент ServerHello 0 или от 32 до 1460 байт")
+		}
+		shLimit := z.ShLimit
+		if shLimit == 0 {
+			shLimit = 8192
+		}
+		if shLimit < 512 || shLimit > 65535 {
+			return nil, fmt.Errorf("Укажите предел нарезки от 512 до 65535 байт")
+		}
+		other := z.OtherFragment
+		if other == "" {
+			other = "off"
+		}
+		if other != "on" && other != "off" {
+			return nil, fmt.Errorf("Нарезка ServerHello для остальных устройств: on или off")
+		}
+		if z.InBytes < 0 || z.InBytes > 1048576 || z.OutBytes < 0 || z.OutBytes > 1048576 {
+			return nil, fmt.Errorf("Укажите бюджеты очереди от 0 до 1048576 байт")
+		}
+		return []string{
+			"zapret2-v5", "set",
+			strconv.Itoa(z.Burst), strconv.Itoa(z.BurstWindow), strconv.Itoa(z.Window),
+			strconv.Itoa(z.IdleResetMid), strconv.Itoa(z.BurstMid), strconv.Itoa(z.IdleReset),
+			strconv.Itoa(z.ShChop), strconv.Itoa(shLimit), other,
+			strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes),
+		}, nil
 	case "add", "remove":
 		entry, err := normalizeZapret2Exclusion(z.Entry)
 		if err != nil {

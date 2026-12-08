@@ -5,7 +5,9 @@
 
 # Ответы мастера фиксов задаются здесь, а читает их _fix_read (lib/install.sh).
 _FIX_ANS_ZAPRET2=""
+_FIX_ANS_ZAPRET2_SET="false"
 _FIX_ANS_LIMITER=""
+_FIX_ANS_LIMITER_SET="false"
 _FIX_ANS_OTHER_ACTION=""
 _FIX_ANS_MEKO=""
 _FIX_ANS_ENGINE=""
@@ -119,25 +121,25 @@ install_args_help() {
     --dc-restart-cooldown N    охлаждение после перезапуска, минут (по умолчанию 5)
 
   Обход блокировок
-    --zapret2 yes|no|v1|v2|v3|v4
+    --zapret2 yes|no|v1|v2|v3|v4|v5
                                Zapret2 MTProto fix (по умолчанию yes, профиль v3)
-    --zapret2-profile v1|v2|v3|v4
-                               профиль Zapret2 (v4 — экспериментальный)
+    --zapret2-profile v1|v2|v3|v4|v5
+                               профиль Zapret2 (v4 — экспериментальный, v5 — для WEB)
     --zapret2-paws N|N-M       объём PAWS для v3/v4: байты или K/KB (напр. 5K, 2.6K, 50K-56K, 0)
     --zapret2-win N            окно SYN+ACK (v1/v2/v3/v4)
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
-    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4 SH_CHOP)
-    --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v4)
+    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4/v5 SH_CHOP)
+    --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v4/v5)
     --zapret2-ios bypass|exclude|split|normal
                                режим обработки iOS
     --zapret2-ios-mss N        MSS/фрагмент для iOS (64..1460)
     --zapret2-queue-bytes IN[,OUT]
-                               бюджет очереди v3/v4 в байтах (0..1048576)
-    --syn-limiter meko|classic|off
-                               NFT SYN limiter, если Zapret2 не ставится
+                               бюджет очереди v3/v4/v5 в байтах (0..1048576)
+    --syn-limiter dec2026|meko|classic|off
+                               NFT SYN limiter (dec2026 — Smart Limiter December 2026)
     --limiter-action icmp|reject|drop
-                               действие для не-iOS в режиме meko
-    --meko yes|no              оптимизация системы By-MEKO (по умолчанию yes)
+                               действие для не-iOS в режиме dec2026 / meko
+    --meko yes|no              базовая сетевая оптимизация (по умолчанию yes)
 
   Шейпинг отдачи по IPv4 (необязателен)
     --shaping manual|fixed|dynamic|off
@@ -317,16 +319,17 @@ _install_args_parse() {
             --secret)        _IA_SECRETS+=("$_v") ;;
             --user)          _IA_SECRETS+=("$_v") ;;
             --zapret2)
+                _FIX_ANS_ZAPRET2_SET="true"
                 case "${_v,,}" in
                     yes|y|да|true|on)   _FIX_ANS_ZAPRET2="" ;;
                     no|n|нет|false|off) _FIX_ANS_ZAPRET2="n" ;;
-                    v1|v2|v3|v4)        _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
-                    *) log_error "--zapret2: yes, no или профиль v1|v2|v3|v4"; return 1 ;;
+                    v1|v2|v3|v4|v5)     _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
+                    *) log_error "--zapret2: yes, no или профиль v1|v2|v3|v4|v5"; return 1 ;;
                 esac ;;
             --zapret2-profile)
                 case "${_v,,}" in
-                    v1|v2|v3|v4) _IA_ZAPRET2_PROFILE="${_v,,}" ;;
-                    *) log_error "--zapret2-profile: v1, v2, v3 или v4"; return 1 ;;
+                    v1|v2|v3|v4|v5) _IA_ZAPRET2_PROFILE="${_v,,}" ;;
+                    *) log_error "--zapret2-profile: v1, v2, v3, v4 или v5"; return 1 ;;
                 esac ;;
             --zapret2-paws)        _IA_ZAPRET2_PAWS="$_v" ;;
             --zapret2-win)         _IA_ZAPRET2_WIN="$_v" ;;
@@ -337,11 +340,13 @@ _install_args_parse() {
             --zapret2-ios-mss)     _IA_ZAPRET2_IOS_MSS="$_v" ;;
             --zapret2-queue-bytes) _IA_ZAPRET2_QUEUE_BYTES="$_v" ;;
             --syn-limiter|--limiter)
+                _FIX_ANS_LIMITER_SET="true"
                 case "${_v,,}" in
-                    meko|smart) _FIX_ANS_LIMITER="1" ;;
+                    dec2026|smart_dec2026|smart-dec2026) _FIX_ANS_LIMITER="1" ;;
                     classic)    _FIX_ANS_LIMITER="2" ;;
+                    meko|smart) _FIX_ANS_LIMITER="3" ;;
                     off|no|нет) _FIX_ANS_LIMITER="0" ;;
-                    *) log_error "--syn-limiter: meko, classic или off"; return 1 ;;
+                    *) log_error "--syn-limiter: dec2026, meko, classic или off"; return 1 ;;
                 esac ;;
             --limiter-action)
                 case "${_v,,}" in
@@ -856,6 +861,15 @@ _install_args_validate_zapret2() {
                 return 1
             }
             ;;
+        v5)
+            local _s="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V5_SH_CHOP}" _r="${_IA_ZAPRET2_RELEASE:-$ZAPRET2_DEFAULT_V5_SH_LIMIT}"
+            zapret2_validate_v5 "$ZAPRET2_DEFAULT_V5_BURST" "$ZAPRET2_DEFAULT_V5_BURST_WINDOW" "$ZAPRET2_DEFAULT_V5_WINDOW" \
+                "$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID" "$ZAPRET2_DEFAULT_V5_BURST_MID" "$ZAPRET2_DEFAULT_V5_IDLE_RESET" \
+                "$_s" "$_r" "$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT" "$ZAPRET2_DEFAULT_V5_IN_BYTES" "$ZAPRET2_DEFAULT_V5_OUT_BYTES" || {
+                log_error "Параметры Zapret2 v5: split 0 или 32..1460, release 512..65535"
+                return 1
+            }
+            ;;
     esac
     return 0
 }
@@ -898,21 +912,33 @@ _install_args_apply_zapret2_settings() {
             [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V4_RELEASE="$_IA_ZAPRET2_RELEASE"
             [ -n "$_pmin" ] && { ZAPRET2_V4_TOTAL_MIN="$_pmin"; ZAPRET2_V4_TOTAL_MAX="$_pmax"; }
             ;;
+        v5)
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V5_SH_CHOP="$_IA_ZAPRET2_SPLIT"
+            [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V5_SH_LIMIT="$_IA_ZAPRET2_RELEASE"
+            ;;
     esac
     if [ -n "$_IA_ZAPRET2_IOS" ]; then
-        if [ "$ZAPRET2_PROFILE" = v4 ]; then ZAPRET2_V4_IOS="$_IA_ZAPRET2_IOS"; else ZAPRET2_IOS="$_IA_ZAPRET2_IOS"; fi
+        case "$ZAPRET2_PROFILE" in
+            v4) ZAPRET2_V4_IOS="$_IA_ZAPRET2_IOS" ;;
+            v5) ZAPRET2_V5_IOS="$_IA_ZAPRET2_IOS" ;;
+            *)  ZAPRET2_IOS="$_IA_ZAPRET2_IOS" ;;
+        esac
     fi
     if [ -n "$_IA_ZAPRET2_IOS_MSS" ]; then
-        if [ "$ZAPRET2_PROFILE" = v4 ]; then ZAPRET2_V4_IOS_MSS="$_IA_ZAPRET2_IOS_MSS"; else ZAPRET2_IOS_MSS="$_IA_ZAPRET2_IOS_MSS"; fi
+        case "$ZAPRET2_PROFILE" in
+            v4) ZAPRET2_V4_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            v5) ZAPRET2_V5_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            *)  ZAPRET2_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+        esac
     fi
     if [ -n "$_IA_ZAPRET2_QUEUE_BYTES" ]; then
         local _qin="${_IA_ZAPRET2_QUEUE_BYTES%%,*}" _qout="${_IA_ZAPRET2_QUEUE_BYTES#*,}"
         [ "$_IA_ZAPRET2_QUEUE_BYTES" = "$_qin" ] && _qout="$_qin"
-        if [ "$ZAPRET2_PROFILE" = v4 ]; then
-            ZAPRET2_V4_IN_BYTES="$_qin"; ZAPRET2_V4_OUT_BYTES="$_qout"
-        else
-            ZAPRET2_V3_IN_BYTES="$_qin"; ZAPRET2_V3_OUT_BYTES="$_qout"
-        fi
+        case "$ZAPRET2_PROFILE" in
+            v4) ZAPRET2_V4_IN_BYTES="$_qin"; ZAPRET2_V4_OUT_BYTES="$_qout" ;;
+            v5) ZAPRET2_V5_IN_BYTES="$_qin"; ZAPRET2_V5_OUT_BYTES="$_qout" ;;
+            *)  ZAPRET2_V3_IN_BYTES="$_qin"; ZAPRET2_V3_OUT_BYTES="$_qout" ;;
+        esac
     fi
     save_nft_settings
 }
@@ -1201,13 +1227,8 @@ run_installer_args() {
     fi
     ln -sf "${INSTALL_DIR}/mtproxyl.sh" /usr/local/bin/mtproxyl
 
-    if mtproto_is_enabled; then
-        _install_args_apply_zapret2_settings
-        run_fix_arsenal_wizard
-    else
-        log_info "MTProto-фиксы пропущены: выбран режим «Только WEB»"
-        run_meko_optimization_wizard
-    fi
+    _install_args_apply_zapret2_settings
+    run_fix_arsenal_wizard
 
     mtdd_net_install_wizard "$_IA_MTDD_NET_OPT" || return 1
 

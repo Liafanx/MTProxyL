@@ -334,6 +334,7 @@ web_carrier_survives_zapret2() {
 web_zapret2_hurts() {
     if ! web_is_only_mode && web_layout_is_split; then return 1; fi
     web_carrier_survives_zapret2 && return 1
+    [ "${ZAPRET2_PROFILE:-}" != "v5" ] || return 1
     zapret2_in_effect 2>/dev/null
 }
 
@@ -341,7 +342,7 @@ web_warn_zapret2() {
     web_zapret2_hurts || return 0
     log_warn "Zapret2 активен и режет скорость WEB Proxy на carrier ${WEB_CARRIER}"
     log_info "Зажим TCP-окна ставится в SYN+ACK, когда SNI ещё неизвестен — по домену его не обойти"
-    log_info "Варианты: carrier websocket (он с zapret2 работает нормально),"
+    log_info "Варианты: профиль Zapret2 v5 (для WEB, без зажима окна), carrier websocket,"
     log_info "раскладка split либо SYN-лимитер вместо zapret2"
 }
 
@@ -497,7 +498,7 @@ web_sections_toml() {
     _addr=$(web_public_addr) || return 1
     [ -n "$_domain" ] || return 1
 
-    printf '\n[web]\nenabled = true\ncarrier = "%s"\n' "${WEB_CARRIER:-websocket}"
+    printf '\n[web]\nenabled = true\ncarrier = "%s"\n' "$(web_carrier_toml_value)"
     web_carriers_toml
     printf '\n[web.debug]\nenabled = %s\n' "$([ "${WEB_DEBUG:-false}" = "true" ] && echo true || echo false)"
     web_engine_supports_path && printf 'sideband = %s\n' "$(web_sideband_enabled && echo true || echo false)"
@@ -994,7 +995,7 @@ WEB_CARRIER_ALL="websocket websocket-lanes https-lanes https"
 
 web_engine_supports_carriers() { ! web_is_mtdd && _web_engine_at_least "$WEB_CARRIERS_MIN_ENGINE_VERSION"; }
 
-# Перебор без основного carrier: движок сам ставит его последним.
+# Запасные carrier после основного (без дубликата основного).
 web_carriers_effective() {
     local _c _out="" _all
     _all=$(web_carriers_saved)
@@ -1004,11 +1005,22 @@ web_carriers_effective() {
     printf '%s' "$_out"
 }
 
-# Порядок перебора для подписи: «websocket-lanes → websocket → https».
+# Порядок перебора для подписи: «основной → запасной1 → запасной2».
 web_carriers_chain() {
     local _e; _e=$(web_carriers_effective)
     [ -n "$_e" ] && web_engine_supports_carriers || { printf '%s' "${WEB_CARRIER:-websocket}"; return 0; }
-    printf '%s → %s' "${_e//,/ → }" "${WEB_CARRIER:-websocket}"
+    printf '%s → %s' "${WEB_CARRIER:-websocket}" "${_e//,/ → }"
+}
+
+# Значение поля [web] carrier в telemt.toml: при активном переборе движок ставит
+# carrier последним fallback'ом, поэтому туда уходит последний элемент цепочки.
+web_carrier_toml_value() {
+    local _e; _e=$(web_carriers_effective)
+    if [ -n "$_e" ] && web_engine_supports_carriers; then
+        printf '%s' "${_e##*,}"
+        return 0
+    fi
+    printf '%s' "${WEB_CARRIER:-websocket}"
 }
 
 # Сохранённый перебор; до 1.6.37 он жил только экспертным web.carriers.
@@ -1021,11 +1033,19 @@ web_carriers_saved() {
     printf '%s' "${WEB_CARRIERS:-}"
 }
 
+# В telemt.toml массив carriers пробуется до carrier: кладём основной и все
+# запасные кроме последнего (последний уходит в web_carrier_toml_value).
 web_carriers_toml() {
-    local _e _c _arr=""
+    local _e _c _arr="" _i _last
+    local -a _items=()
     _e=$(web_carriers_effective)
     [ -n "$_e" ] && web_engine_supports_carriers || return 0
-    for _c in ${_e//,/ }; do _arr+="${_arr:+, }\"${_c}\""; done
+    _items=("${WEB_CARRIER:-websocket}")
+    for _c in ${_e//,/ }; do _items+=("$_c"); done
+    _last=$(( ${#_items[@]} - 1 ))
+    for ((_i = 0; _i < _last; _i++)); do
+        _arr+="${_arr:+, }\"${_items[$_i]}\""
+    done
     printf 'carriers = [%s]\n' "$_arr"
 }
 
@@ -2079,7 +2099,7 @@ _WEB_SETTABLE=(
     "WEB_DOMAIN|custom:_validate_web_domain|Публичный домен WEB Proxy"
     "WEB_HOSTS|custom:_validate_web_hosts|Дополнительные WEB-домены через запятую, telemt 3.5.15+; общие пользователи и заглушка; пусто — только основной домен"
     "WEB_CARRIER|enum:https,https-lanes,websocket,websocket-lanes|Транспорт carrier"
-    "WEB_CARRIERS|custom:_validate_web_carriers_setting|Перебор carrier до основного через запятую, по порядку; пусто — без перебора (telemt 3.5.4+)"
+    "WEB_CARRIERS|custom:_validate_web_carriers_setting|Запасные carrier после основного через запятую, по порядку; пусто — без перебора (telemt 3.5.4+)"
     "WEB_SECRET_MODE|enum:plain,dd|Представление секрета в ссылке"
     "WEB_LISTEN_ADDR|custom:_validate_web_listen_addr|IPv4-адрес WEB и приватного MTProxy-listener'а (127.0.0.1, частный адрес или 0.0.0.0)"
     "WEB_LISTEN_PORT|range:1:65535|Приватный порт listener'а движка"
@@ -2407,13 +2427,11 @@ web_target_carrier() {
         /^[[:space:]]*\[/ { if (inw) exit; next }
         inw && /^[[:space:]]*carriers[[:space:]]*=/ {
             line=$0; sub(/^[^=]*=[[:space:]]*/, "", line); sub(/[[:space:]]*#.*$/, "", line)
-            out=""
+            n=0; delete arr
             while (match(line, /["\047][A-Za-z0-9_-]+["\047]/)) {
-                item=tolower(substr(line, RSTART+1, RLENGTH-2))
-                out = (out == "" ? item : out " → " item)
+                arr[++n]=tolower(substr(line, RSTART+1, RLENGTH-2))
                 line=substr(line, RSTART+RLENGTH)
             }
-            if (out != "") { carriers=out }
             next
         }
         inw && /^[[:space:]]*carrier[[:space:]]*=/ {
@@ -2422,8 +2440,17 @@ web_target_carrier() {
             if (line != "") carrier=tolower(line)
         }
         END {
-            if (carriers != "") print carriers
-            else if (carrier != "") print carrier
+            if (n > 0) {
+                out=""
+                for (i=1; i<=n; i++) {
+                    if (carrier != "" && arr[i] == carrier) continue
+                    out = (out == "" ? arr[i] : out " → " arr[i])
+                }
+                if (carrier != "") out = (out == "" ? carrier : out " → " carrier)
+                print out
+            } else if (carrier != "") {
+                print carrier
+            }
         }' "$_f"
 }
 

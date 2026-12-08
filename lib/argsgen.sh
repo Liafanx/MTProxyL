@@ -20,7 +20,7 @@ _AG_ITEMS=(
     "adtag|Рекламная метка|no"
     "mask|Маскировка и SNI-политика|no"
     "fixes|Zapret2 или SYN-лимитер|no"
-    "meko|Оптимизация By-MEKO|no"
+    "meko|Базовая сетевая оптимизация|no"
     "selfmask|Selfmask|yes"
     "web|WEB Proxy|yes"
     "shaping|Шейпинг по IPv4|no"
@@ -313,6 +313,14 @@ _argsgen_build() {
                         _a+=(--zapret2-paws "${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}")
                     fi
                     ;;
+                v5)
+                    [ "${ZAPRET2_V5_SH_CHOP}" != "${ZAPRET2_DEFAULT_V5_SH_CHOP}" ] && _a+=(--zapret2-split "$ZAPRET2_V5_SH_CHOP")
+                    [ "${ZAPRET2_V5_SH_LIMIT}" != "${ZAPRET2_DEFAULT_V5_SH_LIMIT}" ] && _a+=(--zapret2-release "$ZAPRET2_V5_SH_LIMIT")
+                    [ "${ZAPRET2_V5_IOS}" != "split" ] && _a+=(--zapret2-ios "$ZAPRET2_V5_IOS")
+                    if [ "${ZAPRET2_V5_IN_BYTES}" != "${ZAPRET2_DEFAULT_V5_IN_BYTES}" ] || [ "${ZAPRET2_V5_OUT_BYTES}" != "${ZAPRET2_DEFAULT_V5_OUT_BYTES}" ]; then
+                        _a+=(--zapret2-queue-bytes "${ZAPRET2_V5_IN_BYTES},${ZAPRET2_V5_OUT_BYTES}")
+                    fi
+                    ;;
             esac
         else
             _a+=(--zapret2 no)
@@ -320,11 +328,14 @@ _argsgen_build() {
                 _a+=(--syn-limiter off)
             else
                 case "${NFT_MODE:-}" in
+                    smart_dec2026) _a+=(--syn-limiter dec2026) ;;
                     smart)   _a+=(--syn-limiter meko) ;;
                     classic) _a+=(--syn-limiter classic) ;;
                     *)       _a+=(--syn-limiter off) ;;
                 esac
-                case "${NFT_OTHER_ACTION:-}" in
+                local _act="${NFT_OTHER_ACTION:-}"
+                [ "${NFT_MODE:-}" = "smart_dec2026" ] && _act="${NFT_DEC2026_ACTION:-}"
+                case "$_act" in
                     reject) _a+=(--limiter-action reject) ;;
                     drop)   _a+=(--limiter-action drop) ;;
                     icmp-host-unreachable) _a+=(--limiter-action icmp) ;;

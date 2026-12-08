@@ -483,6 +483,7 @@ cli_main() {
                 service)  check_root; install_nft_service ;;
                 drop)     show_nft_drop_counter ;;
                 preset)   check_root; apply_nft_preset "${2:-classic}" ;;
+                smart-dec2026|dec2026) check_root; enable_smart_dec2026_mode ;;
                 smart)    check_root; enable_smart_mode ;;
                 ios1)     check_root; ios_fix_apply ;;
                 ios1-off) check_root; ios_fix_remove ;;
@@ -509,6 +510,7 @@ cli_main() {
                 zapret2-wscale) load_nft_settings; zapret2_check_wscale "true" ;;
                 zapret2-v2) load_nft_settings; zapret2_v2_command "${@:2}" ;;
                 zapret2-v4) load_nft_settings; zapret2_v4_command "${@:2}" ;;
+                zapret2-v5) load_nft_settings; zapret2_v5_command "${@:2}" ;;
                 zapret2-v3) load_nft_settings; zapret2_v3_command "${@:2}" ;;
                 zapret2-ios) load_nft_settings; zapret2_ios_command "${@:2}" ;;
                 zapret2-exclude) load_nft_settings; zapret2_exclude_command "${@:2}" ;;
@@ -527,8 +529,9 @@ cli_main() {
                     echo -e "  ${BOLD}NFT SYN Limiter:${NC}"
                     echo -e "    ${GREEN}nft apply${NC}        Применить правила"
                     echo -e "    ${GREEN}nft remove${NC}       Удалить правила"
-                    echo -e "    ${GREEN}nft smart${NC}        Smart By-MEKO (рекомендуется)"
-                    echo -e "    ${GREEN}nft preset${NC} X     Режим лимитера (classic/smart)"
+                    echo -e "    ${GREEN}nft smart-dec2026${NC} Smart Limiter December 2026 (чистый nftables, рекомендуется для WEB)"
+                    echo -e "    ${GREEN}nft smart${NC}        Smart By-MEKO (устаревший)"
+                    echo -e "    ${GREEN}nft preset${NC} X     Режим лимитера (smart_dec2026/classic/smart)"
                     echo -e "    ${GREEN}nft service${NC}      Установить службу"
                     echo -e "    ${GREEN}nft drop${NC}         Счётчик правил"
                     echo -e "    ${GREEN}nft ios1${NC}         iOS Fix v1 (keepalive)"
@@ -552,6 +555,7 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
                     echo -e "    ${GREEN}nft zapret2-ios status|set <bypass|exclude|split|normal> [mss]${NC} Режим iOS и размер сегмента"
                     echo -e "    ${GREEN}nft zapret2-v4 status|on|off|set${NC} Профиль Zapret2 v4"
+                    echo -e "    ${GREEN}nft zapret2-v5 status|on|off|set${NC} Профиль Zapret2 v5 (безопасный лимитер для WEB)"
                     echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"
                     echo -e "    ${GREEN}nft zapret2-v3 set <окно> <поток> <фрагмент> [on|off]${NC} Параметры v3, on/off — фрагментация остальных устройств"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"

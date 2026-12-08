@@ -387,12 +387,15 @@ _mig_build_args() {
             _a+=(--syn-limiter off)
         else
             case "${NFT_MODE:-}" in
+                smart_dec2026) _a+=(--syn-limiter dec2026) ;;
                 smart)   _a+=(--syn-limiter meko) ;;
                 classic) _a+=(--syn-limiter classic) ;;
                 *)       _a+=(--syn-limiter off) ;;
             esac
         fi
-        case "${NFT_OTHER_ACTION:-}" in
+        local _act="${NFT_OTHER_ACTION:-}"
+        [ "${NFT_MODE:-}" = "smart_dec2026" ] && _act="${NFT_DEC2026_ACTION:-}"
+        case "$_act" in
             reject) _a+=(--limiter-action reject) ;;
             drop)   _a+=(--limiter-action drop) ;;
             icmp-host-unreachable) _a+=(--limiter-action icmp) ;;

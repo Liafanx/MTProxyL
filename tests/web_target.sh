@@ -55,13 +55,21 @@ dave = "$k1"
 TOML
 cp "$DETECTED_CONFIG_PATH" "$test_dir/orig.toml"
 
-# Перебор carrier: основной из списка выпадает, движок ставит его последним.
+# Перебор carrier: основной идёт первым, запасные — после него;
+# в telemt.toml последний элемент уходит в carrier, всё перед ним — в carriers.
 WEB_CARRIER=websocket
+WEB_CARRIERS="https"
+[ "$(web_carriers_effective)" = "https" ]
+[ "$(web_carrier_toml_value)" = "https" ]
+[ "$(web_carriers_toml)" = 'carriers = ["websocket"]' ]
+[ "$(web_carriers_chain)" = "websocket → https" ]
 WEB_CARRIERS="websocket-lanes,websocket,https"
 [ "$(web_carriers_effective)" = "websocket-lanes,https" ]
-[ "$(web_carriers_toml)" = 'carriers = ["websocket-lanes", "https"]' ]
-[ "$(web_carriers_chain)" = "websocket-lanes → https → websocket" ]
+[ "$(web_carrier_toml_value)" = "https" ]
+[ "$(web_carriers_toml)" = 'carriers = ["websocket", "websocket-lanes"]' ]
+[ "$(web_carriers_chain)" = "websocket → websocket-lanes → https" ]
 TARGET_VER=3.5.3
+[ "$(web_carrier_toml_value)" = "websocket" ]
 [ -z "$(web_carriers_toml)" ]
 [ "$(web_carriers_chain)" = "websocket" ]
 TARGET_VER=3.5.13
@@ -93,7 +101,8 @@ grep -qF "$WEB_TARGET_BEGIN" <<< "$cfg"
 block=$(awk -v b="$WEB_TARGET_BEGIN" -v e="$WEB_TARGET_END" 'index($0,b)==1{f=1} f{print} index($0,e)==1{f=0}' "$DETECTED_CONFIG_PATH")
 grep -q '^port = 15443$' <<< "$block"
 grep -q '^transport = "web"$' <<< "$block"
-grep -q '^carriers = \["websocket-lanes", "https"\]$' <<< "$block"
+grep -q '^carrier = "https"$' <<< "$block"
+grep -q '^carriers = \["websocket", "websocket-lanes"\]$' <<< "$block"
 [ "$(grep -c '^\[\[web.vhosts.profiles\]\]$' <<< "$block")" = 2 ]
 grep -q '^user = "alice"$' <<< "$block"
 grep -q '^user = "bob"$' <<< "$block"

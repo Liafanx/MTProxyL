@@ -54,7 +54,8 @@
 - [WEB Proxy — подробнее](#web-details)
 - [Zapret2 MTProto fix — подробнее](#zapret2-details)
 - [NFT SYN Limiter — подробнее](#nft-details)
-- [NFT Smart By-MEKO — подробнее](#nft-smart)
+- [Smart Limiter December 2026 — подробнее](#nft-dec2026)
+- [NFT Smart By-MEKO (устаревший)](#nft-smart)
 - [Selfmask — подробнее](#selfmask-details)
 - [Доступность из России](#availability)
 - [Перезапуск движка при падении DC](#dc-restart)
@@ -103,7 +104,7 @@ mtproxyl
 > Конкретная версия ставится из архива её релиза: добавьте к команде установки
 > `--version 1.7.18`. Без флага ставится последняя версия.
 
-> При первой установке скрипт предлагает **Zapret2 MTProto fix v3** (по умолчанию Y). При отказе предлагается **NFT Smart By-MEKO**.
+> При первой установке без WEB Proxy скрипт предлагает **Zapret2 MTProto fix v3** (по умолчанию Y), а при отказе — **Smart Limiter December 2026**. При установке с WEB Proxy по умолчанию предлагаются **Smart Limiter December 2026** или **Zapret2 v5**.
 
 ---
 
@@ -413,10 +414,10 @@ mtproxyl install --help          # полный список аргументо�
 
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
-| `--zapret2` | `yes`, `no`, `v1`, `v2`, `v3`, `v4` | `yes` | Zapret2 MTProto fix — серверный обход на уровне TCP-пакетов (или выбор конкретного профиля). Заменяет собой SYN-лимитер. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
+| `--zapret2` | `yes`, `no`, `v1`, `v2`, `v3`, `v4`, `v5` | `yes` | Zapret2 MTProto fix — серверный обработчик на уровне TCP-пакетов (или выбор конкретного профиля; `v5` рекомендуется для WEB Proxy). Заменяет собой SYN-лимитер. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
 | `--syn-limiter` | `meko`, `classic`, `off` | `meko` | NFT SYN-лимитер. Учитывается, только если Zapret2 не ставится. |
 | `--limiter-action` | `icmp`, `reject`, `drop` | `icmp` | Что делать с не-iOS клиентами сверх лимита в режиме `meko`. |
-| `--meko` | `yes`, `no` | `yes` | Оптимизация системы By-MEKO: TCP keepalive, BBR, очереди. |
+| `--meko` | `yes`, `no` | `yes` | Базовая сетевая оптимизация: TCP keepalive, BBR, очереди. |
 
 **Selfmask**
 
@@ -437,7 +438,7 @@ mtproxyl install --help          # полный список аргументо�
 | `--web-domain` | домен | — | Публичный домен WEB с A-записью на сервер. Обязателен без `--selfmask`. |
 | `--web-hosts` | домены через запятую | пусто | Дополнительные имена с общими профилями и заглушкой; telemt 3.5.15+. Сертификат должен покрывать все имена. |
 | `--web-carrier` | `https`, `https-lanes`, `websocket`, `websocket-lanes` | `websocket` | Транспорт WEB. |
-| `--web-carriers` | список carrier через запятую | — | Перебор carrier до основного (telemt 3.5.4+). |
+| `--web-carriers` | список carrier через запятую | — | Запасные carrier после основного (telemt 3.5.4+). |
 | `--web-layout` | `shared`, `split` | `shared` | Раскладка совместного режима. |
 | `--web-frontend` | `nginx`, `haproxy`, `haproxy-nginx` | `nginx` | Встроенный nginx, существующий HAProxy на этой машине либо HAProxy перед встроенным nginx. |
 | `--web-haproxy-cert` | абсолютный путь | `/etc/haproxy/certs/<домен>.pem` | PEM с сертификатом и ключом для фрагмента HAProxy. |
@@ -506,7 +507,7 @@ mtproxyl install --help          # полный список аргументо�
 собрать руками. `mtproxyl migrate` делает это сам: читает свои же настройки и
 поднимает на новой машине копию — тот же порт, домен ссылок, FakeTLS SNI,
 секреты с лимитами и квотами, рекламная метка, маскировка, SNI-политика,
-Zapret2 или SYN-лимитер, оптимизация By-MEKO, Selfmask, веб-панель и
+Zapret2 или SYN-лимитер, базовая сетевая оптимизация, Selfmask, веб-панель и
 телеграм-бот. Меняется ровно одно — адрес сервера.
 
 ```bash
@@ -597,12 +598,12 @@ mtproxyl migrate root@203.0.113.10 --dry-run  # показать, что пое�
 - **Только оптимизация** — вырожденный случай реаниматора для тех, у кого прокси
   свой: другая реализация MTProto (например, teleproxy) или вообще другой
   сервис. MTProxyL тогда работает как набор host-фиксов — zapret2, SYN-лимитер,
-  оптимизация By-MEKO, гео-блокировка, дополнения — и не спрашивает ни про
+  базовая сетевая оптимизация, гео-блокировка, дополнения — и не спрашивает ни про
   конфиг, ни про домен, ни про порт движка. Пункты про пользователей, ссылки и
   статистику из меню уходят: брать их неоткуда. Предлагается при установке
   реаниматора, если telemt на сервере не нашёлся, и включается позже в
   «Цель / режим» → «Только оптимизация»; там же выключается обратно.
-- **Reanimator** — вместо установки MTProxyL ищет уже работающую установку telemt на сервере (Docker-контейнер сторонней панели, MTProxyMax, голый процесс/systemd-юнит `telemt.service` или просто конфиг-файл) и применяет к ней тот же арсенал фиксов: NFT SYN limiter, Zapret2 MTProto fix, iOS-фиксы, оптимизацию By-MEKO и точечный тюнинг `config.toml` — не устанавливая ничего и не перезаписывая чужой конфиг целиком. **Если telemt на сервере нет вовсе — предложит поставить оригинальный из официального репозитория [`telemt/telemt`](https://github.com/telemt/telemt)** ([подробнее](#modes)).
+- **Reanimator** — вместо установки MTProxyL ищет уже работающую установку telemt на сервере (Docker-контейнер сторонней панели, MTProxyMax, голый процесс/systemd-юнит `telemt.service` или просто конфиг-файл) и применяет к ней тот же арсенал фиксов: NFT SYN limiter, Zapret2 MTProto fix, iOS-фиксы, базовую сетевую оптимизацию и точечный тюнинг `config.toml` — не устанавливая ничего и не перезаписывая чужой конфиг целиком. **Если telemt на сервере нет вовсе — предложит поставить оригинальный из официального репозитория [`telemt/telemt`](https://github.com/telemt/telemt)** ([подробнее](#modes)).
 
 Переключение режима в любой момент — при переходе учитывается состояние
 установки: из Reanimator в Manager, если своего telemt ещё нет, сразу
@@ -1296,7 +1297,7 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### Zapret2 MTProto fix *(новое в v1.2.0, рекомендуется)*
 
-Доступны профили v1, v2, v3 и v4. **Zapret2 v4 — гибрид v1 + v3 (экспериментальный)**; по умолчанию остаётся v3. Выбор профиля доступен в меню и панели; включить v4 — `mtproxyl nft zapret2-v4 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off`.
+Доступны профили v1, v2, v3, v4 и v5. **Zapret2 v4 — гибрид v1 + v3 (экспериментальный)**; **Zapret2 v5 — безопасный per-IP SYN-лимитер без зажима TCP-окна (рекомендуется для WEB Proxy)**; по умолчанию остаётся v3. В профиле v5 по умолчанию для iOS выполняется только нарезка `ServerHello` (минуя SYN-лимитер), а для остальных устройств — SYN-лимитер без нарезки `ServerHello`; в CLI, меню и панели доступны все параметры лимитера, выбор режима iOS (`split`/`bypass`/`exclude`/`normal`) и включение нарезки `ServerHello` для всех устройств. Включить v4 — `mtproxyl nft zapret2-v4 on`, v5 — `mtproxyl nft zapret2-v5 on`, вернуть предыдущий профиль — `mtproxyl nft zapret2-v4 off` / `zapret2-v5 off`.
 
 Для актуальных настроек v4 нужны MTProxyL 1.8.16 и панель 1.4.9 или новее.
 
@@ -1313,15 +1314,18 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### NFT SYN Limiter
 
-**★ Smart By-MEKO** *(рекомендуется если Zapret2 не используется)*:
-- Два метода определения iOS: **TCP fingerprint** и TTL+Length
-- Раздельные лимиты для iOS и Android/Desktop
-- Выбор действия: `icmp-host-unreachable` / `reject` / `drop`
-- Один порт для всех клиентов
+**★ Smart Limiter December 2026** *(чистый nftables, рекомендуется для WEB Proxy)*:
+- 6-set state machine в ядре Linux без NFQUEUE и userspace-нагрузки
+- Первые `3` SYN без задержки, пауза `7.1` с, далее `1 SYN / 6.1` с; ступенчатый сброс (`2` SYN после `32` с тишины, полный после `66` с)
+- iOS по TCP fingerprint (или TTL+Length): пропуск мимо лимитера с `MSS 92` (`bypass_mss` / `bypass` / `limit`)
+- Работает в host-network и Docker bridge через метку `0x20000000` в `prerouting` → `input`/`forward`
+- Все параметры редактируются в CLI, TUI и веб-панели с возможностью сброса к дефолтным
 
-**Classic** — традиционный SYN limiter.
+**Smart By-MEKO** *(устаревший, в «Устаревшие настройки»)* — предыдущий раздельный SYN limiter.
 
-**Оптимизация By-MEKO** — TCP keepalive, BBR, расширенные очереди.
+**Classic** — традиционный SYN limiter (`1/second burst 1`).
+
+**Базовая сетевая оптимизация** — TCP keepalive, BBR, расширенные очереди.
 
 ### Selfmask — маскировка под реальный сайт
 - PQ nginx (nginx 1.31.9 + статически слинкованный OpenSSL 4.1.0)
@@ -1672,31 +1676,35 @@ mtproxyl superexpert edit
 ### NFT SYN Limiter
 
 ```bash
-mtproxyl nft smart            # Включить Smart режим
-mtproxyl nft preset smart     # Smart с параметрами по умолчанию
-mtproxyl nft preset classic   # Classic: 1/second burst 1
-mtproxyl nft apply            # Применить правила
-mtproxyl nft remove           # Удалить правила
-mtproxyl nft service          # Systemd-служба
-mtproxyl nft drop             # Счётчик правил (live)
-mtproxyl nft extra-add 8443   # Доп. правило
-mtproxyl nft status           # Состояние (--json для машинного вывода)
+mtproxyl nft smart-dec2026          # Включить Smart Limiter December 2026 (сохраняет кастомные параметры)
+mtproxyl nft preset smart_dec2026   # Сбросить Smart Limiter December 2026 к дефолтным значениям
+mtproxyl nft smart                  # Включить Smart By-MEKO (устаревший)
+mtproxyl nft preset smart           # Smart By-MEKO с параметрами по умолчанию
+mtproxyl nft preset classic         # Classic: 1/second burst 1
+mtproxyl nft apply                  # Применить правила
+mtproxyl nft remove                 # Удалить правила
+mtproxyl nft service                # Systemd-служба
+mtproxyl nft drop                   # Счётчик правил (live)
+mtproxyl nft extra-add 8443         # Доп. правило
+mtproxyl nft status                 # Состояние (--json для машинного вывода)
 ```
 
 **Параметры лимитера, iOS-фиксов и Zapret2** задаются без интерактивного меню —
-25 значений с проверкой при записи. Так работает веб-панель:
+все значения проверяются при записи. Так работает веб-панель:
 
 ```bash
 mtproxyl nft settable         # Список параметров с текущими значениями (JSON)
 
-mtproxyl nft set NFT_IOS_RATE 20/second
-mtproxyl nft set NFT_OTHER_RATE 54/minute
-mtproxyl nft set NFT_IOS_DETECT fingerprint   # fingerprint|ttl
+mtproxyl nft set NFT_DEC2026_BURST 3
+mtproxyl nft set NFT_DEC2026_BURST_WINDOW_MS 7100
+mtproxyl nft set NFT_DEC2026_WINDOW_MS 6100
+mtproxyl nft set NFT_DEC2026_ACTION icmp-host-unreachable   # icmp-host-unreachable|reject|drop
+mtproxyl nft set NFT_DEC2026_IOS_MODE bypass_mss            # bypass_mss|bypass|limit
 mtproxyl nft set IOS_KA_TIME 45
 mtproxyl nft set ZAPRET2_SPLIT_LEN 400
 
-mtproxyl nft apply            # Переприменить правила (classic)
-mtproxyl nft smart            # Переприменить правила (smart)
+mtproxyl nft apply            # Переприменить правила активного режима
+mtproxyl nft smart-dec2026    # Включить Smart Limiter December 2026
 ```
 
 Сохранение параметра не меняет правила ядра — их нужно переприменить, как и
@@ -1707,7 +1715,7 @@ mtproxyl nft smart            # Переприменить правила (smart
 ### Zapret2 MTProto fix
 
 В меню Zapret2 настройки сгруппированы в три блока: профиль и параметры (выбор v1/v2/v3/v4, настройка активного профиля, режим iOS, исключения IPv4/CIDR, сброс умолчаний), управление службой и диагностика.
-Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-v4`, `mtproxyl nft zapret2-ios`
+Команды CLI: `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-v4`, `mtproxyl nft zapret2-v5`, `mtproxyl nft zapret2-ios`
 и `mtproxyl nft zapret2-exclude`.
 В панели настройки v1/v2 доступны с MTProxyL 1.8.8, режим iOS и v3 — с MTProxyL 1.8.9.
 
@@ -2238,7 +2246,7 @@ MTProto едет внутри обычного HTTPS или WebSocket. MTProxyL 
 заглушка по умолчанию выключена; при необходимости её включают явно.
 В режиме «Только WEB» отдельный адрес для обычных ссылок не спрашивается:
 достаточно обязательного WEB-домена. При установке MTProto-лимитеры пропускаются,
-а оптимизация системы By-MEKO предлагается отдельно. Вручную Zapret2 или
+а базовая сетевая оптимизация предлагается отдельно. Вручную Zapret2 или
 SYN-лимитер можно включить через раздел NFT панели, меню терминала либо CLI:
 
 ```bash
@@ -2585,8 +2593,8 @@ mtproxyl web links                        # новые ссылки
 
 | Carrier | Когда брать |
 | --- | --- |
-| `websocket` | **По умолчанию.** Самый стабильный вариант, один WebSocket на все потоки, работает вместе с zapret2 |
-| `websocket-lanes` | Отдельный сокет на каждый поток, также работает вместе с zapret2 |
+| `websocket` | **По умолчанию.** Самый стабильный вариант, один WebSocket на все потоки |
+| `websocket-lanes` | Отдельный сокет на каждый поток |
 | `https-lanes` | Потоки не блокируют друг друга, нужен HTTP/2 на фронте |
 | `https` | Максимальная совместимость, потоки сериализованы |
 
@@ -2623,13 +2631,16 @@ WEB сам, так что на новом сервере он подниметс
 
 ### Перебор carrier
 
-Кроме основного carrier можно включить перебор: клиент WEB пробует carrier по
-очереди и остаётся на первом, который заработал. Основной carrier движок всегда
-ставит последним запасным, и только его получают клиенты без перебора — в том
-числе Telegram iOS, которому годится лишь `https`. Нужен telemt 3.5.4+.
+Кроме основного carrier можно включить запасные: клиент WEB пробует сначала
+основной, затем запасные по порядку и остаётся на первом, который заработал.
+При сборке конфига последний элемент цепочки уходит в поле `carrier` движка
+(финальный fallback и выбор клиентов без перебора, в том числе Telegram iOS,
+которому годится лишь `https`, поэтому `https` лучше ставить в конец). Нужен
+telemt 3.5.4+.
 
 ```bash
-mtproxyl web set WEB_CARRIERS websocket-lanes,websocket,https   # порядок перебора
+mtproxyl web set WEB_CARRIER websocket                          # основной (#1)
+mtproxyl web set WEB_CARRIERS websocket-lanes,https             # запасные после основного
 mtproxyl web set WEB_CARRIERS none                              # выключить перебор
 mtproxyl web enable                                             # применить
 ```
@@ -2735,22 +2746,6 @@ Manager задаёт постоянный `general.quota_state_path` в
 
 Новые экспертные ключи можно сохранить заранее. На более старом движке они
 пропускаются с предупреждением и начнут применяться после его обновления.
-
-### Zapret2 и WEB не дружат
-
-Zapret2 зажимает TCP-окно в SYN+ACK и на пустых ACK — то есть до того, как
-придёт ClientHello и станет известен SNI. **Исключить WEB по домену нельзя в
-принципе**, и https-carrier'ы от этого заметно теряют в скорости.
-
-**WebSocket-carrier'ы переживают zapret2 нормально**; по умолчанию используется
-`websocket`. После Upgrade там остаются долгие соединения вместо коротких
-HTTP-запросов, и зажим окна на рукопожатии окупается за первые же секунды.
-SYN-лимитер ему тоже не мешает.
-
-Предупреждение MTProxyL показывает для carrier из семейства `https` при активном
-zapret2 в раскладке `shared` или при его ручном включении в WEB-only. Выходов три —
-перейти на `websocket`, взять раскладку `split` (фильтр пойдёт по порту
-прокси) либо заменить zapret2 SYN-лимитером.
 
 ### Панель и бот
 
@@ -3107,7 +3102,7 @@ table ip MTProtoL {
 
 > Используйте если **Zapret2 fix** не подходит или недоступен.
 
-MTProxyL поддерживает два режима: **Smart By-MEKO** и **Classic**.
+MTProxyL поддерживает режимы **Smart Limiter December 2026** *(основной)*, **Classic** и **Smart By-MEKO** *(устаревший)*.
 
 ### Classic режим
 
@@ -3115,9 +3110,32 @@ MTProxyL поддерживает два режима: **Smart By-MEKO** и **Cl
 
 ---
 
+<a id="nft-dec2026"></a>
+
+## ★ Smart Limiter December 2026 — подробнее
+
+Чисто ядерная (`nftables >= 1.0`, Linux `>= 5.10`) реализация адаптивного SYN-лимитера на базе 6 динамических множеств (`syn_cool`, `syn_b1..bN`, `syn_mid`, `syn_mw`) без NFQUEUE и без userspace-процесса. Рекомендуется для **WEB Proxy**; работает в `host`-сети и в Docker `bridge` (пометка битом `0x20000000` в `prerouting` → обработка в `input`/`forward`).
+
+| Параметр | По умолчанию | Описание |
+|----------|--------------|----------|
+| `NFT_DEC2026_ACTION` | `icmp-host-unreachable` | Действие при превышении (`icmp-host-unreachable` / `reject` / `drop`) |
+| `NFT_DEC2026_BURST` | `3` | Первичный всплеск SYN до cooldown (`1..5`) |
+| `NFT_DEC2026_BURST_WINDOW_MS` | `7100` | Пауза cooldown после первичного всплеска, мс (`1000..60000`) |
+| `NFT_DEC2026_WINDOW_MS` | `6100` | Пауза cooldown в установившемся режиме, мс (`1000..60000`) |
+| `NFT_DEC2026_IDLE_RESET_MID_MS` | `32000` | Тишина для мягкого сброса всплеска, мс (`0` — выкл) |
+| `NFT_DEC2026_BURST_MID` | `2` | Размер всплеска после мягкого сброса (`1..4`, `< BURST`) |
+| `NFT_DEC2026_IDLE_RESET_MS` | `66000` | Тишина для полного сброса состояния IP, мс (`> IDLE_RESET_MID_MS`) |
+| `NFT_DEC2026_IOS_MODE` | `bypass_mss` | Обработка iOS: `bypass_mss` (мимо + MSS), `bypass` (мимо), `limit` |
+| `NFT_DEC2026_IOS_MSS` | `92` | Размер MSS для iOS в `bypass_mss`, байт (`64..1460`) |
+| `NFT_DEC2026_IOS_DETECT` | `fingerprint` | Способ определения iOS (`fingerprint` / `ttl`) |
+
+Включить с сохранением пользовательских значений: `mtproxyl nft smart-dec2026`. Сбросить параметры к значениям по умолчанию: `mtproxyl nft preset smart_dec2026` (или кнопка «Сбросить к дефолту» в TUI/веб-панели).
+
+---
+
 <a id="nft-smart"></a>
 
-## ★ NFT Smart By-MEKO — подробнее
+## NFT Smart By-MEKO (устаревший)
 
 > Вдохновлён проектом [MTPROTO-FIX-By-MEKO](https://github.com/Mekotofeuka/MTPR-FIX-By-MEKO)
 
@@ -4354,7 +4372,7 @@ curl -fsSL https://raw.githubusercontent.com/Liafanx/MTProxyL/main/mtproxyl-pane
 ## Устаревшие iOS фиксы
 
 > Доступны через меню `[7] NFT → [12] Устаревшие настройки`.
-> При использовании **Zapret2 fix** или **Smart By-MEKO** эти фиксы не нужны.
+> При использовании **Zapret2 fix**, **Smart Limiter December 2026** или **Smart By-MEKO** эти фиксы не нужны.
 
 ### Вариант 1 — TCP keepalive
 
@@ -4364,7 +4382,7 @@ curl -fsSL https://raw.githubusercontent.com/Liafanx/MTProxyL/main/mtproxyl-pane
 
 Отдельный порт для iOS с MSS=92. Только для Classic режима.
 
-### Оптимизация системы By-MEKO
+### Базовая сетевая оптимизация
 
 TCP keepalive 45s, BBR, расширенные очереди. Меню: `[7] → [11]`.
 

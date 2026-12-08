@@ -42,6 +42,13 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                     Zapret2 v4 (экспериментальный)
                   </Button>
                 )}
+                {status.v5_burst && (
+                  <Button variant={profile === 'v5' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v5'} disabled={busy || profile === 'v5'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v5' })}>
+                    Zapret2 v5 (для WEB)
+                  </Button>
+                )}
               </div>
               <p className="text-xs text-text-secondary">
                 {status.service_active ? 'При смене профиля служба Zapret2 перезапускается.' : 'Профиль сохранится для следующего запуска Zapret2.'}
@@ -55,11 +62,15 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
             {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
               status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
               status={status} busy={busy} onChange={onChange} />}
+            {status.v5_burst && <V5Options key={JSON.stringify([status.v5_burst, status.v5_burst_window, status.v5_window,
+              status.v5_idle_reset_mid, status.v5_burst_mid, status.v5_idle_reset, status.v5_sh_chop, status.v5_sh_limit,
+              status.v5_other_fragment, status.v5_in_bytes, status.v5_out_bytes])}
+              status={status} busy={busy} onChange={onChange} />}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             {ios ? (
               <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
-                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'}
+                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} v5={profile === 'v5'}
                 bypassSupported={status.ios_bypass_supported === true} onChange={onChange} />
             ) : (
               <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
@@ -72,6 +83,91 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function V5Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
+  const initial = {
+    burst: status.v5_burst ?? '3',
+    burst_window: status.v5_burst_window ?? '7100',
+    window: status.v5_window ?? '6100',
+    idle_reset_mid: status.v5_idle_reset_mid ?? '32000',
+    burst_mid: status.v5_burst_mid ?? '2',
+    idle_reset: status.v5_idle_reset ?? '66000',
+    sh_chop: status.v5_sh_chop ?? '92',
+    sh_limit: status.v5_sh_limit ?? '8192',
+    in_bytes: status.v5_in_bytes ?? '15360',
+    out_bytes: status.v5_out_bytes ?? '15360',
+    other_fragment: (status.v5_other_fragment ?? 'off') as 'on' | 'off',
+  };
+  const [values, setValues] = useState(initial);
+  const burst = Number(values.burst);
+  const burstMid = Number(values.burst_mid);
+  const idleMid = Number(values.idle_reset_mid);
+  const idleFull = Number(values.idle_reset);
+  const shChop = Number(values.sh_chop);
+  const invalidMid = idleMid !== 0 && (idleMid < 15000 || idleMid > 60000);
+  const invalidChop = shChop !== 0 && (shChop < 32 || shChop > 1460);
+  const invalid = burst < 1 || burst > 4 || burstMid < 1 || burstMid > burst
+    || invalidMid || idleFull < 20000 || idleFull > 120000 || idleFull < idleMid || invalidChop;
+
+  const fields: [Exclude<keyof typeof initial, 'other_fragment'>, string, number, number][] = [
+    ['burst', 'Стартовый всплеск (burst), SYN', 1, 4],
+    ['burst_window', 'Пауза после burst, мс', 4000, 15000],
+    ['window', 'Интервал 1 SYN (window), мс', 4000, 12000],
+    ['idle_reset_mid', 'Промежуточный сброс (mid), мс', 0, 60000],
+    ['burst_mid', 'Всплеск после mid (burst_mid), SYN', 1, 4],
+    ['idle_reset', 'Полный сброс (idle_reset), мс', 20000, 120000],
+    ['sh_chop', 'Фрагмент ServerHello (SH_CHOP), байт', 0, 1460],
+    ['sh_limit', 'Предел нарезки (SH_LIMIT), байт', 512, 65535],
+    ['in_bytes', 'Бюджет клиент → сервер, байт', 0, 1048576],
+    ['out_bytes', 'Бюджет сервер → клиент, байт', 0, 1048576],
+  ];
+
+  return (
+    <form className="border-t border-border pt-4" onSubmit={(event) => {
+      event.preventDefault();
+      if (!invalid) {
+        void onChange({
+          action: 'v5',
+          burst: Number(values.burst),
+          burst_window: Number(values.burst_window),
+          window: Number(values.window),
+          idle_reset_mid: Number(values.idle_reset_mid),
+          burst_mid: Number(values.burst_mid),
+          idle_reset: Number(values.idle_reset),
+          sh_chop: Number(values.sh_chop),
+          sh_limit: Number(values.sh_limit),
+          other_fragment: values.other_fragment,
+          in_bytes: Number(values.in_bytes),
+          out_bytes: Number(values.out_bytes),
+        });
+      }
+    }}>
+      <fieldset disabled={busy} className="min-w-0 space-y-3">
+        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v5 (безопасный лимитер — рекомендуется для WEB)</legend>
+        <p className="text-xs text-text-secondary">
+          Не зажимает TCP-окно и не меняет ClientHello. Рекомендуется для WEB Proxy (мало одновременных соединений); для обычного MTProto может создавать очередь на подключении. По умолчанию iOS получает только нарезку ServerHello, остальные устройства — только SYN-лимитер.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
+            onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4 accent-accent" checked={values.other_fragment === 'on'}
+            onChange={(event) => setValues((current) => ({ ...current, other_fragment: event.target.checked ? 'on' : 'off' }))} />
+          Нарезать ServerHello для остальных устройств (иначе — только iOS)
+        </label>
+        {invalid && (
+          <p className="text-xs text-danger">
+            Проверьте диапазоны: burst 1–4, burst_mid 1..burst, mid 0 или 15000–60000 мс, idle_reset 20000–120000 мс (≥ mid), SH_CHOP 0 или 32–1460 байт.
+          </p>
+        )}
+        <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
+          Сохранить параметры v5
+        </Button>
+      </fieldset>
+    </form>
   );
 }
 
@@ -233,8 +329,8 @@ const IOS_MODE_LABELS: Record<IOSMode, string> = {
   normal: 'Обрабатывать как обычный клиент',
 };
 
-function IOSModes({ mode, mss, busy, v3, bypassSupported, onChange }: {
-  mode: IOSMode; mss: string; busy: boolean; v3: boolean; bypassSupported: boolean; onChange: Change;
+function IOSModes({ mode, mss, busy, v3, v5, bypassSupported, onChange }: {
+  mode: IOSMode; mss: string; busy: boolean; v3: boolean; v5: boolean; bypassSupported: boolean; onChange: Change;
 }) {
   const [iosMode, setIOSMode] = useState(mode);
   const [iosMSS, setIOSMSS] = useState(mss);
@@ -258,7 +354,7 @@ function IOSModes({ mode, mss, busy, v3, bypassSupported, onChange }: {
                 ))}
             </Select>
           </label>
-          {!v3 && (
+          {!v3 && !v5 && (
             <div className="sm:max-w-52">
               <NumberField label="MSS для iOS, байт" value={iosMSS} onChange={setIOSMSS} min={64} max={1460} />
             </div>
@@ -266,9 +362,11 @@ function IOSModes({ mode, mss, busy, v3, bypassSupported, onChange }: {
           <p className="text-xs text-text-secondary">
             {v3
               ? 'В профиле v3 режимы exclude и split оставляют фрагментацию ответа для iOS.'
-              : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
+              : v5
+                ? 'В профиле v5 «Только дробление ServerHello» (по умолчанию) пускает iOS мимо SYN-лимитера и режет ServerHello по SH_CHOP; «Исключить/Полный пропуск» полностью пропускает iOS; «Как обычный клиент» направляет iOS в общий SYN-лимитер.'
+                : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
           </p>
-          <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && iosMSS === mss)}>
+          <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && (v3 || v5 || iosMSS === mss))}>
             Сохранить режим iOS
           </Button>
         </fieldset>

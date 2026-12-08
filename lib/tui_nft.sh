@@ -24,13 +24,36 @@ tui_nft_menu() {
         if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
             echo -e "  ${BOLD}iOS фикс v2:${NC} $(ios2_fix_status_line)"
         fi
-        echo -e "  ${BOLD}MEKO оптим.:${NC} $(meko_opt_status)"
+        echo -e "  ${BOLD}Сет. оптим.:${NC} $(meko_opt_status)"
         echo ""
 
         # Текущие параметры (скрываем limiter если только zapret2 активен)
         if [ "$_zapret_active" != "true" ] || nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
-            echo -e "  ${DIM}Режим:   ${BOLD}${NFT_MODE}${NC}"
-            if [ "$NFT_MODE" = "smart" ]; then
+            local _mode_label="$NFT_MODE"
+            case "$NFT_MODE" in
+                smart_dec2026) _mode_label="Smart Limiter December 2026" ;;
+                smart)         _mode_label="Smart By-MEKO (устаревший)" ;;
+                classic)       _mode_label="Classic" ;;
+            esac
+            echo -e "  ${DIM}Режим:   ${BOLD}${_mode_label}${NC}"
+            if [ "$NFT_MODE" = "smart_dec2026" ]; then
+                echo -e "  ${DIM}Burst:   ${NFT_DEC2026_BURST} SYN → пауза ${NFT_DEC2026_BURST_WINDOW_MS}ms, далее 1 SYN / ${NFT_DEC2026_WINDOW_MS}ms${NC}"
+                if [ "${NFT_DEC2026_IDLE_RESET_MID_MS:-0}" -gt 0 ] 2>/dev/null; then
+                    echo -e "  ${DIM}Reset:   мягкий ${NFT_DEC2026_BURST_MID} SYN через ${NFT_DEC2026_IDLE_RESET_MID_MS}ms, полный через ${NFT_DEC2026_IDLE_RESET_MS}ms${NC}"
+                else
+                    echo -e "  ${DIM}Reset:   полный через ${NFT_DEC2026_IDLE_RESET_MS}ms (мягкий выкл)${NC}"
+                fi
+                local _action_display
+                case "${NFT_DEC2026_ACTION:-icmp-host-unreachable}" in
+                    icmp-host-unreachable) _action_display="${GREEN}icmp-host-unreachable${NC}" ;;
+                    drop)                  _action_display="${YELLOW}drop${NC}" ;;
+                    *)                     _action_display="${DIM}reject (tcp reset)${NC}" ;;
+                esac
+                echo -e "  ${DIM}Action:  ${NC}${_action_display}"
+                local _ios_display="${NFT_DEC2026_IOS_MODE:-bypass_mss}"
+                [ "$_ios_display" = "bypass_mss" ] && _ios_display="bypass + MSS ${NFT_DEC2026_IOS_MSS:-92}"
+                echo -e "  ${DIM}iOS:     ${_ios_display} (detect: ${NFT_DEC2026_IOS_DETECT:-fingerprint})${NC}"
+            elif [ "$NFT_MODE" = "smart" ]; then
                 if [ "${NFT_IOS_LIMIT_ENABLED:-true}" = "true" ]; then
                     echo -e "  ${DIM}iOS:     ${NFT_IOS_RATE} burst ${NFT_IOS_BURST}${NC}"
                 else
@@ -55,11 +78,12 @@ tui_nft_menu() {
                 else
                     echo -e "  ${DIM}Detect:  TCP fingerprint${NC}"
                 fi
+                echo -e "  ${DIM}Timeout: ${NFT_METER_TIMEOUT}${NC}"
             else
                 echo -e "  ${DIM}Rate:    ${NFT_RATE}${NC}"
                 echo -e "  ${DIM}Burst:   ${NFT_BURST}${NC}"
+                echo -e "  ${DIM}Timeout: ${NFT_METER_TIMEOUT}${NC}"
             fi
-            echo -e "  ${DIM}Timeout: ${NFT_METER_TIMEOUT}${NC}"
             if [ -n "${NFT_SERVER_IP:-}" ]; then
                 echo -e "  ${DIM}IP:      ${NFT_SERVER_IP}${NC}"
             else
@@ -72,14 +96,14 @@ tui_nft_menu() {
         echo ""
 
         tui_section "Быстрые режимы"
-        echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart By-MEKO${NC}          ${DIM}(iOS/Android авторазделение + REJECT)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}      ${DIM}(TCP disorder + badsum + window control)${NC}"
+        echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — рекомендуется для WEB)${NC}"
+        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3 для MTProto / v5 для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
         echo -e "  ${RED}[4]${NC}  Удалить NFT правила"
-        echo -e "  ${CYAN}[5]${NC}  Режим лимитера           ${DIM}(Smart / Classic)${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Настройки NFT            ${DIM}(rate / burst / timeout / IP)${NC}"
+        echo -e "  ${CYAN}[5]${NC}  Режим лимитера           ${DIM}(December 2026 / Classic / Smart By-MEKO)${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Настройки NFT            ${DIM}(параметры активного режима / IP)${NC}"
         local _counter_label="Счётчик правил"
         if nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1; then
             if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
@@ -102,8 +126,8 @@ tui_nft_menu() {
         fi
         echo ""
         tui_section "Система и совместимость"
-        echo -e "  ${CYAN}[11]${NC} Оптимизация By-MEKO      ${DIM}(BBR, очереди, keepalive)${NC}"
-        echo -e "  ${DIM}[12] Устаревшие настройки     (iOS фиксы)${NC}"
+        echo -e "  ${CYAN}[11]${NC} Базовая сетевая оптимизация ${DIM}(BBR, очереди, keepalive)${NC}"
+        echo -e "  ${DIM}[12] Устаревшие настройки     (Smart By-MEKO, iOS фиксы)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -112,8 +136,8 @@ tui_nft_menu() {
          case "$choice" in
             2) tui_zapret2_menu ;;
             1)
-                if ! offer_disable_zapret2 "Smart By-MEKO"; then press_any_key; continue; fi
-                enable_smart_mode; press_any_key ;;
+                if ! offer_disable_zapret2 "Smart Limiter December 2026"; then press_any_key; continue; fi
+                enable_smart_dec2026_mode; press_any_key ;;
             3)
                 if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
                 if [ -z "${PROXY_PORT:-}" ]; then
@@ -165,22 +189,26 @@ tui_nft_presets() {
     draw_header "РЕЖИМ ЛИМИТЕРА"
     echo ""
     echo -e "  ${BOLD}Выберите режим ограничения:${NC}"; echo ""
-    echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart By-MEKO${NC}"
-    echo -e "      ${DIM}iOS/Android авторазделение по fingerprint + REJECT.${NC}"
-    echo -e "      ${DIM}Подключение 3-8 сек. Один порт для всех клиентов.${NC}"
+    echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC}"
+    echo -e "      ${DIM}Чистый nftables (6-set state machine): burst 3 → 7.1с → 1 SYN / 6.1с,${NC}"
+    echo -e "      ${DIM}ступенчатый сброс 32с/66с, iOS bypass+MSS 92. Рекомендуется для WEB.${NC}"
     echo ""
     echo -e "  ${RED}[2]${NC} Classic — 1/second burst 1"
     echo -e "      ${DIM}Каждый IP — не более 1 SYN/сек. DROP при превышении.${NC}"
     echo ""
-    echo -e "  ${DIM}[3]${NC} Свой вариант (Classic)"
+    echo -e "  ${DIM}[3]${NC} Smart By-MEKO ${DIM}(устаревший — iOS/Android + REJECT)${NC}"
+    echo -e "      ${DIM}Простой rate/burst лимитер для обратной совместимости.${NC}"
+    echo ""
+    echo -e "  ${DIM}[4]${NC} Свой вариант (Classic)"
     echo -e "  ${DIM}[0]${NC} Назад"
     echo ""
     local choice; choice=$(read_choice "выбор" "0")
 
     case "$choice" in
-        1) enable_smart_mode ;;
+        1) enable_smart_dec2026_mode; press_any_key; return ;;
         2) apply_nft_preset classic ;;
-        3)
+        3) enable_smart_mode; press_any_key; return ;;
+        4)
             echo -en "  ${BOLD}Rate (напр. 1/second, 2/second) [${NFT_RATE}]:${NC} "
             local r; read_line r; [ -n "$r" ] && NFT_RATE="$r"
             echo -en "  ${BOLD}Burst [${NFT_BURST}]:${NC} "
@@ -205,6 +233,10 @@ tui_nft_presets() {
 
 # ── Настройки NFT ─────────────────────────────────────────────
 tui_nft_settings() {
+    if [ "$NFT_MODE" = "smart_dec2026" ]; then
+        tui_nft_dec2026_settings_menu
+        return
+    fi
     if [ "$NFT_MODE" = "smart" ]; then
         tui_nft_smart_settings_menu
         return
@@ -225,7 +257,7 @@ tui_nft_settings() {
     echo -e "  ${CYAN}[2]${NC}  Изменить Burst           ${DIM}(${NFT_BURST})${NC}"
     echo -e "  ${CYAN}[3]${NC}  Изменить Timeout         ${DIM}(${NFT_METER_TIMEOUT})${NC}"
     echo -e "  ${CYAN}[4]${NC}  IP привязка              ${DIM}(изменить / убрать)${NC}"
-    echo -e "  ${GREEN}[5]${NC}  Переключить на Smart By-MEKO"
+    echo -e "  ${GREEN}[5]${NC}  Переключить на Smart Limiter December 2026"
     echo ""
     echo -e "  ${DIM}[0]${NC}  Назад"
     echo ""
@@ -265,7 +297,7 @@ tui_nft_settings() {
             tui_nft_ip_settings
             ;;
         5)
-            enable_smart_mode
+            enable_smart_dec2026_mode
             ;;
         0|"")
             return
@@ -273,6 +305,198 @@ tui_nft_settings() {
     esac
 
     press_any_key
+}
+
+# ── Настройки Smart Limiter December 2026 ────────────────────
+tui_nft_dec2026_settings_menu() {
+    while true; do
+        clear_screen
+        draw_header "НАСТРОЙКИ SMART LIMITER DECEMBER 2026"
+        echo ""
+        load_nft_settings 2>/dev/null
+
+        echo -e "  ${BOLD}Текущие параметры:${NC}"
+        echo -e "    Action:           ${NFT_DEC2026_ACTION}"
+        echo -e "    Burst:            ${NFT_DEC2026_BURST} SYN (пауза ${NFT_DEC2026_BURST_WINDOW_MS}ms)"
+        echo -e "    Window (paced):   ${NFT_DEC2026_WINDOW_MS}ms"
+        echo -e "    Mid-reset:        ${NFT_DEC2026_IDLE_RESET_MID_MS}ms → burst_mid=${NFT_DEC2026_BURST_MID}"
+        echo -e "    Full idle reset:  ${NFT_DEC2026_IDLE_RESET_MS}ms"
+        echo -e "    iOS:              ${NFT_DEC2026_IOS_MODE} (MSS=${NFT_DEC2026_IOS_MSS}, detect=${NFT_DEC2026_IOS_DETECT})"
+        echo -e "    IP:               ${NFT_SERVER_IP:-${DIM}все IP сервера${NC}}"
+        echo ""
+
+        tui_section "Лимитер (6-set state machine)"
+        echo -e "  ${CYAN}[1]${NC}  Действие при превышении  ${DIM}(${NFT_DEC2026_ACTION})${NC}"
+        echo -e "  ${CYAN}[2]${NC}  Первичный burst          ${DIM}(${NFT_DEC2026_BURST}, 1..5)${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Окно после burst         ${DIM}(${NFT_DEC2026_BURST_WINDOW_MS} мс)${NC}"
+        echo -e "  ${CYAN}[4]${NC}  Установившееся окно      ${DIM}(${NFT_DEC2026_WINDOW_MS} мс)${NC}"
+        echo -e "  ${CYAN}[5]${NC}  Пауза мягкого сброса     ${DIM}(${NFT_DEC2026_IDLE_RESET_MID_MS} мс, 0 — выкл)${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Всплеск после сброса     ${DIM}(${NFT_DEC2026_BURST_MID}, 1..4)${NC}"
+        echo -e "  ${CYAN}[7]${NC}  Полный сброс состояния   ${DIM}(${NFT_DEC2026_IDLE_RESET_MS} мс)${NC}"
+        echo ""
+        tui_section "iOS и общие параметры"
+        echo -e "  ${CYAN}[8]${NC}  Режим iOS                ${DIM}(${NFT_DEC2026_IOS_MODE})${NC}"
+        echo -e "  ${CYAN}[9]${NC}  MSS для iOS              ${DIM}(${NFT_DEC2026_IOS_MSS} байт)${NC}"
+        echo -e "  ${CYAN}[10]${NC} Метод определения iOS    ${DIM}(${NFT_DEC2026_IOS_DETECT})${NC}"
+        echo -e "  ${CYAN}[11]${NC} IP привязка              ${DIM}(изменить / убрать)${NC}"
+        echo -e "  ${YELLOW}[12]${NC} Сбросить параметры к дефолтным"
+        echo ""
+        echo -e "  ${DIM}[0]${NC}  Назад"
+        echo ""
+
+        local choice; choice=$(read_choice "выбор" "0")
+        case "$choice" in
+            1)
+                echo ""
+                echo -e "  ${BOLD}Действие при превышении:${NC}"
+                echo -e "  ${GREEN}[1]${NC} icmp-host-unreachable ${DIM}(рекомендуется)${NC}"
+                echo -e "  ${CYAN}[2]${NC} reject ${DIM}(tcp reset)${NC}"
+                echo -e "  ${YELLOW}[3]${NC} drop"
+                echo ""
+                local _ac; _ac=$(read_choice "выбор" "1")
+                case "$_ac" in
+                    2) NFT_DEC2026_ACTION="reject" ;;
+                    3) NFT_DEC2026_ACTION="drop" ;;
+                    *) NFT_DEC2026_ACTION="icmp-host-unreachable" ;;
+                esac
+                save_nft_settings
+                log_success "Action: ${NFT_DEC2026_ACTION}"
+                prompt_apply_nft_rules
+                press_any_key ;;
+            2)
+                local _v _old="$NFT_DEC2026_BURST"
+                read_line _v "  ${BOLD}Первичный burst (1..5) [${NFT_DEC2026_BURST}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_BURST="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Burst: ${_v}"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_BURST="$_old"
+                        log_error "Недопустимо (нужно 1..5, и при mid-reset > 0 и burst > 1: burst_mid < burst)"
+                    fi
+                fi
+                press_any_key ;;
+            3)
+                local _v _old="$NFT_DEC2026_BURST_WINDOW_MS"
+                read_line _v "  ${BOLD}Окно после burst, мс (1000..60000) [${NFT_DEC2026_BURST_WINDOW_MS}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_BURST_WINDOW_MS="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Burst window: ${_v}ms"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_BURST_WINDOW_MS="$_old"
+                        log_error "Недопустимое значение (1000..60000)"
+                    fi
+                fi
+                press_any_key ;;
+            4)
+                local _v _old="$NFT_DEC2026_WINDOW_MS"
+                read_line _v "  ${BOLD}Установившееся окно, мс (1000..60000) [${NFT_DEC2026_WINDOW_MS}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_WINDOW_MS="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Window: ${_v}ms"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_WINDOW_MS="$_old"
+                        log_error "Недопустимое значение (1000..60000)"
+                    fi
+                fi
+                press_any_key ;;
+            5)
+                local _v _old="$NFT_DEC2026_IDLE_RESET_MID_MS"
+                read_line _v "  ${BOLD}Пауза мягкого сброса, мс (0 — выкл, до ${NFT_DEC2026_IDLE_RESET_MS}) [${NFT_DEC2026_IDLE_RESET_MID_MS}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_IDLE_RESET_MID_MS="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Idle reset mid: ${_v}ms"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_IDLE_RESET_MID_MS="$_old"
+                        log_error "Недопустимо (0..300000 и строго меньше idle_reset=${NFT_DEC2026_IDLE_RESET_MS})"
+                    fi
+                fi
+                press_any_key ;;
+            6)
+                local _v _old="$NFT_DEC2026_BURST_MID"
+                read_line _v "  ${BOLD}Всплеск после мягкого сброса (1..4, < burst=${NFT_DEC2026_BURST}) [${NFT_DEC2026_BURST_MID}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_BURST_MID="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Burst mid: ${_v}"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_BURST_MID="$_old"
+                        log_error "Недопустимо (1..4 и строго меньше burst=${NFT_DEC2026_BURST} при активном mid-reset)"
+                    fi
+                fi
+                press_any_key ;;
+            7)
+                local _v _old="$NFT_DEC2026_IDLE_RESET_MS"
+                read_line _v "  ${BOLD}Полный сброс, мс (5000..600000, > mid=${NFT_DEC2026_IDLE_RESET_MID_MS}) [${NFT_DEC2026_IDLE_RESET_MS}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_IDLE_RESET_MS="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "Idle reset: ${_v}ms"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_IDLE_RESET_MS="$_old"
+                        log_error "Недопустимо (5000..600000 и строго больше idle_reset_mid=${NFT_DEC2026_IDLE_RESET_MID_MS})"
+                    fi
+                fi
+                press_any_key ;;
+            8)
+                echo ""
+                echo -e "  ${BOLD}Режим обработки iOS:${NC}"
+                echo -e "  ${GREEN}[1]${NC} bypass_mss ${DIM}(мимо лимитера + MSS=${NFT_DEC2026_IOS_MSS}, рекомендуется)${NC}"
+                echo -e "  ${CYAN}[2]${NC} bypass     ${DIM}(мимо лимитера без MSS)${NC}"
+                echo -e "  ${YELLOW}[3]${NC} limit      ${DIM}(лимитировать iOS наравне со всеми)${NC}"
+                echo ""
+                local _im; _im=$(read_choice "выбор" "1")
+                case "$_im" in
+                    2) NFT_DEC2026_IOS_MODE="bypass" ;;
+                    3) NFT_DEC2026_IOS_MODE="limit" ;;
+                    *) NFT_DEC2026_IOS_MODE="bypass_mss" ;;
+                esac
+                save_nft_settings
+                log_success "iOS mode: ${NFT_DEC2026_IOS_MODE}"
+                prompt_apply_nft_rules
+                press_any_key ;;
+            9)
+                local _v _old="$NFT_DEC2026_IOS_MSS"
+                read_line _v "  ${BOLD}MSS для iOS, байт (64..1460) [${NFT_DEC2026_IOS_MSS}]:${NC} "
+                if [ -n "$_v" ]; then
+                    NFT_DEC2026_IOS_MSS="$_v"
+                    if nft_dec2026_validate; then
+                        save_nft_settings; log_success "iOS MSS: ${_v}"; prompt_apply_nft_rules
+                    else
+                        NFT_DEC2026_IOS_MSS="$_old"
+                        log_error "Недопустимое значение (64..1460)"
+                    fi
+                fi
+                press_any_key ;;
+            10)
+                echo ""
+                echo -e "  ${BOLD}Метод определения iOS:${NC}"
+                echo -e "  ${GREEN}[1]${NC} TCP fingerprint ${DIM}(рекомендуется)${NC}"
+                echo -e "  ${YELLOW}[2]${NC} TTL + Length"
+                echo ""
+                local _dm; _dm=$(read_choice "выбор" "1")
+                case "$_dm" in
+                    2) NFT_DEC2026_IOS_DETECT="ttl" ;;
+                    *) NFT_DEC2026_IOS_DETECT="fingerprint" ;;
+                esac
+                save_nft_settings
+                log_success "iOS detect: ${NFT_DEC2026_IOS_DETECT}"
+                prompt_apply_nft_rules
+                press_any_key ;;
+            11) tui_nft_ip_settings ;;
+            12)
+                local _yn; read_line _yn "  ${BOLD}Сбросить все параметры Smart Limiter December 2026 к дефолтным? [Y/n]:${NC} "
+                if [[ ! "$_yn" =~ ^[nN] ]]; then
+                    apply_nft_preset smart_dec2026
+                    prompt_apply_nft_rules
+                fi
+                press_any_key ;;
+            0|"") return ;;
+        esac
+    done
 }
 
 # ── Настройки Smart By-MEKO ───────────────────────────────────
@@ -607,11 +831,11 @@ tui_nft_other_action_menu() {
     press_any_key
 }
 
-# ── Оптимизация By-MEKO меню ──────────────────────────────────
+# ── Базовая сетевая оптимизация — меню ────────────────────────
 tui_meko_opt_menu() {
     while true; do
         clear_screen
-        draw_header "ОПТИМИЗАЦИЯ СИСТЕМЫ BY-MEKO"
+        draw_header "БАЗОВАЯ СЕТЕВАЯ ОПТИМИЗАЦИЯ"
         echo ""
         echo -e "  Статус: $(meko_opt_status)"
         echo ""
@@ -763,24 +987,30 @@ tui_ios2_menu() {
     done
 }
 
-# ── Устаревшие настройки (iOS фиксы) ─────────────────────────
+# ── Устаревшие настройки (Smart By-MEKO, iOS фиксы) ──────────
 tui_nft_legacy_menu() {
     while true; do
         clear_screen
         draw_header "УСТАРЕВШИЕ НАСТРОЙКИ"
         echo ""
         echo -e "  ${DIM}Эти настройки сохранены для обратной совместимости.${NC}"
-        echo -e "  ${DIM}При использовании Smart By-MEKO или Zapret2 fix они не нужны.${NC}"
+        echo -e "  ${DIM}Рекомендуемые режимы: Smart Limiter December 2026 или Zapret2 fix.${NC}"
         echo ""
-        echo -e "  ${CYAN}[1]${NC}  iOS Fix v1 — TCP keepalive"
-        echo -e "  ${CYAN}[2]${NC}  iOS Fix v2 — MSS + redirect"
+        echo -e "  ${CYAN}[1]${NC}  Smart By-MEKO            ${DIM}(включить старый SYN limiter)${NC}"
+        echo -e "  ${CYAN}[2]${NC}  Настройки Smart By-MEKO"
+        echo -e "  ${CYAN}[3]${NC}  iOS Fix v1 — TCP keepalive"
+        echo -e "  ${CYAN}[4]${NC}  iOS Fix v2 — MSS + redirect"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
-            1) tui_ios1_menu ;;
-            2) tui_ios2_menu ;;
+            1)
+                if ! offer_disable_zapret2 "Smart By-MEKO"; then press_any_key; continue; fi
+                enable_smart_mode; press_any_key ;;
+            2) tui_nft_smart_settings_menu ;;
+            3) tui_ios1_menu ;;
+            4) tui_ios2_menu ;;
             0|"") return ;;
         esac
     done
@@ -792,6 +1022,7 @@ tui_nft_legacy_menu() {
 
 _tui_zapret2_profile_label() {
     case "${1:-$ZAPRET2_PROFILE}" in
+        v5) echo "v5 (для WEB)" ;;
         v4) echo "v4 (экспериментальный)" ;;
         v3) echo "v3 (ios+all)" ;;
         v2) echo "v2" ;;
@@ -806,21 +1037,24 @@ tui_zapret2_profile_menu() {
         echo ""
         echo -e "  Текущий профиль: ${BOLD}$(_tui_zapret2_profile_label)${NC}"
         echo ""
-        local _m1="" _m2="" _m3="" _m4=""
+        local _m1="" _m2="" _m3="" _m4="" _m5=""
         case "$ZAPRET2_PROFILE" in
             v3) _m1=" ${GREEN}[активен]${NC}" ;;
             v4) _m2=" ${GREEN}[активен]${NC}" ;;
             v2) _m3=" ${GREEN}[активен]${NC}" ;;
             v1) _m4=" ${GREEN}[активен]${NC}" ;;
+            v5) _m5=" ${GREEN}[активен]${NC}" ;;
         esac
         echo -e "  ${CYAN}[1]${NC} Zapret2 v3 (ios+all)${_m1}"
-        echo -e "      ${DIM}Рекомендуемый: PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
+        echo -e "      ${DIM}Рекомендуемый для MTProto: PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
         echo -e "  ${CYAN}[2]${NC} Zapret2 v4 (экспериментальный)${_m2}"
         echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, sh=${ZAPRET2_V4_SPLIT})${NC}"
         echo -e "  ${CYAN}[3]${NC} Zapret2 v2${_m3}"
         echo -e "      ${DIM}Адаптивное окно + дробление ClientHello (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN})${NC}"
         echo -e "  ${CYAN}[4]${NC} Zapret2 v1${_m4}"
         echo -e "      ${DIM}Классический split + ручной win ACK (split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK})${NC}"
+        echo -e "  ${CYAN}[5]${NC} Zapret2 v5 (безопасный лимитер — рекомендуется для WEB)${_m5}"
+        echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello для iOS (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC} Назад"
         echo ""
@@ -830,6 +1064,7 @@ tui_zapret2_profile_menu() {
             2) zapret2_v4_command on; load_nft_settings; press_any_key ;;
             3) zapret2_v2_command on; load_nft_settings; press_any_key ;;
             4) zapret2_v2_command off; load_nft_settings; press_any_key ;;
+            5) zapret2_v5_command on; load_nft_settings; press_any_key ;;
             0|"") return ;;
         esac
     done
@@ -862,6 +1097,115 @@ _tui_z2_read_int() {
         return 1
     fi
     printf -v "$_var" '%s' "$_val"
+}
+
+_tui_zapret2_v5_params_menu() {
+    local _b="$ZAPRET2_V5_BURST" _bw="$ZAPRET2_V5_BURST_WINDOW" _w="$ZAPRET2_V5_WINDOW"
+    local _irm="$ZAPRET2_V5_IDLE_RESET_MID" _bm="$ZAPRET2_V5_BURST_MID" _ir="$ZAPRET2_V5_IDLE_RESET"
+    local _chop="$ZAPRET2_V5_SH_CHOP" _limit="$ZAPRET2_V5_SH_LIMIT" _other="$ZAPRET2_V5_OTHER_FRAGMENT"
+    local _in="$ZAPRET2_V5_IN_BYTES" _out="$ZAPRET2_V5_OUT_BYTES"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_b" != "$ZAPRET2_V5_BURST" ] || [ "$_bw" != "$ZAPRET2_V5_BURST_WINDOW" ] ||
+           [ "$_w" != "$ZAPRET2_V5_WINDOW" ] || [ "$_irm" != "$ZAPRET2_V5_IDLE_RESET_MID" ] ||
+           [ "$_bm" != "$ZAPRET2_V5_BURST_MID" ] || [ "$_ir" != "$ZAPRET2_V5_IDLE_RESET" ] ||
+           [ "$_chop" != "$ZAPRET2_V5_SH_CHOP" ] || [ "$_limit" != "$ZAPRET2_V5_SH_LIMIT" ] ||
+           [ "$_other" != "$ZAPRET2_V5_OTHER_FRAGMENT" ] ||
+           [ "$_in" != "$ZAPRET2_V5_IN_BYTES" ] || [ "$_out" != "$ZAPRET2_V5_OUT_BYTES" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V5 (ДЛЯ WEB)"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [12] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Рекомендуется для WEB Proxy (мало коннектов, без зажима TCP-окна). Выберите параметр или [12].${NC}"
+        fi
+        if [ "$_bm" -gt "$_b" ]; then
+            echo -e "  ${YELLOW}⚠ Промежуточный burst (${_bm}) не может быть больше стартового (${_b}).${NC}"
+        fi
+        if [ "$_ir" -lt "$_irm" ]; then
+            echo -e "  ${YELLOW}⚠ Полный сброс (${_ir} мс) должен быть не меньше промежуточного (${_irm} мс).${NC}"
+        fi
+        echo ""
+        echo -e "  ${CYAN}[1]${NC}  Стартовый всплеск (burst)     [${_b}]${DIM}  1–4 SYN${NC}$(_tui_z2_changed_mark "$_b" "$ZAPRET2_V5_BURST")"
+        echo -e "  ${CYAN}[2]${NC}  Пауза после burst             [${_bw}]${DIM}  4000–15000 мс${NC}$(_tui_z2_changed_mark "$_bw" "$ZAPRET2_V5_BURST_WINDOW")"
+        echo -e "  ${CYAN}[3]${NC}  Интервал 1 SYN (window)       [${_w}]${DIM}  4000–12000 мс${NC}$(_tui_z2_changed_mark "$_w" "$ZAPRET2_V5_WINDOW")"
+        echo -e "  ${CYAN}[4]${NC}  Промежуточный сброс (mid)     [${_irm}]${DIM}  0 или 15000–60000 мс${NC}$(_tui_z2_changed_mark "$_irm" "$ZAPRET2_V5_IDLE_RESET_MID")"
+        echo -e "  ${CYAN}[5]${NC}  Всплеск после mid (burst_mid) [${_bm}]${DIM}  1–${_b} SYN${NC}$(_tui_z2_changed_mark "$_bm" "$ZAPRET2_V5_BURST_MID")"
+        echo -e "  ${CYAN}[6]${NC}  Полный сброс (idle_reset)     [${_ir}]${DIM}  20000–120000 мс${NC}$(_tui_z2_changed_mark "$_ir" "$ZAPRET2_V5_IDLE_RESET")"
+        echo -e "  ${CYAN}[7]${NC}  Фрагмент ServerHello (sh_chop)[${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V5_SH_CHOP")"
+        echo -e "  ${CYAN}[8]${NC}  Предел нарезки (sh_limit)     [${_limit}]${DIM}  512–65535 байт${NC}$(_tui_z2_changed_mark "$_limit" "$ZAPRET2_V5_SH_LIMIT")"
+        echo -e "  ${CYAN}[9]${NC}  Нарезка ServerHello остальным [${_other}]${DIM}  off — только iOS, on — всем${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V5_OTHER_FRAGMENT")"
+        echo -e "  ${CYAN}[10]${NC} Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V5_IN_BYTES")"
+        echo -e "  ${CYAN}[11]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V5_OUT_BYTES")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[12]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[12] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0]  Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1)
+                if _tui_z2_read_int _b "Стартовый всплеск (burst), SYN" 1 4; then
+                    [ "$_bm" -le "$_b" ] || _bm="$_b"
+                else
+                    press_any_key
+                fi ;;
+            2) _tui_z2_read_int _bw "Пауза после burst, мс" 4000 15000 || press_any_key ;;
+            3) _tui_z2_read_int _w "Интервал одиночных SYN (window), мс" 4000 12000 || press_any_key ;;
+            4) _tui_z2_read_int _irm "Промежуточный сброс (idle_reset_mid), мс (0 — выкл)" 15000 60000 true || press_any_key ;;
+            5) _tui_z2_read_int _bm "Всплеск после промежуточного сброса (burst_mid), SYN" 1 "$_b" || press_any_key ;;
+            6) _tui_z2_read_int _ir "Полный сброс (idle_reset), мс" 20000 120000 || press_any_key ;;
+            7) _tui_z2_read_int _chop "Фрагмент ServerHello (sh_chop), байт (0 — выкл)" 32 1460 true || press_any_key ;;
+            8) _tui_z2_read_int _limit "Предел нарезки (sh_limit), байт" 512 65535 || press_any_key ;;
+            9) if [ "$_other" = on ]; then _other=off; else _other=on; fi ;;
+            10) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            11) _tui_z2_read_int _out "Бюджет сервер → клиент, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            12|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            if zapret2_v5_command set "$_b" "$_bw" "$_w" "$_irm" "$_bm" "$_ir" "$_chop" "$_limit" "$_other" "$_in" "$_out"; then
+                load_nft_settings
+                _b="$ZAPRET2_V5_BURST" _bw="$ZAPRET2_V5_BURST_WINDOW" _w="$ZAPRET2_V5_WINDOW"
+                _irm="$ZAPRET2_V5_IDLE_RESET_MID" _bm="$ZAPRET2_V5_BURST_MID" _ir="$ZAPRET2_V5_IDLE_RESET"
+                _chop="$ZAPRET2_V5_SH_CHOP" _limit="$ZAPRET2_V5_SH_LIMIT" _other="$ZAPRET2_V5_OTHER_FRAGMENT"
+                _in="$ZAPRET2_V5_IN_BYTES" _out="$ZAPRET2_V5_OUT_BYTES"
+                press_any_key
+                { [ "$_choice" = "0" ] || [ -z "$_choice" ]; } && return 0
+            else
+                load_nft_settings
+                press_any_key
+            fi
+        fi
+    done
 }
 
 _tui_zapret2_v4_params_menu() {
@@ -1202,6 +1546,7 @@ _tui_zapret2_v1_params_menu() {
 
 tui_zapret2_profile_params() {
     case "$ZAPRET2_PROFILE" in
+        v5) _tui_zapret2_v5_params_menu ;;
         v4) _tui_zapret2_v4_params_menu ;;
         v3) _tui_zapret2_v3_params_menu ;;
         v2) _tui_zapret2_v2_params_menu ;;
@@ -1214,6 +1559,7 @@ tui_zapret2_reset_defaults() {
     echo -e "  ${BOLD}Сброс параметров Zapret2 к значениям по умолчанию:${NC}"
     echo -e "    v3: окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
     echo -e "    v4: hold ${ZAPRET2_DEFAULT_V4_WIN}  ACK ${ZAPRET2_DEFAULT_V4_ACK_WIN}  sh ${ZAPRET2_DEFAULT_V4_SPLIT}/${ZAPRET2_DEFAULT_V4_RELEASE}  PAWS ${ZAPRET2_DEFAULT_V4_TOTAL_MIN}–${ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
+    echo -e "    v5: burst ${ZAPRET2_DEFAULT_V5_BURST}  пауза ${ZAPRET2_DEFAULT_V5_BURST_WINDOW}/${ZAPRET2_DEFAULT_V5_WINDOW}мс  сброс ${ZAPRET2_DEFAULT_V5_IDLE_RESET_MID}/${ZAPRET2_DEFAULT_V5_IDLE_RESET}мс  sh ${ZAPRET2_DEFAULT_V5_SH_CHOP}/${ZAPRET2_DEFAULT_V5_SH_LIMIT}"
     echo -e "    v2: win ${ZAPRET2_DEFAULT_V2_WIN}  len ${ZAPRET2_DEFAULT_V2_LEN}  порог ${ZAPRET2_DEFAULT_V2_RELEASE}"
     echo -e "    v1: split ${ZAPRET2_DEFAULT_SPLIT_LEN}  win ${ZAPRET2_DEFAULT_WIN_SYNACK}/${ZAPRET2_DEFAULT_WIN_ACK}  NFQUEUE ${ZAPRET2_DEFAULT_QNUM}"
     echo ""
@@ -1242,6 +1588,14 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN" ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
     ZAPRET2_V4_PREV_PROFILE=v3
     ZAPRET2_V4_IOS=split ZAPRET2_V4_IOS_MSS=92
+    ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST" ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
+    ZAPRET2_V5_WINDOW="$ZAPRET2_DEFAULT_V5_WINDOW" ZAPRET2_V5_IDLE_RESET_MID="$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID"
+    ZAPRET2_V5_BURST_MID="$ZAPRET2_DEFAULT_V5_BURST_MID" ZAPRET2_V5_IDLE_RESET="$ZAPRET2_DEFAULT_V5_IDLE_RESET"
+    ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP" ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
+    ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
+    ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES" ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
+    ZAPRET2_V5_PREV_PROFILE=v3
+    ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
     ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
     ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
     ZAPRET2_FWMARK="$ZAPRET2_DEFAULT_FWMARK"
@@ -1260,6 +1614,7 @@ tui_zapret2_menu() {
     while true; do
         local _current_ios="$ZAPRET2_IOS" _current_mss="$ZAPRET2_IOS_MSS"
         [ "$ZAPRET2_PROFILE" != v4 ] || { _current_ios="$ZAPRET2_V4_IOS"; _current_mss="$ZAPRET2_V4_IOS_MSS"; }
+        [ "$ZAPRET2_PROFILE" != v5 ] || { _current_ios="$ZAPRET2_V5_IOS"; _current_mss="$ZAPRET2_V5_SH_CHOP"; }
         clear_screen
         draw_header "ZAPRET2 MTPROTO FIX"
         echo ""
@@ -1282,13 +1637,14 @@ tui_zapret2_menu() {
 
         local _params_line=""
         case "$ZAPRET2_PROFILE" in
+            v5) _params_line="burst=${ZAPRET2_V5_BURST}, пауза=${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW}мс, сброс=${ZAPRET2_V5_IDLE_RESET_MID}/${ZAPRET2_V5_IDLE_RESET}мс (mid=${ZAPRET2_V5_BURST_MID}), sh=${ZAPRET2_V5_SH_CHOP}/${ZAPRET2_V5_SH_LIMIT} (ост.=${ZAPRET2_V5_OTHER_FRAGMENT}), бюджет=${ZAPRET2_V5_IN_BYTES}/${ZAPRET2_V5_OUT_BYTES}" ;;
             v4) _params_line="hold=${ZAPRET2_V4_WIN}, ACK=${ZAPRET2_V4_ACK_WIN}, sh=${ZAPRET2_V4_SPLIT}/${ZAPRET2_V4_RELEASE}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, бюджет=${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES}" ;;
             v3) _params_line="окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP}, бюджет=${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}" ;;
             v2) _params_line="win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN}, порог=${ZAPRET2_V2_RELEASE}" ;;
             *)  _params_line="split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}, out=${ZAPRET2_OUT_RANGE}" ;;
         esac
         echo -e "  Параметры: ${DIM}${_params_line}${NC}"
-        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && echo " (MSS ${_current_mss})")${NC}"
+        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v5 ] && echo " (MSS ${_current_mss})")${NC}"
         if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
             echo -e "  Debug:     ${YELLOW}включён${NC} ${DIM}(${ZAPRET2_DEBUG_LOG})${NC}"
         fi
@@ -1300,7 +1656,7 @@ tui_zapret2_menu() {
         echo -e "  ${DIM}── Профиль и настройки ──────────────────────────${NC}"
         echo -e "  ${CYAN}[1]${NC}  Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
         echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
-        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
             echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
         else
             echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
@@ -1339,14 +1695,18 @@ tui_zapret2_menu() {
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3 ]; then
                     echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
+                elif [ "$ZAPRET2_PROFILE" = v5 ]; then
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — мимо лимитера, только нарезка ServerHello; normal — через общий лимитер.${NC}"
                 else
                     echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
                 fi
                 read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${_current_ios}]: "
-                if [ "$ZAPRET2_PROFILE" != v3 ]; then
+                if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v5 ]; then
                     read_line _mss "  MSS для iOS, байт [${_current_mss}]: "
                 fi
-                zapret2_ios_command set "${_ios:-$_current_ios}" "${_mss:-$_current_mss}"
+                local _send_mss="${_mss:-$_current_mss}"
+                [ "$ZAPRET2_PROFILE" != v5 ] || _send_mss="$ZAPRET2_V5_IOS_MSS"
+                zapret2_ios_command set "${_ios:-$_current_ios}" "$_send_mss"
                 load_nft_settings
                 press_any_key ;;
             4) tui_zapret2_exclude_menu ;;

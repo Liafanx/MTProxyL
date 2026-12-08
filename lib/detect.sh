@@ -2100,7 +2100,7 @@ run_reanimator_installer() {
         echo -e "  ${BOLD}Нужны только оптимизация и фиксы?${NC}"
         echo -e "  ${DIM}Если прокси у вас свой — другая реализация MTProto или${NC}"
         echo -e "  ${DIM}вообще другой сервис — MTProxyL может работать как набор${NC}"
-        echo -e "  ${DIM}host-фиксов: zapret2, SYN-лимитер, оптимизация By-MEKO,${NC}"
+        echo -e "  ${DIM}host-фиксов: zapret2, SYN-лимитер, базовая сетевая оптимизация,${NC}"
         echo -e "  ${DIM}гео-блокировка, дополнения. Конфиг и домен не спросим,${NC}"
         echo -e "  ${DIM}про отсутствие telemt больше не напомним.${NC}"
         local _tools_yn; read_line _tools_yn "  ${BOLD}Включить режим «только оптимизация»? [y/N]:${NC} "

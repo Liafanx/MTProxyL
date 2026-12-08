@@ -49,6 +49,18 @@ type Zapret2Status struct {
 	V4TotalMin string `json:"v4_total_min,omitempty"`
 	V4TotalMax string `json:"v4_total_max,omitempty"`
 
+	V5Burst         string `json:"v5_burst,omitempty"`
+	V5BurstWindow   string `json:"v5_burst_window,omitempty"`
+	V5Window        string `json:"v5_window,omitempty"`
+	V5IdleResetMid  string `json:"v5_idle_reset_mid,omitempty"`
+	V5BurstMid      string `json:"v5_burst_mid,omitempty"`
+	V5IdleReset     string `json:"v5_idle_reset,omitempty"`
+	V5ShChop        string `json:"v5_sh_chop,omitempty"`
+	V5ShLimit       string `json:"v5_sh_limit,omitempty"`
+	V5OtherFragment string `json:"v5_other_fragment,omitempty"`
+	V5InBytes       string `json:"v5_in_bytes,omitempty"`
+	V5OutBytes      string `json:"v5_out_bytes,omitempty"`
+
 	Applied       bool   `json:"applied"`
 	ServiceActive bool   `json:"service_active"`
 	Profile       string `json:"profile,omitempty"`
@@ -145,6 +157,7 @@ const (
 	NftRemove       NftAction = "remove"
 	NftService      NftAction = "service"
 	NftSmart        NftAction = "smart"
+	NftSmartDec2026 NftAction = "smart-dec2026"
 	NftIos1On       NftAction = "ios1"
 	NftIos1Off      NftAction = "ios1-off"
 	NftIos2On       NftAction = "ios2"
@@ -160,7 +173,7 @@ const (
 // nftActions is the allowlist of subcommands the panel may invoke. A map keeps
 // an arbitrary string from ever reaching the CLI.
 var nftActions = map[NftAction]bool{
-	NftApply: true, NftRemove: true, NftService: true, NftSmart: true,
+	NftApply: true, NftRemove: true, NftService: true, NftSmart: true, NftSmartDec2026: true,
 	NftIos1On: true, NftIos1Off: true, NftIos2On: true, NftIos2Off: true,
 	Zapret2Install: true, Zapret2Start: true, Zapret2Stop: true,
 	Zapret2Remove: true, Zapret2Wscale: true, NftDropCounters: true,
@@ -180,9 +193,9 @@ func (c *Client) RunNftAction(ctx context.Context, a NftAction) (string, error) 
 	return stripANSI(out), err
 }
 
-// NftPreset switches the limiter between classic and smart.
+// NftPreset switches the limiter preset (classic, smart or smart_dec2026).
 func (c *Client) NftPreset(ctx context.Context, preset string) (string, error) {
-	if preset != "classic" && preset != "smart" {
+	if preset != "classic" && preset != "smart" && preset != "smart_dec2026" {
 		return "", fmt.Errorf("unknown preset %q", preset)
 	}
 	out, err := c.run(ctx, "nft", "preset", preset)

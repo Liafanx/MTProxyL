@@ -1507,13 +1507,30 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
 			return
 		}
-		if req.Preset != "classic" && req.Preset != "smart" {
-			writeError(w, http.StatusBadRequest, "invalid_preset", "Режим: classic или smart")
+		if req.Preset != "classic" && req.Preset != "smart" && req.Preset != "smart_dec2026" {
+			writeError(w, http.StatusBadRequest, "invalid_preset", "Режим: classic, smart или smart_dec2026")
 			return
 		}
 		preset := req.Preset
 		started := runner.Start("nft:preset:"+preset, func(ctx context.Context) (string, error) {
-			return client.NftPreset(ctx, preset)
+			out, err := client.NftPreset(ctx, preset)
+			if err != nil {
+				return out, err
+			}
+			// При сбросе дефолтов активного Smart Limiter December 2026 сразу переприменяем правила.
+			if preset == "smart_dec2026" {
+				if st, stErr := client.NftStatus(ctx); stErr == nil &&
+					st.Nft.Mode == "smart_dec2026" &&
+					(st.Nft.Enabled || st.Nft.ServiceActive) &&
+					!st.Zapret2.ServiceActive {
+					applyOut, applyErr := client.RunNftAction(ctx, mtproxylctl.NftApply)
+					if applyOut != "" {
+						out = out + "\n" + applyOut
+					}
+					return out, applyErr
+				}
+			}
+			return out, nil
 		})
 		if !started {
 			writeError(w, http.StatusConflict, "operation_busy",

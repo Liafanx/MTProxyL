@@ -81,7 +81,7 @@ _tui_web_carrier_main_menu() {
     web_is_mtdd && WEB_CARRIER_ALL="websocket https"
     echo ""
     echo -e "  ${BOLD}Основной carrier${NC}"
-    echo -e "  ${DIM}Им пользуются клиенты без перебора, и он же — последний запасной.${NC}"
+    echo -e "  ${DIM}Клиент пробует его первым. При выключенном переборе работает только он.${NC}"
     echo ""
     local _i=1 _c
     for _c in $WEB_CARRIER_ALL; do
@@ -109,17 +109,17 @@ _tui_web_carrier_menu() {
         echo -e "  Порядок    $(web_carriers_chain)"
         web_engine_supports_carriers || echo -e "  ${YELLOW}Перебор работает с telemt ${WEB_CARRIERS_MIN_ENGINE_VERSION}+, сейчас $(web_engine_version)${NC}"
         echo ""
-        echo -e "  ${DIM}Клиент с перебором пробует carrier по очереди до первого рабочего,${NC}"
-        echo -e "  ${DIM}остальные (и iOS) сразу берут основной.${NC}"
+        echo -e "  ${DIM}Клиент с перебором пробует сначала основной, затем запасные по порядку.${NC}"
+        echo -e "  ${DIM}Клиенты без перебора (и iOS) берут последний в цепочке (лучше ставить https в конец).${NC}"
         echo ""
         local _i=1 _c _on _pos _list
         _list=$(web_carriers_effective)
         for _c in $WEB_CARRIER_ALL; do
             if [ "$_c" = "${WEB_CARRIER:-websocket}" ]; then
-                _on="${DIM}основной${NC}"
+                _on="${DIM}основной (#1)${NC}"
             else
                 _pos=$(tr ',' '\n' <<< "$_list" | grep -nx -- "$_c" | cut -d: -f1)
-                [ -n "$_pos" ] && _on="${GREEN}в переборе #${_pos}${NC}" || _on="${DIM}выключен${NC}"
+                [ -n "$_pos" ] && _on="${GREEN}запасной (#$(( _pos + 1 )))${NC}" || _on="${DIM}выключен${NC}"
             fi
             echo -e "  ${CYAN}[${_i}]${NC}  $(printf '%-16s' "$_c") ${_on}"
             _i=$((_i + 1))
