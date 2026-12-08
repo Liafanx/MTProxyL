@@ -5255,7 +5255,7 @@ zapret2_cleanup_failed_install() {
 }
 
 zapret2_start_existing() {
-    if [ "${ZAPRET2_APPLIED:-false}" != "true" ] || [ ! -x "$ZAPRET2_BIN" ]; then
+    if [ ! -x "$ZAPRET2_BIN" ]; then
         log_error "Zapret2 не установлен — используйте [1] Установить"
         return 1
     fi
@@ -5301,11 +5301,15 @@ zapret2_start_existing() {
     systemctl restart "$ZAPRET2_SERVICE" 2>/dev/null || true
     sleep 1
     if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null; then
+        ZAPRET2_APPLIED="true"
         ZAPRET2_SERVICE_ENABLED="true"
         save_nft_settings
         log_success "zapret2 запущен"
     else
         nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+        ZAPRET2_APPLIED="false"
+        ZAPRET2_SERVICE_ENABLED="false"
+        save_nft_settings
         log_error "zapret2 не запустился"
         journalctl -u "$ZAPRET2_SERVICE" -n 10 --no-pager 2>/dev/null || true
         # Симметрично откату в enable_smart_mode: если zapret2 не поднялся,
