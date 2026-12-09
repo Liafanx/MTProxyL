@@ -530,7 +530,7 @@ cli_main() {
                     echo -e "  ${BOLD}NFT SYN Limiter:${NC}"
                     echo -e "    ${GREEN}nft apply${NC}        Применить правила"
                     echo -e "    ${GREEN}nft remove${NC}       Удалить правила"
-                    echo -e "    ${GREEN}nft smart-dec2026${NC} Smart Limiter December 2026 (чистый nftables, рекомендуется для WEB)"
+                    echo -e "    ${GREEN}nft smart-dec2026${NC} Smart Limiter December 2026 (чистый nftables, нормально работает только с WEB)"
                     echo -e "    ${GREEN}nft smart${NC}        Smart By-MEKO (устаревший)"
                     echo -e "    ${GREEN}nft preset${NC} X     Режим лимитера (smart_dec2026/classic/smart)"
                     echo -e "    ${GREEN}nft service${NC}      Установить службу"

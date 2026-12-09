@@ -1529,7 +1529,7 @@ enable_smart_dec2026_mode() {
     echo -e "  ${DIM}  • Первые ${NFT_DEC2026_BURST} SYN без задержки, пауза ${NFT_DEC2026_BURST_WINDOW_MS}ms, далее 1 SYN / ${NFT_DEC2026_WINDOW_MS}ms${NC}"
     echo -e "  ${DIM}  • Ступенчатый сброс: ${NFT_DEC2026_BURST_MID} SYN после ${NFT_DEC2026_IDLE_RESET_MID_MS}ms тишины, полный после ${NFT_DEC2026_IDLE_RESET_MS}ms${NC}"
     echo -e "  ${DIM}  • iOS (${NFT_DEC2026_IOS_MODE}, MSS ${NFT_DEC2026_IOS_MSS}) — мимо лимитера, без iOS Fix v2${NC}"
-    echo -e "  ${DIM}  • Рекомендуется для WEB Proxy; работает в host-network и Docker bridge${NC}"
+    echo -e "  ${DIM}  • Нормально работает только с WEB Proxy; работает в host-network и Docker bridge${NC}"
     echo ""
 
     if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then

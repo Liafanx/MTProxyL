@@ -32,7 +32,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                   <Button variant={profile === 'v5' ? 'default' : 'outline'}
                     aria-pressed={profile === 'v5'} disabled={busy || profile === 'v5'}
                     onClick={() => void onChange({ action: 'profile', profile: 'v5' })}>
-                    Zapret2 v5 (для WEB)
+                    Zapret2 v5 (только для WEB)
                   </Button>
                 )}
                 {status.v4_win && (
@@ -321,9 +321,9 @@ function V5Options({ status, busy, onChange }: { status: Status; busy: boolean; 
       }
     }}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v5 (безопасный лимитер — рекомендуется для WEB)</legend>
+        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v5 (безопасный лимитер — нормально работает только с WEB)</legend>
         <p className="text-xs text-text-secondary">
-          Не зажимает TCP-окно и не меняет ClientHello. Рекомендуется для WEB Proxy (мало одновременных соединений); для обычного MTProto может создавать очередь на подключении. По умолчанию iOS получает только нарезку ServerHello, остальные устройства — только SYN-лимитер.
+          Не зажимает TCP-окно и не меняет ClientHello. Нормально работает только с WEB Proxy (мало одновременных соединений); на обычном MTProto создаёт задержки при подключении и загрузке медиа. По умолчанию iOS получает только нарезку ServerHello, остальные устройства — только SYN-лимитер.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {fields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}

@@ -218,8 +218,8 @@ export function NftPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Лимитер и защита</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Два основных способа: Zapret2 (v3.1 для MTProto / v5 для WEB) и Smart Limiter December 2026
-          (чистый nftables, рекомендуется для WEB Proxy). Они обрабатывают один и тот же трафик и
+          Два основных способа: Zapret2 (v3.1 — основной / v5 — только с WEB) и Smart Limiter December 2026
+          (чистый nftables, нормально работает только с WEB Proxy). Они обрабатывают один и тот же трафик и
           мешают друг другу, поэтому работает что-то одно — включение любого снимает второй.
         </p>
       </div>
@@ -324,7 +324,7 @@ export function NftPage() {
 
             <DefenseCard
               title="Smart Limiter December 2026"
-              subtitle="Чистый nftables (6-set state machine) без NFQUEUE: burst 3 → 7.1с → 1 SYN / 6.1с, ступенчатый сброс 32с/66с и iOS bypass + MSS 92. Рекомендуется для WEB Proxy; работает в host-network и Docker bridge."
+              subtitle="Чистый nftables (6-set state machine) без NFQUEUE: burst 3 → 7.1с → 1 SYN / 6.1с, ступенчатый сброс 32с/66с и iOS bypass + MSS 92. Нормально работает только с WEB Proxy; работает в host-network и Docker bridge."
               active={active === 'smart_dec2026'}
               activeLabel="Работает"
               installed

@@ -96,8 +96,8 @@ tui_nft_menu() {
         echo ""
 
         tui_section "Быстрые режимы"
-        echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — рекомендуется для WEB)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v5 для WEB)${NC}"
+        echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
+        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v5 только для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
@@ -191,7 +191,7 @@ tui_nft_presets() {
     echo -e "  ${BOLD}Выберите режим ограничения:${NC}"; echo ""
     echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC}"
     echo -e "      ${DIM}Чистый nftables (6-set state machine): burst 3 → 7.1с → 1 SYN / 6.1с,${NC}"
-    echo -e "      ${DIM}ступенчатый сброс 32с/66с, iOS bypass+MSS 92. Рекомендуется для WEB.${NC}"
+    echo -e "      ${DIM}ступенчатый сброс 32с/66с, iOS bypass+MSS 92. Нормально работает только с WEB.${NC}"
     echo ""
     echo -e "  ${RED}[2]${NC} Classic — 1/second burst 1"
     echo -e "      ${DIM}Каждый IP — не более 1 SYN/сек. DROP при превышении.${NC}"
@@ -1051,7 +1051,7 @@ tui_zapret2_profile_menu() {
         [ "$ZAPRET2_V31_FB" = 1 ] && _fb_tag="вкл"
         echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1 (по умолчанию)${NC}${_m1}"
         echo -e "      ${DIM}Компактный PAWS + без-TS (${ZAPRET2_V31_NOTS}) + fallback (${_fb_tag}) (hold=${ZAPRET2_V31_HOLD}, total=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP})${NC}"
-        echo -e "  ${CYAN}[2]${NC} Zapret2 v5 (безопасный, но медленный — рекомендуется для WEB)${_m2}"
+        echo -e "  ${CYAN}[2]${NC} Zapret2 v5 (безопасный лимитер — нормально работает только с WEB)${_m2}"
         echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
         echo -e "  ${CYAN}[3]${NC} Zapret2 v4 (экспериментальный)${_m3}"
         echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, sh=${ZAPRET2_V4_SPLIT})${NC}"
@@ -1291,7 +1291,7 @@ _tui_zapret2_v5_params_menu() {
         if [ "$_dirty" = true ]; then
             echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [12] чтобы применить.${NC}"
         else
-            echo -e "  ${DIM}Рекомендуется для WEB Proxy (мало коннектов, без зажима TCP-окна). Выберите параметр или [12].${NC}"
+            echo -e "  ${DIM}Нормально работает только с WEB Proxy (мало коннектов, без зажима TCP-окна). Выберите параметр или [12].${NC}"
         fi
         if [ "$_bm" -gt "$_b" ]; then
             echo -e "  ${YELLOW}⚠ Промежуточный burst (${_bm}) не может быть больше стартового (${_b}).${NC}"

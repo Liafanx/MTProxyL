@@ -169,7 +169,7 @@ zapret2_write_v5_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     cat > "$_dst" << 'LUAEOF'
 -- Zapret2 MTProto fix v5 — безопасный SYN-лимитер + нарезка ServerHello (MTProxyL)
--- Рекомендуется для WEB Proxy: без зажима окна и модификации ClientHello.
+-- Нормально работает только с WEB Proxy: без зажима окна и модификации ClientHello.
 local SEQ_SPACE = 4294967296
 
 local ip_state = {}

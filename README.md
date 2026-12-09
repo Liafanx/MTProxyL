@@ -414,7 +414,7 @@ mtproxyl install --help          # полный список аргументо�
 
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
-| `--zapret2` | `yes`, `no`, `v3.1`, `v5`, `v4`, `v3`, `v2`, `v1` | `yes` | Zapret2 MTProto fix — серверный обработчик на уровне TCP-пакетов (по умолчанию профиль `v3.1`; `v5` рекомендуется для WEB Proxy). Заменяет собой SYN-лимитер. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-nots`, `--zapret2-fb`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
+| `--zapret2` | `yes`, `no`, `v3.1`, `v5`, `v4`, `v3`, `v2`, `v1` | `yes` | Zapret2 MTProto fix — серверный обработчик на уровне TCP-пакетов (по умолчанию профиль `v3.1`; `v5` нормально работает только с WEB Proxy). Заменяет собой SYN-лимитер. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-nots`, `--zapret2-fb`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
 | `--syn-limiter` | `meko`, `classic`, `off` | `meko` | NFT SYN-лимитер. Учитывается, только если Zapret2 не ставится. |
 | `--limiter-action` | `icmp`, `reject`, `drop` | `icmp` | Что делать с не-iOS клиентами сверх лимита в режиме `meko`. |
 | `--meko` | `yes`, `no` | `yes` | Базовая сетевая оптимизация: TCP keepalive, BBR, очереди. |
@@ -1297,7 +1297,7 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### Zapret2 MTProto fix *(новое в v1.2.0, рекомендуется)*
 
-Доступны профили v3.1 (по умолчанию), v5, v4, v3, v2 и v1. **Zapret2 v3.1** — основной профиль по умолчанию; все параметры настраиваются через CLI (`mtproxyl nft zapret2-v3.1 status|on|off|set`), TUI-меню и веб-панель. **Zapret2 v5** — безопасный per-IP SYN-лимитер без зажима TCP-окна (рекомендуется для WEB Proxy; на обычном MTProto работает медленнее); **Zapret2 v4** — экспериментальный гибрид v1 + v3; **Zapret2 v3** — профиль ios+all (в v3 и v4 объём служебного потока по умолчанию снижен до 2560 байт). Переключение профилей — `mtproxyl nft zapret2-v3.1 on`, `zapret2-v5 on`, `zapret2-v4 on`, `zapret2-v3 on`, откат — соответствующий `off`.
+Доступны профили v3.1 (по умолчанию), v5, v4, v3, v2 и v1. **Zapret2 v3.1** — основной профиль по умолчанию; все параметры настраиваются через CLI (`mtproxyl nft zapret2-v3.1 status|on|off|set`), TUI-меню и веб-панель. **Zapret2 v5** — безопасный per-IP SYN-лимитер без зажима TCP-окна (нормально работает только с WEB Proxy; на обычном MTProto работает медленнее); **Zapret2 v4** — экспериментальный гибрид v1 + v3; **Zapret2 v3** — профиль ios+all (в v3 и v4 объём служебного потока по умолчанию снижен до 2560 байт). Переключение профилей — `mtproxyl nft zapret2-v3.1 on`, `zapret2-v5 on`, `zapret2-v4 on`, `zapret2-v3 on`, откат — соответствующий `off`.
 
 Для актуальных настроек v4 нужны MTProxyL 1.8.16 и панель 1.4.9 или новее.
 
@@ -1314,7 +1314,7 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### NFT SYN Limiter
 
-**★ Smart Limiter December 2026** *(чистый nftables, рекомендуется для WEB Proxy)*:
+**★ Smart Limiter December 2026** *(чистый nftables, нормально работает только с WEB Proxy)*:
 - 6-set state machine в ядре Linux без NFQUEUE и userspace-нагрузки
 - Первые `3` SYN без задержки, пауза `7.1` с, далее `1 SYN / 6.1` с; ступенчатый сброс (`2` SYN после `32` с тишины, полный после `66` с)
 - iOS по TCP fingerprint (или TTL+Length): пропуск мимо лимитера с `MSS 92` (`bypass_mss` / `bypass` / `limit`)
