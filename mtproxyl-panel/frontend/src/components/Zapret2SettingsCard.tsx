@@ -108,12 +108,12 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
     total: status.v31_total ?? '2560',
     seg: status.v31_seg ?? '1280',
     chop: status.v31_chop ?? '92',
-    sh_limit: status.v31_sh_limit ?? '8192',
-    other_fragment: (status.v31_other_fragment ?? 'on') as 'on' | 'off',
-    nots: (status.v31_nots ?? 'datanoack') as V31Nots,
+    sh_limit: status.v31_sh_limit ?? '2048',
+    other_fragment: (status.v31_other_fragment ?? 'off') as 'on' | 'off',
+    nots: (status.v31_nots ?? 'badsum') as V31Nots,
     shortch: status.v31_shortch ?? '0',
-    in_bytes: status.v31_in_bytes ?? '12288',
-    out_bytes: status.v31_out_bytes ?? '12288',
+    in_bytes: status.v31_in_bytes ?? '4096',
+    out_bytes: status.v31_out_bytes ?? '8192',
     fb: (status.v31_fb ?? '1') === '1' ? '1' : '0',
     fb_fail: status.v31_fb_fail ?? '3',
     fb_stall: status.v31_fb_stall ?? '5000',
@@ -213,7 +213,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1 (по умолчанию)</legend>
         <p className="text-xs text-text-secondary">
-          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (datanoack), обработка iOS и встроенный адаптивный fallback SYN-лимитер по IP.
+          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (badsum), нарезка ServerHello для iOS, многопоточность по IP и встроенный адаптивный fallback SYN-лимитер.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {coreFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
@@ -223,9 +223,10 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
           <label className="block space-y-1.5 text-sm">
             <span>Метод без TCP Timestamps (nots)</span>
             <Select value={values.nots} onChange={(event) => setValues((current) => ({ ...current, nots: event.target.value as V31Nots }))}>
-              <option value="datanoack">datanoack (по умолчанию)</option>
+              <option value="badsum">badsum (по умолчанию)</option>
+              <option value="badack">badack (резервный)</option>
               <option value="badseq">badseq</option>
-              <option value="badack">badack</option>
+              <option value="datanoack">datanoack (устаревший)</option>
               <option value="chop">chop</option>
             </Select>
           </label>

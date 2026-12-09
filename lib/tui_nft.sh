@@ -1155,7 +1155,7 @@ _tui_zapret2_v31_params_menu() {
         echo -e "  ${CYAN}[4]${NC}  Фрагмент ответа (sh)          [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V31_CHOP")"
         echo -e "  ${CYAN}[5]${NC}  Предел нарезки (sh_limit)     [${_shlim}]${DIM}  512–65535 байт${NC}$(_tui_z2_changed_mark "$_shlim" "$ZAPRET2_V31_SH_LIMIT")"
         echo -e "  ${CYAN}[6]${NC}  Нарезка ответа остальным      [${_other}]${DIM}  on / off${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V31_OTHER_FRAGMENT")"
-        echo -e "  ${CYAN}[7]${NC}  Метод без TCP Timestamps      [${_nots}]${DIM}  datanoack / badseq / badack / chop${NC}$(_tui_z2_changed_mark "$_nots" "$ZAPRET2_V31_NOTS")"
+        echo -e "  ${CYAN}[7]${NC}  Метод без TCP Timestamps      [${_nots}]${DIM}  badsum / badack / badseq / datanoack / chop${NC}$(_tui_z2_changed_mark "$_nots" "$ZAPRET2_V31_NOTS")"
         echo -e "  ${CYAN}[8]${NC}  Порог короткого CH (shortch)  [${_shortch}]${DIM}  0 или 100–1000 байт${NC}$(_tui_z2_changed_mark "$_shortch" "$ZAPRET2_V31_SHORTCH")"
         echo -e "  ${CYAN}[9]${NC}  Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V31_IN_BYTES")"
         echo -e "  ${CYAN}[10]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V31_OUT_BYTES")"
@@ -1194,16 +1194,18 @@ _tui_zapret2_v31_params_menu() {
             6) if [ "$_other" = on ]; then _other=off; else _other=on; fi ;;
             7)
                 echo ""
-                echo -e "  ${GREEN}[1]${NC} datanoack ${DIM}(по умолчанию, PSH без ACK)${NC}"
-                echo -e "  ${CYAN}[2]${NC} badseq    ${DIM}(сдвиг sequence)${NC}"
-                echo -e "  ${CYAN}[3]${NC} badack    ${DIM}(сдвиг ack)${NC}"
-                echo -e "  ${CYAN}[4]${NC} chop      ${DIM}(только нарезка ответа)${NC}"
+                echo -e "  ${GREEN}[1]${NC} badsum    ${DIM}(по умолчанию, битая контрольная сумма TCP)${NC}"
+                echo -e "  ${CYAN}[2]${NC} badack    ${DIM}(сдвиг ack +66000, резерв если хостинг чинит badsum)${NC}"
+                echo -e "  ${CYAN}[3]${NC} badseq    ${DIM}(сдвиг sequence)${NC}"
+                echo -e "  ${CYAN}[4]${NC} datanoack ${DIM}(PSH без ACK, устаревший)${NC}"
+                echo -e "  ${CYAN}[5]${NC} chop      ${DIM}(только нарезка ответа)${NC}"
                 local _nm; _nm=$(read_choice "метод" "1")
                 case "$_nm" in
-                    1) _nots=datanoack ;;
-                    2) _nots=badseq ;;
-                    3) _nots=badack ;;
-                    4) _nots=chop ;;
+                    1) _nots=badsum ;;
+                    2) _nots=badack ;;
+                    3) _nots=badseq ;;
+                    4) _nots=datanoack ;;
+                    5) _nots=chop ;;
                 esac ;;
             8) _tui_z2_read_int _shortch "Порог короткого CH (shortch), байт (0 — выкл)" 100 1000 true || press_any_key ;;
             9) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
@@ -1752,8 +1754,9 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
     ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
     ZAPRET2_V3_OTHER_FRAGMENT=on
-    ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_IN_BYTES"
-    ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_OUT_BYTES"
+    ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+    ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
+    ZAPRET2_V31_SCHEMA_REV=1
     ZAPRET2_V31_HOLD="$ZAPRET2_DEFAULT_V31_HOLD"
     ZAPRET2_V31_TOTAL="$ZAPRET2_DEFAULT_V31_TOTAL"
     ZAPRET2_V31_SEG="$ZAPRET2_DEFAULT_V31_SEG"

@@ -66,7 +66,14 @@ ZAPRET2_HOOK=host
 zapret2_v4_command on
 load_nft_settings
 [ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v3.1 ]
-[ "$(zapret2_instance_count)" = 1 ]
+(
+    nproc() { echo 2; }
+    ZAPRET2_INSTANCES=auto
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    [ "$(zapret2_instance_count)" = 2 ]
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    [ "$(zapret2_instance_count)" = 1 ]
+)
 [ -z "$(zapret2_limit_match)" ]
 [ "$(zapret2_v4_bytes_match original)" = 'ct original bytes > 15360' ]
 for ios in normal exclude split; do
@@ -92,7 +99,9 @@ zapret2_v31_command off
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v4 ]
 zapret2_apply_sysctl() { :; }; zapret2_conntrack_acct() { :; }
-ZAPRET2_BIN=/bin/true; PROXY_PORT=14443; ZAPRET2_IOS=exclude
+printf '#!/bin/sh\nexit 42\n' > "$t/fake-nfqws2"
+chmod +x "$t/fake-nfqws2"
+ZAPRET2_BIN="$t/fake-nfqws2"; PROXY_PORT=14443; ZAPRET2_IOS=exclude
 DETECTED_CONTAINER=example-proxy; DETECT_BRIDGE_STRATEGY=precise
 docker() { printf '203.0.113.2\n'; }
 export -f docker
@@ -120,7 +129,12 @@ for hook in host forward; do
             for method in live start; do
                 script="$ZAPRET2_START_SCRIPT"
                 [ "$method" != live ] || script="$recording"
-                unshare -n bash -e -c 'bash -e "$1" >/dev/null; nft -j list table ip MTProtoL' _ "$script" > "$t/$hook-$method.json"
+                unshare -n bash -c '
+                    set -euo pipefail
+                    rc=0; bash -e "$1" >/dev/null || rc=$?
+                    if [ "$2" = live ]; then [ "$rc" -eq 0 ]; else [ "$rc" -eq 42 ]; fi
+                    nft -j list table ip MTProtoL
+                ' _ "$script" "$method" > "$t/$hook-$method.json"
             done
             python3 - "$t/$hook-live.json" "$t/$hook-start.json" <<'PY'
 import json,sys
@@ -146,6 +160,7 @@ PY
 done
 # Ошибка запуска восстанавливает Lua, конфиги нескольких очередей и профиль.
 ZAPRET2_HOOK=host; ZAPRET2_PROFILE=v2; ZAPRET2_INSTANCES=2; ZAPRET2_APPLIED=true
+_ZAPRET2_JHASH_QUEUE_OK=0
 ZAPRET2_V4_IOS=split
 ZAPRET2_BIN=check_config
 check_config() { grep -qxF -- --dry-run "${1#@}"; }

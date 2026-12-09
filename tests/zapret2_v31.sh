@@ -28,12 +28,12 @@ load_nft_settings
 [ "$ZAPRET2_V31_TOTAL" = 2560 ]
 [ "$ZAPRET2_V31_SEG" = 1280 ]
 [ "$ZAPRET2_V31_CHOP" = 92 ]
-[ "$ZAPRET2_V31_SH_LIMIT" = 8192 ]
-[ "$ZAPRET2_V31_OTHER_FRAGMENT" = on ]
-[ "$ZAPRET2_V31_NOTS" = datanoack ]
+[ "$ZAPRET2_V31_SH_LIMIT" = 2048 ]
+[ "$ZAPRET2_V31_OTHER_FRAGMENT" = off ]
+[ "$ZAPRET2_V31_NOTS" = badsum ]
 [ "$ZAPRET2_V31_SHORTCH" = 0 ]
-[ "$ZAPRET2_V31_IN_BYTES" = 12288 ]
-[ "$ZAPRET2_V31_OUT_BYTES" = 12288 ]
+[ "$ZAPRET2_V31_IN_BYTES" = 4096 ]
+[ "$ZAPRET2_V31_OUT_BYTES" = 8192 ]
 [ "$ZAPRET2_V31_FB" = 1 ]
 [ "$ZAPRET2_V31_FB_FAIL" = 3 ]
 [ "$ZAPRET2_V31_FB_STALL" = 5000 ]
@@ -86,10 +86,51 @@ load_nft_settings
 [ "$ZAPRET2_V3_TOTAL" = 55296 ]
 [ "$ZAPRET2_V4_TOTAL_MIN:$ZAPRET2_V4_TOTAL_MAX" = 52224:57344 ]
 
+# 2b. Мягкая миграция прежних заводских дефолтов v3.1 (v1.8.20 -> rev 1).
+cat > "$NFT_CONF" << 'EOF'
+ZAPRET2_PROFILE='v3.1'
+ZAPRET2_V31_NOTS='datanoack'
+ZAPRET2_V31_OTHER_FRAGMENT='on'
+ZAPRET2_V31_SH_LIMIT='8192'
+ZAPRET2_V31_IN_BYTES='12288'
+ZAPRET2_V31_OUT_BYTES='12288'
+EOF
+load_nft_settings
+[ "$ZAPRET2_V31_SCHEMA_REV" = 1 ]
+[ "$_ZAPRET2_V31_MIGRATED" = true ]
+[ "$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES" = "badsum:off:2048:4096:8192" ]
+
+# Ручные значения пользователя на v1.8.20 не перезаписываются.
+cat > "$NFT_CONF" << 'EOF'
+ZAPRET2_PROFILE='v3.1'
+ZAPRET2_V31_NOTS='badseq'
+ZAPRET2_V31_OTHER_FRAGMENT='off'
+ZAPRET2_V31_SH_LIMIT='4096'
+ZAPRET2_V31_IN_BYTES='16384'
+ZAPRET2_V31_OUT_BYTES='24576'
+EOF
+load_nft_settings
+[ "$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES" = "badseq:off:4096:16384:24576" ]
+
+# При ZAPRET2_V31_SCHEMA_REV='1' явный выбор старых значений сохраняется.
+cat > "$NFT_CONF" << 'EOF'
+ZAPRET2_PROFILE='v3.1'
+ZAPRET2_V31_SCHEMA_REV='1'
+ZAPRET2_V31_NOTS='datanoack'
+ZAPRET2_V31_OTHER_FRAGMENT='on'
+ZAPRET2_V31_SH_LIMIT='8192'
+ZAPRET2_V31_IN_BYTES='12288'
+ZAPRET2_V31_OUT_BYTES='12288'
+EOF
+load_nft_settings
+[ "$_ZAPRET2_V31_MIGRATED" = false ]
+[ "$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES" = "datanoack:on:8192:12288:12288" ]
+
 rm -f "$NFT_CONF"
 load_nft_settings
 
 # 3. Валидация v3.1 и сниженный порог PAWS 512 байт.
+zapret2_validate_v31 500 2560 1280 92 2048 off badsum 0 4096 8192 1 3 5000 2000 120000 1800 3 7100 6100 32000 2 66000
 zapret2_validate_v31 500 2560 1280 92 8192 on datanoack 0 12288 12288 1 3 5000 2000 120000 1800 3 7100 6100 32000 2 66000
 zapret2_validate_v31 500 0 1280 0 8192 off badseq 517 0 0 0 1 1000 500 10000 60 2 4000 4000 0 2 20000
 zapret2_validate_v31 500 512 512 32 512 on badack 100 1048576 1048576 1 20 60000 30000 600000 86400 4 15000 12000 60000 4 120000
@@ -108,11 +149,23 @@ zapret2_validate_v3 500 512 92
 zapret2_validate_v4 500 512 92 8192 15360 15360 512 2560
 ! zapret2_validate_v4 500 512 92 8192 15360 15360 511 2560
 
-# 4. Конфиг, Lua, unit-тест Lua и nfqws2 --dry-run.
+# 4. Конфиг, Lua, unit-тест Lua, nfqws2 --dry-run и многопоточность по ядрам.
 ZAPRET2_HOOK=host
-[ "$(zapret2_instance_count)" = 1 ]
 [ -z "$(zapret2_limit_match)" ]
-[ "$(zapret2_v31_bytes_match original)" = 'ct original bytes 0-12288' ]
+[ "$(zapret2_v31_bytes_match original)" = 'ct original bytes 0-4096' ]
+[ "$(zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-8192' ]
+
+# Многопоточность v3.1 при поддержке jhash + откат на 1 без поддержки.
+(
+    nproc() { echo 2; }
+    ZAPRET2_INSTANCES=auto ZAPRET2_QNUM=200
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    [ "$(zapret2_instance_count)" = 2 ]
+    [ "$(zapret2_queue_spec)" = 200-201 ]
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    [ "$(zapret2_instance_count)" = 1 ]
+    [ "$(zapret2_queue_spec)" = 200 ]
+)
 
 zapret2_write_lua "$ZAPRET2_LUA"
 if command -v luajit >/dev/null; then
@@ -124,7 +177,9 @@ fi
 if [ -x /opt/mtproxyl-zapret2/bin/nfqws2 ] && [ -f /opt/mtproxyl-zapret2/lua/zapret-lib.lua ]; then
     cp /opt/mtproxyl-zapret2/lua/zapret-lib.lua "$ZAPRET2_LUA_DIR/zapret-lib.lua"
     zapret2_write_instance_conf 0 443 "$ZAPRET2_CONF" v3.1
-    grep -q 'paws:mode=ts:iosmode=ts:nots=datanoack:fake=ssh:hold=500:shortch=0:holdwin=500:total=2560:seg=1280:' "$ZAPRET2_CONF"
+    grep -q 'paws:mode=ts:iosmode=ts:nots=badsum:fake=ssh:hold=500:shortch=0:holdwin=500:total=2560:seg=1280:' "$ZAPRET2_CONF"
+    grep -q ':shlimit=2048:' "$ZAPRET2_CONF"
+    grep -q ':other_fragment=off' "$ZAPRET2_CONF"
     grep -q ':ios=all:fb=1:' "$ZAPRET2_CONF"
     { printf '%s\n' --dry-run; cat "$ZAPRET2_CONF"; } > "$t/dry.conf"
     /opt/mtproxyl-zapret2/bin/nfqws2 "@$t/dry.conf" >/dev/null
@@ -161,27 +216,107 @@ if command -v jq >/dev/null; then
         and .zapret2.ios == "normal"' <<< "$status_json" >/dev/null
 fi
 
-# 7. Стартовый скрипт NFT и проверка nftables в unshare -n для host и forward.
+# 7. Стартовый скрипт NFT и проверка nftables в unshare -n для host и forward (1q и 2q IP-sticky jhash).
 zapret2_apply_sysctl() { :; }; zapret2_conntrack_acct() { :; }
-ZAPRET2_BIN=/bin/true; PROXY_PORT=14443
+printf '#!/bin/sh\nexit 42\n' > "$t/fake-nfqws2"
+chmod +x "$t/fake-nfqws2"
+ZAPRET2_BIN="$t/fake-nfqws2"; PROXY_PORT=14443
 DETECTED_CONTAINER=example-proxy; DETECT_BRIDGE_STRATEGY=precise
 docker() { printf '203.0.113.2\n'; }
 export -f docker
 for hook in host forward; do
     ZAPRET2_HOOK="$hook"
-    zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
-    bash -n "$ZAPRET2_START_SCRIPT"
-    zapret2_nft_profile_current v3.1
-    if unshare -n true 2>/dev/null; then
-        unshare -n bash -c '
-            set -euo pipefail
-            bash "$1" >/dev/null
-            rules=$(nft list table ip MTProtoL)
-            grep -q "ct original bytes 0-20000" <<< "$rules"
-            grep -q "ct reply bytes 0-24000" <<< "$rules"
-        ' _ "$ZAPRET2_START_SCRIPT"
+    # 1 очередь (без jhash)
+    (
+        _ZAPRET2_JHASH_QUEUE_OK=0
+        zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
+        bash -n "$ZAPRET2_START_SCRIPT"
+        zapret2_nft_profile_current v3.1
+        if unshare -n true 2>/dev/null; then
+            unshare -n bash -c '
+                set -euo pipefail
+                rc=0; bash "$1" >/dev/null || rc=$?
+                [ "$rc" -eq 42 ]
+                rules=$(nft list table ip MTProtoL)
+                grep -q "ct original bytes 0-20000" <<< "$rules"
+                grep -q "ct reply bytes 0-24000" <<< "$rules"
+                grep -q "queue flags bypass to 200" <<< "$rules"
+            ' _ "$ZAPRET2_START_SCRIPT"
+        fi
+    )
+    # 2 очереди (IP-sticky jhash с общим seed 0x5a7e1234)
+    if unshare -n true 2>/dev/null && zapret2_jhash_queue_supported; then
+        (
+            nproc() { echo 2; }
+            ZAPRET2_INSTANCES=auto ZAPRET2_QNUM=200
+            ZAPRET2_V31_IN_BYTES=4096 ZAPRET2_V31_OUT_BYTES=8192
+            zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
+            bash -n "$ZAPRET2_START_SCRIPT"
+            zapret2_nft_profile_current v3.1
+            unshare -n bash -c '
+                set -euo pipefail
+                rc=0; bash "$1" >/dev/null || rc=$?
+                [ "$rc" -eq 42 ]
+                rules=$(nft list table ip MTProtoL)
+                grep -q "ct original bytes 0-4096" <<< "$rules"
+                grep -q "ct reply bytes 0-8192" <<< "$rules"
+                grep -q "jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }" <<< "$rules"
+                grep -q "jhash ip daddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }" <<< "$rules"
+            ' _ "$ZAPRET2_START_SCRIPT"
+        )
     fi
 done
+
+# 7b. Миграция установленного v1.8.20 сервера через zapret2_refresh_if_needed().
+(
+    rm -f "$NFT_CONF" "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}"-*.conf "$ZAPRET2_START_SCRIPT" "$ZAPRET2_LUA"
+    cat > "$NFT_CONF" << 'EOF'
+ZAPRET2_APPLIED='true'
+ZAPRET2_SERVICE_ENABLED='true'
+ZAPRET2_PROFILE='v3.1'
+ZAPRET2_V31_NOTS='datanoack'
+ZAPRET2_V31_OTHER_FRAGMENT='on'
+ZAPRET2_V31_SH_LIMIT='8192'
+ZAPRET2_V31_IN_BYTES='12288'
+ZAPRET2_V31_OUT_BYTES='12288'
+ZAPRET2_INSTANCES='auto'
+ZAPRET2_QNUM='200'
+EOF
+    cat > "$ZAPRET2_START_SCRIPT" << 'EOF'
+#!/bin/bash
+PROFILE=v3.1
+QNUM="200"
+V3_RULES_REV=5
+V3_IN_MATCH="ct original bytes 0-12288"
+V3_OUT_MATCH="ct reply bytes 0-12288"
+EOF
+    ZAPRET2_HOOK=host
+    ZAPRET2_BIN=/bin/true
+    nproc() { echo 2; }
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    systemctl() { [ "$1" = is-active ] && return 0; return 0; }
+    pkill() { :; }; sleep() { :; }
+    zapret2_download_bundle() { return 0; }
+    zapret2_range_in_use() { return 1; }
+    zapret2_apply_nft() { return 0; }
+    zapret2_write_service() { zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"; }
+    load_nft_settings
+    zapret2_refresh_if_needed
+    grep -qx "ZAPRET2_V31_SCHEMA_REV='1'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_NOTS='badsum'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_OTHER_FRAGMENT='off'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_SH_LIMIT='2048'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_IN_BYTES='4096'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_OUT_BYTES='8192'" "$NFT_CONF"
+    grep -qx 'V31_RULES_REV=2' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'QNUM="200-201"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_IN_MATCH="ct original bytes 0-4096"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_OUT_MATCH="ct reply bytes 0-8192"' "$ZAPRET2_START_SCRIPT"
+    [ -f "$ZAPRET2_CONF" ] && [ -f "${ZAPRET2_CONF%.conf}-1.conf" ]
+    grep -q 'nots=badsum' "$ZAPRET2_CONF"
+    grep -q 'shlimit=2048' "$ZAPRET2_CONF"
+    grep -q 'other_fragment=off' "$ZAPRET2_CONF"
+)
 
 # 8. Аргументы установки --zapret2 v3.1 / --zapret2-nots / --zapret2-fb / --zapret2-paws 2.5K.
 _install_args_parse --zapret2 v3.1 --zapret2-paws 2.5K --zapret2-nots badseq --zapret2-fb off

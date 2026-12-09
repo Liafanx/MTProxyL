@@ -115,26 +115,26 @@ func (z Zapret2Change) args() ([]string, error) {
 		}
 		shLimit := z.ShLimit
 		if shLimit == 0 {
-			shLimit = 8192
+			shLimit = 2048
 		}
 		if shLimit < 512 || shLimit > 65535 {
 			return nil, fmt.Errorf("Укажите предел нарезки от 512 до 65535 байт")
 		}
 		other := z.OtherFragment
 		if other == "" {
-			other = "on"
+			other = "off"
 		}
 		if other != "on" && other != "off" {
 			return nil, fmt.Errorf("Нарезка ответа для остальных устройств: on или off")
 		}
 		nots := z.Nots
 		if nots == "" {
-			nots = "datanoack"
+			nots = "badsum"
 		}
 		switch nots {
-		case "datanoack", "badseq", "badack", "chop":
+		case "badsum", "badack", "badseq", "datanoack", "chop":
 		default:
-			return nil, fmt.Errorf("Метод без TCP Timestamps: datanoack, badseq, badack или chop")
+			return nil, fmt.Errorf("Метод без TCP Timestamps: badsum, badack, badseq, datanoack или chop")
 		}
 		if z.Shortch != 0 && (z.Shortch < 100 || z.Shortch > 1000) {
 			return nil, fmt.Errorf("Укажите порог короткого CH 0 или от 100 до 1000 байт")

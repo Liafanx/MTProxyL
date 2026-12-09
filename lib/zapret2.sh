@@ -52,17 +52,47 @@ zapret2_find_free_queue() {
     return 1
 }
 
+# Проверка поддержки IP-sticky jhash в queue to (Linux >= 5.10, nftables >= 0.9.8).
+_ZAPRET2_JHASH_QUEUE_OK=""
+zapret2_jhash_queue_supported() {
+    [ -n "$_ZAPRET2_JHASH_QUEUE_OK" ] && { [ "$_ZAPRET2_JHASH_QUEUE_OK" = 1 ]; return; }
+    local _probe='add table ip _z2_jhash_probe
+add chain ip _z2_jhash_probe prerouting { type filter hook prerouting priority mangle; policy accept; }
+add rule ip _z2_jhash_probe prerouting tcp dport 443 queue flags bypass to jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }'
+    if unshare -n nft -f - <<< "$_probe" >/dev/null 2>&1; then
+        _ZAPRET2_JHASH_QUEUE_OK=1
+        return 0
+    fi
+    # Fallback для сред без unshare (например, LXC): синтаксис nft -c + ядро >= 5.10.
+    if nft -c -f - <<< "$_probe" >/dev/null 2>&1; then
+        local _kver _maj _min
+        _kver=$(uname -r 2>/dev/null || echo "0.0")
+        _maj="${_kver%%.*}"; _min="${_kver#*.}"; _min="${_min%%[^0-9]*}"
+        if [[ "$_maj" =~ ^[0-9]+$ ]] && [[ "$_min" =~ ^[0-9]+$ ]] &&
+           { [ "$_maj" -gt 5 ] || { [ "$_maj" -eq 5 ] && [ "$_min" -ge 10 ]; }; }; then
+            _ZAPRET2_JHASH_QUEUE_OK=1
+            return 0
+        fi
+    fi
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    return 1
+}
+
 # Число экземпляров nfqws2 из ZAPRET2_INSTANCES.
 zapret2_instance_count() {
-    { [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ]; } && { echo 1; return 0; }
     local _n="${ZAPRET2_INSTANCES:-auto}"
     if [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ]; then
         [ "$_n" -le 16 ] || _n=16
-        echo "$_n"; return 0
+    else
+        _n=$(nproc 2>/dev/null || echo 1)
+        [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ] || _n=1
+        [ "$_n" -le 8 ] || _n=8
     fi
-    _n=$(nproc 2>/dev/null || echo 1)
-    [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ] || _n=1
-    [ "$_n" -le 8 ] || _n=8
+    if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
+        if [ "$_n" -gt 1 ] && ! zapret2_jhash_queue_supported; then
+            echo 1; return 0
+        fi
+    fi
     echo "$_n"
 }
 
@@ -93,23 +123,41 @@ zapret2_v3_bytes_match() {
 }
 
 zapret2_v31_bytes_match() {
-    local _direction="$1" _limit
+    local _direction="$1" _limit _def
     case "$_direction" in
-        original) _limit="${ZAPRET2_V31_IN_BYTES:-$ZAPRET2_DEFAULT_V31_IN_BYTES}" ;;
-        reply) _limit="${ZAPRET2_V31_OUT_BYTES:-$ZAPRET2_DEFAULT_V31_OUT_BYTES}" ;;
+        original) _def="$ZAPRET2_DEFAULT_V31_IN_BYTES"; _limit="${ZAPRET2_V31_IN_BYTES:-$_def}" ;;
+        reply)    _def="$ZAPRET2_DEFAULT_V31_OUT_BYTES"; _limit="${ZAPRET2_V31_OUT_BYTES:-$_def}" ;;
         *) return 1 ;;
     esac
-    zapret2_validate_v3_bytes "$_limit" || _limit="$ZAPRET2_DEFAULT_V31_IN_BYTES"
+    zapret2_validate_v3_bytes "$_limit" || _limit="$_def"
     _limit=$((10#$_limit))
     [ "$_limit" -gt 0 ] || return 0
     printf 'ct %s bytes 0-%s' "$_direction" "$_limit"
 }
 
+# Одиночная очередь или IP-sticky jhash с общим seed для всех потоков одного клиента.
+_zapret2_jhash_queue_expr() {
+    local _direction="$1" _queue="$2"
+    if [[ "$_queue" != *-* ]]; then
+        printf 'queue num %s bypass' "$_queue"
+        return 0
+    fi
+    local _first="${_queue%-*}" _last="${_queue#*-}" _cnt _i _map="" _hfield="saddr"
+    _cnt=$(( _last - _first + 1 ))
+    [ "$_direction" != "reply" ] || _hfield="daddr"
+    for ((_i = 0; _i < _cnt; _i++)); do
+        _map="${_map:+${_map}, }${_i} : $(( _first + _i ))"
+    done
+    printf 'queue flags bypass to jhash ip %s mod %s seed 0x5a7e1234 map { %s }' "$_hfield" "$_cnt" "$_map"
+}
+
 # Служебные флаги не ограничиваем бюджетом: nfqws2 должен видеть закрытие потока.
 _zapret2_v3_queue_rules() {
     local _table="$1" _chain="$2" _base="$3" _direction="$4" _bytes="$5" _queue="$6"
-    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) != 0 counter queue num $_queue bypass" || return 1
-    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter queue num $_queue bypass"
+    local _qact
+    _qact=$(_zapret2_jhash_queue_expr "$_direction" "$_queue")
+    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) != 0 counter ${_qact}" || return 1
+    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter ${_qact}"
 }
 
 # Очереди для nft: «200» или «200-203».
@@ -776,7 +824,7 @@ zapret2_validate_v31() {
         [[ "$_v" =~ ^[0-9]{1,7}$ ]] || return 1
     done
     case "$6" in on|off) ;; *) return 1 ;; esac
-    case "$7" in datanoack|badseq|badack|chop) ;; *) return 1 ;; esac
+    case "$7" in badsum|badack|badseq|datanoack|chop) ;; *) return 1 ;; esac
     local _hold=$((10#$1)) _total=$((10#$2)) _seg=$((10#$3)) _chop=$((10#$4)) _shlim=$((10#$5))
     local _shortch=$((10#$8)) _fb=$((10#${11})) _fail=$((10#${12})) _stall=$((10#${13}))
     local _grace=$((10#${14})) _fwin=$((10#${15})) _ttl=$((10#${16}))
@@ -1261,7 +1309,7 @@ zapret2_v31_command() {
             local _mid="${21-$ZAPRET2_V31_FB_MID}" _bmid="${22-$ZAPRET2_V31_FB_BMID}" _reset="${23-$ZAPRET2_V31_FB_RESET}"
             if ! zapret2_validate_v31 "$_hold" "$_total" "$_seg" "$_chop" "$_shlim" "$_of" "$_nots" "$_shortch" \
                 "$_in" "$_out" "$_fb" "$_fail" "$_stall" "$_grace" "$_fwin" "$_ttl" "$_b" "$_bw" "$_w" "$_mid" "$_bmid" "$_reset"; then
-                log_error "Некорректные параметры Zapret2 v3.1: hold 100–4000, total 0 или 512–200000, seg 512–1400, sh 0 или 32–1460, sh_limit 512–65535, nots datanoack|badseq|badack|chop, shortch 0 или 100–1000, fb 0|1"
+                log_error "Некорректные параметры Zapret2 v3.1: hold 100–4000, total 0 или 512–200000, seg 512–1400, sh 0 или 32–1460, sh_limit 512–65535, nots badsum|badack|badseq|datanoack|chop, shortch 0 или 100–1000, fb 0|1"
                 return 1
             fi
             ZAPRET2_V31_HOLD="$((10#$_hold))"
@@ -1380,22 +1428,26 @@ zapret2_nft_profile_current() {
     if [ "$1" = v5 ]; then
         grep -qxF "V5_RULES_REV=$ZAPRET2_V5_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
             grep -qxF "V4_IN_MATCH=\"$(zapret2_v5_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" &&
-            grep -qxF "V4_OUT_MATCH=\"$(zapret2_v5_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+            grep -qxF "V4_OUT_MATCH=\"$(zapret2_v5_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" &&
+            grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
     fi
     if [ "$1" = v4 ]; then
         grep -qxF "V4_RULES_REV=$ZAPRET2_V4_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
             grep -qxF "V4_IN_MATCH=\"$(zapret2_v4_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" &&
-            grep -qxF "V4_OUT_MATCH=\"$(zapret2_v4_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+            grep -qxF "V4_OUT_MATCH=\"$(zapret2_v4_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" &&
+            grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
     fi
     if [ "$1" = v3.1 ]; then
-        grep -qxF "V3_RULES_REV=$ZAPRET2_V3_RULES_REV" "$ZAPRET2_START_SCRIPT" \
+        grep -qxF "V31_RULES_REV=$ZAPRET2_V31_RULES_REV" "$ZAPRET2_START_SCRIPT" \
             && grep -qxF "V3_IN_MATCH=\"$(zapret2_v31_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" \
-            && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v31_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+            && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v31_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" \
+            && grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
     fi
     if [ "$1" = v3 ]; then
         grep -qxF "V3_RULES_REV=$ZAPRET2_V3_RULES_REV" "$ZAPRET2_START_SCRIPT" \
             && grep -qxF "V3_IN_MATCH=\"$(zapret2_v3_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" \
-            && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v3_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" || return 1
+            && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v3_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" \
+            && grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
     fi
     grep -qxF "PROFILE=$1" "$ZAPRET2_START_SCRIPT" && return 0
     [ "$1" = v1 ] && ! grep -q '^PROFILE=' "$ZAPRET2_START_SCRIPT"
@@ -1455,7 +1507,10 @@ _zapret2_v4_rules() {
     if [ -n "$V4_OUT_MATCH" ]; then
         nft "add rule ip $TABLE postrouting ${_out_base}$V4_OUT_MATCH counter accept" || return 1
     fi
-    nft "add rule ip $TABLE postrouting meta mark and $FWMARK == 0x00000000 ${_out_base}counter queue num $QNUM bypass" || return 1
+    local _q_out _q_in
+    _q_out=$(_zapret2_jhash_queue_expr reply "$QNUM")
+    _q_in=$(_zapret2_jhash_queue_expr original "$QNUM")
+    nft "add rule ip $TABLE postrouting meta mark and $FWMARK == 0x00000000 ${_out_base}counter ${_q_out}" || return 1
 
     nft "add chain ip $TABLE $_in_chain { type filter hook $_in_chain priority mangle; policy accept; }" || return 1
     iface_accept "$_in_chain" iifname || return 1
@@ -1471,7 +1526,7 @@ _zapret2_v4_rules() {
     if [ -n "$V4_IN_MATCH" ]; then
         nft "add rule ip $TABLE $_in_chain ${_in_base}$V4_IN_MATCH counter accept" || return 1
     fi
-    nft "add rule ip $TABLE $_in_chain meta mark and $FWMARK == 0x00000000 ${_in_base}counter queue num $QNUM bypass" || return 1
+    nft "add rule ip $TABLE $_in_chain meta mark and $FWMARK == 0x00000000 ${_in_base}counter ${_q_in}" || return 1
 }
 
 zapret2_v4_bytes_match() {
@@ -1571,6 +1626,7 @@ PORT="$(zapret2_nft_port_spec)"
 QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
+V31_RULES_REV=${ZAPRET2_V31_RULES_REV}
 V4_RULES_REV=${ZAPRET2_V4_RULES_REV}
 V5_RULES_REV=${ZAPRET2_V5_RULES_REV}
 V4_IN_MATCH="$(if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_bytes_match original; else zapret2_v4_bytes_match original; fi)"
@@ -1617,6 +1673,7 @@ iface_accept() {
 # руками — задаём его на каждый старт.
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
 $(declare -f _zapret2_enable_conntrack_accounting)
+$(declare -f _zapret2_jhash_queue_expr)
 $(declare -f _zapret2_v3_queue_rules)
 $([ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] || declare -f _zapret2_v4_rules)
 if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ] || [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
@@ -2408,18 +2465,46 @@ zapret2_refresh_lua() {
 }
 
 zapret2_refresh_if_needed() {
-    [ "${ZAPRET2_APPLIED:-false}" = "true" ] || return 0
+    if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
+        if [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
+            save_nft_settings 2>/dev/null || true
+            _ZAPRET2_V31_MIGRATED=false
+        fi
+        return 0
+    fi
     if [ -x "$ZAPRET2_BIN" ]; then
         zapret2_download_bundle "" upgrade || return 1
     fi
-    if ! zapret2_nft_profile_current "$ZAPRET2_PROFILE" ||
-        { [ -f "$(zapret2_exclude_file)" ] && ! zapret2_exclude_attached; }; then
-        zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" || return 1
+    local _script="$ZAPRET2_START_SCRIPT"
+    local _want_qnum _active=false _need_profile_reload=false
+    _want_qnum=$(zapret2_queue_spec)
+    systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null && _active=true
+
+    # При смене числа очередей (1q -> Nq) при активной службе идём через
+    # zapret2_update_config, чтобы проверить занятость нового диапазона очередей.
+    if [ "$_active" = true ] && ! grep -qxF "QNUM=\"${_want_qnum}\"" "$_script" 2>/dev/null; then
+        log_info "Zapret2: экземпляров nfqws2 — $(zapret2_instance_count), очереди ${_want_qnum}"
+        zapret2_update_config || return 1
+        _ZAPRET2_V31_MIGRATED=false
+        return 0
     fi
-    systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null || return 0
+
+    if ! zapret2_nft_profile_current "$ZAPRET2_PROFILE" ||
+        { [ "$ZAPRET2_PROFILE" = v3.1 ] && [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ]; } ||
+        { [ -f "$(zapret2_exclude_file)" ] && ! zapret2_exclude_attached; }; then
+        _need_profile_reload=true
+    fi
+    if [ "$_need_profile_reload" = true ]; then
+        zapret2_set_profile "$ZAPRET2_PROFILE" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" || return 1
+        _ZAPRET2_V31_MIGRATED=false
+    elif [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
+        save_nft_settings 2>/dev/null || true
+        _ZAPRET2_V31_MIGRATED=false
+    fi
+
+    [ "$_active" = true ] || return 0
     zapret2_conntrack_acct || return 1
     zapret2_refresh_lua || return 1
-    local _script="$ZAPRET2_START_SCRIPT"
     grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$_script" 2>/dev/null \
         && grep -qxF "LIMIT_MATCH=\"$(zapret2_limit_match)\"" "$_script" 2>/dev/null && return 0
     log_info "Zapret2: экземпляров nfqws2 — $(zapret2_instance_count), очереди $(zapret2_queue_spec)"

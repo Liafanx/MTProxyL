@@ -151,8 +151,10 @@ ZAPRET2_DEFAULT_V3_HOLD="500"
 ZAPRET2_DEFAULT_V3_TOTAL="2560"
 ZAPRET2_DEFAULT_V3_CHOP="92"
 ZAPRET2_V3_SCHEMA_REV=1
-ZAPRET2_V3_RULES_REV=5
+ZAPRET2_V3_RULES_REV=6
 ZAPRET2_DEFAULT_V3_QUEUE_BYTES=12288
+ZAPRET2_V31_SCHEMA_REV=1
+ZAPRET2_V31_RULES_REV=2
 ZAPRET2_V31_PREV_PROFILE=v3
 ZAPRET2_V31_IOS=normal
 ZAPRET2_V31_IOS_MSS=92
@@ -160,12 +162,12 @@ ZAPRET2_DEFAULT_V31_HOLD="500"
 ZAPRET2_DEFAULT_V31_TOTAL="2560"
 ZAPRET2_DEFAULT_V31_SEG="1280"
 ZAPRET2_DEFAULT_V31_CHOP="92"
-ZAPRET2_DEFAULT_V31_SH_LIMIT="8192"
-ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT="on"
-ZAPRET2_DEFAULT_V31_NOTS="datanoack"
+ZAPRET2_DEFAULT_V31_SH_LIMIT="2048"
+ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT="off"
+ZAPRET2_DEFAULT_V31_NOTS="badsum"
 ZAPRET2_DEFAULT_V31_SHORTCH="0"
-ZAPRET2_DEFAULT_V31_IN_BYTES="12288"
-ZAPRET2_DEFAULT_V31_OUT_BYTES="12288"
+ZAPRET2_DEFAULT_V31_IN_BYTES="4096"
+ZAPRET2_DEFAULT_V31_OUT_BYTES="8192"
 ZAPRET2_DEFAULT_V31_FB="1"
 ZAPRET2_DEFAULT_V31_FB_FAIL="3"
 ZAPRET2_DEFAULT_V31_FB_STALL="5000"
@@ -181,7 +183,7 @@ ZAPRET2_DEFAULT_V31_FB_RESET="66000"
 ZAPRET2_V4_PREV_PROFILE=v3.1
 ZAPRET2_V4_IOS=split
 ZAPRET2_V4_IOS_MSS=92
-ZAPRET2_V4_RULES_REV=2
+ZAPRET2_V4_RULES_REV=3
 ZAPRET2_V4_SCHEMA_REV=3
 ZAPRET2_DEFAULT_V4_WIN=500
 ZAPRET2_DEFAULT_V4_ACK_WIN=512
@@ -194,7 +196,7 @@ ZAPRET2_DEFAULT_V4_OUT_BYTES=15360
 ZAPRET2_V5_PREV_PROFILE=v3.1
 ZAPRET2_V5_IOS=split
 ZAPRET2_V5_IOS_MSS=92
-ZAPRET2_V5_RULES_REV=1
+ZAPRET2_V5_RULES_REV=2
 ZAPRET2_DEFAULT_V5_BURST="3"
 ZAPRET2_DEFAULT_V5_BURST_WINDOW="7100"
 ZAPRET2_DEFAULT_V5_WINDOW="6100"
@@ -401,6 +403,7 @@ ZAPRET2_V3_OTHER_FRAGMENT='${ZAPRET2_V3_OTHER_FRAGMENT}'
 ZAPRET2_V3_SCHEMA_REV='${ZAPRET2_V3_SCHEMA_REV}'
 ZAPRET2_V3_IN_BYTES='${ZAPRET2_V3_IN_BYTES}'
 ZAPRET2_V3_OUT_BYTES='${ZAPRET2_V3_OUT_BYTES}'
+ZAPRET2_V31_SCHEMA_REV='${ZAPRET2_V31_SCHEMA_REV}'
 ZAPRET2_V31_PREV_PROFILE='${ZAPRET2_V31_PREV_PROFILE}'
 ZAPRET2_V31_IOS='${ZAPRET2_V31_IOS}'
 ZAPRET2_V31_IOS_MSS='${ZAPRET2_V31_IOS_MSS}'
@@ -495,6 +498,8 @@ load_nft_settings() {
     ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
     ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
     ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
+    ZAPRET2_V31_SCHEMA_REV=1
+    _ZAPRET2_V31_MIGRATED=false
     ZAPRET2_V31_PREV_PROFILE=v3
     ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
     ZAPRET2_V31_HOLD="$ZAPRET2_DEFAULT_V31_HOLD"
@@ -550,7 +555,7 @@ load_nft_settings() {
     [ -f "$NFT_CONF" ] || return 0
     local _have_ios_detect="false" _have_zapret2_profile="false"
     local _have_ios="false" _legacy_v2_ios="" _legacy_v2_ios_mss=""
-    local _v4_ack_legacy="" _have_v4_ack_bytes=false _v4_schema_loaded=1 _v3_schema_loaded=0
+    local _v4_ack_legacy="" _have_v4_ack_bytes=false _v4_schema_loaded=1 _v3_schema_loaded=0 _v31_schema_loaded=0
     while IFS= read -r _line; do
         [[ "$_line" =~ ^[[:space:]]*# ]] && continue
         [[ "$_line" =~ ^[[:space:]]*$ ]] && continue
@@ -595,6 +600,9 @@ load_nft_settings() {
                     ;;
                 ZAPRET2_V3_SCHEMA_REV)
                     [[ "$_val" =~ ^[0-9]+$ ]] && _v3_schema_loaded="$_val"
+                    ;;
+                ZAPRET2_V31_SCHEMA_REV)
+                    [[ "$_val" =~ ^[0-9]+$ ]] && _v31_schema_loaded="$_val"
                     ;;
                 ZAPRET2_V4_SCHEMA_REV)
                     [[ "$_val" =~ ^[0-9]+$ ]] && _v4_schema_loaded="$_val"
@@ -738,6 +746,17 @@ load_nft_settings() {
     for _bytes_key in ZAPRET2_V3_IN_BYTES ZAPRET2_V3_OUT_BYTES; do
         zapret2_validate_v3_bytes "${!_bytes_key}" || printf -v "$_bytes_key" '%s' "$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
     done
+    # Мягкая миграция прежних заводских дефолтов v3.1 (v1.8.20 → rev 1):
+    # обновляются только значения, совпадавшие со старым заводским дефолтом.
+    if [ "$_v31_schema_loaded" -lt 1 ]; then
+        [ "$ZAPRET2_V31_NOTS" = "datanoack" ] && ZAPRET2_V31_NOTS="$ZAPRET2_DEFAULT_V31_NOTS"
+        [ "$ZAPRET2_V31_OTHER_FRAGMENT" = "on" ] && ZAPRET2_V31_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT"
+        [ "$ZAPRET2_V31_SH_LIMIT" = "8192" ] && ZAPRET2_V31_SH_LIMIT="$ZAPRET2_DEFAULT_V31_SH_LIMIT"
+        [ "$ZAPRET2_V31_IN_BYTES" = "12288" ] && ZAPRET2_V31_IN_BYTES="$ZAPRET2_DEFAULT_V31_IN_BYTES"
+        [ "$ZAPRET2_V31_OUT_BYTES" = "12288" ] && ZAPRET2_V31_OUT_BYTES="$ZAPRET2_DEFAULT_V31_OUT_BYTES"
+        _ZAPRET2_V31_MIGRATED=true
+    fi
+    ZAPRET2_V31_SCHEMA_REV=1
     zapret2_validate_ios "$ZAPRET2_V31_IOS" "$ZAPRET2_V31_IOS_MSS" || {
         ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
     }

@@ -1067,7 +1067,7 @@ export interface NftStatus {
     v31_chop?: string;
     v31_sh_limit?: string;
     v31_other_fragment?: 'on' | 'off';
-    v31_nots?: 'datanoack' | 'badseq' | 'badack' | 'chop';
+    v31_nots?: 'badsum' | 'badack' | 'badseq' | 'datanoack' | 'chop';
     v31_shortch?: string;
     v31_in_bytes?: string;
     v31_out_bytes?: string;
@@ -1138,7 +1138,7 @@ export type Zapret2Change =
       chop: number;
       sh_limit: number;
       other_fragment: 'on' | 'off';
-      nots: 'datanoack' | 'badseq' | 'badack' | 'chop';
+      nots: 'badsum' | 'badack' | 'badseq' | 'datanoack' | 'chop';
       shortch: number;
       in_bytes: number;
       out_bytes: number;

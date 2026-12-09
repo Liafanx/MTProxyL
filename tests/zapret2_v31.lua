@@ -1,4 +1,4 @@
--- Unit-тесты Lua-скрипта профиля Zapret2 v3.1 (paws + datanoack + adaptive fallback).
+-- Unit-тесты Lua-скрипта профиля Zapret2 v3.1 (paws + badsum + adaptive fallback + instance_cutoff).
 local lua_path = arg[1]
 assert(lua_path, "path to v3.1 lua script required")
 
@@ -42,6 +42,11 @@ function ntop(ip) return tostring(ip) end
 local fake_now = 1000.0
 function clock_getfloattime() return fake_now end
 
+local cutoffs = {}
+function instance_cutoff(ctx, dir)
+	cutoffs[#cutoffs + 1] = { dir = dir }
+end
+
 local sent_packets = {}
 function rawsend_payload_segmented(desync, chunk, off)
 	sent_packets[#sent_packets + 1] = {
@@ -50,6 +55,7 @@ function rawsend_payload_segmented(desync, chunk, off)
 		seq = desync.dis.tcp.th_seq,
 		ack = desync.dis.tcp.th_ack,
 		ip_id = desync.dis.ip and desync.dis.ip.ip_id or nil,
+		badsum = desync.arg and desync.arg.badsum or false,
 		options = deepcopy(desync.dis.tcp.options),
 		payload = chunk,
 		len = #chunk,
@@ -92,10 +98,10 @@ local IOS_OPTS = {
 
 local function base_arg(extra)
 	local a = {
-		mode = "ts", iosmode = "ts", nots = "datanoack", fake = "ssh",
+		mode = "ts", iosmode = "ts", nots = "badsum", fake = "ssh",
 		hold = "500", shortch = "0", holdwin = "500", total = "2560", seg = "1280",
-		tsback = "120000", seqoff = "1073741824", sh = "92", shlimit = "8192",
-		ios = "all", fb = "1",
+		tsback = "120000", seqoff = "1073741824", sh = "92", shlimit = "2048",
+		ios = "all", other_fragment = "off", fb = "1",
 		fb_fail = "3", fb_stall = "5000", fb_grace = "2000", fb_fwin = "120000",
 		fb_ttl = "1800", fb_burst = "3", fb_bwin = "7100", fb_win = "6100",
 		fb_mid = "32000", fb_bmid = "2", fb_reset = "66000",
@@ -144,9 +150,11 @@ local function has_log(pattern)
 	return false
 end
 
--- 1. TS-клиент (Android/Linux) с коротким CH = 517 B и shortch=0:
---    SYN+ACK win=500 -> CH режется (500, 17) -> ACK отправляет 2x1280 B SSH PAWS (TSval-120000, ip_id+32768) + хвост -> SH 202B режется 92+92+18.
+-- 1. TS-клиент (Android/Linux) с other_fragment=off (по умолчанию):
+--    SYN+ACK win=500 -> CH режется (500, 17) -> ACK отправляет 2x1280 B SSH PAWS (TSval-120000, ip_id+32768) + хвост ->
+--    SH не режется (VERDICT_PASS) и вызывается instance_cutoff(ctx, true); отдельно проверяем other_fragment=on -> 92+92+18.
 sent_packets = {}
+cutoffs = {}
 local st1 = {}
 assert(paws({}, make_pkt({ src = "198.51.100.11", flags = TH_SYN, seq = 1000, state = st1 })) == VERDICT_PASS)
 local sa1 = make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = TS_OPTS, state = st1 })
@@ -164,13 +172,28 @@ local ts_idx = find_tcp_option(sent_packets[1].options, TCP_KIND_TS)
 assert(ts_idx and u32be(sent_packets[1].options[ts_idx].data, 1) == 500000 - 120000)
 assert(sent_packets[3].len == 17 and sent_packets[3].outgoing == false)
 sent_packets = {}
-assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1518, payload = string.rep("S", 202), state = st1 })) == VERDICT_DROP)
-assert(#sent_packets == 3 and sent_packets[1].len == 92 and sent_packets[2].len == 92 and sent_packets[3].len == 18)
--- TrueOK: ACK >= 100 байт реального ServerHello.
+cutoffs = {}
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1518, payload = string.rep("S", 202), state = st1 })) == VERDICT_PASS)
+assert(#sent_packets == 0)
+assert(#cutoffs == 1 and cutoffs[1].dir == true)
+-- TrueOK: ACK >= 100 байт реального ServerHello -> instance_cutoff(ctx, false).
+cutoffs = {}
 assert(paws({}, make_pkt({ flags = TH_ACK, seq = 1518, ack = 5203, state = st1 })) == VERDICT_PASS)
 assert(st1.fb_entry and st1.fb_entry.ok == true)
+assert(#cutoffs == 1 and cutoffs[1].dir == false)
 
--- 2. No-TS клиент (Windows): nots=datanoack -> 2x1280 B с th_flags=0x08 (PSH без ACK) и ip_id+32768.
+-- Проверка other_fragment=on: ServerHello 202 B режется на 92+92+18.
+sent_packets = {}
+local st1_on = {}
+local arg_on = base_arg({ other_fragment = "on" })
+assert(paws({}, make_pkt({ src = "198.51.100.111", flags = TH_SYN, seq = 1000, state = st1_on, arg = arg_on })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = TS_OPTS, state = st1_on, arg = arg_on })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = TS_OPTS, state = st1_on, arg = arg_on })) == VERDICT_PASS)
+sent_packets = {}
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1518, payload = string.rep("S", 202), state = st1_on, arg = arg_on })) == VERDICT_DROP)
+assert(#sent_packets == 3 and sent_packets[1].len == 92 and sent_packets[2].len == 92 and sent_packets[3].len == 18)
+
+-- 2. No-TS клиент (Windows): badsum (по умолчанию), badack (+66000) и datanoack (совместимость).
 sent_packets = {}
 local st_win = {}
 assert(paws({}, make_pkt({ src = "198.51.100.12", flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_win })) == VERDICT_PASS)
@@ -178,12 +201,33 @@ local sa_win = make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 7000, 
 assert(paws({}, sa_win) == VERDICT_MODIFY and sa_win.dis.tcp.th_win == 500)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7001, ack = 2501, ip_id = 40000, tcp_opts = NOTS_OPTS, state = st_win })) == VERDICT_PASS)
 assert(#sent_packets == 2)
-assert(sent_packets[1].flags == 0x08 and sent_packets[2].flags == 0x08)
+assert(sent_packets[1].badsum == true and sent_packets[2].badsum == true)
+assert(sent_packets[1].flags == TH_ACK and sent_packets[2].flags == TH_ACK)
 assert(sent_packets[1].ip_id == (40000 + 32768) % 65536)
 assert(sent_packets[1].len == 1280 and sent_packets[2].len == 1280)
 
--- 3. iOS в v3.1 (ios=all, iosmode=ts): получает PAWS по TSval и нарезку sh=92.
+-- nots=badack: ack = (orig_ack + 66000) % 2^32, badsum=false.
 sent_packets = {}
+local st_ba = {}
+local arg_ba = base_arg({ nots = "badack" })
+assert(paws({}, make_pkt({ src = "198.51.100.121", flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_ba, arg = arg_ba })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 7000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_ba, arg = arg_ba })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_ba, arg = arg_ba })) == VERDICT_PASS)
+assert(#sent_packets == 2)
+assert(sent_packets[1].ack == (2501 + 66000) % 4294967296 and sent_packets[1].badsum == false)
+
+-- nots=datanoack (обратная совместимость): flags == 0x08.
+sent_packets = {}
+local st_dna = {}
+local arg_dna = base_arg({ nots = "datanoack" })
+assert(paws({}, make_pkt({ src = "198.51.100.122", flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_dna, arg = arg_dna })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 7000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_dna, arg = arg_dna })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_dna, arg = arg_dna })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].flags == 0x08 and sent_packets[2].flags == 0x08)
+
+-- 3. iOS в v3.1 (other_fragment=off, shlimit=2048): PAWS по TSval + точная нарезка SH до 2048 B + остаток одним куском + cutoff.
+sent_packets = {}
+cutoffs = {}
 local st_ios = {}
 assert(paws({}, make_pkt({ src = "198.51.100.13", flags = TH_SYN, win = 65535, seq = 3000, tcp_opts = IOS_OPTS, state = st_ios })) == VERDICT_PASS)
 assert(st_ios.paws_ios == true)
@@ -192,11 +236,17 @@ assert(paws({}, sa_ios) == VERDICT_MODIFY and sa_ios.dis.tcp.th_win == 500)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3501, tcp_opts = IOS_OPTS, state = st_ios })) == VERDICT_PASS)
 assert(#sent_packets == 2 and sent_packets[1].flags == TH_ACK)
 sent_packets = {}
-assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3600, payload = string.rep("S", 200), state = st_ios })) == VERDICT_DROP)
-assert(#sent_packets == 3 and sent_packets[1].len == 92 and sent_packets[2].len == 92 and sent_packets[3].len == 16)
+cutoffs = {}
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3600, payload = string.rep("S", 2500), state = st_ios })) == VERDICT_DROP)
+-- 2048 / 92 = 22*92 + 24 = 23 куска, плюс 1 хвост 452 B = 24 пакета.
+assert(#sent_packets == 24)
+assert(sent_packets[23].len == 24 and sent_packets[23].off == 22 * 92)
+assert(sent_packets[24].len == 452 and sent_packets[24].off == 2048)
+assert(#cutoffs == 1 and cutoffs[1].dir == true)
 
--- 4. iOS в режиме bypass: без зажима окна, без PAWS, без нарезки и без fallback.
+-- 4. iOS в режиме bypass: без зажима окна, без PAWS, без нарезки, без fallback + instance_cutoff(ctx, nil).
 sent_packets = {}
+cutoffs = {}
 local st_ios_bp = {}
 local arg_bp = base_arg({ ios = "bypass" })
 assert(paws({}, make_pkt({ src = "198.51.100.14", flags = TH_SYN, win = 65535, seq = 4000, tcp_opts = IOS_OPTS, state = st_ios_bp, arg = arg_bp })) == VERDICT_PASS)
@@ -204,6 +254,7 @@ assert(st_ios_bp.fb_entry == nil)
 local sa_bp = make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 9500, ack = 4001, tcp_opts = IOS_OPTS, state = st_ios_bp, arg = arg_bp })
 assert(paws({}, sa_bp) == VERDICT_PASS and sa_bp.dis.tcp.th_win == 64240)
 assert(#sent_packets == 0)
+assert(#cutoffs == 1 and cutoffs[1].dir == nil)
 
 -- 5. shortch=517 пропускает PAWS для короткого CH=517B.
 local st_sc = {}
@@ -239,12 +290,14 @@ fake_now = fake_now + 1.0
 assert(paws({}, make_pkt({ src = bad_ip, flags = TH_SYN, seq = 9003, state = st_rec })) == VERDICT_PASS)
 -- Новый SYN до истечения 6.1с — DROP.
 assert(paws({}, make_pkt({ src = bad_ip, flags = TH_SYN, seq = 9004, state = {} })) == VERDICT_DROP)
--- Пропущенный поток завершается TrueOK -> [fb] RECOVERED.
+-- Пропущенный поток завершается TrueOK -> [fb] RECOVERED + instance_cutoff(ctx, false).
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 8000, ack = 9004, tcp_opts = TS_OPTS, state = st_rec })) == VERDICT_MODIFY)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 8001, ack = 9504, tcp_opts = TS_OPTS, state = st_rec })) == VERDICT_PASS)
-assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 8001, ack = 9600, payload = string.rep("S", 180), state = st_rec })) == VERDICT_DROP)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 8001, ack = 9600, payload = string.rep("S", 180), state = st_rec })) == VERDICT_PASS)
+cutoffs = {}
 assert(paws({}, make_pkt({ flags = TH_ACK, seq = 9600, ack = 8181, state = st_rec })) == VERDICT_PASS)
 assert(has_log("[fb] RECOVERED ip=" .. bad_ip))
+assert(#cutoffs == 1 and cutoffs[1].dir == false)
 -- После паузы 32с восстанавливается bmid=2; 3-й SYN — DROP.
 fake_now = fake_now + 33.0
 assert(paws({}, make_pkt({ src = bad_ip, flags = TH_SYN, seq = 9101, state = {} })) == VERDICT_PASS)
@@ -273,7 +326,7 @@ for i = 1, 4 do
 	assert(paws({}, make_pkt({ src = race_ip, flags = TH_SYN, seq = 300 * i, state = st_ok })) == VERDICT_PASS)
 	assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 400 * i, ack = 300 * i + 1, tcp_opts = TS_OPTS, state = st_ok })) == VERDICT_MODIFY)
 	assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 400 * i + 1, ack = 300 * i + 501, tcp_opts = TS_OPTS, state = st_ok })) == VERDICT_PASS)
-	assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 400 * i + 1, ack = 300 * i + 600, payload = string.rep("S", 180), state = st_ok })) == VERDICT_DROP)
+	assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 400 * i + 1, ack = 300 * i + 600, payload = string.rep("S", 180), state = st_ok })) == VERDICT_PASS)
 	assert(paws({}, make_pkt({ flags = TH_ACK, seq = 300 * i + 600, ack = 400 * i + 181, state = st_ok })) == VERDICT_PASS)
 	fake_now = fake_now + 6.0
 end

@@ -50,7 +50,14 @@ ZAPRET2_HOOK=host
 zapret2_v5_command on
 load_nft_settings
 [ "$ZAPRET2_PROFILE:$ZAPRET2_V5_PREV_PROFILE" = v5:v3.1 ]
-[ "$(zapret2_instance_count)" = 1 ]
+(
+    nproc() { echo 2; }
+    ZAPRET2_INSTANCES=auto
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    [ "$(zapret2_instance_count)" = 2 ]
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    [ "$(zapret2_instance_count)" = 1 ]
+)
 [ -z "$(zapret2_limit_match)" ]
 [ "$(zapret2_v5_bytes_match original)" = 'ct original bytes > 15360' ]
 
@@ -92,7 +99,9 @@ zapret2_in_effect() { return 0; }
 
 # 7. Генерация стартового скрипта и проверка nftables в unshare -n для host и forward.
 zapret2_apply_sysctl() { :; }; zapret2_conntrack_acct() { :; }
-ZAPRET2_BIN=/bin/true; PROXY_PORT=14443
+printf '#!/bin/sh\nexit 42\n' > "$t/fake-nfqws2"
+chmod +x "$t/fake-nfqws2"
+ZAPRET2_BIN="$t/fake-nfqws2"; PROXY_PORT=14443
 DETECTED_CONTAINER=example-proxy; DETECT_BRIDGE_STRATEGY=precise
 docker() { printf '203.0.113.2\n'; }
 export -f docker
@@ -106,16 +115,21 @@ for hook in host forward; do
         if unshare -n true 2>/dev/null; then
             unshare -n bash -c '
                 set -euo pipefail
-                bash "$1" >/dev/null
+                rc=0; bash "$1" >/dev/null || rc=$?
+                [ "$rc" -eq 42 ]
                 rules=$(nft list table ip MTProtoL)
                 grep -q "ct original bytes > 20000" <<< "$rules"
                 grep -q "ct reply bytes > 24000" <<< "$rules"
+                if [ "$3" -gt 1 ]; then
+                    grep -q "jhash ip saddr mod $3 seed 0x5a7e1234" <<< "$rules"
+                    grep -q "jhash ip daddr mod $3 seed 0x5a7e1234" <<< "$rules"
+                fi
                 if [ "$2" = bypass ] || [ "$2" = exclude ]; then
                     grep -q "mtproxyl v4 ios original" <<< "$rules"
                 else
                     ! grep -q "mtproxyl v4 ios original" <<< "$rules"
                 fi
-            ' _ "$ZAPRET2_START_SCRIPT" "$ios"
+            ' _ "$ZAPRET2_START_SCRIPT" "$ios" "$(zapret2_instance_count)"
         fi
     done
 done

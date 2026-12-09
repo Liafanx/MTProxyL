@@ -30,10 +30,17 @@ ZAPRET2_INSTANCES=2
 zapret2_write_conf
 ok "лишние конфиги убраны" '[ ! -e "$d/etc/mtproto-2.conf" ] && [ -f "$d/etc/mtproto-1.conf" ]'
 
-ZAPRET2_PROFILE=v3
-zapret2_write_conf
-ok "v3 использует одну очередь" '[ "$(zapret2_queue_spec)" = 200 ] && [ ! -e "$d/etc/mtproto-1.conf" ]'
-ZAPRET2_PROFILE=v2
+for _p in v3 v3.1 v4 v5; do
+    ZAPRET2_PROFILE="$_p"; ZAPRET2_INSTANCES=auto; nproc() { echo 2; }
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    zapret2_write_conf
+    ok "$_p использует ядра с jhash" '[ "$(zapret2_instance_count)" = 2 ] && [ "$(zapret2_queue_spec)" = 200-201 ] && [ -f "$d/etc/mtproto-1.conf" ]'
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    zapret2_write_conf
+    ok "$_p откатывается на 1 без jhash" '[ "$(zapret2_instance_count)" = 1 ] && [ "$(zapret2_queue_spec)" = 200 ] && [ ! -e "$d/etc/mtproto-1.conf" ]'
+done
+_ZAPRET2_JHASH_QUEUE_OK=""
+ZAPRET2_PROFILE=v2; ZAPRET2_INSTANCES=2
 
 zapret2_queue_in_use() { [ "$1" = 251 ]; }
 ok "ряд очередей обходит занятую" '[ "$(zapret2_find_free_range 2)" = 252 ]'

@@ -7,7 +7,10 @@ trap 'rm -rf "$t"' EXIT
 INSTALL_DIR="$t"
 for lib in colors utils detect nft expert_mode; do source "$repo/lib/$lib.sh" || true; done
 _mktemp() { mktemp "${1:-$t}/test.XXXXXX"; }
-NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_BIN=/bin/true
+NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"
+printf '#!/bin/sh\nexit 42\n' > "$t/fake-nfqws2"
+chmod +x "$t/fake-nfqws2"
+ZAPRET2_BIN="$t/fake-nfqws2"
 log_success() { :; }; log_info() { :; }; log_warn() { :; }
 printf "ZAPRET2_PROFILE='v3'\nZAPRET2_QUEUE_LIMIT='64'\n" > "$NFT_CONF"
 ZAPRET2_V3_IN_BYTES=1; ZAPRET2_V3_OUT_BYTES=2
@@ -33,7 +36,6 @@ ZAPRET2_PROFILE=v1
 ZAPRET2_PROFILE=v3
 zapret2_apply_sysctl() { :; }
 zapret2_conntrack_acct() { :; }
-zapret2_queue_spec() { echo 200; }
 zapret2_nft_port_spec() { echo 14443; }
 zapret2_ip_match() { :; }
 _target_container_ips() { echo 198.51.100.2; }
@@ -66,7 +68,12 @@ for hook in host forward; do
         for method in live start; do
             script="$ZAPRET2_START_SCRIPT"
             [ "$method" != live ] || script="$recording"
-            unshare -n bash -e -c 'bash -e "$1" >/dev/null; nft -j list table ip MTProtoL' _ "$script" > "$t/$hook-$method.json"
+            unshare -n bash -c '
+                set -euo pipefail
+                rc=0; bash -e "$1" >/dev/null || rc=$?
+                if [ "$2" = live ]; then [ "$rc" -eq 0 ]; else [ "$rc" -eq 42 ]; fi
+                nft -j list table ip MTProtoL
+            ' _ "$script" "$method" > "$t/$hook-$method.json"
         done
         python3 - "$t/$hook-live.json" "$t/$hook-start.json" <<'PY'
 import json,sys

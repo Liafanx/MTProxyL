@@ -131,8 +131,8 @@ install_args_help() {
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
     --zapret2-split N          длина фрагмента (v1/v2 split, v3/v3.1/v4/v5 SH_CHOP)
     --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)
-    --zapret2-nots datanoack|badseq|badack|chop
-                               метод для без-TS клиентов в v3.1 (по умолчанию datanoack)
+    --zapret2-nots badsum|badack|badseq|datanoack|chop
+                               метод для без-TS клиентов в v3.1 (по умолчанию badsum)
     --zapret2-fb on|off        адаптивный fallback SYN-лимитер в v3.1 (по умолчанию on)
     --zapret2-ios bypass|exclude|split|normal
                                режим обработки iOS
@@ -865,7 +865,7 @@ _install_args_validate_zapret2() {
                 "$ZAPRET2_DEFAULT_V31_FB_STALL" "$ZAPRET2_DEFAULT_V31_FB_GRACE" "$ZAPRET2_DEFAULT_V31_FB_FWIN" "$ZAPRET2_DEFAULT_V31_FB_TTL" \
                 "$ZAPRET2_DEFAULT_V31_FB_BURST" "$ZAPRET2_DEFAULT_V31_FB_BWIN" "$ZAPRET2_DEFAULT_V31_FB_WIN" "$ZAPRET2_DEFAULT_V31_FB_MID" \
                 "$ZAPRET2_DEFAULT_V31_FB_BMID" "$ZAPRET2_DEFAULT_V31_FB_RESET" || {
-                log_error "Параметры Zapret2 v3.1: win 100..4000, paws 0 или 512..200000, split 0 или 32..1460, release 512..65535, nots datanoack|badseq|badack|chop, fb 0|1"
+                log_error "Параметры Zapret2 v3.1: win 100..4000, paws 0 или 512..200000, split 0 или 32..1460, release 512..65535, nots badsum|badack|badseq|datanoack|chop, fb 0|1"
                 return 1
             }
             ;;

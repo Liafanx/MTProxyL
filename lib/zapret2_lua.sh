@@ -794,7 +794,7 @@ zapret2_write_v31_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     cat > "$_dst" << LUAEOF
 -- Zapret2 MTProto fix v3.1 — MTProxyL
--- Компактный PAWS + datanoack для без-TS клиентов + адаптивный per-IP fallback SYN-лимитер.
+-- Компактный PAWS + badsum для без-TS клиентов + адаптивный per-IP fallback SYN-лимитер.
 local SEQ_SPACE = 4294967296
 local DEF_HOLD = ${ZAPRET2_V31_HOLD}
 local DEF_SHORT_CH = ${ZAPRET2_V31_SHORTCH}
@@ -829,6 +829,7 @@ local bridge_count, bridge_sweep_at = 0, 0
 local fb_ips = {}
 local fb_ip_count = 0
 local fb_sweep_at = 0
+local cached_cfg = nil
 
 local function u32be(d, pos)
 	return d:byte(pos) * 16777216 + d:byte(pos + 1) * 65536 + d:byte(pos + 2) * 256 + d:byte(pos + 3)
@@ -856,7 +857,8 @@ local function fb_log(msg)
 end
 
 local function fb_cfg(arg)
-	return {
+	if cached_cfg then return cached_cfg end
+	cached_cfg = {
 		fail_thresh = tonumber(arg.fb_fail) or DEF_FB_FAIL,
 		stall_ms = tonumber(arg.fb_stall) or DEF_FB_STALL,
 		closed_grace = tonumber(arg.fb_grace) or DEF_FB_GRACE,
@@ -869,6 +871,7 @@ local function fb_cfg(arg)
 		bmid = tonumber(arg.fb_bmid) or DEF_FB_BMID,
 		reset = tonumber(arg.fb_reset) or DEF_FB_RESET,
 	}
+	return cached_cfg
 end
 
 local function fb_sweep(now)
@@ -1130,10 +1133,12 @@ local function send_fakes(desync, opt)
 		dis.tcp.th_seq = (dis.tcp.th_seq + opt.seqoff) % SEQ_SPACE
 		ok = true
 	elseif opt.mode == "badack" then
-		dis.tcp.th_ack = (dis.tcp.th_ack - 66000) % SEQ_SPACE
+		dis.tcp.th_ack = (dis.tcp.th_ack + 66000) % SEQ_SPACE
 		ok = true
 	elseif opt.mode == "datanoack" then
 		dis.tcp.th_flags = 0x08
+		ok = true
+	elseif opt.mode == "badsum" then
 		ok = true
 	else
 		ok = ts_shift(dis, opt.tsback)
@@ -1143,7 +1148,7 @@ local function send_fakes(desync, opt)
 	dis.payload = ""
 	local fake = {
 		dis = dis,
-		arg = {},
+		arg = (opt.mode == "badsum") and { badsum = true } or {},
 		ifout = desync.ifout,
 		fwmark = desync.fwmark,
 		tcp_mss = desync.tcp_mss or 1400,
@@ -1288,9 +1293,12 @@ function paws(ctx, desync)
 	local hold = tonumber(desync.arg.hold) or DEF_HOLD
 	local short_ch = tonumber(desync.arg.shortch) or DEF_SHORT_CH
 	local mode = desync.arg.mode or "ts"
-	local nots_mode = desync.arg.nots or "datanoack"
+	local nots_mode = desync.arg.nots or "badsum"
 	local fragment_others = desync.arg.other_fragment ~= "off"
-	if state.paws_ios and ios_mode == "bypass" then return VERDICT_PASS end
+	if state.paws_ios and ios_mode == "bypass" then
+		instance_cutoff(ctx, nil)
+		return VERDICT_PASS
+	end
 
 	if desync.outgoing then
 		if bitand(flags, TH_SYN + TH_ACK) == TH_SYN + TH_ACK then
@@ -1320,7 +1328,7 @@ function paws(ctx, desync)
 				DLOG("paws: synack chop-only ts="..tostring(has_ts))
 				return VERDICT_PASS
 			end
-			state.paws_ok = (effmode == "badseq") or (effmode == "badack") or (effmode == "datanoack") or has_ts
+			state.paws_ok = (effmode == "badseq") or (effmode == "badack") or (effmode == "datanoack") or (effmode == "badsum") or has_ts
 			DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts))
 			local hw = tonumber(desync.arg.holdwin) or DEF_HOLDWIN
 			if state.paws_ok and hw > 0 then
@@ -1359,15 +1367,29 @@ function paws(ctx, desync)
 			local sh = tonumber(desync.arg.sh) or DEF_SH
 			local lim = tonumber(desync.arg.shlimit) or DEF_SHLIMIT
 			local offset = (tcp.th_seq - (state.paws_sisn + 1)) % SEQ_SPACE
-			if sh > 0 and offset < lim and (fragment_others or state.paws_ios) then
-				for off = 0, #payload - 1, sh do
-					if not rawsend_payload_segmented(desync, payload:sub(off + 1, off + sh), off) then
-						return VERDICT_PASS
-					end
-				end
-				DLOG("paws: sh chopped "..#payload.." by "..sh.." at "..offset)
-				return VERDICT_DROP
+			if sh <= 0 or (not fragment_others and not state.paws_ios) or offset >= lim then
+				instance_cutoff(ctx, true)
+				return VERDICT_PASS
 			end
+			local limit = math.min(#payload, lim - offset)
+			if limit <= sh then
+				if offset + #payload >= lim then instance_cutoff(ctx, true) end
+				return VERDICT_PASS
+			end
+			for off = 0, limit - 1, sh do
+				local chunk = payload:sub(off + 1, math.min(off + sh, limit))
+				if not rawsend_payload_segmented(desync, chunk, off) then
+					return VERDICT_PASS
+				end
+			end
+			if limit < #payload and not rawsend_payload_segmented(desync, payload:sub(limit + 1), limit) then
+				return VERDICT_PASS
+			end
+			if offset + #payload >= lim then
+				instance_cutoff(ctx, true)
+			end
+			DLOG("paws: sh chopped "..limit.."/"..#payload.." by "..sh.." at "..offset)
+			return VERDICT_DROP
 		end
 		return VERDICT_PASS
 	end
@@ -1381,8 +1403,15 @@ function paws(ctx, desync)
 			local s_acked = (tcp.th_ack - state.paws_sisn) % SEQ_SPACE
 			if s_acked >= 100 and s_acked < SEQ_SPACE / 2 then
 				fb_mark_ok(state, clock_getfloattime() * 1000)
+				if state.paws_ready then
+					instance_cutoff(ctx, false)
+				end
+				return VERDICT_PASS
 			end
 		end
+	elseif state.paws_ready then
+		instance_cutoff(ctx, false)
+		return VERDICT_PASS
 	end
 
 	if #payload == 0 or not state.paws_client0 or not state.paws_ok then return VERDICT_PASS end

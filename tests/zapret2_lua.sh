@@ -19,7 +19,9 @@ load_nft_settings
     ZAPRET2_LUA_DIR="$tmp"
     zapret2_write_instance_conf 0 443
     grep -Eq -- ':sh=[1-9][0-9]*:.*:ios=all(:|$)' "$ZAPRET2_CONF"
-    refute ':other_fragment=off' "$ZAPRET2_CONF"
+    grep -qF -- ':nots=badsum:' "$ZAPRET2_CONF"
+    grep -qF -- ':shlimit=2048:' "$ZAPRET2_CONF"
+    grep -qF -- ':other_fragment=off' "$ZAPRET2_CONF"
 )
 if command -v jq >/dev/null; then
     _fresh=$(nft_status_json)
@@ -298,7 +300,14 @@ grep -qxF 'local DEF_TOTAL = 55296' "$tmp/v3.lua"
 grep -qxF 'local DEF_SH = 92' "$tmp/v3.lua"
 grep -qF 'function paws(ctx, desync)' "$tmp/v3.lua"
 grep -qF 'local function is_ios_syn(tcp)' "$tmp/v3.lua"
-[ "$(zapret2_instance_count)" = 1 ]
+(
+    nproc() { echo 2; }
+    ZAPRET2_INSTANCES=auto
+    _ZAPRET2_JHASH_QUEUE_OK=1
+    [ "$(zapret2_instance_count)" = 2 ]
+    _ZAPRET2_JHASH_QUEUE_OK=0
+    [ "$(zapret2_instance_count)" = 1 ]
+)
 zapret2_write_instance_conf 0 443
 grep -qxF -- '--lua-desync=paws:mode=ts:hold=500:total=55296:seg=1300:tsback=120000:seqoff=1073741824:sh=92:shlimit=8192:ios=split' "$ZAPRET2_CONF"
 grep -qxF -- '--lua-init=@'"$tmp"'/zapret-lib.lua' "$ZAPRET2_CONF"
@@ -336,11 +345,18 @@ grep -qF 'sysctl -w net.netfilter.nf_conntrack_acct=1' "$tmp/v3-start.sh"
     }
     nft() { echo nft >> "$boot_trace"; }
     export -f modprobe sysctl nft
-    ZAPRET2_BIN=/bin/true
+    cat > "$tmp/fake-nfqws2" <<'EOF'
+#!/bin/sh
+exit 42
+EOF
+    chmod +x "$tmp/fake-nfqws2"
+    ZAPRET2_BIN="$tmp/fake-nfqws2"
     ZAPRET2_START_SCRIPT="$tmp/v3-boot.sh"
     zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
     zapret2_nft_profile_current v3
-    "$ZAPRET2_START_SCRIPT" >/dev/null
+    rc=0
+    "$ZAPRET2_START_SCRIPT" >/dev/null || rc=$?
+    [ "$rc" -eq 42 ]
     printf 'modprobe nf_conntrack\nmodprobe nfnetlink_queue\nconntrack accounting\nnft\n' |
         cmp -s - <(head -n 4 "$boot_trace")
     rm -f "$conntrack_loaded"
@@ -516,6 +532,7 @@ grep -qxF -- '--lua-desync=lets_resend' "$ZAPRET2_CONF"
 grep -qxF 'PROFILE=v2' "$ZAPRET2_START_SCRIPT"
 [ -f "$tmp/mtproto-1.conf" ]
 ZAPRET2_PROFILE=v2
+_ZAPRET2_JHASH_QUEUE_OK=0
 (
     cp "$ZAPRET2_CONF" "$tmp/restore.conf"
     cp "$tmp/mtproto-1.conf" "$tmp/restore-1.conf"
@@ -537,6 +554,7 @@ grep -qxF 'local DEF_HOLD = 600' "$ZAPRET2_LUA"
 grep -qxF 'local DEF_SH = 96' "$ZAPRET2_LUA"
 grep -qxF 'PROFILE=v3' "$ZAPRET2_START_SCRIPT"
 [ ! -e "$tmp/mtproto-1.conf" ]
+_ZAPRET2_JHASH_QUEUE_OK=""
 
 # Матрица переключений: параметры каждого профиля сохраняются.
 check_root() { :; }
