@@ -21,25 +21,11 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
           <>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                {(['v1', 'v2'] as const).map((value) => (
-                  <Button key={value} variant={profile === value ? 'default' : 'outline'}
-                    aria-pressed={profile === value} disabled={busy || profile === value}
-                    onClick={() => void onChange({ action: 'profile', profile: value })}>
-                    {value === 'v1' ? 'Zapret2 v1' : 'Zapret2 v2'}
-                  </Button>
-                ))}
-                {v3Ready && (
-                  <Button variant={profile === 'v3' ? 'default' : 'outline'}
-                    aria-pressed={profile === 'v3'} disabled={busy || profile === 'v3'}
-                    onClick={() => void onChange({ action: 'profile', profile: 'v3' })}>
-                    Zapret2 v3 (ios+all)
-                  </Button>
-                )}
-                {status.v4_win && (
-                  <Button variant={profile === 'v4' ? 'default' : 'outline'}
-                    aria-pressed={profile === 'v4'} disabled={busy || profile === 'v4'}
-                    onClick={() => void onChange({ action: 'profile', profile: 'v4' })}>
-                    Zapret2 v4 (экспериментальный)
+                {status.v31_hold && (
+                  <Button variant={profile === 'v3.1' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v3.1'} disabled={busy || profile === 'v3.1'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v3.1' })}>
+                    Zapret2 v3.1 (по умолчанию)
                   </Button>
                 )}
                 {status.v5_burst && (
@@ -49,28 +35,56 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                     Zapret2 v5 (для WEB)
                   </Button>
                 )}
+                {status.v4_win && (
+                  <Button variant={profile === 'v4' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v4'} disabled={busy || profile === 'v4'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v4' })}>
+                    Zapret2 v4 (экспериментальный)
+                  </Button>
+                )}
+                {v3Ready && (
+                  <Button variant={profile === 'v3' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v3'} disabled={busy || profile === 'v3'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v3' })}>
+                    Zapret2 v3 (ios+all)
+                  </Button>
+                )}
+                {(['v2', 'v1'] as const).map((value) => (
+                  <Button key={value} variant={profile === value ? 'default' : 'outline'}
+                    aria-pressed={profile === value} disabled={busy || profile === value}
+                    onClick={() => void onChange({ action: 'profile', profile: value })}>
+                    {value === 'v1' ? 'Zapret2 v1' : 'Zapret2 v2'}
+                  </Button>
+                ))}
               </div>
               <p className="text-xs text-text-secondary">
                 {status.service_active ? 'При смене профиля служба Zapret2 перезапускается.' : 'Профиль сохранится для следующего запуска Zapret2.'}
               </p>
             </div>
+            {status.v31_hold && <V31Options key={JSON.stringify([
+              status.v31_hold, status.v31_total, status.v31_seg, status.v31_chop, status.v31_sh_limit,
+              status.v31_other_fragment, status.v31_nots, status.v31_shortch, status.v31_in_bytes, status.v31_out_bytes,
+              status.v31_fb, status.v31_fb_fail, status.v31_fb_stall, status.v31_fb_grace, status.v31_fb_fwin,
+              status.v31_fb_ttl, status.v31_fb_burst, status.v31_fb_bwin, status.v31_fb_win, status.v31_fb_mid,
+              status.v31_fb_bmid, status.v31_fb_reset,
+            ])} status={status} busy={busy} onChange={onChange} />}
+            {status.v5_burst && <V5Options key={JSON.stringify([status.v5_burst, status.v5_burst_window, status.v5_window,
+              status.v5_idle_reset_mid, status.v5_burst_mid, status.v5_idle_reset, status.v5_sh_chop, status.v5_sh_limit,
+              status.v5_other_fragment, status.v5_in_bytes, status.v5_out_bytes])}
+              status={status} busy={busy} onChange={onChange} />}
+            {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
+              status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
+              status={status} busy={busy} onChange={onChange} />}
             {v3Ready && (
               <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop, status.v3_other_fragment])}
                 hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''}
                 otherFragment={status.v3_other_fragment} busy={busy} onChange={onChange} />
             )}
-            {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
-              status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
-              status={status} busy={busy} onChange={onChange} />}
-            {status.v5_burst && <V5Options key={JSON.stringify([status.v5_burst, status.v5_burst_window, status.v5_window,
-              status.v5_idle_reset_mid, status.v5_burst_mid, status.v5_idle_reset, status.v5_sh_chop, status.v5_sh_limit,
-              status.v5_other_fragment, status.v5_in_bytes, status.v5_out_bytes])}
-              status={status} busy={busy} onChange={onChange} />}
             <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
               win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
             {ios ? (
               <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
-                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} v5={profile === 'v5'}
+                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} v31={profile === 'v3.1'} v5={profile === 'v5'}
                 bypassSupported={status.ios_bypass_supported === true} onChange={onChange} />
             ) : (
               <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
@@ -83,6 +97,168 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
         )}
       </CardContent>
     </Card>
+  );
+}
+
+type V31Nots = NonNullable<Status['v31_nots']>;
+
+function V31Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
+  const initial = {
+    hold: status.v31_hold ?? '500',
+    total: status.v31_total ?? '2560',
+    seg: status.v31_seg ?? '1280',
+    chop: status.v31_chop ?? '92',
+    sh_limit: status.v31_sh_limit ?? '8192',
+    other_fragment: (status.v31_other_fragment ?? 'on') as 'on' | 'off',
+    nots: (status.v31_nots ?? 'datanoack') as V31Nots,
+    shortch: status.v31_shortch ?? '0',
+    in_bytes: status.v31_in_bytes ?? '12288',
+    out_bytes: status.v31_out_bytes ?? '12288',
+    fb: (status.v31_fb ?? '1') === '1' ? '1' : '0',
+    fb_fail: status.v31_fb_fail ?? '3',
+    fb_stall: status.v31_fb_stall ?? '5000',
+    fb_grace: status.v31_fb_grace ?? '2000',
+    fb_fwin: status.v31_fb_fwin ?? '120000',
+    fb_ttl: status.v31_fb_ttl ?? '1800',
+    fb_burst: status.v31_fb_burst ?? '3',
+    fb_bwin: status.v31_fb_bwin ?? '7100',
+    fb_win: status.v31_fb_win ?? '6100',
+    fb_mid: status.v31_fb_mid ?? '32000',
+    fb_bmid: status.v31_fb_bmid ?? '2',
+    fb_reset: status.v31_fb_reset ?? '66000',
+  };
+  const [values, setValues] = useState(initial);
+  const hold = Number(values.hold);
+  const total = Number(values.total);
+  const seg = Number(values.seg);
+  const chop = Number(values.chop);
+  const shLimit = Number(values.sh_limit);
+  const shortch = Number(values.shortch);
+  const fbBurst = Number(values.fb_burst);
+  const fbBmid = Number(values.fb_bmid);
+  const fbMid = Number(values.fb_mid);
+  const fbReset = Number(values.fb_reset);
+  const invalidTotal = total !== 0 && (total < 512 || total > 200000);
+  const invalidChop = chop !== 0 && (chop < 32 || chop > 1460);
+  const invalidShortch = shortch !== 0 && (shortch < 100 || shortch > 1000);
+  const invalidMid = fbMid !== 0 && (fbMid < 15000 || fbMid > 60000);
+  const invalid = hold < 100 || hold > 4000 || invalidTotal || seg < 512 || seg > 1400
+    || invalidChop || shLimit < 512 || shLimit > 65535 || invalidShortch
+    || Number(values.fb_fail) < 1 || Number(values.fb_fail) > 20
+    || Number(values.fb_stall) < 1000 || Number(values.fb_stall) > 60000
+    || Number(values.fb_grace) < 500 || Number(values.fb_grace) > 30000
+    || Number(values.fb_fwin) < 10000 || Number(values.fb_fwin) > 600000
+    || Number(values.fb_ttl) < 60 || Number(values.fb_ttl) > 86400
+    || fbBurst < 1 || fbBurst > 4 || fbBmid < 1 || fbBmid > fbBurst
+    || Number(values.fb_bwin) < 4000 || Number(values.fb_bwin) > 15000
+    || Number(values.fb_win) < 4000 || Number(values.fb_win) > 12000
+    || invalidMid || fbReset < 20000 || fbReset > 120000 || fbReset < fbMid;
+
+  type NumKey = Exclude<keyof typeof initial, 'other_fragment' | 'nots' | 'fb'>;
+  const coreFields: [NumKey, string, number, number][] = [
+    ['hold', 'Окно SYN+ACK (hold), байт', 100, 4000],
+    ['total', 'Объём PAWS (total), байт', 0, 200000],
+    ['seg', 'Сегмент PAWS (seg), байт', 512, 1400],
+    ['chop', 'Фрагмент ServerHello (sh), байт', 0, 1460],
+    ['sh_limit', 'Предел нарезки (sh_limit), байт', 512, 65535],
+    ['shortch', 'Порог короткого CH (shortch), байт', 0, 1000],
+    ['in_bytes', 'Бюджет клиент → сервер (v3.1), байт', 0, 1048576],
+    ['out_bytes', 'Бюджет сервер → клиент (v3.1), байт', 0, 1048576],
+  ];
+  const fbFields: [NumKey, string, number, number][] = [
+    ['fb_fail', 'Порог сбоев (fb_fail)', 1, 20],
+    ['fb_stall', 'Таймаут зависания (fb_stall), мс', 1000, 60000],
+    ['fb_grace', 'Выдержка FIN/RST (fb_grace), мс', 500, 30000],
+    ['fb_fwin', 'Окно связности (fb_fwin), мс', 10000, 600000],
+    ['fb_ttl', 'Длительность (fb_ttl), с', 60, 86400],
+    ['fb_burst', 'Стартовый burst (fb_burst), SYN', 1, 4],
+    ['fb_bwin', 'Пауза после burst (fb_bwin), мс', 4000, 15000],
+    ['fb_win', 'Интервал 1 SYN (fb_win), мс', 4000, 12000],
+    ['fb_mid', 'Промежуточный сброс (fb_mid), мс', 0, 60000],
+    ['fb_bmid', 'Всплеск после mid (fb_bmid), SYN', 1, 4],
+    ['fb_reset', 'Полный сброс (fb_reset), мс', 20000, 120000],
+  ];
+
+  return (
+    <form className="border-t border-border pt-4" onSubmit={(event) => {
+      event.preventDefault();
+      if (!invalid) {
+        void onChange({
+          action: 'v3.1',
+          hold: Number(values.hold),
+          total: Number(values.total),
+          seg: Number(values.seg),
+          chop: Number(values.chop),
+          sh_limit: Number(values.sh_limit),
+          other_fragment: values.other_fragment,
+          nots: values.nots,
+          shortch: Number(values.shortch),
+          in_bytes: Number(values.in_bytes),
+          out_bytes: Number(values.out_bytes),
+          fb: values.fb === '1' ? 1 : 0,
+          fb_fail: Number(values.fb_fail),
+          fb_stall: Number(values.fb_stall),
+          fb_grace: Number(values.fb_grace),
+          fb_fwin: Number(values.fb_fwin),
+          fb_ttl: Number(values.fb_ttl),
+          fb_burst: Number(values.fb_burst),
+          fb_bwin: Number(values.fb_bwin),
+          fb_win: Number(values.fb_win),
+          fb_mid: Number(values.fb_mid),
+          fb_bmid: Number(values.fb_bmid),
+          fb_reset: Number(values.fb_reset),
+        });
+      }
+    }}>
+      <fieldset disabled={busy} className="min-w-0 space-y-3">
+        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1 (по умолчанию)</legend>
+        <p className="text-xs text-text-secondary">
+          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (datanoack), обработка iOS и встроенный адаптивный fallback SYN-лимитер по IP.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {coreFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
+            onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
+        </div>
+        <div className="sm:max-w-64">
+          <label className="block space-y-1.5 text-sm">
+            <span>Метод без TCP Timestamps (nots)</span>
+            <Select value={values.nots} onChange={(event) => setValues((current) => ({ ...current, nots: event.target.value as V31Nots }))}>
+              <option value="datanoack">datanoack (по умолчанию)</option>
+              <option value="badseq">badseq</option>
+              <option value="badack">badack</option>
+              <option value="chop">chop</option>
+            </Select>
+          </label>
+        </div>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-accent" checked={values.other_fragment === 'on'}
+              onChange={(event) => setValues((current) => ({ ...current, other_fragment: event.target.checked ? 'on' : 'off' }))} />
+            Нарезать ServerHello для остальных устройств (v3.1)
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-accent" checked={values.fb === '1'}
+              onChange={(event) => setValues((current) => ({ ...current, fb: event.target.checked ? '1' : '0' }))} />
+            Адаптивный fallback SYN-лимитер (fb)
+          </label>
+        </div>
+        <div className="space-y-2 rounded-lg border border-border/70 p-3">
+          <p className="text-xs font-medium text-text-secondary">Параметры адаптивного fallback-лимитера</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {fbFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
+              onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
+          </div>
+        </div>
+        {invalid && (
+          <p className="text-xs text-danger">
+            Проверьте диапазоны: hold 100–4000, total 0 или 512–200000, seg 512–1400, sh 0 или 32–1460, shortch 0 или 100–1000, fb_bmid 1..fb_burst, fb_mid 0 или 15000–60000, fb_reset ≥ fb_mid.
+          </p>
+        )}
+        <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
+          Сохранить параметры v3.1
+        </Button>
+      </fieldset>
+    </form>
   );
 }
 
@@ -175,13 +351,13 @@ function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; 
   const initial = { win: status.v4_win ?? '500', ack_win: status.v4_ack_win ?? '512',
     len: status.v4_split ?? '92', release_at: status.v4_release ?? '8192',
     in_bytes: status.v4_in_bytes ?? '15360', out_bytes: status.v4_out_bytes ?? '15360',
-    total_min: status.v4_total_min ?? '52224', total_max: status.v4_total_max ?? '57344' };
+    total_min: status.v4_total_min ?? '2560', total_max: status.v4_total_max ?? '2560' };
   const [values, setValues] = useState(initial);
   const shChop = Number(values.len);
   const invalidChop = shChop !== 0 && (shChop < 32 || shChop > 1460);
   const invalid = invalidChop || Number(values.total_min) > Number(values.total_max)
     || !((Number(values.total_min) === 0 && Number(values.total_max) === 0)
-      || (Number(values.total_min) >= 2600 && Number(values.total_max) <= 200000));
+      || (Number(values.total_min) >= 512 && Number(values.total_max) <= 200000));
   const fields: [keyof typeof initial, string, number, number][] = [
     ['win', 'Окно SYN+ACK (HOLD_WIN), байт', 2, 65535], ['ack_win', 'Целевое окно ACK (ACK_WIN), байт', 1, 65535],
     ['len', 'Фрагмент ответа (SH_CHOP), байт', 0, 1460], ['release_at', 'Предел нарезки (SH_LIMIT), байт', 1, 65535],
@@ -202,7 +378,7 @@ function V4Options({ status, busy, onChange }: { status: Status; busy: boolean; 
             onChange={(value) => setValues((current) => ({ ...current, [key]: value }))} min={min} max={max} />)}
         </div>
         <p className="text-xs text-text-secondary">Окно ACK задаётся в байтах с учётом wscale. Ноль в SH_CHOP отключает нарезку ServerHello, нулевой бюджет отключает потолок очереди.</p>
-        {invalid && <p className="text-xs text-danger">SH_CHOP: 0 или 32–1460. Объём PAWS: оба значения 0 или от 2600 до 200000, минимум не больше максимума.</p>}
+        {invalid && <p className="text-xs text-danger">SH_CHOP: 0 или 32–1460. Объём PAWS: оба значения 0 или от 512 до 200000, минимум не больше максимума.</p>}
         <Button type="submit" variant="outline" disabled={busy || invalid || JSON.stringify(initial) === JSON.stringify(values)}>
           Сохранить параметры v4
         </Button>
@@ -228,7 +404,7 @@ function V3Options({ hold, total, chop, otherFragment, busy, onChange }: {
         <fieldset disabled={busy} className="min-w-0 space-y-3">
           <legend className="mb-3 text-sm font-medium">Параметры Zapret2 v3</legend>
           <p className="text-xs text-text-secondary">
-            Значения по умолчанию подходят для большинства серверов. Объём PAWS: 0 или от 2600 до 200000 байт. Ноль отключает соответствующую часть обработки.
+            Значения по умолчанию подходят для большинства серверов. Объём PAWS: 0 или от 512 до 200000 байт. Ноль отключает соответствующую часть обработки.
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <NumberField label="Окно SYN+ACK, байт" value={v3Hold} onChange={setV3Hold} min={100} max={4000} />
@@ -329,8 +505,8 @@ const IOS_MODE_LABELS: Record<IOSMode, string> = {
   normal: 'Обрабатывать как обычный клиент',
 };
 
-function IOSModes({ mode, mss, busy, v3, v5, bypassSupported, onChange }: {
-  mode: IOSMode; mss: string; busy: boolean; v3: boolean; v5: boolean; bypassSupported: boolean; onChange: Change;
+function IOSModes({ mode, mss, busy, v3, v31, v5, bypassSupported, onChange }: {
+  mode: IOSMode; mss: string; busy: boolean; v3: boolean; v31: boolean; v5: boolean; bypassSupported: boolean; onChange: Change;
 }) {
   const [iosMode, setIOSMode] = useState(mode);
   const [iosMSS, setIOSMSS] = useState(mss);
@@ -354,19 +530,21 @@ function IOSModes({ mode, mss, busy, v3, v5, bypassSupported, onChange }: {
                 ))}
             </Select>
           </label>
-          {!v3 && !v5 && (
+          {!v3 && !v31 && !v5 && (
             <div className="sm:max-w-52">
               <NumberField label="MSS для iOS, байт" value={iosMSS} onChange={setIOSMSS} min={64} max={1460} />
             </div>
           )}
           <p className="text-xs text-text-secondary">
-            {v3
-              ? 'В профиле v3 режимы exclude и split оставляют фрагментацию ответа для iOS.'
-              : v5
-                ? 'В профиле v5 «Только дробление ServerHello» (по умолчанию) пускает iOS мимо SYN-лимитера и режет ServerHello по SH_CHOP; «Исключить/Полный пропуск» полностью пропускает iOS; «Как обычный клиент» направляет iOS в общий SYN-лимитер.'
-                : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
+            {v31
+              ? 'В профиле v3.1 «Обрабатывать как обычный клиент» (по умолчанию) применяет к iOS PAWS (TSval) и нарезку ServerHello; «Только дробление ServerHello» оставляет только нарезку ответа; «Исключить/Полный пропуск» полностью пропускает iOS.'
+              : v3
+                ? 'В профиле v3 режимы exclude и split оставляют фрагментацию ответа для iOS.'
+                : v5
+                  ? 'В профиле v5 «Только дробление ServerHello» (по умолчанию) пускает iOS мимо SYN-лимитера и режет ServerHello по SH_CHOP; «Исключить/Полный пропуск» полностью пропускает iOS; «Как обычный клиент» направляет iOS в общий SYN-лимитер.'
+                  : '«Исключить» пропускает устройства iOS мимо обработчика; «дробление» оставляет для них только разбивку ServerHello на части.'}
           </p>
-          <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && (v3 || v5 || iosMSS === mss))}>
+          <Button type="submit" variant="outline" disabled={busy || (iosMode === mode && (v3 || v31 || v5 || iosMSS === mss))}>
             Сохранить режим iOS
           </Button>
         </fieldset>

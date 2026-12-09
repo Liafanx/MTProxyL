@@ -1045,7 +1045,7 @@ export interface NftStatus {
   zapret2: {
     applied: boolean;
     service_active: boolean;
-    profile?: 'v1' | 'v2' | 'v3' | 'v4' | 'v5';
+    profile?: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5';
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
@@ -1061,6 +1061,28 @@ export interface NftStatus {
     v3_total?: string;
     v3_chop?: string;
     v3_other_fragment?: 'on' | 'off';
+    v31_hold?: string;
+    v31_total?: string;
+    v31_seg?: string;
+    v31_chop?: string;
+    v31_sh_limit?: string;
+    v31_other_fragment?: 'on' | 'off';
+    v31_nots?: 'datanoack' | 'badseq' | 'badack' | 'chop';
+    v31_shortch?: string;
+    v31_in_bytes?: string;
+    v31_out_bytes?: string;
+    v31_fb?: string;
+    v31_fb_fail?: string;
+    v31_fb_stall?: string;
+    v31_fb_grace?: string;
+    v31_fb_fwin?: string;
+    v31_fb_ttl?: string;
+    v31_fb_burst?: string;
+    v31_fb_bwin?: string;
+    v31_fb_win?: string;
+    v31_fb_mid?: string;
+    v31_fb_bmid?: string;
+    v31_fb_reset?: string;
     v4_win?: string;
     v4_ack_win?: string;
     v4_split?: string;
@@ -1108,9 +1130,34 @@ export type NftAction =
   | 'drop';
 
 export type Zapret2Change =
+  | {
+      action: 'v3.1';
+      hold: number;
+      total: number;
+      seg: number;
+      chop: number;
+      sh_limit: number;
+      other_fragment: 'on' | 'off';
+      nots: 'datanoack' | 'badseq' | 'badack' | 'chop';
+      shortch: number;
+      in_bytes: number;
+      out_bytes: number;
+      fb: 0 | 1;
+      fb_fail: number;
+      fb_stall: number;
+      fb_grace: number;
+      fb_fwin: number;
+      fb_ttl: number;
+      fb_burst: number;
+      fb_bwin: number;
+      fb_win: number;
+      fb_mid: number;
+      fb_bmid: number;
+      fb_reset: number;
+    }
   | { action: 'v4'; win: number; ack_win: number; len: number; release_at: number; in_bytes: number; out_bytes: number; total_min: number; total_max: number }
   | { action: 'v5'; burst: number; burst_window: number; window: number; idle_reset_mid: number; burst_mid: number; idle_reset: number; sh_chop: number; sh_limit: number; other_fragment: 'on' | 'off'; in_bytes: number; out_bytes: number }
-  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' }
+  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5' }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: NonNullable<NftStatus['zapret2']['ios']> | 'on' | 'off'; mss: number }
   | { action: 'v3'; hold: number; total: number; chop: number; other_fragment?: NftStatus['zapret2']['v3_other_fragment'] }

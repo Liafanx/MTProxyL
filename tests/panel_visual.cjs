@@ -961,9 +961,14 @@ async function checkZapret2(page, width) {
   }));
   let zapret2 = { applied: true, service_active: true, profile: 'v1',
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
-    ios_bypass_supported: true, v3_hold: '500', v3_total: '55296', v3_chop: '92', v3_other_fragment: 'on',
+    ios_bypass_supported: true, v3_hold: '500', v3_total: '2560', v3_chop: '92', v3_other_fragment: 'on',
+    v31_hold: '500', v31_total: '2560', v31_seg: '1280', v31_chop: '92', v31_sh_limit: '8192',
+    v31_other_fragment: 'on', v31_nots: 'datanoack', v31_shortch: '0', v31_in_bytes: '12288', v31_out_bytes: '12288',
+    v31_fb: '1', v31_fb_fail: '3', v31_fb_stall: '5000', v31_fb_grace: '2000', v31_fb_fwin: '120000',
+    v31_fb_ttl: '1800', v31_fb_burst: '3', v31_fb_bwin: '7100', v31_fb_win: '6100', v31_fb_mid: '32000',
+    v31_fb_bmid: '2', v31_fb_reset: '66000',
     v4_win: '500', v4_ack_win: '512', v4_split: '92', v4_release: '8192',
-    v4_in_bytes: '15360', v4_out_bytes: '15360', v4_total_min: '52224', v4_total_max: '57344' };
+    v4_in_bytes: '15360', v4_out_bytes: '15360', v4_total_min: '2560', v4_total_max: '2560' };
   let operation = { phase: 'idle' };
   let entries = [];
   let changes = [];
@@ -988,6 +993,19 @@ async function checkZapret2(page, width) {
       zapret2.v4_split = String(change.len); zapret2.v4_release = String(change.release_at);
       zapret2.v4_in_bytes = String(change.in_bytes); zapret2.v4_out_bytes = String(change.out_bytes);
       zapret2.v4_total_min = String(change.total_min); zapret2.v4_total_max = String(change.total_max);
+    }
+    if (change.action === 'v3.1') {
+      zapret2.v31_hold = String(change.hold); zapret2.v31_total = String(change.total);
+      zapret2.v31_seg = String(change.seg); zapret2.v31_chop = String(change.chop);
+      zapret2.v31_sh_limit = String(change.sh_limit); zapret2.v31_other_fragment = change.other_fragment;
+      zapret2.v31_nots = change.nots; zapret2.v31_shortch = String(change.shortch);
+      zapret2.v31_in_bytes = String(change.in_bytes); zapret2.v31_out_bytes = String(change.out_bytes);
+      zapret2.v31_fb = String(change.fb); zapret2.v31_fb_fail = String(change.fb_fail);
+      zapret2.v31_fb_stall = String(change.fb_stall); zapret2.v31_fb_grace = String(change.fb_grace);
+      zapret2.v31_fb_fwin = String(change.fb_fwin); zapret2.v31_fb_ttl = String(change.fb_ttl);
+      zapret2.v31_fb_burst = String(change.fb_burst); zapret2.v31_fb_bwin = String(change.fb_bwin);
+      zapret2.v31_fb_win = String(change.fb_win); zapret2.v31_fb_mid = String(change.fb_mid);
+      zapret2.v31_fb_bmid = String(change.fb_bmid); zapret2.v31_fb_reset = String(change.fb_reset);
     }
     if (change.action === 'v3') {
       zapret2.v3_hold = String(change.hold);
@@ -1034,8 +1052,8 @@ async function checkZapret2(page, width) {
   await page.getByRole('group', { name: 'Параметры Zapret2 v3', exact: true }).getByLabel('Окно SYN+ACK, байт').fill('600');
   await page.getByLabel('Фрагмент ответа, байт').fill('96');
   await page.getByLabel('Фрагментация ответа для остальных устройств').uncheck();
-  await page.getByRole('button', { name: 'Сохранить параметры v3' }).click();
-  await page.getByRole('button', { name: 'Сохранить параметры v3', disabled: true }).waitFor();
+  await page.getByRole('button', { name: 'Сохранить параметры v3', exact: true }).click();
+  await page.getByRole('button', { name: 'Сохранить параметры v3', exact: true, disabled: true }).waitFor();
   await page.getByLabel('Режим обработки').waitFor();
   await page.getByText(/exclude и split оставляют фрагментацию/).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3');
@@ -1053,9 +1071,26 @@ async function checkZapret2(page, width) {
     { action: 'add', entry: '192.0.2.7/24' },
     { action: 'remove', entry: '192.0.2.0/24' },
     { action: 'profile', profile: 'v3' },
-    { action: 'v3', hold: 600, total: 55296, chop: 96, other_fragment: 'off' },
+    { action: 'v3', hold: 600, total: 2560, chop: 96, other_fragment: 'off' },
     { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
+  await page.getByRole('button', { name: 'Zapret2 v3.1 (по умолчанию)', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3.1' }).waitFor();
+  assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3.1');
+  const v31 = page.getByRole('group', { name: 'Параметры Zapret2 v3.1 (по умолчанию)', exact: true });
+  await v31.getByLabel('Окно SYN+ACK (hold), байт', { exact: true }).fill('600');
+  await v31.getByLabel('Метод без TCP Timestamps (nots)').selectOption('badseq');
+  await page.getByRole('button', { name: 'Сохранить параметры v3.1', exact: true }).click();
+  await page.getByRole('button', { name: 'Сохранить параметры v3.1', exact: true, disabled: true }).waitFor();
+  assert.deepEqual(changes.slice(-2), [
+    { action: 'profile', profile: 'v3.1' },
+    { action: 'v3.1', hold: 600, total: 2560, seg: 1280, chop: 92, sh_limit: 8192,
+      other_fragment: 'on', nots: 'badseq', shortch: 0, in_bytes: 12288, out_bytes: 12288,
+      fb: 1, fb_fail: 3, fb_stall: 5000, fb_grace: 2000, fb_fwin: 120000, fb_ttl: 1800,
+      fb_burst: 3, fb_bwin: 7100, fb_win: 6100, fb_mid: 32000, fb_bmid: 2, fb_reset: 66000 },
+  ]);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v3.1 overflow ${width}`);
+  await page.screenshot({ path: path.join(output, `zapret2-v31-${width}.png`), fullPage: true });
   await page.getByRole('button', { name: 'Zapret2 v4 (экспериментальный)', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v4' }).waitFor();
   const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4 (экспериментальный)', exact: true });
@@ -1067,7 +1102,7 @@ async function checkZapret2(page, width) {
   assert.deepEqual(changes.slice(-2), [
     { action: 'profile', profile: 'v4' },
     { action: 'v4', win: 1600, ack_win: 600, len: 92, release_at: 8192,
-      in_bytes: 20000, out_bytes: 15360, total_min: 52224, total_max: 57344 },
+      in_bytes: 20000, out_bytes: 15360, total_min: 2560, total_max: 2560 },
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v4 overflow ${width}`);
   await page.screenshot({ path: path.join(output, `zapret2-v4-${width}.png`), fullPage: true });

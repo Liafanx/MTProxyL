@@ -26,14 +26,14 @@ tui_ipblock_menu() {
             echo -e "  ${GREEN}[1]${NC}  Включить"
         fi
         echo -e "  ${CYAN}[2]${NC}  Действие с адресом         ${DIM}(drop / reject)${NC}"
-        echo -e "  ${CYAN}[7]${NC}  Переприменить правила"
-        echo -e "  ${CYAN}[8]${NC}  Срабатывания по адресам"
+        echo -e "  ${CYAN}[3]${NC}  Переприменить правила"
+        echo -e "  ${CYAN}[4]${NC}  Срабатывания по адресам"
         echo ""
         tui_section "Список адресов"
-        echo -e "  ${CYAN}[3]${NC}  Показать список"
-        echo -e "  ${GREEN}[4]${NC}  Добавить адрес или подсеть"
-        echo -e "  ${YELLOW}[5]${NC}  Удалить из списка"
-        echo -e "  ${RED}[6]${NC}  Очистить список"
+        echo -e "  ${CYAN}[5]${NC}  Показать список"
+        echo -e "  ${GREEN}[6]${NC}  Добавить адрес или подсеть"
+        echo -e "  ${YELLOW}[7]${NC}  Удалить из списка"
+        echo -e "  ${RED}[8]${NC}  Очистить список"
         echo ""
         tui_section "Перенос"
         echo -e "  ${CYAN}[9]${NC}  Выгрузить список в файл"
@@ -54,8 +54,10 @@ tui_ipblock_menu() {
                     2) ipblock_set_action reject ;;
                 esac
                 load_settings; press_any_key ;;
-            3)  echo ""; ipblock_show_list; press_any_key ;;
-            4)  echo ""
+            3)  ipblock_apply && log_success "Правила переприменены"; press_any_key ;;
+            4)  echo ""; ipblock_hits_show; press_any_key ;;
+            5)  echo ""; ipblock_show_list; press_any_key ;;
+            6)  echo ""
                 echo -e "  ${DIM}Примеры: 203.0.113.7, 203.0.113.0/24, 2001:db8::/32${NC}"
                 local e; e=$(read_choice "адрес или подсеть" "")
                 if [ -n "$e" ]; then
@@ -63,16 +65,14 @@ tui_ipblock_menu() {
                     ipblock_add "$e" "$c"
                 fi
                 load_settings; press_any_key ;;
-            5)  echo ""; ipblock_show_list; echo ""
+            7)  echo ""; ipblock_show_list; echo ""
                 local e; e=$(read_choice "что удалить" "")
                 [ -n "$e" ] && ipblock_del "$e"
                 load_settings; press_any_key ;;
-            6)  echo ""
+            8)  echo ""
                 local c; c=$(read_choice "удалить все записи? (yes/нет)" "нет")
                 [[ "$c" =~ ^(y|Y|д|Д) ]] && ipblock_clear
                 load_settings; press_any_key ;;
-            7)  ipblock_apply && log_success "Правила переприменены"; press_any_key ;;
-            8)  echo ""; ipblock_hits_show; press_any_key ;;
             9)  local f; f=$(read_choice "куда сохранить" "/root/mtproxyl-blocklist.txt")
                 if [ -n "$f" ]; then ipblock_export > "$f" && log_success "Сохранено: ${f} ($(ipblock_count) записей)"; fi
                 press_any_key ;;

@@ -49,7 +49,7 @@ zapret2_validate_v5 2 7100 6100 0 2 30000 0 8192 on 0 0
 ZAPRET2_HOOK=host
 zapret2_v5_command on
 load_nft_settings
-[ "$ZAPRET2_PROFILE:$ZAPRET2_V5_PREV_PROFILE" = v5:v3 ]
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V5_PREV_PROFILE" = v5:v3.1 ]
 [ "$(zapret2_instance_count)" = 1 ]
 [ -z "$(zapret2_limit_match)" ]
 [ "$(zapret2_v5_bytes_match original)" = 'ct original bytes > 15360' ]
@@ -123,6 +123,6 @@ done
 # 8. Выключение v5 возвращает прошлый профиль.
 zapret2_v5_command off
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3 ]
+[ "$ZAPRET2_PROFILE" = v3.1 ]
 
 echo "zapret2 v5: ok"

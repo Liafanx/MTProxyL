@@ -218,7 +218,7 @@ export function NftPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Лимитер и защита</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Два основных способа: Zapret2 (v3 для MTProto / v5 для WEB) и Smart Limiter December 2026
+          Два основных способа: Zapret2 (v3.1 для MTProto / v5 для WEB) и Smart Limiter December 2026
           (чистый nftables, рекомендуется для WEB Proxy). Они обрабатывают один и тот же трафик и
           мешают друг другу, поэтому работает что-то одно — включение любого снимает второй.
         </p>
@@ -277,7 +277,7 @@ export function NftPage() {
 
             <DefenseCard
               title="Zapret2"
-              subtitle="Серверный обход DPI: disorder + badsum + управление TCP-окном. Клиенту ставить ничего не нужно."
+              subtitle="Серверная обработка TCP-рукопожатия и фрагментация ServerHello (по умолчанию профиль v3.1). Клиенту ставить ничего не нужно."
               active={active === 'zapret2'}
               activeLabel="Работает"
               installed={status.zapret2.applied}

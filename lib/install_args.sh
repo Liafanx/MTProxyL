@@ -53,6 +53,7 @@ _IA_MTDD_MEDIA_UP_BURST=""; _IA_MTDD_MEDIA_UP_DCS=""
 _IA_ZAPRET2_PROFILE=""; _IA_ZAPRET2_WIN=""; _IA_ZAPRET2_ACK_WIN=""
 _IA_ZAPRET2_SPLIT=""; _IA_ZAPRET2_RELEASE=""; _IA_ZAPRET2_PAWS=""
 _IA_ZAPRET2_IOS=""; _IA_ZAPRET2_IOS_MSS=""; _IA_ZAPRET2_QUEUE_BYTES=""
+_IA_ZAPRET2_NOTS=""; _IA_ZAPRET2_FB=""
 _IA_MTDD_NET_OPT=""
 _IA_MTDD_TUNE=(); _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
 _IA_SEEN=()
@@ -121,20 +122,23 @@ install_args_help() {
     --dc-restart-cooldown N    охлаждение после перезапуска, минут (по умолчанию 5)
 
   Обход блокировок
-    --zapret2 yes|no|v1|v2|v3|v4|v5
-                               Zapret2 MTProto fix (по умолчанию yes, профиль v3)
-    --zapret2-profile v1|v2|v3|v4|v5
-                               профиль Zapret2 (v4 — экспериментальный, v5 — для WEB)
-    --zapret2-paws N|N-M       объём PAWS для v3/v4: байты или K/KB (напр. 5K, 2.6K, 50K-56K, 0)
-    --zapret2-win N            окно SYN+ACK (v1/v2/v3/v4)
+    --zapret2 yes|no|v3.1|v5|v4|v3|v2|v1
+                               Zapret2 MTProto fix (по умолчанию yes, профиль v3.1)
+    --zapret2-profile v3.1|v5|v4|v3|v2|v1
+                               профиль Zapret2 (v3.1 по умолчанию, v5 — безопасный лимитер, v4 — эксп.)
+    --zapret2-paws N|N-M       объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 2560, 2.5K, 0)
+    --zapret2-win N            окно SYN+ACK (v1/v2/v3/v3.1/v4)
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
-    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4/v5 SH_CHOP)
-    --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v4/v5)
+    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v3.1/v4/v5 SH_CHOP)
+    --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)
+    --zapret2-nots datanoack|badseq|badack|chop
+                               метод для без-TS клиентов в v3.1 (по умолчанию datanoack)
+    --zapret2-fb on|off        адаптивный fallback SYN-лимитер в v3.1 (по умолчанию on)
     --zapret2-ios bypass|exclude|split|normal
                                режим обработки iOS
     --zapret2-ios-mss N        MSS/фрагмент для iOS (64..1460)
     --zapret2-queue-bytes IN[,OUT]
-                               бюджет очереди v3/v4/v5 в байтах (0..1048576)
+                               бюджет очереди v3.1/v3/v4/v5 в байтах (0..1048576)
     --syn-limiter dec2026|meko|classic|off
                                NFT SYN limiter (dec2026 — Smart Limiter December 2026)
     --limiter-action icmp|reject|drop
@@ -321,21 +325,28 @@ _install_args_parse() {
             --zapret2)
                 _FIX_ANS_ZAPRET2_SET="true"
                 case "${_v,,}" in
-                    yes|y|да|true|on)   _FIX_ANS_ZAPRET2="" ;;
-                    no|n|нет|false|off) _FIX_ANS_ZAPRET2="n" ;;
-                    v1|v2|v3|v4|v5)     _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
-                    *) log_error "--zapret2: yes, no или профиль v1|v2|v3|v4|v5"; return 1 ;;
+                    yes|y|да|true|on)          _FIX_ANS_ZAPRET2="" ;;
+                    no|n|нет|false|off)        _FIX_ANS_ZAPRET2="n" ;;
+                    v1|v2|v3|v3.1|v4|v5)       _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
+                    *) log_error "--zapret2: yes, no или профиль v3.1|v5|v4|v3|v2|v1"; return 1 ;;
                 esac ;;
             --zapret2-profile)
                 case "${_v,,}" in
-                    v1|v2|v3|v4|v5) _IA_ZAPRET2_PROFILE="${_v,,}" ;;
-                    *) log_error "--zapret2-profile: v1, v2, v3, v4 или v5"; return 1 ;;
+                    v1|v2|v3|v3.1|v4|v5) _IA_ZAPRET2_PROFILE="${_v,,}"; [ "$_FIX_ANS_ZAPRET2" = "n" ] || _FIX_ANS_ZAPRET2_SET="true" ;;
+                    *) log_error "--zapret2-profile: v3.1, v5, v4, v3, v2 или v1"; return 1 ;;
                 esac ;;
             --zapret2-paws)        _IA_ZAPRET2_PAWS="$_v" ;;
             --zapret2-win)         _IA_ZAPRET2_WIN="$_v" ;;
             --zapret2-ack-win)     _IA_ZAPRET2_ACK_WIN="$_v" ;;
             --zapret2-split|--zapret2-chop) _IA_ZAPRET2_SPLIT="$_v" ;;
             --zapret2-release)     _IA_ZAPRET2_RELEASE="$_v" ;;
+            --zapret2-nots)        _IA_ZAPRET2_NOTS="${_v,,}" ;;
+            --zapret2-fb)
+                case "${_v,,}" in
+                    1|on|yes|true)  _IA_ZAPRET2_FB="1" ;;
+                    0|off|no|false) _IA_ZAPRET2_FB="0" ;;
+                    *) log_error "--zapret2-fb: on|off или 1|0"; return 1 ;;
+                esac ;;
             --zapret2-ios)         _IA_ZAPRET2_IOS="${_v,,}" ;;
             --zapret2-ios-mss)     _IA_ZAPRET2_IOS_MSS="$_v" ;;
             --zapret2-queue-bytes) _IA_ZAPRET2_QUEUE_BYTES="$_v" ;;
@@ -801,13 +812,13 @@ _ia_parse_bytes() {
 }
 
 _install_args_validate_zapret2() {
-    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
+    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_NOTS}${_IA_ZAPRET2_FB}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
     [ -n "$_any" ] || return 0
     if [ "$_FIX_ANS_ZAPRET2" = "n" ]; then
         log_error "Параметры --zapret2-* несовместимы с --zapret2 no"
         return 1
     fi
-    local _prof="${_IA_ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3}}"
+    local _prof="${_IA_ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3.1}}"
     if [ -n "$_IA_ZAPRET2_IOS" ] || [ -n "$_IA_ZAPRET2_IOS_MSS" ]; then
         zapret2_validate_ios "${_IA_ZAPRET2_IOS:-split}" "${_IA_ZAPRET2_IOS_MSS:-92}" || {
             log_error "--zapret2-ios: bypass|exclude|split|normal, --zapret2-ios-mss: 64..1460"
@@ -845,10 +856,23 @@ _install_args_validate_zapret2() {
                 return 1
             }
             ;;
+        v3.1)
+            local _h="${_IA_ZAPRET2_WIN:-$ZAPRET2_DEFAULT_V31_HOLD}" _t="${_pmin:-$ZAPRET2_DEFAULT_V31_TOTAL}"
+            local _c="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V31_CHOP}" _r="${_IA_ZAPRET2_RELEASE:-$ZAPRET2_DEFAULT_V31_SH_LIMIT}"
+            local _nt="${_IA_ZAPRET2_NOTS:-$ZAPRET2_DEFAULT_V31_NOTS}" _fb="${_IA_ZAPRET2_FB:-$ZAPRET2_DEFAULT_V31_FB}"
+            zapret2_validate_v31 "$_h" "$_t" "$ZAPRET2_DEFAULT_V31_SEG" "$_c" "$_r" "$ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT" "$_nt" "$ZAPRET2_DEFAULT_V31_SHORTCH" \
+                "$ZAPRET2_DEFAULT_V31_IN_BYTES" "$ZAPRET2_DEFAULT_V31_OUT_BYTES" "$_fb" "$ZAPRET2_DEFAULT_V31_FB_FAIL" \
+                "$ZAPRET2_DEFAULT_V31_FB_STALL" "$ZAPRET2_DEFAULT_V31_FB_GRACE" "$ZAPRET2_DEFAULT_V31_FB_FWIN" "$ZAPRET2_DEFAULT_V31_FB_TTL" \
+                "$ZAPRET2_DEFAULT_V31_FB_BURST" "$ZAPRET2_DEFAULT_V31_FB_BWIN" "$ZAPRET2_DEFAULT_V31_FB_WIN" "$ZAPRET2_DEFAULT_V31_FB_MID" \
+                "$ZAPRET2_DEFAULT_V31_FB_BMID" "$ZAPRET2_DEFAULT_V31_FB_RESET" || {
+                log_error "Параметры Zapret2 v3.1: win 100..4000, paws 0 или 512..200000, split 0 или 32..1460, release 512..65535, nots datanoack|badseq|badack|chop, fb 0|1"
+                return 1
+            }
+            ;;
         v3)
             local _h="${_IA_ZAPRET2_WIN:-$ZAPRET2_DEFAULT_V3_HOLD}" _t="${_pmin:-$ZAPRET2_DEFAULT_V3_TOTAL}" _c="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V3_CHOP}"
             zapret2_validate_v3 "$_h" "$_t" "$_c" || {
-                log_error "Параметры Zapret2 v3: win 100..4000, paws 0 или 2600..200000, split 0 или 32..1460"
+                log_error "Параметры Zapret2 v3: win 100..4000, paws 0 или 512..200000, split 0 или 32..1460"
                 return 1
             }
             ;;
@@ -857,7 +881,7 @@ _install_args_validate_zapret2() {
             local _s="${_IA_ZAPRET2_SPLIT:-$ZAPRET2_DEFAULT_V4_SPLIT}" _r="${_IA_ZAPRET2_RELEASE:-$ZAPRET2_DEFAULT_V4_RELEASE}"
             local _mn="${_pmin:-$ZAPRET2_DEFAULT_V4_TOTAL_MIN}" _mx="${_pmax:-$ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
             zapret2_validate_v4 "$_w" "$_a" "$_s" "$_r" "$ZAPRET2_DEFAULT_V4_IN_BYTES" "$ZAPRET2_DEFAULT_V4_OUT_BYTES" "$_mn" "$_mx" || {
-                log_error "Параметры Zapret2 v4: win 2..65535, ack 1..65535, split 0 или 32..1460, release 1..65535, paws 0 или 2600..200000"
+                log_error "Параметры Zapret2 v4: win 2..65535, ack 1..65535, split 0 или 32..1460, release 1..65535, paws 0 или 512..200000"
                 return 1
             }
             ;;
@@ -875,7 +899,7 @@ _install_args_validate_zapret2() {
 }
 
 _install_args_apply_zapret2_settings() {
-    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
+    local _any="${_IA_ZAPRET2_PROFILE}${_IA_ZAPRET2_WIN}${_IA_ZAPRET2_ACK_WIN}${_IA_ZAPRET2_SPLIT}${_IA_ZAPRET2_RELEASE}${_IA_ZAPRET2_PAWS}${_IA_ZAPRET2_NOTS}${_IA_ZAPRET2_FB}${_IA_ZAPRET2_IOS}${_IA_ZAPRET2_IOS_MSS}${_IA_ZAPRET2_QUEUE_BYTES}"
     [ -n "$_any" ] || return 0
     load_nft_settings 2>/dev/null || true
     [ -n "$_IA_ZAPRET2_PROFILE" ] && ZAPRET2_PROFILE="$_IA_ZAPRET2_PROFILE"
@@ -900,6 +924,14 @@ _install_args_apply_zapret2_settings() {
             [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V2_LEN="$_IA_ZAPRET2_SPLIT"
             [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V2_RELEASE="$_IA_ZAPRET2_RELEASE"
             ;;
+        v3.1)
+            [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_V31_HOLD="$_IA_ZAPRET2_WIN"
+            [ -n "$_pmin" ] && ZAPRET2_V31_TOTAL="$_pmin"
+            [ -n "$_IA_ZAPRET2_SPLIT" ] && ZAPRET2_V31_CHOP="$_IA_ZAPRET2_SPLIT"
+            [ -n "$_IA_ZAPRET2_RELEASE" ] && ZAPRET2_V31_SH_LIMIT="$_IA_ZAPRET2_RELEASE"
+            [ -n "$_IA_ZAPRET2_NOTS" ] && ZAPRET2_V31_NOTS="$_IA_ZAPRET2_NOTS"
+            [ -n "$_IA_ZAPRET2_FB" ] && ZAPRET2_V31_FB="$_IA_ZAPRET2_FB"
+            ;;
         v3)
             [ -n "$_IA_ZAPRET2_WIN" ] && ZAPRET2_V3_HOLD="$_IA_ZAPRET2_WIN"
             [ -n "$_pmin" ] && ZAPRET2_V3_TOTAL="$_pmin"
@@ -919,25 +951,28 @@ _install_args_apply_zapret2_settings() {
     esac
     if [ -n "$_IA_ZAPRET2_IOS" ]; then
         case "$ZAPRET2_PROFILE" in
-            v4) ZAPRET2_V4_IOS="$_IA_ZAPRET2_IOS" ;;
-            v5) ZAPRET2_V5_IOS="$_IA_ZAPRET2_IOS" ;;
-            *)  ZAPRET2_IOS="$_IA_ZAPRET2_IOS" ;;
+            v3.1) ZAPRET2_V31_IOS="$_IA_ZAPRET2_IOS" ;;
+            v4)   ZAPRET2_V4_IOS="$_IA_ZAPRET2_IOS" ;;
+            v5)   ZAPRET2_V5_IOS="$_IA_ZAPRET2_IOS" ;;
+            *)    ZAPRET2_IOS="$_IA_ZAPRET2_IOS" ;;
         esac
     fi
     if [ -n "$_IA_ZAPRET2_IOS_MSS" ]; then
         case "$ZAPRET2_PROFILE" in
-            v4) ZAPRET2_V4_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
-            v5) ZAPRET2_V5_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
-            *)  ZAPRET2_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            v3.1) ZAPRET2_V31_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            v4)   ZAPRET2_V4_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            v5)   ZAPRET2_V5_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
+            *)    ZAPRET2_IOS_MSS="$_IA_ZAPRET2_IOS_MSS" ;;
         esac
     fi
     if [ -n "$_IA_ZAPRET2_QUEUE_BYTES" ]; then
         local _qin="${_IA_ZAPRET2_QUEUE_BYTES%%,*}" _qout="${_IA_ZAPRET2_QUEUE_BYTES#*,}"
         [ "$_IA_ZAPRET2_QUEUE_BYTES" = "$_qin" ] && _qout="$_qin"
         case "$ZAPRET2_PROFILE" in
-            v4) ZAPRET2_V4_IN_BYTES="$_qin"; ZAPRET2_V4_OUT_BYTES="$_qout" ;;
-            v5) ZAPRET2_V5_IN_BYTES="$_qin"; ZAPRET2_V5_OUT_BYTES="$_qout" ;;
-            *)  ZAPRET2_V3_IN_BYTES="$_qin"; ZAPRET2_V3_OUT_BYTES="$_qout" ;;
+            v3.1) ZAPRET2_V31_IN_BYTES="$_qin"; ZAPRET2_V31_OUT_BYTES="$_qout" ;;
+            v4)   ZAPRET2_V4_IN_BYTES="$_qin"; ZAPRET2_V4_OUT_BYTES="$_qout" ;;
+            v5)   ZAPRET2_V5_IN_BYTES="$_qin"; ZAPRET2_V5_OUT_BYTES="$_qout" ;;
+            *)    ZAPRET2_V3_IN_BYTES="$_qin"; ZAPRET2_V3_OUT_BYTES="$_qout" ;;
         esac
     fi
     save_nft_settings

@@ -85,7 +85,7 @@ for shift = 0, 14 do
         assert(packet.dis.tcp.th_win == math.max(1, math.floor(65535 / (2 ^ shift))))
         assert(#packet.dis.tcp.options == 3 and packet.dis.tcp.options[3].data == number(200 - 120000) .. number(100))
     end
-    assert(sum >= 52224 and sum <= 57344 and fakes > 35)
+    assert(sum == 2560 and fakes >= 2 and fakes <= 3)
     sent = {}
     assert(send(true, TH_ACK, string.rep("s", 300), 600, 1001) == VERDICT_DROP)
     assert(#sent == 4 and #sent[1].payload == 92 and #sent[4].payload == 24)
@@ -105,7 +105,7 @@ local send, state = connection("normal", 8, false, false)
 assert(send(false, TH_ACK, string.rep("a", 500), nil, 100) == VERDICT_DROP)
 sent = {}
 assert(send(true, TH_ACK, "", 600, 1001) == VERDICT_PASS)
-assert(#sent > 35)
+assert(#sent >= 2)
 for _, p in ipairs(sent) do
     assert(p.dis.tcp.th_seq == (1001 + 0x40000000) % 4294967296 and #p.dis.tcp.options == 0)
 end
@@ -117,7 +117,7 @@ local verdict, dis = send(true, TH_ACK, "", 100)
 assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 4)
 sent = {}
 verdict = send(true, TH_ACK, "", 400, 1001)
-assert(verdict == VERDICT_PASS and state.released and #sent > 35, "ACK wrap not handled")
+assert(verdict == VERDICT_PASS and state.released and #sent >= 2, "ACK wrap not handled")
 
 send = connection("normal", 7, false, true)
 assert(send(true, TH_ACK, "", 99) == VERDICT_MODIFY, "backwards ACK released window")

@@ -1201,7 +1201,7 @@ show_status() {
 
 _status_zapret2_json() {
     declare -F load_nft_settings >/dev/null 2>&1 && load_nft_settings 2>/dev/null || true
-    local _applied=false _active=false _rules=false _profile="${ZAPRET2_PROFILE:-v3}" _exp=false
+    local _applied=false _active=false _rules=false _profile="${ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3.1}}" _exp=false
     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && _applied=true
     systemctl is-active --quiet "${ZAPRET2_SERVICE:-mtproxyl-zapret2.service}" 2>/dev/null && _active=true
     nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1 && _rules=true

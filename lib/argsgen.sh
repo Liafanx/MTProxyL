@@ -287,8 +287,20 @@ _argsgen_build() {
 
     if [ "${_AG_ON[fixes]}" = "yes" ]; then
         if zapret2_in_effect; then
-            _a+=(--zapret2 "${ZAPRET2_PROFILE:-v3}")
-            case "${ZAPRET2_PROFILE:-v3}" in
+            _a+=(--zapret2 "${ZAPRET2_PROFILE:-v3.1}")
+            case "${ZAPRET2_PROFILE:-v3.1}" in
+                v3.1)
+                    [ "${ZAPRET2_V31_HOLD}" != "${ZAPRET2_DEFAULT_V31_HOLD}" ] && _a+=(--zapret2-win "$ZAPRET2_V31_HOLD")
+                    [ "${ZAPRET2_V31_TOTAL}" != "${ZAPRET2_DEFAULT_V31_TOTAL}" ] && _a+=(--zapret2-paws "$ZAPRET2_V31_TOTAL")
+                    [ "${ZAPRET2_V31_CHOP}" != "${ZAPRET2_DEFAULT_V31_CHOP}" ] && _a+=(--zapret2-split "$ZAPRET2_V31_CHOP")
+                    [ "${ZAPRET2_V31_SH_LIMIT}" != "${ZAPRET2_DEFAULT_V31_SH_LIMIT}" ] && _a+=(--zapret2-release "$ZAPRET2_V31_SH_LIMIT")
+                    [ "${ZAPRET2_V31_NOTS}" != "${ZAPRET2_DEFAULT_V31_NOTS}" ] && _a+=(--zapret2-nots "$ZAPRET2_V31_NOTS")
+                    [ "${ZAPRET2_V31_FB}" != "${ZAPRET2_DEFAULT_V31_FB}" ] && _a+=(--zapret2-fb "$([ "$ZAPRET2_V31_FB" = 1 ] && echo on || echo off)")
+                    [ "${ZAPRET2_V31_IOS}" != "normal" ] && _a+=(--zapret2-ios "$ZAPRET2_V31_IOS")
+                    if [ "${ZAPRET2_V31_IN_BYTES}" != "${ZAPRET2_DEFAULT_V31_IN_BYTES}" ] || [ "${ZAPRET2_V31_OUT_BYTES}" != "${ZAPRET2_DEFAULT_V31_OUT_BYTES}" ]; then
+                        _a+=(--zapret2-queue-bytes "${ZAPRET2_V31_IN_BYTES},${ZAPRET2_V31_OUT_BYTES}")
+                    fi
+                    ;;
                 v1)
                     [ "${ZAPRET2_WIN_SYNACK}" != "${ZAPRET2_DEFAULT_WIN_SYNACK}" ] && _a+=(--zapret2-win "$ZAPRET2_WIN_SYNACK")
                     [ "${ZAPRET2_WIN_ACK}" != "${ZAPRET2_DEFAULT_WIN_ACK}" ] && _a+=(--zapret2-ack-win "$ZAPRET2_WIN_ACK")

@@ -21,7 +21,7 @@ tui_addons_menu() {
         else
             echo -e "  ${BOLD}PQ OpenSSL:${NC} ${DIM}нет${NC}"
             echo -e "  ${DIM}Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL.${NC}"
-            echo -e "  ${DIM}Поставить нашу: пункт [3] ниже.${NC}"
+            echo -e "  ${DIM}Поставить нашу: пункт [9] ниже.${NC}"
         fi
 
         local _geoip_installed="false"
@@ -37,16 +37,16 @@ tui_addons_menu() {
         tui_section "Проверки и диагностика"
         echo -e "  ${CYAN}[1]${NC}  Проверить текущий SNI-домен на PQ"
         echo -e "  ${CYAN}[2]${NC}  Проверить произвольный домен на PQ"
-        echo -e "  ${CYAN}[4]${NC}  Проверка ограничений       ${DIM}(censorcheck)${NC}"
-        echo -e "  ${CYAN}[8]${NC}  Доступность из России      ${DIM}$(availability_status_line)${NC}"
-        echo -e "  ${CYAN}[9]${NC}  Дата-центры Telegram       ${DIM}(доходим ли мы до DC)${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Проверка ограничений       ${DIM}(censorcheck)${NC}"
+        echo -e "  ${CYAN}[4]${NC}  Доступность из России      ${DIM}$(availability_status_line)${NC}"
+        echo -e "  ${CYAN}[5]${NC}  Дата-центры Telegram       ${DIM}(доходим ли мы до DC)${NC}"
         echo ""
         tui_section "Компоненты и интеграции"
-        echo -e "  ${CYAN}[5]${NC}  Selfmask                   ${DIM}(заглушка + сертификат)${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Веб-панель MTProxyL-Panel  ${DIM}$(panel_status_line)${NC}"
-        echo -e "  ${CYAN}[10]${NC} API управления             ${DIM}($(api_is_enabled && echo "включён" || echo "выключен"))${NC}"
-        echo -e "  ${GREEN}[3]${NC}  Установить PQ OpenSSL      ${DIM}(из Release)${NC}"
-        echo -e "  ${GREEN}[7]${NC}  $([ "$_geoip_installed" = "true" ] && echo "Переустановить" || echo "Установить") базу GeoIP"
+        echo -e "  ${CYAN}[6]${NC}  Selfmask                   ${DIM}(заглушка + сертификат)${NC}"
+        echo -e "  ${CYAN}[7]${NC}  Веб-панель MTProxyL-Panel  ${DIM}$(panel_status_line)${NC}"
+        echo -e "  ${CYAN}[8]${NC}  API управления             ${DIM}($(api_is_enabled && echo "включён" || echo "выключен"))${NC}"
+        echo -e "  ${GREEN}[9]${NC}  Установить PQ OpenSSL      ${DIM}(из Release)${NC}"
+        echo -e "  ${GREEN}[10]${NC} $([ "$_geoip_installed" = "true" ] && echo "Переустановить" || echo "Установить") базу GeoIP"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -56,7 +56,7 @@ tui_addons_menu() {
             1)
                 if [ "$_pq_available" != "true" ]; then
                     log_error "Нет OpenSSL с поддержкой постквантового обмена ключами"
-                    log_info "Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL (меню [3])"
+                    log_info "Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL (меню [9])"
                 else
                     local _target; _target=$(_addon_pq_default_target)
                     if [ -z "$_target" ]; then
@@ -70,7 +70,7 @@ tui_addons_menu() {
             2)
                 if [ "$_pq_available" != "true" ]; then
                     log_error "Нет OpenSSL с поддержкой постквантового обмена ключами"
-                    log_info "Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL (меню [3])"
+                    log_info "Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL (меню [9])"
                 else
                     echo -en "  ${BOLD}Домен (или домен:порт):${NC} "
                     local _input
@@ -80,32 +80,34 @@ tui_addons_menu() {
                 press_any_key
                 ;;
             3)
+                _addon_censorcheck
+                press_any_key
+                ;;
+            4)
+                tui_availability_menu
+                ;;
+            5)
+                tui_dc_menu
+                ;;
+            6)
+                tui_selfmask_menu
+                ;;
+            7)
+                tui_panel_menu
+                ;;
+            8)
+                tui_api_menu
+                ;;
+            9)
                 # Именно инструменты PQ, а не заглушка: этот пункт про openssl
                 # для проверки домена, и системный nginx его не заменяет.
                 selfmask_install_pq_tools
                 press_any_key
                 ;;
-            4)
-                _addon_censorcheck
-                press_any_key
-                ;;
-            5)
-                tui_selfmask_menu
-                ;;
-            6)
-                tui_panel_menu
-                ;;
-            7)
+            10)
                 geoip_install
                 press_any_key
                 ;;
-            8)
-                tui_availability_menu
-                ;;
-            9)
-                tui_dc_menu
-                ;;
-            10) tui_api_menu ;;
             0|"") return ;;
         esac
     done
@@ -172,15 +174,15 @@ tui_availability_menu() {
 
         tui_section "Проверка"
         echo -e "  ${GREEN}[1]${NC}  Проверить сейчас"
-        echo -e "  ${CYAN}[8]${NC}  Все зонды последней проверки"
+        echo -e "  ${CYAN}[2]${NC}  Все зонды последней проверки"
         echo ""
         tui_section "Расписание и параметры"
-        echo -e "  ${CYAN}[2]${NC}  Автопроверка               $(availability_timer_active && echo "${GREEN}включена${NC}" || echo "${DIM}выключена${NC}")"
-        echo -e "  ${CYAN}[3]${NC}  Интервал проверки          ${DIM}($(availability_interval_minutes) мин)${NC}"
-        echo -e "  ${CYAN}[4]${NC}  Число зондов               ${DIM}($(availability_probe_limit), кредит за зонд)${NC}"
-        echo -e "  ${CYAN}[5]${NC}  Порог уведомления          ${DIM}($(availability_threshold)%)${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Что проверять              ${DIM}(адрес, порт, SNI)${NC}"
-        echo -e "  ${CYAN}[7]${NC}  Токен Globalping           ${DIM}($([ -n "$(availability_token)" ] && echo "задан, 500/ч" || echo "нет, 250/ч"))${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Автопроверка               $(availability_timer_active && echo "${GREEN}включена${NC}" || echo "${DIM}выключена${NC}")"
+        echo -e "  ${CYAN}[4]${NC}  Интервал проверки          ${DIM}($(availability_interval_minutes) мин)${NC}"
+        echo -e "  ${CYAN}[5]${NC}  Число зондов               ${DIM}($(availability_probe_limit), кредит за зонд)${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Порог уведомления          ${DIM}($(availability_threshold)%)${NC}"
+        echo -e "  ${CYAN}[7]${NC}  Что проверять              ${DIM}(адрес, порт, SNI)${NC}"
+        echo -e "  ${CYAN}[8]${NC}  Токен Globalping           ${DIM}($([ -n "$(availability_token)" ] && echo "задан, 500/ч" || echo "нет, 250/ч"))${NC}"
         echo -e "  ${CYAN}[9]${NC}  Размер истории             ${DIM}($(availability_history_limit) проверок)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -194,6 +196,10 @@ tui_availability_menu() {
                 press_any_key
                 ;;
             2)
+                _tui_availability_probes
+                press_any_key
+                ;;
+            3)
                 if availability_timer_active; then
                     handle_availability_command off
                 else
@@ -201,30 +207,26 @@ tui_availability_menu() {
                 fi
                 press_any_key
                 ;;
-            3)
+            4)
                 local _v; read_line _v "  ${BOLD}Интервал в минутах${NC} ${DIM}(текущий $(availability_interval_minutes))${NC}: "
                 [ -n "$_v" ] && { settings_set_param AVAILABILITY_INTERVAL "$_v"; press_any_key; }
                 ;;
-            4)
+            5)
                 echo -e "  ${DIM}Каждый зонд — кредит. 20 зондов раз в 15 минут это 80 кредитов в час${NC}"
                 local _v; read_line _v "  ${BOLD}Зондов (1-50)${NC} ${DIM}(текущее $(availability_probe_limit))${NC}: "
                 [ -n "$_v" ] && { settings_set_param AVAILABILITY_PROBES "$_v"; press_any_key; }
                 ;;
-            5)
+            6)
                 echo -e "  ${DIM}Ниже этого процента телеграм-бот пришлёт предупреждение${NC}"
                 local _v; read_line _v "  ${BOLD}Порог в процентах${NC} ${DIM}(текущий $(availability_threshold))${NC}: "
                 [ -n "$_v" ] && { settings_set_param AVAILABILITY_THRESHOLD "$_v"; press_any_key; }
                 ;;
-            6)
+            7)
                 _tui_availability_target
                 press_any_key
                 ;;
-            7)
-                _tui_availability_token
-                press_any_key
-                ;;
             8)
-                _tui_availability_probes
+                _tui_availability_token
                 press_any_key
                 ;;
             9)

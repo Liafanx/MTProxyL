@@ -11,19 +11,20 @@ json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 NFT_CONF="$tmp/nft-rules.conf"
 ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3 ]
+[ "$ZAPRET2_PROFILE" = v3.1 ]
 [ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
+[ "$ZAPRET2_V31_IOS" = normal ] || { echo "режим iOS v3.1 по умолчанию"; exit 1; }
 (
-    ZAPRET2_CONF="$tmp/fresh-v3.conf"
+    ZAPRET2_CONF="$tmp/fresh-v31.conf"
     ZAPRET2_LUA_DIR="$tmp"
     zapret2_write_instance_conf 0 443
-    grep -Eq -- ':sh=[1-9][0-9]*:.*:ios=split(:|$)' "$ZAPRET2_CONF"
+    grep -Eq -- ':sh=[1-9][0-9]*:.*:ios=all(:|$)' "$ZAPRET2_CONF"
     refute ':other_fragment=off' "$ZAPRET2_CONF"
 )
 if command -v jq >/dev/null; then
     _fresh=$(nft_status_json)
-    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3 ] || { echo "статус: профиль по умолчанию"; exit 1; }
-    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = exclude ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3.1 ] || { echo "статус: профиль по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = normal ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
 fi
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings

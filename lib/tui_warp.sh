@@ -120,19 +120,19 @@ tui_warp_menu() {
         echo -e "  ${CYAN}[6]${NC}  Разведка эндпоинтов        ${DIM}(быстрая / расширенная)${NC}"
         echo -e "  ${CYAN}[7]${NC}  Эндпоинт                   ${DIM}(${WARP_ENDPOINT:-автовыбор})${NC}"
         echo -e "  ${CYAN}[8]${NC}  Протокол A и C             ${DIM}(${WARP_PROTO:-awg})${NC}"
-        echo -e "  ${CYAN}[16]${NC} Автовосстановление         ${DIM}(${WARP_WATCHDOG_ENABLED:-true})${NC}"
-        echo -e "  ${CYAN}[18]${NC} Исключённые узлы           ${DIM}($( _warp_excluded | sed 's/^$/нет/' ))${NC}"
-        echo -e "  ${CYAN}[19]${NC} MTU туннеля                ${DIM}($( _warp_mtu ), по умолчанию 1280)${NC}"
+        echo -e "  ${CYAN}[9]${NC}  Автовосстановление         ${DIM}(${WARP_WATCHDOG_ENABLED:-true})${NC}"
+        echo -e "  ${CYAN}[10]${NC} Исключённые узлы           ${DIM}($( _warp_excluded | sed 's/^$/нет/' ))${NC}"
+        echo -e "  ${CYAN}[11]${NC} MTU туннеля                ${DIM}($( _warp_mtu ), по умолчанию 1280)${NC}"
         echo ""
         tui_section "Обслуживание и диагностика"
-        echo -e "  ${CYAN}[9]${NC}  Подробное состояние"
-        echo -e "  ${CYAN}[10]${NC} Чем отличаются варианты"
-        echo -e "  ${CYAN}[11]${NC} Переприменить правила"
-        echo -e "  ${CYAN}[12]${NC} Подсказка для конфига цели ${DIM}(вариант C)${NC}"
-        echo -e "  ${CYAN}[14]${NC} Применить сохранённый выбор"
-        echo -e "  ${CYAN}[15]${NC} Восстановить туннель"
-        echo -e "  ${CYAN}[17]${NC} Обновить warpscout"
-        echo -e "  ${RED}[13]${NC} Удалить warpscout и службы"
+        echo -e "  ${CYAN}[12]${NC} Подробное состояние"
+        echo -e "  ${CYAN}[13]${NC} Чем отличаются варианты"
+        echo -e "  ${CYAN}[14]${NC} Переприменить правила"
+        echo -e "  ${CYAN}[15]${NC} Подсказка для конфига цели ${DIM}(вариант C)${NC}"
+        echo -e "  ${CYAN}[16]${NC} Применить сохранённый выбор"
+        echo -e "  ${CYAN}[17]${NC} Восстановить туннель"
+        echo -e "  ${CYAN}[18]${NC} Обновить warpscout"
+        echo -e "  ${RED}[19]${NC} Удалить warpscout и службы"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -147,30 +147,30 @@ tui_warp_menu() {
             6) _tui_warp_scan_pick; press_any_key ;;
             7) _tui_warp_endpoint ;;
             8) _tui_warp_proto ;;
-            9) warp_status; press_any_key ;;
-            10) echo ""; _tui_warp_explain; press_any_key ;;
-            11) handle_warp_command reapply; press_any_key ;;
-            12) _warp_upstream_manual_hint; press_any_key ;;
-            13)
-                echo ""
-                local _yn; read_line _yn "  ${BOLD}Удалить warpscout, службы и правила? [y/N]:${NC} "
-                [[ "$_yn" =~ ^[yY] ]] && handle_warp_command remove
-                press_any_key ;;
-            14) handle_warp_command apply; press_any_key ;;
-            15) handle_warp_command recover; press_any_key ;;
-            16)
+            9)
                 if [ "${WARP_WATCHDOG_ENABLED:-true}" = true ]; then
                     handle_warp_command watchdog off
                 else
                     handle_warp_command watchdog on
                 fi
                 press_any_key ;;
-            17) handle_warp_command install; press_any_key ;;
-            18) _tui_warp_exclude ;;
-            19)
+            10) _tui_warp_exclude ;;
+            11)
                 local _mtu
                 read_line _mtu "  MTU туннеля, 1000–1500 [$(_warp_mtu)]: "
                 handle_warp_command mtu "${_mtu:-$(_warp_mtu)}"
+                press_any_key ;;
+            12) warp_status; press_any_key ;;
+            13) echo ""; _tui_warp_explain; press_any_key ;;
+            14) handle_warp_command reapply; press_any_key ;;
+            15) _warp_upstream_manual_hint; press_any_key ;;
+            16) handle_warp_command apply; press_any_key ;;
+            17) handle_warp_command recover; press_any_key ;;
+            18) handle_warp_command install; press_any_key ;;
+            19)
+                echo ""
+                local _yn; read_line _yn "  ${BOLD}Удалить warpscout, службы и правила? [y/N]:${NC} "
+                [[ "$_yn" =~ ^[yY] ]] && handle_warp_command remove
                 press_any_key ;;
             0|"") return ;;
         esac

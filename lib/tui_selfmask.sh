@@ -74,32 +74,29 @@ tui_selfmask_menu() {
         echo ""
 
         tui_section "Управление"
-        echo -e "  ${GREEN}[2]${NC}  Настроить / переустановить selfmask"
-        echo -e "  ${YELLOW}[4]${NC}  Отключить selfmask"
-        echo -e "  ${CYAN}[9]${NC}  Держатель заглушки         ${DIM}($(front_title))${NC}"
+        echo -e "  ${GREEN}[1]${NC}  Настроить / переустановить selfmask"
+        echo -e "  ${YELLOW}[2]${NC}  Отключить selfmask"
+        echo -e "  ${CYAN}[3]${NC}  Держатель заглушки         ${DIM}($(front_title))${NC}"
         echo ""
         tui_section "Конфигурация и заголовки"
-        echo -e "  ${CYAN}[5]${NC}  Показать конфиг $(front_title)"
-        echo -e "  ${CYAN}[6]${NC}  Свой конфиг $(front_title)"
-        echo -e "  ${CYAN}[8]${NC}  HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
+        echo -e "  ${CYAN}[4]${NC}  Показать конфиг $(front_title)"
+        echo -e "  ${CYAN}[5]${NC}  Свой конфиг $(front_title)"
+        echo -e "  ${CYAN}[6]${NC}  HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
         echo ""
         tui_section "Диагностика и удаление"
-        echo -e "  ${CYAN}[1]${NC}  Подробный статус и требования"
-        echo -e "  ${CYAN}[3]${NC}  Проверка selfmask (verify)"
-        echo -e "  ${RED}[7]${NC}  Полностью удалить сборку PQ nginx"
+        echo -e "  ${CYAN}[7]${NC}  Подробный статус и требования"
+        echo -e "  ${CYAN}[8]${NC}  Проверка selfmask (verify)"
+        echo -e "  ${RED}[9]${NC}  Полностью удалить сборку PQ nginx"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
 
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
-            8) tui_https_headers_menu ;;
-            9) tui_front_menu ;;
-            1) selfmask_show_status; press_any_key ;;
-            2) selfmask_setup; press_any_key ;;
-            3) selfmask_verify; press_any_key ;;
-            4) selfmask_disable; press_any_key ;;
-             5)
+            1) selfmask_setup; press_any_key ;;
+            2) selfmask_disable; press_any_key ;;
+            3) tui_front_menu ;;
+            4)
                 local _conf="$(_selfmask_pq_conf)"
                 if [ -f "$_conf" ]; then
                     echo ""
@@ -111,8 +108,11 @@ tui_selfmask_menu() {
                 fi
                 press_any_key
                 ;;
-            6) tui_nginx_custom_menu ;;
-            7) selfmask_remove_pq_nginx; press_any_key ;;
+            5) tui_nginx_custom_menu ;;
+            6) tui_https_headers_menu ;;
+            7) selfmask_show_status; press_any_key ;;
+            8) selfmask_verify; press_any_key ;;
+            9) selfmask_remove_pq_nginx; press_any_key ;;
             0|"") return ;;
         esac
     done

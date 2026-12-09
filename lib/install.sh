@@ -806,115 +806,99 @@ _wizard_finalize_nft_limiter() {
 run_fix_arsenal_wizard() {
     load_nft_settings 2>/dev/null || true
 
-    # При установке с WEB Proxy предлагаем по умолчанию Smart Limiter December 2026 или Zapret2 v5.
-    if [ "${PROXY_MODE:-mtproto}" != "mtproto" ]; then
-        echo ""
-        echo -e "  ${DIM}────────────────────────────────────────${NC}"
-        echo ""
-        echo -e "  ${BRIGHT_GREEN}${BOLD}Защита и лимитер для WEB Proxy${NC}"
-        echo ""
-        echo -e "  ${DIM}Оба варианта безопасны для WEB Proxy и iOS:${NC}"
-        echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(по умолчанию — чистый nftables, нулевая нагрузка)${NC}"
-        echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v5${NC} ${DIM}(безопасный лимитер + фрагментация ServerHello)${NC}"
-        echo -e "    ${DIM}[0]${NC} Не применять"
-        echo ""
-
-        local _web_fix_choice=""
-        if [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ ! "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
-            _web_fix_choice="2"
-        elif [ "${_FIX_ANS_LIMITER_SET:-false}" = "true" ]; then
-            case "${_FIX_ANS_LIMITER:-}" in
-                0) _web_fix_choice="0" ;;
-                2) _web_fix_choice="classic" ;;
-                3) _web_fix_choice="smart" ;;
-                *) _web_fix_choice="1" ;;
-            esac
-        elif [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
-            _web_fix_choice="0"
-        else
-            echo -en "  ${BOLD}Выбор [1 по умолчанию]:${NC} "
-            _fix_read _web_fix_choice "1"
-        fi
-
-        case "${_web_fix_choice:-1}" in
-            2)
-                [ -z "${_IA_ZAPRET2_PROFILE:-}" ] && ZAPRET2_PROFILE="v5"
-                save_nft_settings
-                _wizard_install_zapret2 || true
-                ;;
-            0)
-                log_info "Лимитер / Zapret2 не применён. Можно включить позже: меню NFT"
-                ;;
-            classic)
-                apply_nft_preset classic
-                _wizard_finalize_nft_limiter
-                ;;
-            smart)
-                apply_nft_preset smart
-                _wizard_finalize_nft_limiter
-                ;;
-            *)
-                apply_nft_preset smart_dec2026
-                _wizard_finalize_nft_limiter
-                ;;
-        esac
-
-        run_meko_optimization_wizard
-        return 0
-    fi
-
-    # Обычная установка MTProto: Zapret2 v3 или Smart Limiter December 2026
     echo ""
     echo -e "  ${DIM}────────────────────────────────────────${NC}"
     echo ""
-    echo -e "  ${BRIGHT_CYAN}${BOLD}Zapret2 MTProto fix ${ZAPRET2_PROFILE}${NC}"
+    echo -e "  ${BRIGHT_CYAN}${BOLD}Сетевой фикс / SYN-лимитер${NC}"
     echo ""
-    if [ "$ZAPRET2_PROFILE" = v3 ] && [ "$ZAPRET2_V3_CHOP" != 0 ]; then
-        case "$ZAPRET2_IOS" in
-            exclude|split) echo -e "  ${DIM}Для распознанных iOS включена только фрагментация ответа.${NC}" ;;
+    echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1${NC} ${DIM}(по умолчанию)${NC}"
+    echo -e "        ${DIM}Компактный PAWS (2×1280 B), поддержка без-TS клиентов, iOS и адаптивный fallback-лимитер.${NC}"
+    echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v5${NC} ${DIM}(безопасный, но медленный)${NC}"
+    echo -e "        ${DIM}Per-IP SYN-лимитер без зажима TCP-окна + фрагментация ServerHello.${NC}"
+    echo -e "    ${BRIGHT_CYAN}[3]${NC} ${BOLD}Smart Limiter December 2026${NC} ${DIM}(то же самое что и v5, чистый nftables)${NC}"
+    echo -e "        ${DIM}Per-IP SYN-лимитер в ядре без NFQUEUE: минимальная нагрузка, медленнее при подключении.${NC}"
+    echo -e "    ${CYAN}[4]${NC} ${BOLD}Zapret2 v4${NC} ${DIM}(экспериментальный)${NC}"
+    echo -e "        ${DIM}Гибрид v1 + v3: disorder/badsum ClientHello, PAWS 2.56 КБ и нарезка ServerHello.${NC}"
+    echo -e "    ${CYAN}[5]${NC} ${BOLD}Zapret2 v3${NC} ${DIM}(ios+all)${NC}"
+    echo -e "        ${DIM}Удержание окна SYN+ACK, PAWS 2.56 КБ и нарезка ServerHello для всех клиентов.${NC}"
+    echo -e "    ${CYAN}[6]${NC} ${BOLD}Zapret2 v2${NC}"
+    echo -e "        ${DIM}Адаптивное окно и дробление ClientHello с отдельным профилем iOS.${NC}"
+    echo -e "    ${CYAN}[7]${NC} ${BOLD}Zapret2 v1${NC}"
+    echo -e "        ${DIM}Классический split ClientHello + badsum и ручное окно ACK.${NC}"
+    echo -e "    ${DIM}[0]${NC} Никакой ${DIM}(не применять; можно включить позже в меню NFT)${NC}"
+    echo ""
+
+    local _fix_choice=""
+    if [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ ! "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
+        case "${_IA_ZAPRET2_PROFILE:-${ZAPRET2_PROFILE:-v3.1}}" in
+            v5) _fix_choice="2" ;;
+            v4) _fix_choice="4" ;;
+            v3) _fix_choice="5" ;;
+            v2) _fix_choice="6" ;;
+            v1) _fix_choice="7" ;;
+            *)  _fix_choice="1" ;;
         esac
-    fi
-    echo -e "  ${DIM}Серверная обработка MTProto прокси на уровне TCP-пакетов.${NC}"
-    echo -e "  ${DIM}Метод: disorder + badsum + TCP window control.${NC}"
-    echo -e "  ${DIM}Работает на сервере — клиент ничего не устанавливает.${NC}"
-    echo -e "  ${DIM}При установке заменяет SYN limiter.${NC}"
-    echo ""
-    echo -en "  ${BOLD}Установить Zapret2 MTProto fix ${ZAPRET2_PROFILE}? [Y/n]:${NC} "
-    local _yn_zapret2; _fix_read _yn_zapret2 "${_FIX_ANS_ZAPRET2-}"
-    local _zapret2_installed="false"
-    if [[ ! "$_yn_zapret2" =~ ^[nN] ]]; then
-        _wizard_install_zapret2 && _zapret2_installed="true"
+    elif [ "${_FIX_ANS_LIMITER_SET:-false}" = "true" ]; then
+        case "${_FIX_ANS_LIMITER:-}" in
+            0) _fix_choice="0" ;;
+            2) _fix_choice="classic" ;;
+            3) _fix_choice="smart" ;;
+            *) _fix_choice="3" ;;
+        esac
+    elif [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
+        _fix_choice="0"
     else
-        log_info "Zapret2 fix не установлен. Можно установить позже: меню NFT → [2]"
+        echo -en "  ${BOLD}Выбор [1 по умолчанию]:${NC} "
+        _fix_read _fix_choice "1"
     fi
 
-    # NFT SYN limiter (только если zapret2 не установлен)
-    if [ "$_zapret2_installed" != "true" ]; then
-        echo ""
-        echo -e "  ${BOLD}NFT SYN Limiter${NC}"
-        echo -e "  ${DIM}Ограничение входящих SYN-пакетов клиента.${NC}"
-        echo ""
-        echo -e "  ${DIM}Режимы:${NC}"
-        echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(по умолчанию — 6-set state machine в nftables)${NC}"
-        echo -e "    ${RED}[2]${NC} Classic — 1/sec burst 1"
-        echo -e "    ${DIM}[3] Smart By-MEKO (устаревший — iOS/Android + REJECT)${NC}"
-        echo -e "    ${DIM}[0] Не применять${NC}"
-        echo ""
-        echo -en "  ${BOLD}Применить NFT limiter? [1 по умолчанию]:${NC} "
-        local _nft_choice; _fix_read _nft_choice "${_FIX_ANS_LIMITER-}"
-
-        local _nft_applied="true"
-        case "$_nft_choice" in
-            2) apply_nft_preset classic ;;
-            3) apply_nft_preset smart ;;
-            0) _nft_applied="false"; log_info "NFT limiter не применён" ;;
-            *) apply_nft_preset smart_dec2026 ;;
-        esac
-
-        if [ "$_nft_applied" = "true" ]; then
+    case "${_fix_choice:-1}" in
+        2)
+            ZAPRET2_PROFILE="v5"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+        3)
+            apply_nft_preset smart_dec2026
             _wizard_finalize_nft_limiter
-        fi
-    fi
+            ;;
+        4)
+            ZAPRET2_PROFILE="v4"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+        5)
+            ZAPRET2_PROFILE="v3"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+        6)
+            ZAPRET2_PROFILE="v2"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+        7)
+            ZAPRET2_PROFILE="v1"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+        classic)
+            apply_nft_preset classic
+            _wizard_finalize_nft_limiter
+            ;;
+        smart)
+            apply_nft_preset smart
+            _wizard_finalize_nft_limiter
+            ;;
+        0)
+            log_info "Фикс / лимитер не применён. Можно включить позже: меню NFT"
+            ;;
+        *)
+            ZAPRET2_PROFILE="v3.1"
+            save_nft_settings
+            _wizard_install_zapret2 || true
+            ;;
+    esac
 
     run_meko_optimization_wizard
 }

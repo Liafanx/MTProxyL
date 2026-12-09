@@ -154,12 +154,12 @@ tui_awg_menu() {
         tui_section "Конфиги и маскировка"
         echo -e "  ${CYAN}[4]${NC}  Найти конфиги на сервере"
         echo -e "  ${RED}[5]${NC}  Удалить импортированный конфиг"
-        [ "$_n_confs" -gt 0 ] && echo -e "  ${CYAN}[8]${NC}  Маскировка первого пакета I1 ${DIM}(QUIC / DTLS / DNS / CPS)${NC}"
+        [ "$_n_confs" -gt 0 ] && echo -e "  ${CYAN}[6]${NC}  Маскировка первого пакета I1 ${DIM}(QUIC / DTLS / DNS / CPS)${NC}"
         if [ "$_n_confs" -gt 1 ]; then
             echo ""
             tui_section "Отказоустойчивость"
-            echo -e "  ${CYAN}[6]${NC}  Порядок выходов            ${DIM}(основной и запасные)${NC}"
-            echo -e "  ${CYAN}[7]${NC}  Таймеры переключения       ${DIM}(сбой $(_awg_human_sec "$(_awg_failover_after)"), возврат раз в $(_awg_human_sec "$(_awg_failback_every)"))${NC}"
+            echo -e "  ${CYAN}[7]${NC}  Порядок выходов            ${DIM}(основной и запасные)${NC}"
+            echo -e "  ${CYAN}[8]${NC}  Таймеры переключения       ${DIM}(сбой $(_awg_human_sec "$(_awg_failover_after)"), возврат раз в $(_awg_human_sec "$(_awg_failback_every)"))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -175,12 +175,13 @@ tui_awg_menu() {
                 press_any_key ;;
             4) awg_scan; press_any_key ;;
             5) _tui_awg_remove; press_any_key ;;
-            6)
+            6) [ "$_n_confs" -gt 0 ] && { _tui_awg_i1; press_any_key; } ;;
+            7)
+                [ "$_n_confs" -gt 1 ] || continue
                 echo -e "  ${DIM}Первый — основной, остальные — запасные по порядку.${NC}"
                 _tui_awg_pick_many "Выходы по порядку — номера через пробел:" && awg_order "${_TUI_AWG_NAMES[@]}"
                 press_any_key ;;
-            7) _tui_awg_timers; press_any_key ;;
-            8) [ "$_n_confs" -gt 0 ] && { _tui_awg_i1; press_any_key; } ;;
+            8) [ "$_n_confs" -gt 1 ] && { _tui_awg_timers; press_any_key; } ;;
             0|"") return ;;
         esac
     done

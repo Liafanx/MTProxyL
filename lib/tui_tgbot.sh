@@ -44,14 +44,14 @@ tui_tgbot_menu() {
             echo -e "  ${GREEN}[1]${NC}  Запустить бота"
         fi
         echo -e "  ${YELLOW}[2]${NC}  Остановить"
-        echo -e "  ${CYAN}[8]${NC}  Журнал службы"
+        echo -e "  ${CYAN}[3]${NC}  Журнал службы"
         echo ""
         tui_section "Настройки бота"
-        echo -e "  ${CYAN}[3]${NC}  Токен и администратор заново"
-        echo -e "  ${CYAN}[4]${NC}  Администраторы             ${DIM}(добавить / убрать)${NC}"
-        echo -e "  ${CYAN}[5]${NC}  Уведомления и таймеры"
-        echo -e "  ${CYAN}[6]${NC}  Автобэкап в телеграм"
-        echo -e "  ${CYAN}[7]${NC}  Прокси для Telegram        $(_tui_tgbot_proxy_line)"
+        echo -e "  ${CYAN}[4]${NC}  Токен и администратор заново"
+        echo -e "  ${CYAN}[5]${NC}  Администраторы             ${DIM}(добавить / убрать)${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Уведомления и таймеры"
+        echo -e "  ${CYAN}[7]${NC}  Автобэкап в телеграм"
+        echo -e "  ${CYAN}[8]${NC}  Прокси для Telegram        $(_tui_tgbot_proxy_line)"
         echo ""
         tui_section "Обслуживание"
         echo -e "  ${GREEN}[9]${NC}  Обновить код бота"
@@ -73,12 +73,12 @@ tui_tgbot_menu() {
                 tgbot_service_active || journalctl -u "$TGBOT_SERVICE" -n 10 --no-pager | sed 's/^/    /'
                 press_any_key ;;
             2)  systemctl stop "$TGBOT_SERVICE" && log_success "Остановлен"; press_any_key ;;
-            3)  tgbot_setup; press_any_key ;;
-            4)  _tui_tgbot_admins; press_any_key ;;
-            5)  _tui_tgbot_notify ;;
-            6)  _tui_tgbot_autobackup ;;
-            7)  _tui_tgbot_proxy; press_any_key ;;
-            8)  journalctl -u "$TGBOT_SERVICE" -n 60 --no-pager; press_any_key ;;
+            3)  journalctl -u "$TGBOT_SERVICE" -n 60 --no-pager; press_any_key ;;
+            4)  tgbot_setup; press_any_key ;;
+            5)  _tui_tgbot_admins; press_any_key ;;
+            6)  _tui_tgbot_notify ;;
+            7)  _tui_tgbot_autobackup ;;
+            8)  _tui_tgbot_proxy; press_any_key ;;
             9)  tgbot_update_sources && log_success "Код обновлён, бот перезапущен"; press_any_key ;;
             10) tgbot_install; press_any_key ;;
             11) tgbot_uninstall; press_any_key; return ;;
@@ -188,12 +188,12 @@ _tui_tgbot_notify() {
         echo -e "  ${CYAN}[5]${NC}  Лимиты пользователей       $(_tgbot_flag limits)  ${DIM}(каждые $(_tgbot_cfg_get '.intervals.limits' 60) мин)${NC}"
         echo -e "  ${CYAN}[6]${NC}  Итог автобэкапа            $(_tgbot_flag backup)"
         echo -e "  ${CYAN}[7]${NC}  Выход к Telegram           $(_tgbot_flag egress)"
-        echo -e "  ${CYAN}[10]${NC} Скоро квота (80%) / срок   $(_tgbot_flag limits_soon)"
-        echo -e "  ${CYAN}[11]${NC} Отчёт за неделю (пн 10:00) $(_tgbot_flag weekly)"
+        echo -e "  ${CYAN}[8]${NC}  Скоро квота (80%) / срок   $(_tgbot_flag limits_soon)"
+        echo -e "  ${CYAN}[9]${NC}  Отчёт за неделю (пн 10:00) $(_tgbot_flag weekly)"
         echo ""
         tui_section "Интервалы и пороги"
-        echo -e "  ${CYAN}[8]${NC}  Изменить период проверки"
-        echo -e "  ${CYAN}[9]${NC}  Порог покрытия DC          ${DIM}(${_dc_thr}%)${NC}"
+        echo -e "  ${CYAN}[10]${NC} Изменить период проверки"
+        echo -e "  ${CYAN}[11]${NC} Порог покрытия DC          ${DIM}(${_dc_thr}%)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -206,10 +206,10 @@ _tui_tgbot_notify() {
             5) _tgbot_cfg_set '.notify.limits = (.notify.limits == false)' ;;
             6) _tgbot_cfg_set '.notify.backup = (.notify.backup == false)' ;;
             7) _tgbot_cfg_set '.notify.egress = (.notify.egress == false)' ;;
-            8) _tui_tgbot_interval ;;
-            9) _tui_tgbot_dc_threshold ;;
-            10) _tgbot_cfg_set '.notify.limits_soon = (.notify.limits_soon == false)' ;;
-            11) _tgbot_cfg_set '.notify.weekly = (.notify.weekly == false)' ;;
+            8) _tgbot_cfg_set '.notify.limits_soon = (.notify.limits_soon == false)' ;;
+            9) _tgbot_cfg_set '.notify.weekly = (.notify.weekly == false)' ;;
+            10) _tui_tgbot_interval ;;
+            11) _tui_tgbot_dc_threshold ;;
             0|"") return ;;
         esac
     done

@@ -16,14 +16,14 @@ _tui_ip_history_line() {
 _tui_traffic_actions() {
     tui_section "Действия"
     echo -e "  ${CYAN}[1]${NC}  Потоковые логи"
-    echo -e "  ${CYAN}[5]${NC}  История IP                 ${DIM}(${1})${NC}"
+    echo -e "  ${CYAN}[2]${NC}  История IP                 ${DIM}(${1})${NC}"
     echo ""
     echo -e "  ${DIM}[0]${NC}  Назад"
     echo ""
     local choice; choice=$(read_choice "выбор" "0")
     case "$choice" in
         1) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30; return 0 ;;
-        5) tui_ip_history_menu; return 0 ;;
+        2) tui_ip_history_menu; return 0 ;;
     esac
     return 1
 }

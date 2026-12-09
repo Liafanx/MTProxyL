@@ -361,7 +361,7 @@ _panel_requested_domain() {
 
 # Собственный ACME панели требует порт 80 — и при старте, и при каждом
 # продлении. Установщик этого не умеет: занятый порт он может только назвать.
-# Здесь тот же выпуск, что и пунктом [6] меню, — он умеет и отдать проверку
+# Здесь тот же выпуск, что и пунктом [8] меню, — он умеет и отдать проверку
 # заглушке Selfmask, и освободить порт на несколько секунд.
 _panel_offer_cert_after_install() {
     panel_installed || return 0
@@ -409,7 +409,7 @@ _panel_offer_cert_after_install() {
     echo ""
     local _yn; read_line _yn "  ${BOLD}Выпустить сертификат Let's Encrypt сейчас? [Y/n]:${NC} "
     if [[ "$_yn" =~ ^[nN] ]]; then
-        log_info "Позже: mtproxyl panel cert ${_domain} (меню панели → [6])"
+        log_info "Позже: mtproxyl panel cert ${_domain} (меню панели → [8])"
         return 0
     fi
     panel_issue_cert "$_domain" || \
@@ -1578,31 +1578,31 @@ tui_panel_menu() {
             tui_section "Служба"
             echo -e "  ${CYAN}[1]${NC}  Перезапустить"
             if panel_autostart_on; then
-                echo -e "  ${YELLOW}[7]${NC}  ${_toggle}"
+                echo -e "  ${YELLOW}[2]${NC}  ${_toggle}"
             else
-                echo -e "  ${GREEN}[7]${NC}  ${_toggle}"
+                echo -e "  ${GREEN}[2]${NC}  ${_toggle}"
             fi
-            echo -e "  ${CYAN}[4]${NC}  Показать логи"
+            echo -e "  ${CYAN}[3]${NC}  Показать логи"
             echo ""
             tui_section "Доступ и сеть"
-            echo -e "  ${CYAN}[3]${NC}  Сменить пароль администратора"
-            echo -e "  ${CYAN}[11]${NC} Сменить логин              ${DIM}(${_p_user:-admin})${NC}"
-            echo -e "  ${CYAN}[12]${NC} Сменить порт панели        ${DIM}(${_p_port:-?})${NC}"
-            echo -e "  ${CYAN}[13]${NC} Сменить путь панели        ${DIM}(${_p_base:-/})${NC}"
-            echo -e "  ${CYAN}[6]${NC}  Сертификат Let's Encrypt$([ "${SELFMASK_ENABLED:-false}" = "true" ] && echo "   ${DIM}(учитывает порт 80 Selfmask)${NC}")"
+            echo -e "  ${CYAN}[4]${NC}  Сменить пароль администратора"
+            echo -e "  ${CYAN}[5]${NC}  Сменить логин              ${DIM}(${_p_user:-admin})${NC}"
+            echo -e "  ${CYAN}[6]${NC}  Сменить порт панели        ${DIM}(${_p_port:-?})${NC}"
+            echo -e "  ${CYAN}[7]${NC}  Сменить путь панели        ${DIM}(${_p_base:-/})${NC}"
+            echo -e "  ${CYAN}[8]${NC}  Сертификат Let's Encrypt$([ "${SELFMASK_ENABLED:-false}" = "true" ] && echo "   ${DIM}(учитывает порт 80 Selfmask)${NC}")"
             if [ "${SELFMASK_ENABLED:-false}" = "true" ] || web_is_enabled ||
                [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
                 local _selfmask_action="Открыть через Selfmask / WEB ${DIM}(https://домен/путь/)${NC}"
                 [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ] && \
                     _selfmask_action="Путь на домене Selfmask/WEB ${DIM}(сменить / выключить)${NC}"
-                echo -e "  ${CYAN}[8]${NC}  ${_selfmask_action}"
+                echo -e "  ${CYAN}[9]${NC}  ${_selfmask_action}"
             fi
-            echo -e "  ${CYAN}[9]${NC}  Порт REST API движка       ${DIM}($(api_port_current))${NC}"
-            echo -e "  ${CYAN}[10]${NC} Авторизация API            ${DIM}($([ -n "$(api_auth_current 2>/dev/null)" ] && echo задана || echo 'не задана'))${NC}"
+            echo -e "  ${CYAN}[10]${NC} Порт REST API движка       ${DIM}($(api_port_current))${NC}"
+            echo -e "  ${CYAN}[11]${NC} Авторизация API            ${DIM}($([ -n "$(api_auth_current 2>/dev/null)" ] && echo задана || echo 'не задана'))${NC}"
             echo ""
             tui_section "Установка и удаление"
-            echo -e "  ${GREEN}[2]${NC}  Переустановить / перенастроить"
-            echo -e "  ${RED}[5]${NC}  Удалить панель"
+            echo -e "  ${GREEN}[12]${NC} Переустановить / перенастроить"
+            echo -e "  ${RED}[13]${NC} Удалить панель"
         else
             tui_section "Установка"
             echo -e "  ${GREEN}[1]${NC}  Установить"
@@ -1618,14 +1618,15 @@ tui_panel_menu() {
         if panel_installed; then
             case "$choice" in
                 1) panel_restart; press_any_key ;;
-                2) panel_install; press_any_key ;;
-                3) panel_password; press_any_key ;;
-                4) journalctl -u "$PANEL_SERVICE" -n 50 --no-pager; press_any_key ;;
-                5) panel_uninstall; press_any_key ;;
-                6) panel_issue_cert; press_any_key ;;
-                7) if panel_autostart_on; then panel_disable; else panel_enable; fi
+                2) if panel_autostart_on; then panel_disable; else panel_enable; fi
                    press_any_key ;;
-                8)
+                3) journalctl -u "$PANEL_SERVICE" -n 50 --no-pager; press_any_key ;;
+                4) panel_password; press_any_key ;;
+                5) panel_username; press_any_key ;;
+                6) panel_port; press_any_key ;;
+                7) panel_path; press_any_key ;;
+                8) panel_issue_cert; press_any_key ;;
+                9)
                     if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
                         echo ""
                         panel_selfmask_status
@@ -1666,7 +1667,7 @@ tui_panel_menu() {
                     fi
                     press_any_key
                     ;;
-                9)
+                10)
                     echo ""
                     echo -e "  ${DIM}Движок перезапустится, панель переключится на новый порт сама.${NC}"
                     [ "${MTPROXYL_MODE:-manager}" = "reanimator" ] && \
@@ -1674,7 +1675,7 @@ tui_panel_menu() {
                     local _ap; read_line _ap "  ${BOLD}Новый порт API [$(api_port_current)]:${NC} "
                     [ -n "$_ap" ] && { api_port_set "$_ap" || true; }
                     press_any_key ;;
-                10)
+                11)
                     echo ""
                     echo -e "  ${DIM}Значение заголовка Authorization, например: Bearer <токен>.${NC}"
                     echo -e "  ${DIM}Движок перезапустится, панель получит заголовок сама. «-» — снять.${NC}"
@@ -1682,9 +1683,8 @@ tui_panel_menu() {
                     if [ "$_ah" = "-" ]; then api_auth_set "" || true
                     elif [ -n "$_ah" ]; then api_auth_set "$_ah" || true; fi
                     press_any_key ;;
-                11) panel_username; press_any_key ;;
-                12) panel_port; press_any_key ;;
-                13) panel_path; press_any_key ;;
+                12) panel_install; press_any_key ;;
+                13) panel_uninstall; press_any_key ;;
                 0|"") return ;;
             esac
         else

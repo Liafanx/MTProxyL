@@ -75,6 +75,29 @@ type Zapret2Status struct {
 	V3Total       string `json:"v3_total,omitempty"`
 	V3Chop        string `json:"v3_chop,omitempty"`
 
+	V31Hold          string `json:"v31_hold,omitempty"`
+	V31Total         string `json:"v31_total,omitempty"`
+	V31Seg           string `json:"v31_seg,omitempty"`
+	V31Chop          string `json:"v31_chop,omitempty"`
+	V31ShLimit       string `json:"v31_sh_limit,omitempty"`
+	V31OtherFragment string `json:"v31_other_fragment,omitempty"`
+	V31Nots          string `json:"v31_nots,omitempty"`
+	V31Shortch       string `json:"v31_shortch,omitempty"`
+	V31InBytes       string `json:"v31_in_bytes,omitempty"`
+	V31OutBytes      string `json:"v31_out_bytes,omitempty"`
+	V31Fb            string `json:"v31_fb,omitempty"`
+	V31FbFail        string `json:"v31_fb_fail,omitempty"`
+	V31FbStall       string `json:"v31_fb_stall,omitempty"`
+	V31FbGrace       string `json:"v31_fb_grace,omitempty"`
+	V31FbFwin        string `json:"v31_fb_fwin,omitempty"`
+	V31FbTTL         string `json:"v31_fb_ttl,omitempty"`
+	V31FbBurst       string `json:"v31_fb_burst,omitempty"`
+	V31FbBwin        string `json:"v31_fb_bwin,omitempty"`
+	V31FbWin         string `json:"v31_fb_win,omitempty"`
+	V31FbMid         string `json:"v31_fb_mid,omitempty"`
+	V31FbBmid        string `json:"v31_fb_bmid,omitempty"`
+	V31FbReset       string `json:"v31_fb_reset,omitempty"`
+
 	IOSBypassSupported bool   `json:"ios_bypass_supported,omitempty"`
 	V3OtherFragment    string `json:"v3_other_fragment,omitempty"`
 }

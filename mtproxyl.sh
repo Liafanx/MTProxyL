@@ -73,7 +73,7 @@ fi
 
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
-for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report nft ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
+for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
         # shellcheck source=/dev/null
         source "${LIB_DIR}/${_lib}.sh"
@@ -510,6 +510,7 @@ cli_main() {
                 zapret2-wscale) load_nft_settings; zapret2_check_wscale "true" ;;
                 zapret2-v2) load_nft_settings; zapret2_v2_command "${@:2}" ;;
                 zapret2-v4) load_nft_settings; zapret2_v4_command "${@:2}" ;;
+                zapret2-v3.1|zapret2-v31) load_nft_settings; zapret2_v31_command "${@:2}" ;;
                 zapret2-v5) load_nft_settings; zapret2_v5_command "${@:2}" ;;
                 zapret2-v3) load_nft_settings; zapret2_v3_command "${@:2}" ;;
                 zapret2-ios) load_nft_settings; zapret2_ios_command "${@:2}" ;;
@@ -551,13 +552,14 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-stop${NC} Остановить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-rm${NC}   Удалить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-wscale${NC} Проверить wscale / win ACK"
+                    echo -e "    ${GREEN}nft zapret2-v3.1 status|on|off|set${NC} Профиль Zapret2 v3.1 (по умолчанию)"
+                    echo -e "    ${GREEN}nft zapret2-v5 status|on|off|set${NC} Профиль Zapret2 v5 (безопасный лимитер)"
+                    echo -e "    ${GREEN}nft zapret2-v4 status|on|off|set${NC} Профиль Zapret2 v4 (экспериментальный)"
+                    echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"
+                    echo -e "    ${GREEN}nft zapret2-v3 set <окно> <поток> <фрагмент> [on|off]${NC} Параметры v3, on/off — фрагментация остальных устройств"
                     echo -e "    ${GREEN}nft zapret2-v2 status|on|off${NC} Профиль Zapret2 v2"
                     echo -e "    ${GREEN}nft zapret2-v2 set <win> <len> [release-at]${NC} Окно, длина и порог в байтах"
                     echo -e "    ${GREEN}nft zapret2-ios status|set <bypass|exclude|split|normal> [mss]${NC} Режим iOS и размер сегмента"
-                    echo -e "    ${GREEN}nft zapret2-v4 status|on|off|set${NC} Профиль Zapret2 v4"
-                    echo -e "    ${GREEN}nft zapret2-v5 status|on|off|set${NC} Профиль Zapret2 v5 (безопасный лимитер для WEB)"
-                    echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"
-                    echo -e "    ${GREEN}nft zapret2-v3 set <окно> <поток> <фрагмент> [on|off]${NC} Параметры v3, on/off — фрагментация остальных устройств"
                     echo -e "    ${GREEN}nft zapret2-exclude list|add|remove [IPv4/CIDR]${NC} Исключения из обработки"
                     ;;
             esac

@@ -137,4 +137,20 @@ _install_args_parse --mode manager --syn-limiter dec2026
 _install_args_parse --mode manager --syn-limiter meko
 [ "$_FIX_ANS_LIMITER" = "3" ] || fail "--syn-limiter meko != 3"
 
-echo "Smart Limiter December 2026: OK (all generator cases, validation, presets, install_args)"
+# 8. remove_nft_rules гасит службу и NFT_ENABLED; install_nft_service не ставится поверх Zapret2
+NFT_ENABLED=true
+save_nft_settings
+: > "$test_dir/systemctl"
+remove_nft_rules
+[ "$NFT_ENABLED" = "false" ] || fail "remove_nft_rules did not clear NFT_ENABLED"
+grep -qx "disable --now $NFT_SYSTEMD_UNIT" "$test_dir/systemctl" || fail "remove_nft_rules did not disable service"
+! nft list table inet "$NFT_TABLE" >/dev/null 2>&1 || fail "remove_nft_rules left nft table"
+unset -f install_nft_service
+unset _LIB_NFT_LOADED
+source "$repo/lib/nft.sh"
+ZAPRET2_APPLIED=true ZAPRET2_SERVICE_ENABLED=true
+if install_nft_service >/dev/null 2>&1; then
+    fail "install_nft_service must refuse when Zapret2 is in effect"
+fi
+
+echo "Smart Limiter December 2026: OK (all generator cases, validation, presets, install_args, switch guards)"

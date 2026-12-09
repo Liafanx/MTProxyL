@@ -97,7 +97,7 @@ tui_nft_menu() {
 
         tui_section "Быстрые режимы"
         echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — рекомендуется для WEB)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3 для MTProto / v5 для WEB)${NC}"
+        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v5 для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
@@ -1022,11 +1022,12 @@ tui_nft_legacy_menu() {
 
 _tui_zapret2_profile_label() {
     case "${1:-$ZAPRET2_PROFILE}" in
-        v5) echo "v5 (для WEB)" ;;
-        v4) echo "v4 (экспериментальный)" ;;
-        v3) echo "v3 (ios+all)" ;;
-        v2) echo "v2" ;;
-        *)  echo "v1" ;;
+        v3.1) echo "v3.1 (по умолчанию)" ;;
+        v5)   echo "v5 (для WEB)" ;;
+        v4)   echo "v4 (экспериментальный)" ;;
+        v3)   echo "v3 (ios+all)" ;;
+        v2)   echo "v2" ;;
+        *)    echo "v1" ;;
     esac
 }
 
@@ -1037,34 +1038,40 @@ tui_zapret2_profile_menu() {
         echo ""
         echo -e "  Текущий профиль: ${BOLD}$(_tui_zapret2_profile_label)${NC}"
         echo ""
-        local _m1="" _m2="" _m3="" _m4="" _m5=""
+        local _m1="" _m2="" _m3="" _m4="" _m5="" _m6=""
         case "$ZAPRET2_PROFILE" in
-            v3) _m1=" ${GREEN}[активен]${NC}" ;;
-            v4) _m2=" ${GREEN}[активен]${NC}" ;;
-            v2) _m3=" ${GREEN}[активен]${NC}" ;;
-            v1) _m4=" ${GREEN}[активен]${NC}" ;;
-            v5) _m5=" ${GREEN}[активен]${NC}" ;;
+            v3.1) _m1=" ${GREEN}[активен]${NC}" ;;
+            v5)   _m2=" ${GREEN}[активен]${NC}" ;;
+            v4)   _m3=" ${GREEN}[активен]${NC}" ;;
+            v3)   _m4=" ${GREEN}[активен]${NC}" ;;
+            v2)   _m5=" ${GREEN}[активен]${NC}" ;;
+            v1)   _m6=" ${GREEN}[активен]${NC}" ;;
         esac
-        echo -e "  ${CYAN}[1]${NC} Zapret2 v3 (ios+all)${_m1}"
-        echo -e "      ${DIM}Рекомендуемый для MTProto: PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
-        echo -e "  ${CYAN}[2]${NC} Zapret2 v4 (экспериментальный)${_m2}"
-        echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, sh=${ZAPRET2_V4_SPLIT})${NC}"
-        echo -e "  ${CYAN}[3]${NC} Zapret2 v2${_m3}"
+        local _fb_tag="выкл"
+        [ "$ZAPRET2_V31_FB" = 1 ] && _fb_tag="вкл"
+        echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1 (по умолчанию)${NC}${_m1}"
+        echo -e "      ${DIM}Компактный PAWS + без-TS (${ZAPRET2_V31_NOTS}) + fallback (${_fb_tag}) (hold=${ZAPRET2_V31_HOLD}, total=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP})${NC}"
+        echo -e "  ${CYAN}[2]${NC} Zapret2 v5 (безопасный, но медленный — рекомендуется для WEB)${_m2}"
+        echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
+        echo -e "  ${CYAN}[3]${NC} Zapret2 v4 (экспериментальный)${_m3}"
+        echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, sh=${ZAPRET2_V4_SPLIT})${NC}"
+        echo -e "  ${CYAN}[4]${NC} Zapret2 v3 (ios+all)${_m4}"
+        echo -e "      ${DIM}PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
+        echo -e "  ${CYAN}[5]${NC} Zapret2 v2${_m5}"
         echo -e "      ${DIM}Адаптивное окно + дробление ClientHello (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN})${NC}"
-        echo -e "  ${CYAN}[4]${NC} Zapret2 v1${_m4}"
+        echo -e "  ${CYAN}[6]${NC} Zapret2 v1${_m6}"
         echo -e "      ${DIM}Классический split + ручной win ACK (split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK})${NC}"
-        echo -e "  ${CYAN}[5]${NC} Zapret2 v5 (безопасный лимитер — рекомендуется для WEB)${_m5}"
-        echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello для iOS (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC} Назад"
         echo ""
         local _choice; _choice=$(read_choice "выбор" "0")
         case "$_choice" in
-            1) zapret2_v3_command on; load_nft_settings; press_any_key ;;
-            2) zapret2_v4_command on; load_nft_settings; press_any_key ;;
-            3) zapret2_v2_command on; load_nft_settings; press_any_key ;;
-            4) zapret2_v2_command off; load_nft_settings; press_any_key ;;
-            5) zapret2_v5_command on; load_nft_settings; press_any_key ;;
+            1) zapret2_v31_command on; load_nft_settings; press_any_key ;;
+            2) zapret2_v5_command on; load_nft_settings; press_any_key ;;
+            3) zapret2_v4_command on; load_nft_settings; press_any_key ;;
+            4) zapret2_v3_command on; load_nft_settings; press_any_key ;;
+            5) zapret2_v2_command on; load_nft_settings; press_any_key ;;
+            6) zapret2_v2_command off; load_nft_settings; press_any_key ;;
             0|"") return ;;
         esac
     done
@@ -1097,6 +1104,167 @@ _tui_z2_read_int() {
         return 1
     fi
     printf -v "$_var" '%s' "$_val"
+}
+
+_tui_zapret2_v31_params_menu() {
+    local _hold="$ZAPRET2_V31_HOLD" _total="$ZAPRET2_V31_TOTAL" _seg="$ZAPRET2_V31_SEG"
+    local _chop="$ZAPRET2_V31_CHOP" _shlim="$ZAPRET2_V31_SH_LIMIT" _other="$ZAPRET2_V31_OTHER_FRAGMENT"
+    local _nots="$ZAPRET2_V31_NOTS" _shortch="$ZAPRET2_V31_SHORTCH"
+    local _in="$ZAPRET2_V31_IN_BYTES" _out="$ZAPRET2_V31_OUT_BYTES"
+    local _fb="$ZAPRET2_V31_FB" _fail="$ZAPRET2_V31_FB_FAIL" _stall="$ZAPRET2_V31_FB_STALL"
+    local _grace="$ZAPRET2_V31_FB_GRACE" _fwin="$ZAPRET2_V31_FB_FWIN" _ttl="$ZAPRET2_V31_FB_TTL"
+    local _b="$ZAPRET2_V31_FB_BURST" _bw="$ZAPRET2_V31_FB_BWIN" _w="$ZAPRET2_V31_FB_WIN"
+    local _mid="$ZAPRET2_V31_FB_MID" _bmid="$ZAPRET2_V31_FB_BMID" _reset="$ZAPRET2_V31_FB_RESET"
+    local _dirty _choice _yn _apply_now
+
+    while true; do
+        _dirty=false
+        if [ "$_hold" != "$ZAPRET2_V31_HOLD" ] || [ "$_total" != "$ZAPRET2_V31_TOTAL" ] ||
+           [ "$_seg" != "$ZAPRET2_V31_SEG" ] || [ "$_chop" != "$ZAPRET2_V31_CHOP" ] ||
+           [ "$_shlim" != "$ZAPRET2_V31_SH_LIMIT" ] || [ "$_other" != "$ZAPRET2_V31_OTHER_FRAGMENT" ] ||
+           [ "$_nots" != "$ZAPRET2_V31_NOTS" ] || [ "$_shortch" != "$ZAPRET2_V31_SHORTCH" ] ||
+           [ "$_in" != "$ZAPRET2_V31_IN_BYTES" ] || [ "$_out" != "$ZAPRET2_V31_OUT_BYTES" ] ||
+           [ "$_fb" != "$ZAPRET2_V31_FB" ] || [ "$_fail" != "$ZAPRET2_V31_FB_FAIL" ] ||
+           [ "$_stall" != "$ZAPRET2_V31_FB_STALL" ] || [ "$_grace" != "$ZAPRET2_V31_FB_GRACE" ] ||
+           [ "$_fwin" != "$ZAPRET2_V31_FB_FWIN" ] || [ "$_ttl" != "$ZAPRET2_V31_FB_TTL" ] ||
+           [ "$_b" != "$ZAPRET2_V31_FB_BURST" ] || [ "$_bw" != "$ZAPRET2_V31_FB_BWIN" ] ||
+           [ "$_w" != "$ZAPRET2_V31_FB_WIN" ] || [ "$_mid" != "$ZAPRET2_V31_FB_MID" ] ||
+           [ "$_bmid" != "$ZAPRET2_V31_FB_BMID" ] || [ "$_reset" != "$ZAPRET2_V31_FB_RESET" ]; then
+            _dirty=true
+        fi
+
+        clear_screen
+        draw_header "ПАРАМЕТРЫ ZAPRET2 V3.1"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${YELLOW}● Есть неприменённые изменения — выберите [23] чтобы применить.${NC}"
+        else
+            echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [23] для применения.${NC}"
+        fi
+        if [ "$_bmid" -gt "$_b" ]; then
+            echo -e "  ${YELLOW}⚠ Промежуточный burst (${_bmid}) не может быть больше стартового (${_b}).${NC}"
+        fi
+        if [ "$_reset" -lt "$_mid" ]; then
+            echo -e "  ${YELLOW}⚠ Полный сброс (${_reset} мс) должен быть не меньше промежуточного (${_mid} мс).${NC}"
+        fi
+        echo ""
+        tui_section "Основные параметры"
+        echo -e "  ${CYAN}[1]${NC}  Окно SYN+ACK (hold)           [${_hold}]${DIM}  100–4000 байт${NC}$(_tui_z2_changed_mark "$_hold" "$ZAPRET2_V31_HOLD")"
+        echo -e "  ${CYAN}[2]${NC}  Объём PAWS (total)            [${_total}]${DIM}  0 или 512–200000 байт${NC}$(_tui_z2_changed_mark "$_total" "$ZAPRET2_V31_TOTAL")"
+        echo -e "  ${CYAN}[3]${NC}  Размер сегмента PAWS (seg)    [${_seg}]${DIM}  512–1400 байт${NC}$(_tui_z2_changed_mark "$_seg" "$ZAPRET2_V31_SEG")"
+        echo -e "  ${CYAN}[4]${NC}  Фрагмент ответа (sh)          [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V31_CHOP")"
+        echo -e "  ${CYAN}[5]${NC}  Предел нарезки (sh_limit)     [${_shlim}]${DIM}  512–65535 байт${NC}$(_tui_z2_changed_mark "$_shlim" "$ZAPRET2_V31_SH_LIMIT")"
+        echo -e "  ${CYAN}[6]${NC}  Нарезка ответа остальным      [${_other}]${DIM}  on / off${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V31_OTHER_FRAGMENT")"
+        echo -e "  ${CYAN}[7]${NC}  Метод без TCP Timestamps      [${_nots}]${DIM}  datanoack / badseq / badack / chop${NC}$(_tui_z2_changed_mark "$_nots" "$ZAPRET2_V31_NOTS")"
+        echo -e "  ${CYAN}[8]${NC}  Порог короткого CH (shortch)  [${_shortch}]${DIM}  0 или 100–1000 байт${NC}$(_tui_z2_changed_mark "$_shortch" "$ZAPRET2_V31_SHORTCH")"
+        echo -e "  ${CYAN}[9]${NC}  Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V31_IN_BYTES")"
+        echo -e "  ${CYAN}[10]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V31_OUT_BYTES")"
+        echo ""
+        tui_section "Адаптивный fallback SYN-лимитер"
+        local _fb_lbl="выкл"; [ "$_fb" = 1 ] && _fb_lbl="вкл"
+        echo -e "  ${CYAN}[11]${NC} Fallback-лимитер (fb)         [${_fb_lbl}]${DIM}  1 — вкл, 0 — выкл${NC}$(_tui_z2_changed_mark "$_fb" "$ZAPRET2_V31_FB")"
+        echo -e "  ${CYAN}[12]${NC} Порог сбоев (fb_fail)         [${_fail}]${DIM}  1–20 потоков${NC}$(_tui_z2_changed_mark "$_fail" "$ZAPRET2_V31_FB_FAIL")"
+        echo -e "  ${CYAN}[13]${NC} Таймаут зависания (fb_stall)  [${_stall}]${DIM}  1000–60000 мс${NC}$(_tui_z2_changed_mark "$_stall" "$ZAPRET2_V31_FB_STALL")"
+        echo -e "  ${CYAN}[14]${NC} Выдержка FIN/RST (fb_grace)   [${_grace}]${DIM}  500–30000 мс${NC}$(_tui_z2_changed_mark "$_grace" "$ZAPRET2_V31_FB_GRACE")"
+        echo -e "  ${CYAN}[15]${NC} Окно связности (fb_fwin)      [${_fwin}]${DIM}  10000–600000 мс${NC}$(_tui_z2_changed_mark "$_fwin" "$ZAPRET2_V31_FB_FWIN")"
+        echo -e "  ${CYAN}[16]${NC} Длительность (fb_ttl)         [${_ttl}]${DIM}  60–86400 с${NC}$(_tui_z2_changed_mark "$_ttl" "$ZAPRET2_V31_FB_TTL")"
+        echo -e "  ${CYAN}[17]${NC} Стартовый burst (fb_burst)    [${_b}]${DIM}  1–4 SYN${NC}$(_tui_z2_changed_mark "$_b" "$ZAPRET2_V31_FB_BURST")"
+        echo -e "  ${CYAN}[18]${NC} Пауза после burst (fb_bwin)   [${_bw}]${DIM}  4000–15000 мс${NC}$(_tui_z2_changed_mark "$_bw" "$ZAPRET2_V31_FB_BWIN")"
+        echo -e "  ${CYAN}[19]${NC} Интервал 1 SYN (fb_win)       [${_w}]${DIM}  4000–12000 мс${NC}$(_tui_z2_changed_mark "$_w" "$ZAPRET2_V31_FB_WIN")"
+        echo -e "  ${CYAN}[20]${NC} Промежуточный сброс (fb_mid)  [${_mid}]${DIM}  0 или 15000–60000 мс${NC}$(_tui_z2_changed_mark "$_mid" "$ZAPRET2_V31_FB_MID")"
+        echo -e "  ${CYAN}[21]${NC} Всплеск после mid (fb_bmid)   [${_bmid}]${DIM}  1–${_b} SYN${NC}$(_tui_z2_changed_mark "$_bmid" "$ZAPRET2_V31_FB_BMID")"
+        echo -e "  ${CYAN}[22]${NC} Полный сброс (fb_reset)       [${_reset}]${DIM}  20000–120000 мс${NC}$(_tui_z2_changed_mark "$_reset" "$ZAPRET2_V31_FB_RESET")"
+        echo ""
+        if [ "$_dirty" = true ]; then
+            echo -e "  ${GREEN}[23]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
+        else
+            echo -e "  ${DIM}[23] Применить изменения           (нет изменений)${NC}"
+        fi
+        echo -e "  ${DIM}[0]  Назад${NC}"
+        echo ""
+
+        _choice=$(read_choice "выбор" "0")
+        _apply_now=false
+        case "$_choice" in
+            1) _tui_z2_read_int _hold "Окно SYN+ACK (hold), байт" 100 4000 || press_any_key ;;
+            2) _tui_z2_read_int _total "Объём PAWS (total), байт (0 или 512–200000)" 512 200000 true || press_any_key ;;
+            3) _tui_z2_read_int _seg "Размер сегмента PAWS (seg), байт" 512 1400 || press_any_key ;;
+            4) _tui_z2_read_int _chop "Фрагмент ответа (sh), байт (0 — выкл)" 32 1460 true || press_any_key ;;
+            5) _tui_z2_read_int _shlim "Предел нарезки (sh_limit), байт" 512 65535 || press_any_key ;;
+            6) if [ "$_other" = on ]; then _other=off; else _other=on; fi ;;
+            7)
+                echo ""
+                echo -e "  ${GREEN}[1]${NC} datanoack ${DIM}(по умолчанию, PSH без ACK)${NC}"
+                echo -e "  ${CYAN}[2]${NC} badseq    ${DIM}(сдвиг sequence)${NC}"
+                echo -e "  ${CYAN}[3]${NC} badack    ${DIM}(сдвиг ack)${NC}"
+                echo -e "  ${CYAN}[4]${NC} chop      ${DIM}(только нарезка ответа)${NC}"
+                local _nm; _nm=$(read_choice "метод" "1")
+                case "$_nm" in
+                    1) _nots=datanoack ;;
+                    2) _nots=badseq ;;
+                    3) _nots=badack ;;
+                    4) _nots=chop ;;
+                esac ;;
+            8) _tui_z2_read_int _shortch "Порог короткого CH (shortch), байт (0 — выкл)" 100 1000 true || press_any_key ;;
+            9) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            10) _tui_z2_read_int _out "Бюджет сервер → клиент, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
+            11) if [ "$_fb" = 1 ]; then _fb=0; else _fb=1; fi ;;
+            12) _tui_z2_read_int _fail "Порог сбоев (fb_fail), потоков" 1 20 || press_any_key ;;
+            13) _tui_z2_read_int _stall "Таймаут зависания (fb_stall), мс" 1000 60000 || press_any_key ;;
+            14) _tui_z2_read_int _grace "Выдержка FIN/RST (fb_grace), мс" 500 30000 || press_any_key ;;
+            15) _tui_z2_read_int _fwin "Окно связности сбоев (fb_fwin), мс" 10000 600000 || press_any_key ;;
+            16) _tui_z2_read_int _ttl "Длительность fallback (fb_ttl), с" 60 86400 || press_any_key ;;
+            17)
+                if _tui_z2_read_int _b "Стартовый burst (fb_burst), SYN" 1 4; then
+                    [ "$_bmid" -le "$_b" ] || _bmid="$_b"
+                else
+                    press_any_key
+                fi ;;
+            18) _tui_z2_read_int _bw "Пауза после burst (fb_bwin), мс" 4000 15000 || press_any_key ;;
+            19) _tui_z2_read_int _w "Интервал одиночных SYN (fb_win), мс" 4000 12000 || press_any_key ;;
+            20) _tui_z2_read_int _mid "Промежуточный сброс (fb_mid), мс (0 — выкл)" 15000 60000 true || press_any_key ;;
+            21) _tui_z2_read_int _bmid "Всплеск после mid (fb_bmid), SYN" 1 "$_b" || press_any_key ;;
+            22) _tui_z2_read_int _reset "Полный сброс (fb_reset), мс" 20000 120000 || press_any_key ;;
+            23|a|A)
+                if [ "$_dirty" != true ]; then
+                    log_info "Изменений нет"
+                    press_any_key
+                    continue
+                fi
+                _apply_now=true
+                ;;
+            0|"")
+                if [ "$_dirty" != true ]; then return 0; fi
+                read_line _yn "  ${BOLD}Есть неприменённые изменения. Применить перед выходом? [y/N]:${NC} "
+                if [[ "$_yn" =~ ^[yY] ]]; then
+                    _apply_now=true
+                else
+                    return 0
+                fi
+                ;;
+            *) continue ;;
+        esac
+
+        if [ "$_apply_now" = true ]; then
+            if zapret2_v31_command set "$_hold" "$_total" "$_seg" "$_chop" "$_shlim" "$_other" "$_nots" "$_shortch" \
+                "$_in" "$_out" "$_fb" "$_fail" "$_stall" "$_grace" "$_fwin" "$_ttl" "$_b" "$_bw" "$_w" "$_mid" "$_bmid" "$_reset"; then
+                load_nft_settings
+                _hold="$ZAPRET2_V31_HOLD" _total="$ZAPRET2_V31_TOTAL" _seg="$ZAPRET2_V31_SEG"
+                _chop="$ZAPRET2_V31_CHOP" _shlim="$ZAPRET2_V31_SH_LIMIT" _other="$ZAPRET2_V31_OTHER_FRAGMENT"
+                _nots="$ZAPRET2_V31_NOTS" _shortch="$ZAPRET2_V31_SHORTCH"
+                _in="$ZAPRET2_V31_IN_BYTES" _out="$ZAPRET2_V31_OUT_BYTES"
+                _fb="$ZAPRET2_V31_FB" _fail="$ZAPRET2_V31_FB_FAIL" _stall="$ZAPRET2_V31_FB_STALL"
+                _grace="$ZAPRET2_V31_FB_GRACE" _fwin="$ZAPRET2_V31_FB_FWIN" _ttl="$ZAPRET2_V31_FB_TTL"
+                _b="$ZAPRET2_V31_FB_BURST" _bw="$ZAPRET2_V31_FB_BWIN" _w="$ZAPRET2_V31_FB_WIN"
+                _mid="$ZAPRET2_V31_FB_MID" _bmid="$ZAPRET2_V31_FB_BMID" _reset="$ZAPRET2_V31_FB_RESET"
+                press_any_key
+                { [ "$_choice" = "0" ] || [ -z "$_choice" ]; } && return 0
+            else
+                load_nft_settings
+                press_any_key
+            fi
+        fi
+    done
 }
 
 _tui_zapret2_v5_params_menu() {
@@ -1232,8 +1400,8 @@ _tui_zapret2_v4_params_menu() {
             echo -e "  ${DIM}Выберите параметр для изменения. После правок нажмите [9] для применения.${NC}"
         fi
         if ! { [ "$_tmin" -eq 0 ] && [ "$_tmax" -eq 0 ]; } &&
-           ! { [ "$_tmin" -ge 2600 ] && [ "$_tmax" -le 200000 ] && [ "$_tmin" -le "$_tmax" ]; }; then
-            echo -e "  ${YELLOW}⚠ Объём PAWS: оба значения 0 или 2600–200000 (min ≤ max).${NC}"
+           ! { [ "$_tmin" -ge 512 ] && [ "$_tmax" -le 200000 ] && [ "$_tmin" -le "$_tmax" ]; }; then
+            echo -e "  ${YELLOW}⚠ Объём PAWS: оба значения 0 или 512–200000 (min ≤ max).${NC}"
         fi
         echo ""
         echo -e "  ${CYAN}[1]${NC} Окно SYN+ACK (HOLD_WIN)       [${_win}]${DIM}  2–65535 байт${NC}$(_tui_z2_changed_mark "$_win" "$ZAPRET2_V4_WIN")"
@@ -1242,8 +1410,8 @@ _tui_zapret2_v4_params_menu() {
         echo -e "  ${CYAN}[4]${NC} Предел нарезки (SH_LIMIT)     [${_limit}]${DIM}  1–65535 байт${NC}$(_tui_z2_changed_mark "$_limit" "$ZAPRET2_V4_RELEASE")"
         echo -e "  ${CYAN}[5]${NC} Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V4_IN_BYTES")"
         echo -e "  ${CYAN}[6]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V4_OUT_BYTES")"
-        echo -e "  ${CYAN}[7]${NC} Мин. объём PAWS               [${_tmin}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_tmin" "$ZAPRET2_V4_TOTAL_MIN")"
-        echo -e "  ${CYAN}[8]${NC} Макс. объём PAWS              [${_tmax}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_tmax" "$ZAPRET2_V4_TOTAL_MAX")"
+        echo -e "  ${CYAN}[7]${NC} Мин. объём PAWS               [${_tmin}]${DIM}  0 или 512–200000 байт${NC}$(_tui_z2_changed_mark "$_tmin" "$ZAPRET2_V4_TOTAL_MIN")"
+        echo -e "  ${CYAN}[8]${NC} Макс. объём PAWS              [${_tmax}]${DIM}  0 или 512–200000 байт${NC}$(_tui_z2_changed_mark "$_tmax" "$ZAPRET2_V4_TOTAL_MAX")"
         echo ""
         if [ "$_dirty" = true ]; then
             echo -e "  ${GREEN}[9]${NC} ${BOLD}Применить изменения${NC}           ${DIM}(сохранить и перезапустить службу)${NC}"
@@ -1262,8 +1430,8 @@ _tui_zapret2_v4_params_menu() {
             4) _tui_z2_read_int _limit "Предел нарезки (SH_LIMIT), байт" 1 65535 || press_any_key ;;
             5) _tui_z2_read_int _in "Бюджет клиент → сервер, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
             6) _tui_z2_read_int _out "Бюджет сервер → клиент, байт (0 — без потолка)" 0 1048576 || press_any_key ;;
-            7) _tui_z2_read_int _tmin "Мин. объём PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
-            8) _tui_z2_read_int _tmax "Макс. объём PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
+            7) _tui_z2_read_int _tmin "Мин. объём PAWS, байт (0 или 512–200000)" 512 200000 true || press_any_key ;;
+            8) _tui_z2_read_int _tmax "Макс. объём PAWS, байт (0 или 512–200000)" 512 200000 true || press_any_key ;;
             9|a|A)
                 if [ "$_dirty" != true ]; then
                     log_info "Изменений нет"
@@ -1323,7 +1491,7 @@ _tui_zapret2_v3_params_menu() {
         fi
         echo ""
         echo -e "  ${CYAN}[1]${NC} Окно SYN+ACK                  [${_hold}]${DIM}  100–4000 байт${NC}$(_tui_z2_changed_mark "$_hold" "$ZAPRET2_V3_HOLD")"
-        echo -e "  ${CYAN}[2]${NC} Объём служебного потока PAWS  [${_total}]${DIM}  0 или 2600–200000 байт${NC}$(_tui_z2_changed_mark "$_total" "$ZAPRET2_V3_TOTAL")"
+        echo -e "  ${CYAN}[2]${NC} Объём служебного потока PAWS  [${_total}]${DIM}  0 или 512–200000 байт${NC}$(_tui_z2_changed_mark "$_total" "$ZAPRET2_V3_TOTAL")"
         echo -e "  ${CYAN}[3]${NC} Фрагмент ответа               [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V3_CHOP")"
         echo -e "  ${CYAN}[4]${NC} Фрагментация остальных устр.  [${_other}]${DIM}  on / off${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V3_OTHER_FRAGMENT")"
         echo -e "  ${CYAN}[5]${NC} Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V3_IN_BYTES")"
@@ -1341,7 +1509,7 @@ _tui_zapret2_v3_params_menu() {
         _apply_now=false
         case "$_choice" in
             1) _tui_z2_read_int _hold "Окно SYN+ACK, байт" 100 4000 || press_any_key ;;
-            2) _tui_z2_read_int _total "Объём служебного потока PAWS, байт (0 или 2600–200000)" 2600 200000 true || press_any_key ;;
+            2) _tui_z2_read_int _total "Объём служебного потока PAWS, байт (0 или 512–200000)" 512 200000 true || press_any_key ;;
             3) _tui_z2_read_int _chop "Размер фрагмента ответа, байт (0 — выкл)" 32 1460 true || press_any_key ;;
             4)
                 if [ "$_other" = on ]; then _other=off; else _other=on; fi
@@ -1546,22 +1714,24 @@ _tui_zapret2_v1_params_menu() {
 
 tui_zapret2_profile_params() {
     case "$ZAPRET2_PROFILE" in
-        v5) _tui_zapret2_v5_params_menu ;;
-        v4) _tui_zapret2_v4_params_menu ;;
-        v3) _tui_zapret2_v3_params_menu ;;
-        v2) _tui_zapret2_v2_params_menu ;;
-        *)  _tui_zapret2_v1_params_menu ;;
+        v3.1) _tui_zapret2_v31_params_menu ;;
+        v5)   _tui_zapret2_v5_params_menu ;;
+        v4)   _tui_zapret2_v4_params_menu ;;
+        v3)   _tui_zapret2_v3_params_menu ;;
+        v2)   _tui_zapret2_v2_params_menu ;;
+        *)    _tui_zapret2_v1_params_menu ;;
     esac
 }
 
 tui_zapret2_reset_defaults() {
     echo ""
     echo -e "  ${BOLD}Сброс параметров Zapret2 к значениям по умолчанию:${NC}"
-    echo -e "    v3: окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
-    echo -e "    v4: hold ${ZAPRET2_DEFAULT_V4_WIN}  ACK ${ZAPRET2_DEFAULT_V4_ACK_WIN}  sh ${ZAPRET2_DEFAULT_V4_SPLIT}/${ZAPRET2_DEFAULT_V4_RELEASE}  PAWS ${ZAPRET2_DEFAULT_V4_TOTAL_MIN}–${ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
-    echo -e "    v5: burst ${ZAPRET2_DEFAULT_V5_BURST}  пауза ${ZAPRET2_DEFAULT_V5_BURST_WINDOW}/${ZAPRET2_DEFAULT_V5_WINDOW}мс  сброс ${ZAPRET2_DEFAULT_V5_IDLE_RESET_MID}/${ZAPRET2_DEFAULT_V5_IDLE_RESET}мс  sh ${ZAPRET2_DEFAULT_V5_SH_CHOP}/${ZAPRET2_DEFAULT_V5_SH_LIMIT}"
-    echo -e "    v2: win ${ZAPRET2_DEFAULT_V2_WIN}  len ${ZAPRET2_DEFAULT_V2_LEN}  порог ${ZAPRET2_DEFAULT_V2_RELEASE}"
-    echo -e "    v1: split ${ZAPRET2_DEFAULT_SPLIT_LEN}  win ${ZAPRET2_DEFAULT_WIN_SYNACK}/${ZAPRET2_DEFAULT_WIN_ACK}  NFQUEUE ${ZAPRET2_DEFAULT_QNUM}"
+    echo -e "    v3.1: hold ${ZAPRET2_DEFAULT_V31_HOLD}  total ${ZAPRET2_DEFAULT_V31_TOTAL}/${ZAPRET2_DEFAULT_V31_SEG}  sh ${ZAPRET2_DEFAULT_V31_CHOP}/${ZAPRET2_DEFAULT_V31_SH_LIMIT}  nots ${ZAPRET2_DEFAULT_V31_NOTS}  fb ${ZAPRET2_DEFAULT_V31_FB}"
+    echo -e "    v5:   burst ${ZAPRET2_DEFAULT_V5_BURST}  пауза ${ZAPRET2_DEFAULT_V5_BURST_WINDOW}/${ZAPRET2_DEFAULT_V5_WINDOW}мс  сброс ${ZAPRET2_DEFAULT_V5_IDLE_RESET_MID}/${ZAPRET2_DEFAULT_V5_IDLE_RESET}мс  sh ${ZAPRET2_DEFAULT_V5_SH_CHOP}/${ZAPRET2_DEFAULT_V5_SH_LIMIT}"
+    echo -e "    v4:   hold ${ZAPRET2_DEFAULT_V4_WIN}  ACK ${ZAPRET2_DEFAULT_V4_ACK_WIN}  sh ${ZAPRET2_DEFAULT_V4_SPLIT}/${ZAPRET2_DEFAULT_V4_RELEASE}  PAWS ${ZAPRET2_DEFAULT_V4_TOTAL_MIN}–${ZAPRET2_DEFAULT_V4_TOTAL_MAX}"
+    echo -e "    v3:   окно ${ZAPRET2_DEFAULT_V3_HOLD}  поток ${ZAPRET2_DEFAULT_V3_TOTAL}  фрагмент ${ZAPRET2_DEFAULT_V3_CHOP}"
+    echo -e "    v2:   win ${ZAPRET2_DEFAULT_V2_WIN}  len ${ZAPRET2_DEFAULT_V2_LEN}  порог ${ZAPRET2_DEFAULT_V2_RELEASE}"
+    echo -e "    v1:   split ${ZAPRET2_DEFAULT_SPLIT_LEN}  win ${ZAPRET2_DEFAULT_WIN_SYNACK}/${ZAPRET2_DEFAULT_WIN_ACK}  NFQUEUE ${ZAPRET2_DEFAULT_QNUM}"
     echo ""
     local _yn; read_line _yn "  ${BOLD}Сбросить и применить? [y/N]:${NC} "
     if [[ ! "$_yn" =~ ^[yY] ]]; then
@@ -1582,11 +1752,38 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
     ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
     ZAPRET2_V3_OTHER_FRAGMENT=on
+    ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_IN_BYTES"
+    ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_OUT_BYTES"
+    ZAPRET2_V31_HOLD="$ZAPRET2_DEFAULT_V31_HOLD"
+    ZAPRET2_V31_TOTAL="$ZAPRET2_DEFAULT_V31_TOTAL"
+    ZAPRET2_V31_SEG="$ZAPRET2_DEFAULT_V31_SEG"
+    ZAPRET2_V31_CHOP="$ZAPRET2_DEFAULT_V31_CHOP"
+    ZAPRET2_V31_SH_LIMIT="$ZAPRET2_DEFAULT_V31_SH_LIMIT"
+    ZAPRET2_V31_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT"
+    ZAPRET2_V31_NOTS="$ZAPRET2_DEFAULT_V31_NOTS"
+    ZAPRET2_V31_SHORTCH="$ZAPRET2_DEFAULT_V31_SHORTCH"
+    ZAPRET2_V31_IN_BYTES="$ZAPRET2_DEFAULT_V31_IN_BYTES"
+    ZAPRET2_V31_OUT_BYTES="$ZAPRET2_DEFAULT_V31_OUT_BYTES"
+    ZAPRET2_V31_FB="$ZAPRET2_DEFAULT_V31_FB"
+    ZAPRET2_V31_FB_FAIL="$ZAPRET2_DEFAULT_V31_FB_FAIL"
+    ZAPRET2_V31_FB_STALL="$ZAPRET2_DEFAULT_V31_FB_STALL"
+    ZAPRET2_V31_FB_GRACE="$ZAPRET2_DEFAULT_V31_FB_GRACE"
+    ZAPRET2_V31_FB_FWIN="$ZAPRET2_DEFAULT_V31_FB_FWIN"
+    ZAPRET2_V31_FB_TTL="$ZAPRET2_DEFAULT_V31_FB_TTL"
+    ZAPRET2_V31_FB_BURST="$ZAPRET2_DEFAULT_V31_FB_BURST"
+    ZAPRET2_V31_FB_BWIN="$ZAPRET2_DEFAULT_V31_FB_BWIN"
+    ZAPRET2_V31_FB_WIN="$ZAPRET2_DEFAULT_V31_FB_WIN"
+    ZAPRET2_V31_FB_MID="$ZAPRET2_DEFAULT_V31_FB_MID"
+    ZAPRET2_V31_FB_BMID="$ZAPRET2_DEFAULT_V31_FB_BMID"
+    ZAPRET2_V31_FB_RESET="$ZAPRET2_DEFAULT_V31_FB_RESET"
+    ZAPRET2_V31_PREV_PROFILE=v3
+    ZAPRET2_V31_IOS=normal
+    ZAPRET2_V31_IOS_MSS=92
     ZAPRET2_V4_WIN="$ZAPRET2_DEFAULT_V4_WIN" ZAPRET2_V4_ACK_WIN="$ZAPRET2_DEFAULT_V4_ACK_WIN"
     ZAPRET2_V4_SPLIT="$ZAPRET2_DEFAULT_V4_SPLIT" ZAPRET2_V4_RELEASE="$ZAPRET2_DEFAULT_V4_RELEASE"
     ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES" ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
     ZAPRET2_V4_TOTAL_MIN="$ZAPRET2_DEFAULT_V4_TOTAL_MIN" ZAPRET2_V4_TOTAL_MAX="$ZAPRET2_DEFAULT_V4_TOTAL_MAX"
-    ZAPRET2_V4_PREV_PROFILE=v3
+    ZAPRET2_V4_PREV_PROFILE=v3.1
     ZAPRET2_V4_IOS=split ZAPRET2_V4_IOS_MSS=92
     ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST" ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
     ZAPRET2_V5_WINDOW="$ZAPRET2_DEFAULT_V5_WINDOW" ZAPRET2_V5_IDLE_RESET_MID="$ZAPRET2_DEFAULT_V5_IDLE_RESET_MID"
@@ -1594,7 +1791,7 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP" ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
     ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
     ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES" ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
-    ZAPRET2_V5_PREV_PROFILE=v3
+    ZAPRET2_V5_PREV_PROFILE=v3.1
     ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
     ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
     ZAPRET2_QNUM="$ZAPRET2_DEFAULT_QNUM"
@@ -1613,6 +1810,7 @@ tui_zapret2_reset_defaults() {
 tui_zapret2_menu() {
     while true; do
         local _current_ios="$ZAPRET2_IOS" _current_mss="$ZAPRET2_IOS_MSS"
+        [ "$ZAPRET2_PROFILE" != v3.1 ] || { _current_ios="$ZAPRET2_V31_IOS"; _current_mss="$ZAPRET2_V31_CHOP"; }
         [ "$ZAPRET2_PROFILE" != v4 ] || { _current_ios="$ZAPRET2_V4_IOS"; _current_mss="$ZAPRET2_V4_IOS_MSS"; }
         [ "$ZAPRET2_PROFILE" != v5 ] || { _current_ios="$ZAPRET2_V5_IOS"; _current_mss="$ZAPRET2_V5_SH_CHOP"; }
         clear_screen
@@ -1637,6 +1835,9 @@ tui_zapret2_menu() {
 
         local _params_line=""
         case "$ZAPRET2_PROFILE" in
+            v3.1)
+                local _fb_s="выкл"; [ "$ZAPRET2_V31_FB" = 1 ] && _fb_s="вкл (fails=${ZAPRET2_V31_FB_FAIL}, ttl=${ZAPRET2_V31_FB_TTL}с)"
+                _params_line="hold=${ZAPRET2_V31_HOLD}, PAWS=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP}/${ZAPRET2_V31_SH_LIMIT}, nots=${ZAPRET2_V31_NOTS}, fb=${_fb_s}, бюджет=${ZAPRET2_V31_IN_BYTES}/${ZAPRET2_V31_OUT_BYTES}" ;;
             v5) _params_line="burst=${ZAPRET2_V5_BURST}, пауза=${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW}мс, сброс=${ZAPRET2_V5_IDLE_RESET_MID}/${ZAPRET2_V5_IDLE_RESET}мс (mid=${ZAPRET2_V5_BURST_MID}), sh=${ZAPRET2_V5_SH_CHOP}/${ZAPRET2_V5_SH_LIMIT} (ост.=${ZAPRET2_V5_OTHER_FRAGMENT}), бюджет=${ZAPRET2_V5_IN_BYTES}/${ZAPRET2_V5_OUT_BYTES}" ;;
             v4) _params_line="hold=${ZAPRET2_V4_WIN}, ACK=${ZAPRET2_V4_ACK_WIN}, sh=${ZAPRET2_V4_SPLIT}/${ZAPRET2_V4_RELEASE}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, бюджет=${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES}" ;;
             v3) _params_line="окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP}, бюджет=${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}" ;;
@@ -1644,7 +1845,7 @@ tui_zapret2_menu() {
             *)  _params_line="split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}, out=${ZAPRET2_OUT_RANGE}" ;;
         esac
         echo -e "  Параметры: ${DIM}${_params_line}${NC}"
-        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v5 ] && echo " (MSS ${_current_mss})")${NC}"
+        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v5 ] && echo " (MSS ${_current_mss})")${NC}"
         if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
             echo -e "  Debug:     ${YELLOW}включён${NC} ${DIM}(${ZAPRET2_DEBUG_LOG})${NC}"
         fi
@@ -1656,7 +1857,7 @@ tui_zapret2_menu() {
         echo -e "  ${DIM}── Профиль и настройки ──────────────────────────${NC}"
         echo -e "  ${CYAN}[1]${NC}  Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
         echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
-        if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
+        if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
             echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
         else
             echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
@@ -1693,7 +1894,9 @@ tui_zapret2_menu() {
             2) tui_zapret2_profile_params ;;
             3)
                 local _ios _mss
-                if [ "$ZAPRET2_PROFILE" = v3 ]; then
+                if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только фрагментация ServerHello; normal — PAWS + фрагментация (по умолчанию).${NC}"
+                elif [ "$ZAPRET2_PROFILE" = v3 ]; then
                     echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
                 elif [ "$ZAPRET2_PROFILE" = v5 ]; then
                     echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — мимо лимитера, только нарезка ServerHello; normal — через общий лимитер.${NC}"
@@ -1701,10 +1904,11 @@ tui_zapret2_menu() {
                     echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только дробление ServerHello; normal — обычная обработка.${NC}"
                 fi
                 read_line _ios "  Режим iOS (bypass/exclude/split/normal) [${_current_ios}]: "
-                if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v5 ]; then
+                if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v5 ]; then
                     read_line _mss "  MSS для iOS, байт [${_current_mss}]: "
                 fi
                 local _send_mss="${_mss:-$_current_mss}"
+                [ "$ZAPRET2_PROFILE" != v3.1 ] || _send_mss="$ZAPRET2_V31_IOS_MSS"
                 [ "$ZAPRET2_PROFILE" != v5 ] || _send_mss="$ZAPRET2_V5_IOS_MSS"
                 zapret2_ios_command set "${_ios:-$_current_ios}" "$_send_mss"
                 load_nft_settings
@@ -1864,7 +2068,9 @@ tui_zapret2_settings() {
             echo -e "  ${CYAN}[10]${NC} Debug лог          ${DIM}[выключен]${NC}"
         fi
         echo -e "  ${CYAN}[11]${NC} Проверка wscale / win ACK"
-        if [ "$ZAPRET2_PROFILE" = v3 ]; then
+        if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+            echo -e "  ${CYAN}[12]${NC} Бюджет очереди v3.1 [${ZAPRET2_V31_IN_BYTES}/${ZAPRET2_V31_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
+        elif [ "$ZAPRET2_PROFILE" = v3 ]; then
             echo -e "  ${CYAN}[12]${NC} Бюджет очереди v3  [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
         fi
         local _z_bridge="false"
@@ -2060,18 +2266,26 @@ tui_zapret2_settings() {
                 press_any_key ;;
             11) zapret2_check_wscale "false"; press_any_key ;;
             12)
-                if [ "$ZAPRET2_PROFILE" != v3 ]; then
-                    log_error "Бюджет очереди v3 доступен только при активном профиле v3 (для v4 — в параметрах профиля)"
+                if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ]; then
+                    log_error "Бюджет очереди доступен здесь для профилей v3 и v3.1 (для v4/v5 — в параметрах профиля)"
                     press_any_key; continue
                 fi
                 echo -e "  ${DIM}Учитываются заголовки, ACK и повторы. SYN/FIN/RST идут вне бюджета. 0 — без потолка.${NC}"
+                local _cur_in="$ZAPRET2_V3_IN_BYTES" _cur_out="$ZAPRET2_V3_OUT_BYTES"
+                if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+                    _cur_in="$ZAPRET2_V31_IN_BYTES"; _cur_out="$ZAPRET2_V31_OUT_BYTES"
+                fi
                 local _in_bytes _out_bytes
-                read_line _in_bytes "  Клиент → сервер, байт [${ZAPRET2_V3_IN_BYTES}]: "
-                read_line _out_bytes "  Сервер → клиент, байт [${ZAPRET2_V3_OUT_BYTES}]: "
-                _in_bytes="${_in_bytes:-$ZAPRET2_V3_IN_BYTES}"
-                _out_bytes="${_out_bytes:-$ZAPRET2_V3_OUT_BYTES}"
+                read_line _in_bytes "  Клиент → сервер, байт [${_cur_in}]: "
+                read_line _out_bytes "  Сервер → клиент, байт [${_cur_out}]: "
+                _in_bytes="${_in_bytes:-$_cur_in}"
+                _out_bytes="${_out_bytes:-$_cur_out}"
                 if zapret2_validate_v3_bytes "$_in_bytes" && zapret2_validate_v3_bytes "$_out_bytes"; then
-                    ZAPRET2_V3_IN_BYTES="$_in_bytes"; ZAPRET2_V3_OUT_BYTES="$_out_bytes"
+                    if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+                        ZAPRET2_V31_IN_BYTES="$_in_bytes"; ZAPRET2_V31_OUT_BYTES="$_out_bytes"
+                    else
+                        ZAPRET2_V3_IN_BYTES="$_in_bytes"; ZAPRET2_V3_OUT_BYTES="$_out_bytes"
+                    fi
                     save_nft_settings
                     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 else

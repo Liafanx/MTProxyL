@@ -45,6 +45,7 @@ const OPERATION_LABELS: Record<string, string> = {
   'nft:zapret2:profile': 'Переключение профиля Zapret2',
   'nft:zapret2:settings': 'Настройка Zapret2 v2',
   'nft:zapret2:v3': 'Настройка Zapret2 v3',
+  'nft:zapret2:v3.1': 'Настройка Zapret2 v3.1',
   'nft:zapret2:v4': 'Настройка Zapret2 v4',
   'nft:zapret2:v5': 'Настройка Zapret2 v5',
   'nft:zapret2:ios': 'Настройка профиля iOS',

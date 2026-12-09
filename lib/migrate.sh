@@ -377,7 +377,7 @@ _mig_build_args() {
 
     load_nft_settings 2>/dev/null || true
     if zapret2_in_effect; then
-        _a+=(--zapret2 yes)
+        _a+=(--zapret2 "${ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3.1}}")
     else
         _a+=(--zapret2 no)
         # NFT_MODE осмыслен только при включённом лимитере: по умолчанию там

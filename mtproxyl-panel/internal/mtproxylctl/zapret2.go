@@ -36,6 +36,22 @@ type Zapret2Change struct {
 	IdleReset    int `json:"idle_reset"`
 	ShChop       int `json:"sh_chop"`
 	ShLimit      int `json:"sh_limit"`
+
+	Seg     int    `json:"seg"`
+	Nots    string `json:"nots,omitempty"`
+	Shortch int    `json:"shortch"`
+	Fb      int    `json:"fb"`
+	FbFail  int    `json:"fb_fail"`
+	FbStall int    `json:"fb_stall"`
+	FbGrace int    `json:"fb_grace"`
+	FbFwin  int    `json:"fb_fwin"`
+	FbTTL   int    `json:"fb_ttl"`
+	FbBurst int    `json:"fb_burst"`
+	FbBwin  int    `json:"fb_bwin"`
+	FbWin   int    `json:"fb_win"`
+	FbMid   int    `json:"fb_mid"`
+	FbBmid  int    `json:"fb_bmid"`
+	FbReset int    `json:"fb_reset"`
 }
 
 func (z Zapret2Change) Validate() error {
@@ -53,12 +69,14 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v2", "on"}, nil
 		case "v3":
 			return []string{"zapret2-v3", "on"}, nil
+		case "v3.1":
+			return []string{"zapret2-v3.1", "on"}, nil
 		case "v4":
 			return []string{"zapret2-v4", "on"}, nil
 		case "v5":
 			return []string{"zapret2-v5", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v1, v2, v3, v4 или v5")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v3.1, v5, v4, v3, v2 или v1")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {
@@ -82,12 +100,97 @@ func (z Zapret2Change) args() ([]string, error) {
 			return nil, fmt.Errorf("Укажите MSS от 64 до 1460 байт")
 		}
 		return []string{"zapret2-ios", "set", z.IOS, strconv.Itoa(z.MSS)}, nil
+	case "v3.1":
+		if z.Hold < 100 || z.Hold > 4000 {
+			return nil, fmt.Errorf("Укажите окно SYN+ACK от 100 до 4000 байт")
+		}
+		if z.Total != 0 && (z.Total < 512 || z.Total > 200000) {
+			return nil, fmt.Errorf("Укажите объём PAWS 0 или от 512 до 200000 байт")
+		}
+		if z.Seg < 512 || z.Seg > 1400 {
+			return nil, fmt.Errorf("Укажите размер сегмента PAWS от 512 до 1400 байт")
+		}
+		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
+			return nil, fmt.Errorf("Укажите фрагмент ответа 0 или от 32 до 1460 байт")
+		}
+		shLimit := z.ShLimit
+		if shLimit == 0 {
+			shLimit = 8192
+		}
+		if shLimit < 512 || shLimit > 65535 {
+			return nil, fmt.Errorf("Укажите предел нарезки от 512 до 65535 байт")
+		}
+		other := z.OtherFragment
+		if other == "" {
+			other = "on"
+		}
+		if other != "on" && other != "off" {
+			return nil, fmt.Errorf("Нарезка ответа для остальных устройств: on или off")
+		}
+		nots := z.Nots
+		if nots == "" {
+			nots = "datanoack"
+		}
+		switch nots {
+		case "datanoack", "badseq", "badack", "chop":
+		default:
+			return nil, fmt.Errorf("Метод без TCP Timestamps: datanoack, badseq, badack или chop")
+		}
+		if z.Shortch != 0 && (z.Shortch < 100 || z.Shortch > 1000) {
+			return nil, fmt.Errorf("Укажите порог короткого CH 0 или от 100 до 1000 байт")
+		}
+		if z.InBytes < 0 || z.InBytes > 1048576 || z.OutBytes < 0 || z.OutBytes > 1048576 {
+			return nil, fmt.Errorf("Укажите бюджеты очереди от 0 до 1048576 байт")
+		}
+		if z.Fb != 0 && z.Fb != 1 {
+			return nil, fmt.Errorf("Fallback-лимитер (fb): 0 или 1")
+		}
+		if z.FbFail < 1 || z.FbFail > 20 {
+			return nil, fmt.Errorf("Укажите порог сбоев (fb_fail) от 1 до 20")
+		}
+		if z.FbStall < 1000 || z.FbStall > 60000 {
+			return nil, fmt.Errorf("Укажите таймаут зависания (fb_stall) 1000–60000 мс")
+		}
+		if z.FbGrace < 500 || z.FbGrace > 30000 {
+			return nil, fmt.Errorf("Укажите выдержку FIN/RST (fb_grace) 500–30000 мс")
+		}
+		if z.FbFwin < 10000 || z.FbFwin > 600000 {
+			return nil, fmt.Errorf("Укажите окно связности (fb_fwin) 10000–600000 мс")
+		}
+		if z.FbTTL < 60 || z.FbTTL > 86400 {
+			return nil, fmt.Errorf("Укажите длительность fallback (fb_ttl) 60–86400 с")
+		}
+		if z.FbBurst < 1 || z.FbBurst > 4 {
+			return nil, fmt.Errorf("Укажите стартовый burst (fb_burst) от 1 до 4 SYN")
+		}
+		if z.FbBwin < 4000 || z.FbBwin > 15000 || z.FbWin < 4000 || z.FbWin > 12000 {
+			return nil, fmt.Errorf("Укажите паузу после burst 4000–15000 мс и интервал 4000–12000 мс")
+		}
+		if z.FbMid != 0 && (z.FbMid < 15000 || z.FbMid > 60000) {
+			return nil, fmt.Errorf("Укажите промежуточный сброс (fb_mid) 0 или 15000–60000 мс")
+		}
+		if z.FbBmid < 1 || z.FbBmid > z.FbBurst {
+			return nil, fmt.Errorf("Укажите всплеск после mid (fb_bmid) от 1 до %d", z.FbBurst)
+		}
+		if z.FbReset < 20000 || z.FbReset > 120000 || z.FbReset < z.FbMid {
+			return nil, fmt.Errorf("Укажите полный сброс (fb_reset) 20000–120000 мс (не меньше fb_mid)")
+		}
+		return []string{
+			"zapret2-v3.1", "set",
+			strconv.Itoa(z.Hold), strconv.Itoa(z.Total), strconv.Itoa(z.Seg),
+			strconv.Itoa(z.Chop), strconv.Itoa(shLimit), other, nots, strconv.Itoa(z.Shortch),
+			strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes),
+			strconv.Itoa(z.Fb), strconv.Itoa(z.FbFail), strconv.Itoa(z.FbStall),
+			strconv.Itoa(z.FbGrace), strconv.Itoa(z.FbFwin), strconv.Itoa(z.FbTTL),
+			strconv.Itoa(z.FbBurst), strconv.Itoa(z.FbBwin), strconv.Itoa(z.FbWin),
+			strconv.Itoa(z.FbMid), strconv.Itoa(z.FbBmid), strconv.Itoa(z.FbReset),
+		}, nil
 	case "v3":
 		if z.Hold < 100 || z.Hold > 4000 {
 			return nil, fmt.Errorf("Укажите окно от 100 до 4000 байт")
 		}
-		if z.Total != 0 && (z.Total < 2600 || z.Total > 200000) {
-			return nil, fmt.Errorf("Укажите объём потока 0 или от 2600 до 200000 байт")
+		if z.Total != 0 && (z.Total < 512 || z.Total > 200000) {
+			return nil, fmt.Errorf("Укажите объём потока 0 или от 512 до 200000 байт")
 		}
 		if z.Chop != 0 && (z.Chop < 32 || z.Chop > 1460) {
 			return nil, fmt.Errorf("Укажите фрагмент 0 или от 32 до 1460 байт")
@@ -111,8 +214,8 @@ func (z Zapret2Change) args() ([]string, error) {
 		if z.ReleaseAt < 1 || z.ReleaseAt > 65535 || z.InBytes < 0 || z.InBytes > 1048576 || z.OutBytes < 0 || z.OutBytes > 1048576 {
 			return nil, fmt.Errorf("Укажите предел 1–65535 и бюджеты 0–1048576 байт")
 		}
-		if z.TotalMin > z.TotalMax || !((z.TotalMin == 0 && z.TotalMax == 0) || (z.TotalMin >= 2600 && z.TotalMax <= 200000)) {
-			return nil, fmt.Errorf("Объём v4: оба значения 0 или 2600–200000, минимум не больше максимума")
+		if z.TotalMin > z.TotalMax || !((z.TotalMin == 0 && z.TotalMax == 0) || (z.TotalMin >= 512 && z.TotalMax <= 200000)) {
+			return nil, fmt.Errorf("Объём v4: оба значения 0 или 512–200000, минимум не больше максимума")
 		}
 		return []string{"zapret2-v4", "set", strconv.Itoa(z.Win), strconv.Itoa(z.ACKWin), strconv.Itoa(z.Len),
 			strconv.Itoa(z.ReleaseAt), strconv.Itoa(z.InBytes), strconv.Itoa(z.OutBytes), strconv.Itoa(z.TotalMin), strconv.Itoa(z.TotalMax)}, nil

@@ -51,8 +51,8 @@ tui_mtdd_mgr_engine_menu() {
         tui_section "Параметры и движок"
         echo -e "  ${CYAN}[4]${NC}  Экспертные параметры mtdd"
         echo -e "  ${CYAN}[5]${NC}  Медиа-лимиты mtdd"
-        echo -e "  ${CYAN}[7]${NC}  Сетевая оптимизация mtdd"
-        echo -e "  ${YELLOW}[6]${NC}  Сменить движок на telemt   ${DIM}(ключи и ссылки сохранятся)${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Сетевая оптимизация mtdd"
+        echo -e "  ${YELLOW}[7]${NC}  Сменить движок на telemt   ${DIM}(ключи и ссылки сохранятся)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -63,8 +63,8 @@ tui_mtdd_mgr_engine_menu() {
             3) handle_engine_command rollback; press_any_key ;;
             4) tui_mtdd_tune_menu ;;
             5) tui_mtdd_media_menu ;;
-            6) engine_switch_kind telemt; load_settings; press_any_key ;;
-            7) tui_mtdd_net_menu ;;
+            6) tui_mtdd_net_menu ;;
+            7) engine_switch_kind telemt; load_settings; press_any_key ;;
             0|"") return ;;
         esac
     done
@@ -135,16 +135,16 @@ tui_engine_menu() {
         else
             echo -e "  ${CYAN}[4]${NC}  Пересобрать"
         fi
-        command -v systemctl >/dev/null && echo -e "  ${CYAN}[7]${NC}  Свой бинарник telemt по ссылке"
+        command -v systemctl >/dev/null && echo -e "  ${CYAN}[5]${NC}  Свой бинарник telemt по ссылке"
         echo ""
         tui_section "Носитель и служба"
         if engine_is_binary; then
-            echo -e "  ${CYAN}[5]${NC}  Перейти на Docker-образ"
+            echo -e "  ${CYAN}[6]${NC}  Перейти на Docker-образ"
         else
-            echo -e "  ${CYAN}[5]${NC}  Перейти на бинарник        ${DIM}(без Docker)${NC}"
+            echo -e "  ${CYAN}[6]${NC}  Перейти на бинарник        ${DIM}(без Docker)${NC}"
         fi
-        command -v systemctl >/dev/null && echo -e "  ${CYAN}[8]${NC}  Имя службы движка"
-        command -v docker >/dev/null && echo -e "  ${YELLOW}[6]${NC}  Очистить неиспользуемые Docker-образы"
+        command -v systemctl >/dev/null && echo -e "  ${CYAN}[7]${NC}  Имя службы движка"
+        command -v docker >/dev/null && echo -e "  ${YELLOW}[8]${NC}  Очистить неиспользуемые Docker-образы"
         [ -z "$(mtdd_mgr_unsupported_reason)" ] && \
             echo -e "  ${CYAN}[9]${NC}  Сменить движок на mtdd     ${DIM}(ключи и ссылки сохранятся)${NC}"
         echo ""
@@ -156,16 +156,16 @@ tui_engine_menu() {
             2) handle_engine_command update; press_any_key ;;
             3) handle_engine_command rollback; press_any_key ;;
             4) handle_engine_command rebuild; press_any_key ;;
-            6) handle_engine_command cleanup; press_any_key ;;
-            7) _tui_engine_custom; load_settings; press_any_key ;;
-            8) _tui_engine_service_name; load_settings; press_any_key ;;
-            9) engine_switch_kind mtdd; load_settings; mtdd_mgr_active && return; press_any_key ;;
-            5) if engine_is_binary; then
+            5) _tui_engine_custom; load_settings; press_any_key ;;
+            6) if engine_is_binary; then
                    engine_switch_backend docker
                else
                    engine_switch_backend binary
                fi
                load_settings; press_any_key ;;
+            7) _tui_engine_service_name; load_settings; press_any_key ;;
+            8) handle_engine_command cleanup; press_any_key ;;
+            9) engine_switch_kind mtdd; load_settings; mtdd_mgr_active && return; press_any_key ;;
             0|"") return ;;
         esac
     done

@@ -12,7 +12,7 @@ check_root() { :; }
 NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_CONF="$t/mtproto.conf"
 ZAPRET2_LUA_DIR="$t"; ZAPRET2_LUA="$t/mtproto.lua"; ZAPRET2_ETC_DIR="$t"
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3 ]
+[ "$ZAPRET2_PROFILE" = v3.1 ]
 [ "$ZAPRET2_V4_WIN" = 500 ]
 [ "$ZAPRET2_V4_ACK_WIN" = 512 ]
 [ "$ZAPRET2_V4_SPLIT" = 92 ]
@@ -37,7 +37,7 @@ load_nft_settings
 save_nft_settings
 grep -qx "ZAPRET2_V4_ACK_WIN='4'" "$NFT_CONF"
 grep -qx "ZAPRET2_V4_ACK_BYTES='600'" "$NFT_CONF"
-grep -qx "ZAPRET2_V4_SCHEMA_REV='2'" "$NFT_CONF"
+grep -qx "ZAPRET2_V4_SCHEMA_REV='3'" "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_V4_ACK_WIN" = 600 ]
 (
@@ -54,18 +54,18 @@ load_nft_settings
 )
 rm "$NFT_CONF"
 load_nft_settings
-# Проверка порога PAWS 2600 байт для v3 и v4.
-zapret2_validate_v3 500 2600 92
-! zapret2_validate_v3 500 2599 92
-zapret2_validate_v4 500 512 92 8192 15360 15360 2600 3072
+# Проверка порога PAWS 512 байт для v3 и v4.
+zapret2_validate_v3 500 512 92
+! zapret2_validate_v3 500 511 92
+zapret2_validate_v4 500 512 92 8192 15360 15360 512 2560
 zapret2_validate_v4 500 512 0 8192 15360 15360 0 0
-! zapret2_validate_v4 500 512 92 8192 15360 15360 2599 3072
-! zapret2_validate_v4 500 512 31 8192 15360 15360 2600 3072
+! zapret2_validate_v4 500 512 92 8192 15360 15360 511 2560
+! zapret2_validate_v4 500 512 31 8192 15360 15360 512 2560
 
 ZAPRET2_HOOK=host
 zapret2_v4_command on
 load_nft_settings
-[ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v3 ]
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v3.1 ]
 [ "$(zapret2_instance_count)" = 1 ]
 [ -z "$(zapret2_limit_match)" ]
 [ "$(zapret2_v4_bytes_match original)" = 'ct original bytes > 15360' ]
@@ -83,12 +83,12 @@ before=$(sha256sum "$NFT_CONF")
 ! zapret2_v4_command set 500 0 92 8192 15360 15360
 ! zapret2_v4_command set 500 512 92 8192 15360 15360 60000 50000
 ! zapret2_v4_command set 500 512 92 8192 1048577 15360
-! zapret2_v4_command set 500 512 92 8192 15360 15360 2599 4096
+! zapret2_v4_command set 500 512 92 8192 15360 15360 511 4096
 [ "$(sha256sum "$NFT_CONF")" = "$before" ]
 zapret2_v4_command off
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3 ]
-zapret2_v3_command off
+[ "$ZAPRET2_PROFILE" = v3.1 ]
+zapret2_v31_command off
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v4 ]
 zapret2_apply_sysctl() { :; }; zapret2_conntrack_acct() { :; }

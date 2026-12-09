@@ -62,18 +62,18 @@ tui_target_menu() {
         _target_is_mtdd && _eng_name="mtdd"
         if [ "$_telemt_item" = "true" ]; then
             if [ "${TOOLS_ONLY:-false}" = "true" ]; then
-                echo -e "  ${GREEN}[5]${NC}  Только оптимизация         ${GREEN}вкл${NC} ${DIM}(вернуть работу с движком)${NC}"
+                echo -e "  ${GREEN}[3]${NC}  Только оптимизация         ${GREEN}вкл${NC} ${DIM}(вернуть работу с движком)${NC}"
             else
-                echo -e "  ${CYAN}[5]${NC}  Только оптимизация         ${DIM}(без движка: только фиксы)${NC}"
+                echo -e "  ${CYAN}[3]${NC}  Только оптимизация         ${DIM}(без движка: только фиксы)${NC}"
             fi
             echo ""
             tui_section "Движок цели (${_eng_name})"
             if [ "$_eng_name" = "mtdd" ]; then
-                echo -e "  ${GREEN}[3]${NC}  Обновить mtdd              ${DIM}(свежая сборка main / dev)${NC}"
-                echo -e "  ${RED}[4]${NC}  Удалить mtdd               ${DIM}(штатная команда mtdd)${NC}"
+                echo -e "  ${GREEN}[4]${NC}  Обновить mtdd              ${DIM}(свежая сборка main / dev)${NC}"
+                echo -e "  ${RED}[5]${NC}  Удалить mtdd               ${DIM}(штатная команда mtdd)${NC}"
             else
-                echo -e "  ${GREEN}[3]${NC}  Установить / обновить telemt ${DIM}(официальный установщик)${NC}"
-                echo -e "  ${RED}[4]${NC}  Удалить telemt             ${DIM}(официальный установщик)${NC}"
+                echo -e "  ${GREEN}[4]${NC}  Установить / обновить telemt ${DIM}(официальный установщик)${NC}"
+                echo -e "  ${RED}[5]${NC}  Удалить telemt             ${DIM}(официальный установщик)${NC}"
             fi
             echo -e "  ${CYAN}[6]${NC}  Версия ${_eng_name}              ${DIM}(обновить или откатить бинарник)${NC}"
             if [ "$_eng_name" = "telemt" ] && ! mtdd_unit_exists; then
@@ -93,7 +93,7 @@ tui_target_menu() {
                     switch_to_manager_mode
                 fi
                 press_any_key ;;
-            5)
+            3)
                 [ "$_telemt_item" = "true" ] || continue
                 if [ "${TOOLS_ONLY:-false}" = "true" ]; then
                     TOOLS_ONLY="false"; save_settings
@@ -111,7 +111,7 @@ tui_target_menu() {
                     fi
                 fi
                 press_any_key ;;
-            3)
+            4)
                 [ "$_telemt_item" = "true" ] || continue
                 if [ "$_eng_name" = "mtdd" ]; then
                     handle_engine_command update || true
@@ -119,7 +119,7 @@ tui_target_menu() {
                     install_original_telemt || true
                 fi
                 press_any_key ;;
-            4)
+            5)
                 [ "$_telemt_item" = "true" ] || continue
                 if [ "$_eng_name" = "mtdd" ]; then
                     uninstall_original_mtdd || true
@@ -127,18 +127,18 @@ tui_target_menu() {
                     uninstall_original_telemt || true
                 fi
                 press_any_key ;;
+            6)
+                [ "$_telemt_item" = "true" ] || continue
+                _tui_target_engine ;;
             7)
                 [ "$_telemt_item" = "true" ] && [ "$_eng_name" = "telemt" ] || continue
                 if ! _no_telemt_target; then
                     log_warn "На сервере уже есть telemt (${DETECTED_MODE}). Два прокси на одном порту не уживутся:"
-                    echo -e "  ${DIM}сначала удалите telemt пунктом [4], потом ставьте mtdd.${NC}"
+                    echo -e "  ${DIM}сначала удалите telemt пунктом [5], потом ставьте mtdd.${NC}"
                 else
                     install_original_mtdd || true
                 fi
                 press_any_key ;;
-            6)
-                [ "$_telemt_item" = "true" ] || continue
-                _tui_target_engine ;;
             0|"") return ;;
         esac
     done

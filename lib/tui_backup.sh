@@ -27,11 +27,11 @@ tui_backup_menu() {
             echo -e "  ${CYAN}[4]${NC}  Список бэкапов"
             echo -e "  ${GREEN}[5]${NC}  Зашифрованный бэкап"
             echo -e "  ${CYAN}[6]${NC}  Восстановить зашифрованный"
-            echo -e "  ${YELLOW}[9]${NC}  Автоочистка"
+            echo -e "  ${YELLOW}[7]${NC}  Автоочистка"
             echo ""
             tui_section "Миграция и перенос"
-            echo -e "  ${CYAN}[7]${NC}  Экспорт (миграция)"
-            echo -e "  ${CYAN}[8]${NC}  Импорт (миграция)"
+            echo -e "  ${CYAN}[8]${NC}  Экспорт (миграция)"
+            echo -e "  ${CYAN}[9]${NC}  Импорт (миграция)"
             echo -e "  ${CYAN}[10]${NC} Переезд на другой сервер   ${DIM}(по SSH, копия целиком)${NC}"
             echo -e "  ${CYAN}[11]${NC} Перенос аргументами        ${DIM}(команда для новой машины)${NC}"
         else
@@ -39,7 +39,7 @@ tui_backup_menu() {
             echo -e "  ${DIM}Бэкапы и миграция работают с конфигом менеджера —${NC}"
             echo -e "  ${DIM}в режиме reanimator недоступны.${NC}"
             _target_is_mtdd && \
-                echo -e "  ${CYAN}[11]${NC} Перенос аргументами        ${DIM}(команда для такого же mtdd)${NC}"
+                echo -e "  ${CYAN}[2]${NC}  Перенос аргументами        ${DIM}(команда для такого же mtdd)${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -47,7 +47,12 @@ tui_backup_menu() {
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) tui_update_menu ;;
-            2) _require_manager_mode && { create_backup || true; }; press_any_key ;;
+            2)
+                if [ "${MTPROXYL_MODE:-manager}" != "manager" ] && _target_is_mtdd; then
+                    tui_args_export_menu
+                else
+                    _require_manager_mode && { create_backup || true; }; press_any_key
+                fi ;;
             3)
                 _require_manager_mode || { press_any_key; continue; }
                 local _backups=()
@@ -82,13 +87,13 @@ tui_backup_menu() {
             6) _require_manager_mode || { press_any_key; continue; }
                echo -en "  ${BOLD}Файл:${NC} "; local f; read_line f
                [ -n "$f" ] && backup_restore_encrypted "$f" || true; press_any_key ;;
-            7) _require_manager_mode && { migrate_export || true; }; press_any_key ;;
-            8) _require_manager_mode || { press_any_key; continue; }
-               echo -en "  ${BOLD}Файл:${NC} "; local f; read_line f
-               [ -n "$f" ] && migrate_import "$f" || true; press_any_key ;;
-            9) _require_manager_mode || { press_any_key; continue; }
+            7) _require_manager_mode || { press_any_key; continue; }
                echo -en "  ${BOLD}Удалить старше дней [${BACKUP_RETENTION_DAYS:-30}]:${NC} "; local d; read_line d
                backup_autoclean "${d:-${BACKUP_RETENTION_DAYS:-30}}" || true; press_any_key ;;
+            8) _require_manager_mode && { migrate_export || true; }; press_any_key ;;
+            9) _require_manager_mode || { press_any_key; continue; }
+               echo -en "  ${BOLD}Файл:${NC} "; local f; read_line f
+               [ -n "$f" ] && migrate_import "$f" || true; press_any_key ;;
             10) _require_manager_mode || { press_any_key; continue; }
                 _tui_migrate_ssh; press_any_key ;;
             11) tui_args_export_menu ;;

@@ -142,7 +142,7 @@ _tui_web_carrier_menu() {
                 web_set_param WEB_CARRIERS "${_list:-none}" >/dev/null ;;
             5) _tui_web_carrier_main_menu; press_any_key ;;
             6) web_set_param WEB_CARRIERS none >/dev/null ;;
-            *) web_is_enabled && log_info "Примените заново: пункт [1] меню WEB"; return 0 ;;
+            *) web_is_enabled && log_info "Примените заново в меню WEB"; return 0 ;;
         esac
     done
 }
@@ -221,24 +221,24 @@ tui_web_menu() {
         else
             echo -e "  ${GREEN}[1]${NC}  Включить"
         fi
-        web_is_enabled && web_can_disable && echo -e "  ${CYAN}[15]${NC} Применить заново           ${DIM}(пересобрать конфиги без выключения)${NC}"
-        echo -e "  ${CYAN}[7]${NC}  Ссылки tg://webproxy"
+        web_is_enabled && web_can_disable && echo -e "  ${CYAN}[2]${NC}  Применить заново           ${DIM}(пересобрать конфиги без выключения)${NC}"
+        echo -e "  ${CYAN}[3]${NC}  Ссылки tg://webproxy"
         echo ""
         tui_section "Транспорт, домены и frontend"
         if [ "$_rean" = false ]; then
-            echo -e "  ${CYAN}[2]${NC}  Режим                      ${DIM}($(proxy_transport_mode_title))${NC}"
+            echo -e "  ${CYAN}[4]${NC}  Режим                      ${DIM}($(proxy_transport_mode_title))${NC}"
             if mtproto_is_enabled; then
-                echo -e "  ${CYAN}[3]${NC}  Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
+                echo -e "  ${CYAN}[5]${NC}  Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
             else
-                echo -e "  ${DIM}[3]  Раскладка не нужна без обычного MTProto${NC}"
+                echo -e "  ${DIM}[5]  Раскладка не нужна без обычного MTProto${NC}"
             fi
         fi
-        echo -e "  ${CYAN}[4]${NC}  Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[5]${NC}  Frontend                   ${DIM}($(web_frontend_title))${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
-        echo -e "  ${CYAN}[16]${NC} Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
-        echo -e "  ${CYAN}[12]${NC} Путь WEB                   ${DIM}($([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /"))${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[14]${NC} Проверка A-записи домена   ${DIM}($(web_dns_check_disabled && echo "выключена" || echo "включена"))${NC}"
+        echo -e "  ${CYAN}[6]${NC}  Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
+        [ "$_rean" = false ] && echo -e "  ${CYAN}[7]${NC}  Frontend                   ${DIM}($(web_frontend_title))${NC}"
+        echo -e "  ${CYAN}[8]${NC}  Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
+        echo -e "  ${CYAN}[9]${NC}  Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
+        echo -e "  ${CYAN}[10]${NC} Путь WEB                   ${DIM}($([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /"))${NC}"
+        [ "$_rean" = false ] && echo -e "  ${CYAN}[11]${NC} Проверка A-записи домена   ${DIM}($(web_dns_check_disabled && echo "выключена" || echo "включена"))${NC}"
         echo ""
         tui_section "Заглушка, конфиг и диагностика"
         local _decoy_label="выключена"
@@ -246,18 +246,19 @@ tui_web_menu() {
             static_directory) _decoy_label=$(_selfmask_template_label "${SELFMASK_SITE_SOURCE:-stub}") ;;
             http_upstream) _decoy_label="HTTP-origin" ;;
         esac
-        echo -e "  ${CYAN}[10]${NC} Заглушка                   ${DIM}(${_decoy_label})${NC}"
+        echo -e "  ${CYAN}[12]${NC} Заглушка                   ${DIM}(${_decoy_label})${NC}"
         if web_frontend_has_haproxy; then
-            echo -e "  ${CYAN}[9]${NC}  Конфигурация HAProxy"
+            echo -e "  ${CYAN}[13]${NC} Конфигурация HAProxy"
         else
-            echo -e "  ${CYAN}[9]${NC}  Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
+            echo -e "  ${CYAN}[13]${NC} Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
         fi
-        echo -e "  ${CYAN}[11]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
-        ! web_is_mtdd && echo -e "  ${CYAN}[8]${NC}  Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
-        ! web_is_mtdd && echo -e "  ${CYAN}[13]${NC} Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
+        echo -e "  ${CYAN}[14]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
         if web_is_mtdd; then
-            echo -e "  ${CYAN}[17]${NC} Экспертные параметры WEB mtdd"
-            echo -e "  ${CYAN}[18]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
+            echo -e "  ${CYAN}[15]${NC} Экспертные параметры WEB mtdd"
+            echo -e "  ${CYAN}[16]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
+        else
+            echo -e "  ${CYAN}[15]${NC} Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
+            echo -e "  ${CYAN}[16]${NC} Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -265,42 +266,6 @@ tui_web_menu() {
         local _c; _c=$(read_choice "выбор" "0")
 
         case "$_c" in
-            17) web_is_mtdd && tui_mtdd_expert_menu web ;;
-            18)
-                web_is_mtdd || continue
-                local _cert _key
-                read_line _cert "  PEM-сертификат (off — отключить TLS mtdd): "
-                if [ "$_cert" = off ]; then mtdd_web_tls off
-                elif [ -n "$_cert" ]; then
-                    read_line _key "  PEM-ключ: "
-                    mtdd_web_tls "$_cert" "$_key"
-                fi
-                press_any_key ;;
-            16)
-                local _hosts
-                read_line _hosts "  ${BOLD}Домены через запятую, пусто — убрать дополнительные:${NC} "
-                web_set_param WEB_HOSTS "$_hosts"
-                press_any_key ;;
-            15) web_is_enabled && web_enable; press_any_key ;;
-            11) tui_https_headers_menu ;;
-            12) _tui_web_base_path_menu; press_any_key ;;
-            14)
-                [ "$_rean" = false ] || continue
-                if web_dns_check_disabled; then
-                    web_set_param WEB_DNS_CHECK true
-                else
-                    echo -e "  ${DIM}Для домена за CDN или балансировщиком: A-запись ведёт на них, а не на этот сервер.${NC}"
-                    echo -e "  ${DIM}Они должны пропускать HTTPS (и для сертификата — HTTP :80) на этот сервер.${NC}"
-                    web_set_param WEB_DNS_CHECK false
-                fi
-                press_any_key ;;
-            13)
-                if [ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ]; then
-                    web_set_param WEB_DEBUG_SIDEBAND false
-                else
-                    web_set_param WEB_DEBUG_SIDEBAND true
-                fi
-                press_any_key ;;
             1)
                 if web_is_enabled && ! web_can_disable; then web_enable
                 elif web_is_enabled; then web_disable
@@ -309,7 +274,9 @@ tui_web_menu() {
                     web_enable
                 fi
                 press_any_key ;;
-            2)
+            2) web_is_enabled && web_enable; press_any_key ;;
+            3) web_links_print; press_any_key ;;
+            4)
                 [ "$_rean" = false ] || continue
                 echo ""
                 echo -e "  ${CYAN}[1]${NC} Только WEB"
@@ -317,10 +284,10 @@ tui_web_menu() {
                 local _m; _m=$(read_choice "выбор" "$([ "${PROXY_MODE:-mtproto}" = web ] && echo 1 || echo 2)")
                 case "$_m" in 1) web_set_proxy_mode web ;; 2) web_set_proxy_mode combined ;; esac
                 press_any_key ;;
-            3) [ "$_rean" = false ] || continue; mtproto_is_enabled && _tui_web_layout_menu; press_any_key ;;
-            4) _tui_web_carrier_menu; press_any_key ;;
-            5) [ "$_rean" = false ] || continue; _tui_web_frontend_menu; press_any_key ;;
-            6)
+            5) [ "$_rean" = false ] || continue; mtproto_is_enabled && _tui_web_layout_menu; press_any_key ;;
+            6) _tui_web_carrier_menu; press_any_key ;;
+            7) [ "$_rean" = false ] || continue; _tui_web_frontend_menu; press_any_key ;;
+            8)
                 echo ""
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
                     echo -e "  ${DIM}Пусто — взять поддомен web.<домен Selfmask>${NC}"
@@ -330,18 +297,24 @@ tui_web_menu() {
                 local _d; read_line _d "  ${BOLD}Домен WEB [$(web_domain 2>/dev/null)]:${NC} "
                 web_set_param WEB_DOMAIN "$_d"
                 press_any_key ;;
-            7) web_links_print; press_any_key ;;
-            8)
-                if [ "${WEB_DEBUG:-false}" = "true" ]; then
-                    web_set_param WEB_DEBUG false
+            9)
+                local _hosts
+                read_line _hosts "  ${BOLD}Домены через запятую, пусто — убрать дополнительные:${NC} "
+                web_set_param WEB_HOSTS "$_hosts"
+                press_any_key ;;
+            10) _tui_web_base_path_menu; press_any_key ;;
+            11)
+                [ "$_rean" = false ] || continue
+                if web_dns_check_disabled; then
+                    web_set_param WEB_DNS_CHECK true
                 else
-                    web_set_param WEB_DEBUG true
-                    echo ""
-                    log_info "Страница: http://127.0.0.1:${PROXY_API_PORT:-9091}/web-status"
-                    log_info "Нужен заголовок Authorization из [server.api] конфига движка"
+                    echo -e "  ${DIM}Для домена за CDN или балансировщиком: A-запись ведёт на них, а не на этот сервер.${NC}"
+                    echo -e "  ${DIM}Они должны пропускать HTTPS (и для сертификата — HTTP :80) на этот сервер.${NC}"
+                    web_set_param WEB_DNS_CHECK false
                 fi
                 press_any_key ;;
-            9)
+            12) _tui_web_decoy_menu; press_any_key ;;
+            13)
                 if web_frontend_has_haproxy; then
                     echo ""
                     web_haproxy_config
@@ -349,7 +322,39 @@ tui_web_menu() {
                 else
                     tui_nginx_custom_menu
                 fi ;;
-            10) _tui_web_decoy_menu; press_any_key ;;
+            14) tui_https_headers_menu ;;
+            15)
+                if web_is_mtdd; then
+                    tui_mtdd_expert_menu web
+                else
+                    if [ "${WEB_DEBUG:-false}" = "true" ]; then
+                        web_set_param WEB_DEBUG false
+                    else
+                        web_set_param WEB_DEBUG true
+                        echo ""
+                        log_info "Страница: http://127.0.0.1:${PROXY_API_PORT:-9091}/web-status"
+                        log_info "Нужен заголовок Authorization из [server.api] конфига движка"
+                    fi
+                    press_any_key
+                fi ;;
+            16)
+                if web_is_mtdd; then
+                    local _cert _key
+                    read_line _cert "  PEM-сертификат (off — отключить TLS mtdd): "
+                    if [ "$_cert" = off ]; then mtdd_web_tls off
+                    elif [ -n "$_cert" ]; then
+                        read_line _key "  PEM-ключ: "
+                        mtdd_web_tls "$_cert" "$_key"
+                    fi
+                    press_any_key
+                else
+                    if [ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ]; then
+                        web_set_param WEB_DEBUG_SIDEBAND false
+                    else
+                        web_set_param WEB_DEBUG_SIDEBAND true
+                    fi
+                    press_any_key
+                fi ;;
             0|"") return 0 ;;
         esac
     done
