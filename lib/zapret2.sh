@@ -160,6 +160,34 @@ _zapret2_v3_queue_rules() {
     nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter ${_qact}"
 }
 
+# Правила v3.1 для точного детектирования fake_acked по ct state invalid (DSCP 0x3f):
+# 1) Для валидных пакетов сбрасываем DSCP 0x3f -> cs0 (исключает спуфинг / коллизии).
+# 2) Входящие ct state invalid ACK (без SYN/FIN/RST) в пределах 200/s помечаем DSCP 0x3f и шлём в ту же очередь nfqws2.
+# 3) Все ct state invalid (включая сверх 200/s, с флагами SYN/FIN/RST или прошедшие мимо Lua) дропаем в mangle + 1.
+# В host-режиме prerouting уже существует (create_pre=false); в Docker bridge создаём prerouting отдельно (create_pre=true).
+_zapret2_v31_invalid_rules() {
+    local _table="$1" _fwmark="$2" _daddr="$3" _port="$4" _queue="$5" _create_pre="${6:-false}"
+    local _qact
+    _qact=$(_zapret2_jhash_queue_expr original "$_queue")
+    if [ "$_create_pre" = "true" ]; then
+        nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+        if declare -F iface_accept >/dev/null 2>&1; then
+            iface_accept prerouting iifname || return 1
+        else
+            _zapret2_iface_accept "$_table" prerouting iifname || return 1
+        fi
+    fi
+    nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ip dscp 0x3f ct state != invalid ip dscp set 0" || return 1
+    nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ct state invalid tcp flags & (fin | syn | rst | ack) == ack limit rate 200/second ip dscp set 0x3f counter ${_qact}" || return 1
+    nft "add chain ip $_table prerouting_invalid { type filter hook prerouting priority mangle + 1; policy accept; }" || return 1
+    if declare -F iface_accept >/dev/null 2>&1; then
+        iface_accept prerouting_invalid iifname || return 1
+    else
+        _zapret2_iface_accept "$_table" prerouting_invalid iifname || return 1
+    fi
+    nft "add rule ip $_table prerouting_invalid ${_daddr}tcp dport $_port ct state invalid counter drop"
+}
+
 # Очереди для nft: «200» или «200-203».
 zapret2_queue_spec() {
     local _n; _n=$(zapret2_instance_count)
@@ -548,6 +576,16 @@ zapret2_v3_bridge_filter_ports() {
         END { printf "\n" }'
 }
 
+# Набор портов для prerouting в bridge-режиме (включает HostPort из docker inspect, если отличается от контейнерного).
+zapret2_v3_bridge_nft_port_spec() {
+    local _list
+    _list=$(zapret2_v3_bridge_filter_ports "$(zapret2_filter_ports)")
+    case "$_list" in
+        *,*) echo "{ ${_list//,/, } }" ;;
+        *)   echo "$_list" ;;
+    esac
+}
+
 zapret2_write_instance_conf() {
     local _i="$1" _port="$2" _dst="${3:-}" _profile="${4:-$ZAPRET2_PROFILE}"
     local _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
@@ -583,6 +621,9 @@ zapret2_write_instance_conf() {
             split)          _ios="split" ;;
             *)              _ios="all" ;;
         esac
+        if [ "$_ios" = "split" ] && [ "$_chop" = "0" ]; then
+            _chop="${ZAPRET2_V31_IOS_MSS:-92}"
+        fi
         cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
 --fwmark=${ZAPRET2_FWMARK}
@@ -1623,6 +1664,7 @@ ${_z2_dyn}
 TABLE="${ZAPRET2_NFT_TABLE}"
 FWMARK="${ZAPRET2_FWMARK}"
 PORT="$(zapret2_nft_port_spec)"
+BRIDGE_PRE_PORT="$(if [ "$_is_bridge" = "true" ]; then zapret2_v3_bridge_nft_port_spec; else zapret2_nft_port_spec; fi)"
 QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
@@ -1672,9 +1714,11 @@ iface_accept() {
 # Файл в sysctl.d отрабатывает при загрузке, но параметр могли поменять
 # руками — задаём его на каждый старт.
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
+[ "\$PROFILE" != v3.1 ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=0 >/dev/null 2>&1 || true
 $(declare -f _zapret2_enable_conntrack_accounting)
 $(declare -f _zapret2_jhash_queue_expr)
 $(declare -f _zapret2_v3_queue_rules)
+$(declare -f _zapret2_v31_invalid_rules)
 $([ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] || declare -f _zapret2_v4_rules)
 if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ] || [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
     _zapret2_enable_conntrack_accounting || {
@@ -1741,6 +1785,9 @@ ${_fwd_ios}
         iface_accept postrouting iifname
         iface_accept postrouting oifname
         _zapret2_v3_queue_rules "\$TABLE" postrouting "meta iif != 0 meta mark and \$FWMARK == 0x00000000 meta l4proto tcp \${REPLY_ADDR}ct reply proto-src \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM"
+        if [ "\$PROFILE" = v3.1 ]; then
+            _zapret2_v31_invalid_rules "\$TABLE" "\$FWMARK" "\$DADDR" "\$BRIDGE_PRE_PORT" "\$QNUM" true
+        fi
     else
         [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE forward \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE forward \$LIMIT_MATCH counter accept"
@@ -1763,7 +1810,10 @@ ${_post_ios}
     { [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; } || nft "add rule ip \$TABLE prerouting ct state invalid counter drop"
     iface_accept prerouting iifname
 ${_pre_ios}
-    if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; then
+    if [ "\$PROFILE" = v3.1 ]; then
+        _zapret2_v31_invalid_rules "\$TABLE" "\$FWMARK" "\$DADDR" "\$PORT" "\$QNUM" false
+        _zapret2_v3_queue_rules "\$TABLE" prerouting "meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
+    elif [ "\$PROFILE" = v3 ]; then
         nft "add rule ip \$TABLE prerouting \${DADDR}tcp dport \$PORT ct state invalid counter drop"
         _zapret2_v3_queue_rules "\$TABLE" prerouting "meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
     else
@@ -2075,6 +2125,7 @@ zapret2_apply_nft() {
 
 _zapret2_apply_nft_now() {
     zapret2_apply_sysctl
+    [ "$ZAPRET2_PROFILE" != v3.1 ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=0 >/dev/null 2>&1 || true
     zapret2_conntrack_acct || return 1
 
     local _table="${ZAPRET2_NFT_TABLE}"
@@ -2158,6 +2209,12 @@ _zapret2_apply_nft_now() {
             _zapret2_iface_accept "$_table" postrouting iifname
             _zapret2_iface_accept "$_table" postrouting oifname
             _zapret2_v3_queue_rules "$_table" postrouting "meta iif != 0 meta mark and $_fwmark == 0x00000000 meta l4proto tcp ${_reply_addr}ct reply proto-src ${_port} " reply "$_out_m" "$(zapret2_queue_spec)" || return 1
+            if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+                local _br_pre_port _br_da
+                _br_pre_port=$(zapret2_v3_bridge_nft_port_spec)
+                _br_da=$(zapret2_ip_match daddr)
+                _zapret2_v31_invalid_rules "$_table" "$_fwmark" "$_br_da" "$_br_pre_port" "$(zapret2_queue_spec)" true || return 1
+            fi
         else
             [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table forward ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
             [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table forward $(zapret2_limit_match) counter accept"
@@ -2211,7 +2268,10 @@ _zapret2_apply_nft_now() {
     [ "$_is_v3x" = true ] || nft "add rule ip $_table prerouting ct state invalid counter drop"
     _zapret2_iface_accept "$_table" prerouting iifname
     for _r in "${_pre_rules[@]}"; do nft "add rule ip $_table prerouting $_r"; done
-    if [ "$_is_v3x" = true ]; then
+    if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+        _zapret2_v31_invalid_rules "$_table" "$_fwmark" "$_da" "$_port" "$(zapret2_queue_spec)" false || return 1
+        _zapret2_v3_queue_rules "$_table" prerouting "meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} " original "$_in_m" "$(zapret2_queue_spec)" || return 1
+    elif [ "$ZAPRET2_PROFILE" = v3 ]; then
         nft "add rule ip $_table prerouting ${_da}tcp dport ${_port} ct state invalid counter drop" || return 1
         _zapret2_v3_queue_rules "$_table" prerouting "meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} " original "$_in_m" "$(zapret2_queue_spec)" || return 1
     else

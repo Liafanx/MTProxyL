@@ -153,15 +153,15 @@ ZAPRET2_DEFAULT_V3_CHOP="92"
 ZAPRET2_V3_SCHEMA_REV=1
 ZAPRET2_V3_RULES_REV=6
 ZAPRET2_DEFAULT_V3_QUEUE_BYTES=12288
-ZAPRET2_V31_SCHEMA_REV=1
-ZAPRET2_V31_RULES_REV=2
+ZAPRET2_V31_SCHEMA_REV=2
+ZAPRET2_V31_RULES_REV=3
 ZAPRET2_V31_PREV_PROFILE=v3
 ZAPRET2_V31_IOS=normal
 ZAPRET2_V31_IOS_MSS=92
 ZAPRET2_DEFAULT_V31_HOLD="500"
 ZAPRET2_DEFAULT_V31_TOTAL="2560"
 ZAPRET2_DEFAULT_V31_SEG="1280"
-ZAPRET2_DEFAULT_V31_CHOP="92"
+ZAPRET2_DEFAULT_V31_CHOP="0"
 ZAPRET2_DEFAULT_V31_SH_LIMIT="2048"
 ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT="off"
 ZAPRET2_DEFAULT_V31_NOTS="badsum"
@@ -498,7 +498,7 @@ load_nft_settings() {
     ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
     ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
     ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
-    ZAPRET2_V31_SCHEMA_REV=1
+    ZAPRET2_V31_SCHEMA_REV=2
     _ZAPRET2_V31_MIGRATED=false
     ZAPRET2_V31_PREV_PROFILE=v3
     ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
@@ -746,8 +746,9 @@ load_nft_settings() {
     for _bytes_key in ZAPRET2_V3_IN_BYTES ZAPRET2_V3_OUT_BYTES; do
         zapret2_validate_v3_bytes "${!_bytes_key}" || printf -v "$_bytes_key" '%s' "$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
     done
-    # Мягкая миграция прежних заводских дефолтов v3.1 (v1.8.20 → rev 1):
-    # обновляются только значения, совпадавшие со старым заводским дефолтом.
+    # Мягкая миграция прежних заводских дефолтов v3.1:
+    # rev 0 -> 1 (v1.8.20): badsum, other_fragment=off, sh_limit=2048, 4096/8192.
+    # rev 1 -> 2 (v1.8.21): отключение нарезки ServerHello (sh=0) при активном PAWS (ios=normal, other_fragment=off).
     if [ "$_v31_schema_loaded" -lt 1 ]; then
         [ "$ZAPRET2_V31_NOTS" = "datanoack" ] && ZAPRET2_V31_NOTS="$ZAPRET2_DEFAULT_V31_NOTS"
         [ "$ZAPRET2_V31_OTHER_FRAGMENT" = "on" ] && ZAPRET2_V31_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT"
@@ -756,7 +757,13 @@ load_nft_settings() {
         [ "$ZAPRET2_V31_OUT_BYTES" = "12288" ] && ZAPRET2_V31_OUT_BYTES="$ZAPRET2_DEFAULT_V31_OUT_BYTES"
         _ZAPRET2_V31_MIGRATED=true
     fi
-    ZAPRET2_V31_SCHEMA_REV=1
+    if [ "$_v31_schema_loaded" -lt 2 ]; then
+        if [ "$ZAPRET2_V31_CHOP" = "92" ] && [ "$ZAPRET2_V31_IOS" = "normal" ] && [ "$ZAPRET2_V31_OTHER_FRAGMENT" = "off" ]; then
+            ZAPRET2_V31_CHOP="$ZAPRET2_DEFAULT_V31_CHOP"
+        fi
+        _ZAPRET2_V31_MIGRATED=true
+    fi
+    ZAPRET2_V31_SCHEMA_REV=2
     zapret2_validate_ios "$ZAPRET2_V31_IOS" "$ZAPRET2_V31_IOS_MSS" || {
         ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
     }
@@ -845,12 +852,20 @@ nft_default_port() {
 generate_nft_script() {
     local _ip="${PROXY_BIND_IP:-}"
     if [ -n "$_ip" ]; then
-        :
+        if ! validate_ip_literal "$_ip"; then
+            log_warn "NFT: PROXY_BIND_IP='${_ip}' не является IPv4 — правило для всех IP сервера"
+            _ip=""
+        fi
     elif server_ips_dynamic "${NFT_SERVER_IP:-}"; then
         _ip='$SERVER_SET'
-    elif [ -n "${NFT_SERVER_IP:-}" ] && ! _ip=$(nft_addr_spec "$NFT_SERVER_IP"); then
-        _ip=""
-        log_warn "NFT: список адресов SERVER_IPS пуст — правило для всех IP сервера"
+    elif [ -n "${NFT_SERVER_IP:-}" ]; then
+        if ! _validate_nft_addr_list "$NFT_SERVER_IP" >/dev/null 2>&1; then
+            log_warn "NFT: NFT_SERVER_IP='${NFT_SERVER_IP}' не является IPv4 (возможно, указан домен) — правило для всех IP сервера"
+            _ip=""
+        elif ! _ip=$(nft_addr_spec "$NFT_SERVER_IP"); then
+            _ip=""
+            log_warn "NFT: список адресов SERVER_IPS пуст — правило для всех IP сервера"
+        fi
     fi
     local _port; _port=$(nft_default_port)
     local _timeout="${NFT_METER_TIMEOUT:-60s}"
@@ -901,7 +916,13 @@ NFTEOF
         [ -z "$_eport" ] && continue
 
         local _extra_ip_match=""
-        [ -n "$_eip" ] && _extra_ip_match="ip daddr ${_eip} "
+        if [ -n "$_eip" ]; then
+            if _validate_nft_addr_list "$_eip" >/dev/null 2>&1 && _eip=$(nft_addr_spec "$_eip"); then
+                _extra_ip_match="ip daddr ${_eip} "
+            else
+                log_warn "NFT: доп. правило #${_i}: IP='${_eip}' не является IPv4 — применяется ко всем IP"
+            fi
+        fi
 
         if [ "$NFT_MODE" = "smart_dec2026" ]; then
             _dec2026_emit_prerouting_rules "$_extra_ip_match" "$_eport" "extra_${_i}"
@@ -1302,15 +1323,23 @@ apply_nft_rules() {
 
     # Сначала прогон в пустом сетевом пространстве: скрипт снимает таблицу
     # целиком, и правило с ошибкой оставило бы сервер без рабочих.
-    local _new; _new=$(_mktemp "$(dirname "$NFT_SCRIPT_FILE")") || return 1
+    local _new _err _line
+    _new=$(_mktemp "$(dirname "$NFT_SCRIPT_FILE")") || return 1
     NFT_SCRIPT_FILE="$_new" generate_nft_script
-    if unshare -n true 2>/dev/null && ! unshare -n /bin/sh "$_new" >/dev/null 2>&1; then
-        rm -f "$_new"
-        log_error "Новые NFT правила не прошли проверку — оставлены прежние"
-        if [ "$NFT_MODE" = "smart_dec2026" ]; then
-            log_info "Smart Limiter December 2026 требует ядро Linux >= 5.10 и nftables >= 1.0"
+    if unshare -n true 2>/dev/null; then
+        if ! _err=$(unshare -n /bin/sh "$_new" 2>&1 >/dev/null); then
+            rm -f "$_new"
+            log_error "Новые NFT правила не прошли проверку — оставлены прежние"
+            if [ -n "$_err" ]; then
+                while IFS= read -r _line; do
+                    [ -n "$_line" ] && log_error "  nft: $_line"
+                done <<< "$(printf '%s\n' "$_err" | head -n 8)"
+            fi
+            if [ "$NFT_MODE" = "smart_dec2026" ]; then
+                log_info "Smart Limiter December 2026 требует ядро Linux >= 5.10 и nftables >= 1.0"
+            fi
+            return 1
         fi
-        return 1
     fi
     chmod 755 "$_new" && mv -f "$_new" "$NFT_SCRIPT_FILE" || { rm -f "$_new"; return 1; }
     if /bin/sh "$NFT_SCRIPT_FILE"; then

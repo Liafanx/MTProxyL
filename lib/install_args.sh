@@ -129,7 +129,7 @@ install_args_help() {
     --zapret2-paws N|N-M       объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 2560, 2.5K, 0)
     --zapret2-win N            окно SYN+ACK (v1/v2/v3/v3.1/v4)
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
-    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v3.1/v4/v5 SH_CHOP)
+    --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4/v5 SH_CHOP; в v3.1 по умолчанию 0)
     --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)
     --zapret2-nots badsum|badack|badseq|datanoack|chop
                                метод для без-TS клиентов в v3.1 (по умолчанию badsum)

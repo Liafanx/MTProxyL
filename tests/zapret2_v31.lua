@@ -100,7 +100,7 @@ local function base_arg(extra)
 	local a = {
 		mode = "ts", iosmode = "ts", nots = "badsum", fake = "ssh",
 		hold = "500", shortch = "0", holdwin = "500", total = "2560", seg = "1280",
-		tsback = "120000", seqoff = "1073741824", sh = "92", shlimit = "2048",
+		tsback = "120000", seqoff = "1073741824", sh = "0", shlimit = "2048",
 		ios = "all", other_fragment = "off", fb = "1",
 		fb_fail = "3", fb_stall = "5000", fb_grace = "2000", fb_fwin = "120000",
 		fb_ttl = "1800", fb_burst = "3", fb_bwin = "7100", fb_win = "6100",
@@ -122,6 +122,7 @@ local function make_pkt(opts)
 				ip_src = opts.src or "198.51.100.10",
 				ip_dst = opts.dst or "203.0.113.1",
 				ip_id = opts.ip_id or 1000,
+				ip_tos = opts.ip_tos or 0,
 			},
 			tcp = {
 				th_flags = opts.flags,
@@ -182,10 +183,10 @@ assert(paws({}, make_pkt({ flags = TH_ACK, seq = 1518, ack = 5203, state = st1 }
 assert(st1.fb_entry and st1.fb_entry.ok == true)
 assert(#cutoffs == 1 and cutoffs[1].dir == false)
 
--- Проверка other_fragment=on: ServerHello 202 B режется на 92+92+18.
+-- Проверка other_fragment=on при явном sh=92: ServerHello 202 B режется на 92+92+18.
 sent_packets = {}
 local st1_on = {}
-local arg_on = base_arg({ other_fragment = "on" })
+local arg_on = base_arg({ sh = "92", other_fragment = "on" })
 assert(paws({}, make_pkt({ src = "198.51.100.111", flags = TH_SYN, seq = 1000, state = st1_on, arg = arg_on })) == VERDICT_PASS)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = TS_OPTS, state = st1_on, arg = arg_on })) == VERDICT_MODIFY)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = TS_OPTS, state = st1_on, arg = arg_on })) == VERDICT_PASS)
@@ -225,7 +226,8 @@ assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 7000,
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_dna, arg = arg_dna })) == VERDICT_PASS)
 assert(#sent_packets == 2 and sent_packets[1].flags == 0x08 and sent_packets[2].flags == 0x08)
 
--- 3. iOS в v3.1 (other_fragment=off, shlimit=2048): PAWS по TSval + точная нарезка SH до 2048 B + остаток одним куском + cutoff.
+-- 3. iOS в v3.1 (ios=all): при дефолтном sh=0 ServerHello НЕ режется (+ cutoff);
+--    при явном sh=92 режется до shlimit=2048 + остаток одним куском + cutoff.
 sent_packets = {}
 cutoffs = {}
 local st_ios = {}
@@ -237,11 +239,37 @@ assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 35
 assert(#sent_packets == 2 and sent_packets[1].flags == TH_ACK)
 sent_packets = {}
 cutoffs = {}
-assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3600, payload = string.rep("S", 2500), state = st_ios })) == VERDICT_DROP)
--- 2048 / 92 = 22*92 + 24 = 23 куска, плюс 1 хвост 452 B = 24 пакета.
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3600, payload = string.rep("S", 2500), state = st_ios })) == VERDICT_PASS)
+assert(#sent_packets == 0)
+assert(#cutoffs == 1 and cutoffs[1].dir == true)
+
+-- Подтест с явным sh=92: 2048 / 92 = 22*92 + 24 = 23 куска, плюс 1 хвост 452 B = 24 пакета.
+sent_packets = {}
+cutoffs = {}
+local st_ios92 = {}
+local arg_sh92 = base_arg({ sh = "92" })
+assert(paws({}, make_pkt({ src = "198.51.100.131", flags = TH_SYN, win = 65535, seq = 3000, tcp_opts = IOS_OPTS, state = st_ios92, arg = arg_sh92 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 9000, ack = 3001, tcp_opts = IOS_OPTS, state = st_ios92, arg = arg_sh92 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3501, tcp_opts = IOS_OPTS, state = st_ios92, arg = arg_sh92 })) == VERDICT_PASS)
+sent_packets = {}
+cutoffs = {}
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 3600, payload = string.rep("S", 2500), state = st_ios92, arg = arg_sh92 })) == VERDICT_DROP)
 assert(#sent_packets == 24)
 assert(sent_packets[23].len == 24 and sent_packets[23].off == 22 * 92)
 assert(sent_packets[24].len == 452 and sent_packets[24].off == 2048)
+assert(#cutoffs == 1 and cutoffs[1].dir == true)
+
+-- 3b. iOS в режиме ios=split при sh=0: без holdwin и PAWS, но предохранитель режет ServerHello по 92 B.
+sent_packets = {}
+cutoffs = {}
+local st_ios_sp = {}
+local arg_sp = base_arg({ ios = "split", sh = "0" })
+assert(paws({}, make_pkt({ src = "198.51.100.132", flags = TH_SYN, win = 65535, seq = 3100, tcp_opts = IOS_OPTS, state = st_ios_sp, arg = arg_sp })) == VERDICT_PASS)
+local sa_sp = make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 9100, ack = 3101, tcp_opts = IOS_OPTS, state = st_ios_sp, arg = arg_sp })
+assert(paws({}, sa_sp) == VERDICT_PASS and sa_sp.dis.tcp.th_win == 64240)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9101, ack = 3600, payload = string.rep("S", 2500), state = st_ios_sp, arg = arg_sp })) == VERDICT_DROP)
+assert(#sent_packets == 24)
+assert(sent_packets[23].len == 24 and sent_packets[24].len == 452)
 assert(#cutoffs == 1 and cutoffs[1].dir == true)
 
 -- 4. iOS в режиме bypass: без зажима окна, без PAWS, без нарезки, без fallback + instance_cutoff(ctx, nil).
@@ -353,6 +381,162 @@ assert(paws({}, make_pkt({ src = br_ip, dst = "172.17.0.2", sport = 46000, dport
 local sa_br = make_pkt({ outgoing = true, src = "203.0.113.1", dst = br_ip, sport = 443, dport = 46000, flags = TH_SYN + TH_ACK, seq = 8888, ack = 7778, tcp_opts = TS_OPTS, state = pass_out, arg = arg_br })
 assert(paws({}, sa_br) == VERDICT_MODIFY and sa_br.dis.tcp.th_win == 500)
 assert(pass_in.bridge_flow ~= nil and pass_in.bridge_flow == pass_out.bridge_flow)
+
+-- 9. 3-ступенчатая лестница fake_acked + DSCP 0x3f + CGNAT-изоляция бакетов nots и ts.
+fb_logs = {}
+sent_packets = {}
+local fa_ip = "198.51.100.40"
+local st_fa1 = {}
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_SYN, seq = 1000, tcp_opts = NOTS_OPTS, state = st_fa1 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = NOTS_OPTS, state = st_fa1 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = NOTS_OPTS, state = st_fa1 })) == VERDICT_PASS)
+-- Обычный established ACK (ip_tos=0) с ack=sisn+1281 НЕ вызывает [nots] ON.
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 1281, ip_tos = 0, tcp_opts = NOTS_OPTS, state = st_fa1 })) == VERDICT_PASS)
+assert(not has_log("[nots] ON ip=" .. fa_ip))
+-- Тот же ACK с DSCP 0x3f (ip_tos=0xfc, ct state invalid) -> VERDICT_DROP + badsum->badack + fb_entry.done.
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 1281, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_fa1 })) == VERDICT_DROP)
+assert(has_log("[nots] ON ip=" .. fa_ip .. " bucket=nots badsum->badack reason=fake_acked ack=1281"))
+assert(st_fa1.fb_entry and st_fa1.fb_entry.done == true)
+
+-- Следующий no-TS поток с того же IP получает badack (+66000), а параллельный TS-поток остаётся на ts!
+sent_packets = {}
+local st_fa2 = {}
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_fa2 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 6000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_fa2 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_fa2 })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].ack == (2501 + 66000) % 4294967296 and sent_packets[1].badsum == false)
+
+sent_packets = {}
+local st_fa_ts = {}
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_SYN, seq = 2100, tcp_opts = TS_OPTS, state = st_fa_ts })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 6100, ack = 2101, tcp_opts = TS_OPTS, state = st_fa_ts })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6101, ack = 2601, tcp_opts = TS_OPTS, state = st_fa_ts })) == VERDICT_PASS)
+local ts_cgnat = find_tcp_option(sent_packets[1].options, TCP_KIND_TS)
+assert(#sent_packets == 2 and ts_cgnat and u32be(sent_packets[1].options[ts_cgnat].data, 1) == 500000 - 120000)
+
+-- TrueOK на badack логирует [nots] RECOVERED.
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2600, payload = string.rep("S", 200), state = st_fa2 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = fa_ip, flags = TH_ACK, seq = 2600, ack = 6201, state = st_fa2 })) == VERDICT_PASS)
+assert(has_log("[nots] RECOVERED ip=" .. fa_ip .. " bucket=nots mode=badack"))
+
+-- Новый IP: badsum (fake_acked) -> badack -> 3x paws_stall (ok=0) -> datanoack (без [fb] ON) -> fake_acked -> badseq -> fake_acked (конец) -> TTL OFF.
+fb_logs = {}
+local lad_ip = "198.51.100.41"
+local st_l0 = {}
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_SYN, seq = 100, tcp_opts = NOTS_OPTS, state = st_l0 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 1000, ack = 101, tcp_opts = NOTS_OPTS, state = st_l0 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 1001, ack = 601, tcp_opts = NOTS_OPTS, state = st_l0 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_ACK, seq = 601, ack = 1000 + 2561, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_l0 })) == VERDICT_DROP)
+assert(has_log("[nots] ON ip=" .. lad_ip .. " bucket=nots badsum->badack reason=fake_acked ack=2561"))
+
+-- 3x paws_stall на badack при ok==0 -> эскалация в datanoack без преждевременного [fb] ON.
+for i = 1, 3 do
+	local st_b = {}
+	assert(paws({}, make_pkt({ src = lad_ip, flags = TH_SYN, seq = 1000 * i, tcp_opts = NOTS_OPTS, state = st_b })) == VERDICT_PASS)
+	assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 2000 * i, ack = 1000 * i + 1, tcp_opts = NOTS_OPTS, state = st_b })) == VERDICT_MODIFY)
+	assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 2000 * i + 1, ack = 1000 * i + 501, tcp_opts = NOTS_OPTS, state = st_b })) == VERDICT_PASS)
+	fake_now = fake_now + 5.1
+end
+sent_packets = {}
+local st_dna2 = {}
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_SYN, seq = 5000, tcp_opts = NOTS_OPTS, state = st_dna2 })) == VERDICT_PASS)
+assert(has_log("[nots] ON ip=" .. lad_ip .. " bucket=nots badack->datanoack reason=fail3_paws_stall"))
+assert(not has_log("[fb] ON ip=" .. lad_ip))
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 9000, ack = 5001, tcp_opts = NOTS_OPTS, state = st_dna2 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9001, ack = 5501, tcp_opts = NOTS_OPTS, state = st_dna2 })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].flags == 0x08)
+
+-- fake_acked на datanoack -> badseq (+0x40000000).
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_ACK, seq = 5501, ack = 9000 + 1281, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_dna2 })) == VERDICT_DROP)
+assert(has_log("[nots] ON ip=" .. lad_ip .. " bucket=nots datanoack->badseq reason=fake_acked ack=1281"))
+sent_packets = {}
+local st_bs = {}
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_SYN, seq = 6000, tcp_opts = NOTS_OPTS, state = st_bs })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 10000, ack = 6001, tcp_opts = NOTS_OPTS, state = st_bs })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 10001, ack = 6501, tcp_opts = NOTS_OPTS, state = st_bs })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].seq == (10001 + 1073741824) % 4294967296)
+-- fake_acked на badseq: дальнейшей эскалации нет, VERDICT_DROP.
+local logs_before = #fb_logs
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_ACK, seq = 6501, ack = 10000 + 1281, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_bs })) == VERDICT_DROP)
+assert(#fb_logs == logs_before)
+-- Истечение fb_ttl -> [nots] OFF.
+fake_now = fake_now + 1801.0
+assert(paws({}, make_pkt({ src = lad_ip, flags = TH_SYN, seq = 7000, tcp_opts = NOTS_OPTS, state = {} })) == VERDICT_PASS)
+assert(has_log("[nots] OFF ip=" .. lad_ip .. " bucket=nots mode=badseq"))
+
+-- 10. Защита от ложных fake_acked и гарантия drop для is_ct_invalid.
+fb_logs = {}
+local guard_ip = "198.51.100.42"
+local st_g1 = {}
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_SYN, seq = 1000, tcp_opts = NOTS_OPTS, state = st_g1 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = NOTS_OPTS, state = st_g1 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = NOTS_OPTS, state = st_g1 })) == VERDICT_PASS)
+-- ack < 64 и ack > fake_sent + 1: VERDICT_DROP, без эскалации.
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 2, ip_tos = 0xfc, state = st_g1 })) == VERDICT_DROP)
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 2777, ip_tos = 0xfc, state = st_g1 })) == VERDICT_DROP)
+assert(not has_log("[nots] ON ip=" .. guard_ip))
+-- После исходящего FIN: VERDICT_DROP, без эскалации.
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_FIN + TH_ACK, seq = 5001, ack = 1501, state = st_g1 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 1281, ip_tos = 0xfc, state = st_g1 })) == VERDICT_DROP)
+assert(not has_log("[nots] ON ip=" .. guard_ip))
+
+-- После реального ServerHello (#payload > 0): is_ct_invalid даёт VERDICT_DROP, НЕ вызывает эскалацию и НЕ ставит fb_entry.ok!
+local st_g2 = {}
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_g2 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 6000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_g2 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_g2 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2600, payload = string.rep("S", 200), state = st_g2 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_ACK, seq = 2600, ack = 6000 + 1281, ip_tos = 0xfc, state = st_g2 })) == VERDICT_DROP)
+assert(not has_log("[nots] ON ip=" .. guard_ip))
+assert(st_g2.fb_entry and st_g2.fb_entry.ok == false)
+
+-- Ранний исходящий #payload > 0 до чистого ACK выставляет fb_real_sh и блокирует поздний send_fakes.
+sent_packets = {}
+local st_g3 = {}
+assert(paws({}, make_pkt({ src = guard_ip, flags = TH_SYN, seq = 3000, tcp_opts = TS_OPTS, state = st_g3 })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 7000, ack = 3001, tcp_opts = TS_OPTS, state = st_g3 })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7001, ack = 3501, payload = string.rep("S", 200), state = st_g3 })) == VERDICT_PASS)
+assert(st_g3.fb_real_sh == true)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 7201, ack = 3600, tcp_opts = TS_OPTS, state = st_g3 })) == VERDICT_PASS)
+assert(#sent_packets == 0 and st_g3.paws_fake_sent == nil)
+
+-- 11. Переиспользование порта CGNAT на SYN сбрасывает paws_ios и per-flow поля.
+local st_reuse = {}
+assert(paws({}, make_pkt({ src = "198.51.100.43", flags = TH_SYN, win = 65535, seq = 1000, tcp_opts = IOS_OPTS, state = st_reuse })) == VERDICT_PASS)
+assert(st_reuse.paws_ios == true)
+st_reuse.paws_ready = true
+st_reuse.paws_fake_sent = 2560
+st_reuse.fb_real_sh = true
+assert(paws({}, make_pkt({ src = "198.51.100.43", flags = TH_SYN, win = 64240, seq = 5000, tcp_opts = TS_OPTS, state = st_reuse })) == VERDICT_PASS)
+assert(st_reuse.paws_ios == nil and st_reuse.paws_ready == nil and st_reuse.paws_fake_sent == nil and st_reuse.fb_real_sh == nil)
+
+-- 12. Docker bridge=1 + fake_acked через prerouting (ct state invalid на st_out).
+fb_logs = {}
+local br_fa_ip = "198.51.100.44"
+local st_br_in, st_br_out = {}, {}
+assert(paws({}, make_pkt({ src = br_fa_ip, dst = "172.17.0.2", sport = 47001, dport = 443, flags = TH_SYN, seq = 1000, tcp_opts = NOTS_OPTS, state = st_br_in, arg = arg_br })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, src = "203.0.113.1", dst = br_fa_ip, sport = 443, dport = 47001, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = NOTS_OPTS, state = st_br_out, arg = arg_br })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, src = "203.0.113.1", dst = br_fa_ip, sport = 443, dport = 47001, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = NOTS_OPTS, state = st_br_out, arg = arg_br })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = false, src = br_fa_ip, dst = "203.0.113.1", sport = 47001, dport = 443, flags = TH_ACK, seq = 1501, ack = 5000 + 1281, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_br_out, arg = arg_br })) == VERDICT_DROP)
+assert(has_log("[nots] ON ip=" .. br_fa_ip .. " bucket=nots badsum->badack reason=fake_acked ack=1281"))
+
+-- 13. При fb=0 авто-эскалация nots_fb всё равно работает.
+fb_logs = {}
+sent_packets = {}
+local nofb_ip = "198.51.100.45"
+local arg_nofb = base_arg({ fb = "0" })
+local st_nf1 = {}
+assert(paws({}, make_pkt({ src = nofb_ip, flags = TH_SYN, seq = 1000, tcp_opts = NOTS_OPTS, state = st_nf1, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = NOTS_OPTS, state = st_nf1, arg = arg_nofb })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = NOTS_OPTS, state = st_nf1, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = nofb_ip, flags = TH_ACK, seq = 1501, ack = 5000 + 1281, ip_tos = 0xfc, tcp_opts = NOTS_OPTS, state = st_nf1, arg = arg_nofb })) == VERDICT_DROP)
+assert(has_log("[nots] ON ip=" .. nofb_ip .. " bucket=nots badsum->badack reason=fake_acked ack=1281"))
+sent_packets = {}
+local st_nf2 = {}
+assert(paws({}, make_pkt({ src = nofb_ip, flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_nf2, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 6000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_nf2, arg = arg_nofb })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_nf2, arg = arg_nofb })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].ack == (2501 + 66000) % 4294967296 and sent_packets[1].badsum == false)
 
 io.stdout = orig_stdout
 print("zapret2 v3.1 lua: ok")

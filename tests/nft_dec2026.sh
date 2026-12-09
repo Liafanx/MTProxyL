@@ -153,4 +153,38 @@ if install_nft_service >/dev/null 2>&1; then
     fail "install_nft_service must refuse when Zapret2 is in effect"
 fi
 
+# 9. Домен в NFT_SERVER_IP не ломает генерацию правил в unshare -n; apply_nft_rules выводит stderr nft.
+(
+    ZAPRET2_APPLIED=false ZAPRET2_SERVICE_ENABLED=false
+    NFT_MODE=smart_dec2026
+    PROXY_BIND_IP=""
+    NFT_SERVER_IP="sastg3.invalid.test"
+    warn_log="$test_dir/warn.log"
+    log_warn() { echo "$*" >> "$warn_log"; }
+    NFT_SCRIPT_FILE="$test_dir/domain-fallback.sh"
+    generate_nft_script
+    grep -q 'NFT_SERVER_IP' "$warn_log" || fail "missing warning for domain in NFT_SERVER_IP"
+    ! grep -q 'sastg3.invalid.test' "$NFT_SCRIPT_FILE" || fail "domain leaked into generated nft script"
+    if unshare -n true 2>/dev/null; then
+        unshare -n /bin/sh "$NFT_SCRIPT_FILE" >/dev/null || fail "domain fallback script failed in unshare -n"
+    fi
+)
+if unshare -n true 2>/dev/null; then
+    (
+        ZAPRET2_APPLIED=false ZAPRET2_SERVICE_ENABLED=false
+        NFT_MODE=smart_dec2026
+        err_log="$test_dir/err.log"
+        log_error() { echo "$*" >> "$err_log"; }
+        generate_nft_script() {
+            printf '#!/bin/sh\nset -eu\nnft "add rule inet nonexistent_tbl bad_chain counter accept"\n' > "$NFT_SCRIPT_FILE"
+        }
+        NFT_SCRIPT_FILE="$test_dir/fail-target.sh"
+        if apply_nft_rules >/dev/null 2>&1; then
+            fail "apply_nft_rules must fail on broken nft script"
+        fi
+        grep -q 'Новые NFT правила не прошли проверку' "$err_log" || fail "missing main error message"
+        grep -q 'nft:' "$err_log" || fail "apply_nft_rules must print real nft stderr"
+    )
+fi
+
 echo "Smart Limiter December 2026: OK (all generator cases, validation, presets, install_args, switch guards)"

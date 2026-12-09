@@ -794,7 +794,7 @@ zapret2_write_v31_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     cat > "$_dst" << LUAEOF
 -- Zapret2 MTProto fix v3.1 — MTProxyL
--- Компактный PAWS + badsum для без-TS клиентов + адаптивный per-IP fallback SYN-лимитер.
+-- Компактный PAWS + badsum для без-TS клиентов + per-IP эскалация по fake_acked + адаптивный fallback SYN-лимитер.
 local SEQ_SPACE = 4294967296
 local DEF_HOLD = ${ZAPRET2_V31_HOLD}
 local DEF_SHORT_CH = ${ZAPRET2_V31_SHORTCH}
@@ -805,6 +805,7 @@ local DEF_SEQOFF = 0x40000000
 local DEF_HOLDWIN = ${ZAPRET2_V31_HOLD}
 local DEF_SH = ${ZAPRET2_V31_CHOP}
 local DEF_SHLIMIT = ${ZAPRET2_V31_SH_LIMIT}
+local DEF_IOS_SPLIT_SH = ${ZAPRET2_V31_IOS_MSS:-92}
 local DEF_BANNER = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5\r\n"
 local TAIL_CAP = 8192
 
@@ -821,6 +822,20 @@ local DEF_FB_BMID = ${ZAPRET2_V31_FB_BMID}
 local DEF_FB_RESET = ${ZAPRET2_V31_FB_RESET}
 local FB_MAX_IPS = 8192
 local FB_MAX_PENDING = 24
+local FA_FAIL_ESCALATE = 3
+local FA_NEXT_MODE = {
+	badsum = "badack",
+	ts = "badack",
+	badack = "datanoack",
+	datanoack = "badseq",
+}
+local FA_RANK = {
+	badsum = 0,
+	ts = 0,
+	badack = 1,
+	datanoack = 2,
+	badseq = 3,
+}
 LUAEOF
     cat >> "$_dst" << 'LUAEOF'
 
@@ -847,6 +862,28 @@ local function is_ios_syn(tcp)
 	if n == 8 and o[8].kind == 0 then n = 7 end
 	return n == 7 and o[1].kind == 2 and o[2].kind == 1 and o[3].kind == 3 and
 		o[4].kind == 1 and o[5].kind == 1 and o[6].kind == 8 and o[7].kind == 4
+end
+
+local function reset_flow_state(state, keep_syn)
+	if not keep_syn then
+		state.paws_ios = nil
+		state.paws_syn_seq = nil
+	end
+	state.paws_ok = nil
+	state.paws_ready = nil
+	state.paws_client0 = nil
+	state.paws_sisn = nil
+	state.paws_has_ts = nil
+	state.paws_effmode = nil
+	state.paws_holdwin = nil
+	state.paws_fake_sent = nil
+	state.paws_fake_acked = nil
+	state.paws_sfin = nil
+	state.paws_hold = nil
+	state.paws_pending = nil
+	state.paws_bytes = nil
+	state.paws_fa_bucket = nil
+	state.fb_real_sh = nil
 end
 
 local function fb_log(msg)
@@ -881,7 +918,17 @@ local function fb_sweep(now)
 			st.fb_active = false
 			fb_log(string.format("[fb] OFF ip=%s drops=%d ok=%d", ip, st.fb_drops, st.fb_ok))
 		end
-		if not st.fb_active and (now - st.last_seen) >= 1800000 then
+		if st.fa_nots_mode and now >= st.fa_nots_until then
+			fb_log(string.format("[nots] OFF ip=%s bucket=nots mode=%s ok=%d fails=%d",
+				ip, st.fa_nots_mode, st.fa_nots_ok, st.fa_nots_fails))
+			st.fa_nots_mode = nil
+		end
+		if st.fa_ts_mode and now >= st.fa_ts_until then
+			fb_log(string.format("[nots] OFF ip=%s bucket=ts mode=%s ok=%d fails=%d",
+				ip, st.fa_ts_mode, st.fa_ts_ok, st.fa_ts_fails))
+			st.fa_ts_mode = nil
+		end
+		if not st.fb_active and not st.fa_nots_mode and not st.fa_ts_mode and (now - st.last_seen) >= 1800000 then
 			dead[#dead + 1] = ip
 		elseif #st.pending > 0 and (now - st.last_seen) >= 60000 then
 			st.pending = {}
@@ -921,10 +968,62 @@ local function fb_get_ip(ip, now)
 		wave_burst = 0,
 		last_pass = 0,
 		block_until = 0,
+		fa_nots_mode = nil,
+		fa_nots_until = 0,
+		fa_nots_at = 0,
+		fa_nots_ok = 0,
+		fa_nots_fails = 0,
+		fa_ts_mode = nil,
+		fa_ts_until = 0,
+		fa_ts_at = 0,
+		fa_ts_ok = 0,
+		fa_ts_fails = 0,
 	}
 	fb_ips[ip] = st
 	fb_ip_count = fb_ip_count + 1
 	return st
+end
+
+-- Пер-IP лестница после fake_acked: badsum/ts -> badack -> datanoack -> badseq (раздельно для no-TS и TS).
+-- Возвращает true, если выполнена эскалация на новую ступень.
+local function fa_escalate(ip_st, ip, now, ttl_ms, bucket, cur_mode, reason, detail)
+	if not ip_st then return false end
+	local next_mode = FA_NEXT_MODE[cur_mode]
+	if not next_mode then return false end
+	local next_rank = FA_RANK[next_mode] or 0
+	if bucket == "ts" then
+		if ip_st.fa_ts_mode and now < ip_st.fa_ts_until then
+			local cur_rank = FA_RANK[ip_st.fa_ts_mode] or 0
+			if cur_rank > next_rank then return false end
+			if cur_rank == next_rank then
+				ip_st.fa_ts_until = now + ttl_ms
+				return false
+			end
+		end
+		ip_st.fa_ts_mode = next_mode
+		ip_st.fa_ts_until = now + ttl_ms
+		ip_st.fa_ts_at = now
+		ip_st.fa_ts_ok = 0
+		ip_st.fa_ts_fails = 0
+	else
+		if ip_st.fa_nots_mode and now < ip_st.fa_nots_until then
+			local cur_rank = FA_RANK[ip_st.fa_nots_mode] or 0
+			if cur_rank > next_rank then return false end
+			if cur_rank == next_rank then
+				ip_st.fa_nots_until = now + ttl_ms
+				return false
+			end
+		end
+		ip_st.fa_nots_mode = next_mode
+		ip_st.fa_nots_until = now + ttl_ms
+		ip_st.fa_nots_at = now
+		ip_st.fa_nots_ok = 0
+		ip_st.fa_nots_fails = 0
+	end
+	ip_st.consec_fail = 0
+	fb_log(string.format("[nots] ON ip=%s bucket=%s %s->%s reason=%s%s ttl=%ds",
+		ip, bucket, cur_mode, next_mode, reason, detail or "", math.floor(ttl_ms / 1000)))
+	return true
 end
 
 local function fb_mark_ok(state, now)
@@ -942,10 +1041,23 @@ local function fb_mark_ok(state, now)
 				fb_log(string.format("[fb] RECOVERED ip=%s drops=%d", state.fb_ip or "?", ip_st.fb_drops))
 			end
 		end
+		if state.paws_fa_bucket == "nots" and ip_st.fa_nots_mode == state.paws_effmode and now < ip_st.fa_nots_until then
+			ip_st.fa_nots_ok = ip_st.fa_nots_ok + 1
+			if ip_st.fa_nots_ok == 1 then
+				fb_log(string.format("[nots] RECOVERED ip=%s bucket=nots mode=%s after=%dms",
+					state.fb_ip or "?", state.paws_effmode, math.floor(now - (ip_st.fa_nots_at or now))))
+			end
+		elseif state.paws_fa_bucket == "ts" and ip_st.fa_ts_mode == state.paws_effmode and now < ip_st.fa_ts_until then
+			ip_st.fa_ts_ok = ip_st.fa_ts_ok + 1
+			if ip_st.fa_ts_ok == 1 then
+				fb_log(string.format("[nots] RECOVERED ip=%s bucket=ts mode=%s after=%dms",
+					state.fb_ip or "?", state.paws_effmode, math.floor(now - (ip_st.fa_ts_at or now))))
+			end
+		end
 	end
 end
 
-local function fb_eval_pending(ip_st, ip, now, cfg)
+local function fb_eval_pending(ip_st, ip, now, cfg, nots_fb_enabled, nots_fb_ttl_ms)
 	local pend = ip_st.pending
 	if #pend == 0 then return end
 	local keep = {}
@@ -983,27 +1095,43 @@ local function fb_eval_pending(ip_st, ip, now, cfg)
 
 			if failed then
 				e.done = true
-				if ip_st.last_fail_at > 0 and (now - ip_st.last_fail_at) > cfg.fail_win then
-					ip_st.consec_fail = 0
+				local escalated = false
+				if (reason == "paws_stall" or reason == "paws_cls") then
+					if e.fa_bucket == "nots" and ip_st.fa_nots_mode and now < ip_st.fa_nots_until and e.effmode == ip_st.fa_nots_mode then
+						ip_st.fa_nots_fails = ip_st.fa_nots_fails + 1
+						if nots_fb_enabled and ip_st.fa_nots_ok == 0 and ip_st.fa_nots_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_nots_mode] then
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", ip_st.fa_nots_mode, "fail3_" .. reason, "")
+						end
+					elseif e.fa_bucket == "ts" and ip_st.fa_ts_mode and now < ip_st.fa_ts_until and e.effmode == ip_st.fa_ts_mode then
+						ip_st.fa_ts_fails = ip_st.fa_ts_fails + 1
+						if nots_fb_enabled and ip_st.fa_ts_ok == 0 and ip_st.fa_ts_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_ts_mode] then
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "ts", ip_st.fa_ts_mode, "fail3_" .. reason, "")
+						end
+					end
 				end
-				ip_st.consec_fail = ip_st.consec_fail + 1
-				ip_st.last_fail_at = now
-				if ip_st.fb_active and now < ip_st.fb_until then
-					ip_st.fb_until = now + cfg.ttl_ms
-				elseif ip_st.consec_fail >= cfg.fail_thresh then
-					ip_st.fb_active = true
-					ip_st.fb_until = now + cfg.ttl_ms
-					ip_st.fb_drops = 0
-					ip_st.fb_ok = 0
-					ip_st.fb_triggers = ip_st.fb_triggers + 1
-					ip_st.consec_fail = 0
-					-- Ограничение включается сразу, чтобы погасить серию повторных SYN.
-					ip_st.burst_left = 0
-					ip_st.wave_burst = cfg.burst
-					ip_st.last_pass = now
-					ip_st.block_until = now + cfg.win
-					fb_log(string.format("[fb] ON ip=%s reason=%s fails=%d ttl=%ds triggers=%d",
-						ip, reason, cfg.fail_thresh, math.floor(cfg.ttl_ms / 1000), ip_st.fb_triggers))
+				if not escalated then
+					if ip_st.last_fail_at > 0 and (now - ip_st.last_fail_at) > cfg.fail_win then
+						ip_st.consec_fail = 0
+					end
+					ip_st.consec_fail = ip_st.consec_fail + 1
+					ip_st.last_fail_at = now
+					if ip_st.fb_active and now < ip_st.fb_until then
+						ip_st.fb_until = now + cfg.ttl_ms
+					elseif ip_st.consec_fail >= cfg.fail_thresh then
+						ip_st.fb_active = true
+						ip_st.fb_until = now + cfg.ttl_ms
+						ip_st.fb_drops = 0
+						ip_st.fb_ok = 0
+						ip_st.fb_triggers = ip_st.fb_triggers + 1
+						ip_st.consec_fail = 0
+						-- Ограничение включается сразу, чтобы погасить серию повторных SYN.
+						ip_st.burst_left = 0
+						ip_st.wave_burst = cfg.burst
+						ip_st.last_pass = now
+						ip_st.block_until = now + cfg.win
+						fb_log(string.format("[fb] ON ip=%s reason=%s fails=%d ttl=%ds triggers=%d",
+							ip, reason, cfg.fail_thresh, math.floor(cfg.ttl_ms / 1000), ip_st.fb_triggers))
+					end
 				end
 			elseif not e.done then
 				keep[#keep + 1] = e
@@ -1200,6 +1328,9 @@ function paws(ctx, desync)
 	local payload = dis.payload or ""
 	local fb_enabled = (tonumber(desync.arg.fb) or 0) > 0
 	local ios_mode = desync.arg.ios or "all"
+	local nots_mode = desync.arg.nots or "badsum"
+	local nots_fb_enabled = (desync.arg.nots_fb ~= "0")
+	local nots_fb_ttl_ms = (tonumber(desync.arg.nots_fb_ttl) or tonumber(desync.arg.fb_ttl) or DEF_FB_TTL) * 1000
 
 	-- Входящий SYN проверяем до bridge_state, чтобы отброшенный SYN не занимал bridge_pending.
 	if not desync.outgoing and #payload == 0 and bitand(flags, TH_SYN + TH_ACK) == TH_SYN then
@@ -1225,7 +1356,17 @@ function paws(ctx, desync)
 							fb_ip_st.fb_active = false
 							fb_log(string.format("[fb] OFF ip=%s drops=%d ok=%d", fb_ip, fb_ip_st.fb_drops, fb_ip_st.fb_ok))
 						end
-						fb_eval_pending(fb_ip_st, fb_ip, fb_now, cfg)
+						if fb_ip_st.fa_nots_mode and fb_now >= fb_ip_st.fa_nots_until then
+							fb_log(string.format("[nots] OFF ip=%s bucket=nots mode=%s ok=%d fails=%d",
+								fb_ip, fb_ip_st.fa_nots_mode, fb_ip_st.fa_nots_ok, fb_ip_st.fa_nots_fails))
+							fb_ip_st.fa_nots_mode = nil
+						end
+						if fb_ip_st.fa_ts_mode and fb_now >= fb_ip_st.fa_ts_until then
+							fb_log(string.format("[nots] OFF ip=%s bucket=ts mode=%s ok=%d fails=%d",
+								fb_ip, fb_ip_st.fa_ts_mode, fb_ip_st.fa_ts_ok, fb_ip_st.fa_ts_fails))
+							fb_ip_st.fa_ts_mode = nil
+						end
+						fb_eval_pending(fb_ip_st, fb_ip, fb_now, cfg, nots_fb_enabled, nots_fb_ttl_ms)
 						if fb_ip_st.fb_active and fb_now < fb_ip_st.fb_until then
 							if not fb_syn_check(fb_ip_st, fb_now, cfg) then
 								return VERDICT_DROP
@@ -1242,9 +1383,22 @@ function paws(ctx, desync)
 			state = bridge_state(dis, orig_state, false, flags)
 			if not state then return VERDICT_PASS end
 		end
+		if state.paws_syn_seq and state.paws_syn_seq ~= tcp.th_seq then
+			reset_flow_state(state, false)
+		end
+		state.paws_syn_seq = tcp.th_seq
+		state.paws_ios = ios_syn or nil
 		if ios_syn then
-			state.paws_ios = true
 			DLOG("paws: ios client")
+		end
+		if not fb_enabled and nots_fb_enabled then
+			local now = clock_getfloattime() * 1000
+			if now >= fb_sweep_at then fb_sweep(now) end
+			local ip = dis.ip and ntop(dis.ip.ip_src) or (dis.ip6 and ntop(dis.ip6.ip6_src))
+			if ip then
+				state.fb_ip = ip
+				state.fb_ip_st = fb_ips[ip]
+			end
 		end
 		if fb_need_register and fb_ip_st then
 			orig_state.fb_syn_seq = tcp.th_seq
@@ -1275,7 +1429,38 @@ function paws(ctx, desync)
 		if not state then return VERDICT_PASS end
 	end
 
+	-- Детектор fake_acked: пакет с DSCP 0x3f гарантированно имеет ct state invalid (для valid DSCP 0x3f сброшен в prerouting).
+	-- Никогда не пропускаем такой пакет в основную логику (fb_mark_ok / closed_at / stash) — сразу VERDICT_DROP.
+	local is_ct_invalid = not desync.outgoing and dis.ip and dis.ip.ip_tos
+			and bitand(dis.ip.ip_tos, 0xfc) == 0xfc
+	if is_ct_invalid then
+		if nots_fb_enabled and FA_NEXT_MODE[state.paws_effmode]
+				and state.paws_ready and state.paws_fake_sent and state.paws_fake_sent > 0
+				and not state.fb_real_sh and not state.paws_sfin and state.paws_sisn
+				and bitand(flags, TH_FIN + TH_SYN + TH_RST + TH_ACK) == TH_ACK then
+			local s_acked = (tcp.th_ack - state.paws_sisn) % SEQ_SPACE
+			if s_acked >= 64 and s_acked <= state.paws_fake_sent + 1 then
+				if not state.paws_fake_acked then
+					state.paws_fake_acked = true
+					local now = clock_getfloattime() * 1000
+					local ip = state.fb_ip or ntop(dis.ip.ip_src)
+					local ip_st = state.fb_ip_st or (ip and fb_get_ip(ip, now))
+					if ip_st and ip then
+						local bucket = state.paws_has_ts and "ts" or "nots"
+						fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, bucket, state.paws_effmode,
+							"fake_acked", string.format(" ack=%d", s_acked))
+					end
+					if state.fb_entry then
+						state.fb_entry.done = true
+					end
+				end
+			end
+		end
+		return VERDICT_DROP
+	end
+
 	if bitand(flags, TH_FIN + TH_RST) ~= 0 then
+		if desync.outgoing then state.paws_sfin = true end
 		if fb_enabled and state.fb_entry and not state.fb_entry.ok and not state.fb_entry.closed_at then
 			if not desync.outgoing and state.fb_real_sh and state.paws_sisn
 					and bitand(flags, TH_ACK) ~= 0 and bitand(flags, TH_RST) == 0 then
@@ -1293,7 +1478,6 @@ function paws(ctx, desync)
 	local hold = tonumber(desync.arg.hold) or DEF_HOLD
 	local short_ch = tonumber(desync.arg.shortch) or DEF_SHORT_CH
 	local mode = desync.arg.mode or "ts"
-	local nots_mode = desync.arg.nots or "badsum"
 	local fragment_others = desync.arg.other_fragment ~= "off"
 	if state.paws_ios and ios_mode == "bypass" then
 		instance_cutoff(ctx, nil)
@@ -1305,6 +1489,9 @@ function paws(ctx, desync)
 			if fb_enabled and state.fb_entry then
 				state.fb_entry.sa_cnt = state.fb_entry.sa_cnt + 1
 			end
+			if state.paws_sisn and state.paws_sisn ~= tcp.th_seq then
+				reset_flow_state(state, true)
+			end
 			if state.paws_ios and ios_mode ~= "all" then
 				state.paws_sisn = tcp.th_seq
 				state.paws_ok = true
@@ -1315,13 +1502,31 @@ function paws(ctx, desync)
 			state.paws_client0 = tcp.th_ack
 			state.paws_sisn = tcp.th_seq
 			local has_ts = find_tcp_option(tcp.options, TCP_KIND_TS) ~= nil
+			state.paws_has_ts = has_ts
 			local effmode = mode
 			if state.paws_ios and desync.arg.iosmode and has_ts then
 				effmode = desync.arg.iosmode
 			elseif mode ~= "chop" and not has_ts then
 				effmode = nots_mode
 			end
+			if nots_fb_enabled and FA_NEXT_MODE[effmode] then
+				local ip_st = state.fb_ip_st or (state.fb_ip and fb_ips[state.fb_ip])
+				if ip_st then
+					local now = clock_getfloattime() * 1000
+					if not has_ts and ip_st.fa_nots_mode and now < ip_st.fa_nots_until then
+						effmode = ip_st.fa_nots_mode
+						state.paws_fa_bucket = "nots"
+					elseif has_ts and ip_st.fa_ts_mode and now < ip_st.fa_ts_until then
+						effmode = ip_st.fa_ts_mode
+						state.paws_fa_bucket = "ts"
+					end
+				end
+			end
 			state.paws_effmode = effmode
+			if state.fb_entry then
+				state.fb_entry.effmode = effmode
+				state.fb_entry.fa_bucket = state.paws_fa_bucket
+			end
 			if effmode == "chop" then
 				state.paws_ok = true
 				state.paws_ready = true
@@ -1339,7 +1544,10 @@ function paws(ctx, desync)
 			end
 			return VERDICT_PASS
 		end
-		if state.paws_ok and not state.paws_ready and #payload == 0
+		if #payload > 0 and state.paws_sisn and not state.fb_real_sh then
+			state.fb_real_sh = true
+		end
+		if state.paws_ok and not state.paws_ready and not state.fb_real_sh and #payload == 0
 				and bitand(flags, TH_ACK) ~= 0 then
 			local acked = (tcp.th_ack - (state.paws_client0 or 0)) % SEQ_SPACE
 			if state.paws_client0 and acked >= hold then
@@ -1351,6 +1559,9 @@ function paws(ctx, desync)
 					seqoff = tonumber(desync.arg.seqoff) or DEF_SEQOFF,
 					banner = desync.arg.banner or DEF_BANNER,
 				})
+				if fake_sent > 0 then
+					state.paws_fake_sent = fake_sent
+				end
 				if fb_enabled and fake_sent > 0 and state.fb_entry and not state.fb_entry.paws_at then
 					state.fb_entry.paws_at = clock_getfloattime() * 1000
 				end
@@ -1361,10 +1572,10 @@ function paws(ctx, desync)
 			return VERDICT_PASS
 		end
 		if state.paws_ok and state.paws_ready and #payload > 0 and state.paws_sisn then
-			if fb_enabled and state.fb_entry and not state.fb_real_sh then
-				state.fb_real_sh = true
-			end
 			local sh = tonumber(desync.arg.sh) or DEF_SH
+			if state.paws_ios and ios_mode == "split" and sh <= 0 then
+				sh = DEF_IOS_SPLIT_SH
+			end
 			local lim = tonumber(desync.arg.shlimit) or DEF_SHLIMIT
 			local offset = (tcp.th_seq - (state.paws_sisn + 1)) % SEQ_SPACE
 			if sh <= 0 or (not fragment_others and not state.paws_ios) or offset >= lim then

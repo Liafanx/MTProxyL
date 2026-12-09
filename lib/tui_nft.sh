@@ -1152,7 +1152,7 @@ _tui_zapret2_v31_params_menu() {
         echo -e "  ${CYAN}[1]${NC}  Окно SYN+ACK (hold)           [${_hold}]${DIM}  100–4000 байт${NC}$(_tui_z2_changed_mark "$_hold" "$ZAPRET2_V31_HOLD")"
         echo -e "  ${CYAN}[2]${NC}  Объём PAWS (total)            [${_total}]${DIM}  0 или 512–200000 байт${NC}$(_tui_z2_changed_mark "$_total" "$ZAPRET2_V31_TOTAL")"
         echo -e "  ${CYAN}[3]${NC}  Размер сегмента PAWS (seg)    [${_seg}]${DIM}  512–1400 байт${NC}$(_tui_z2_changed_mark "$_seg" "$ZAPRET2_V31_SEG")"
-        echo -e "  ${CYAN}[4]${NC}  Фрагмент ответа (sh)          [${_chop}]${DIM}  0 или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V31_CHOP")"
+        echo -e "  ${CYAN}[4]${NC}  Фрагмент ответа (sh)          [${_chop}]${DIM}  0 — выкл (по умолчанию), или 32–1460 байт${NC}$(_tui_z2_changed_mark "$_chop" "$ZAPRET2_V31_CHOP")"
         echo -e "  ${CYAN}[5]${NC}  Предел нарезки (sh_limit)     [${_shlim}]${DIM}  512–65535 байт${NC}$(_tui_z2_changed_mark "$_shlim" "$ZAPRET2_V31_SH_LIMIT")"
         echo -e "  ${CYAN}[6]${NC}  Нарезка ответа остальным      [${_other}]${DIM}  on / off${NC}$(_tui_z2_changed_mark "$_other" "$ZAPRET2_V31_OTHER_FRAGMENT")"
         echo -e "  ${CYAN}[7]${NC}  Метод без TCP Timestamps      [${_nots}]${DIM}  badsum / badack / badseq / datanoack / chop${NC}$(_tui_z2_changed_mark "$_nots" "$ZAPRET2_V31_NOTS")"
@@ -1756,7 +1756,7 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V3_OTHER_FRAGMENT=on
     ZAPRET2_V3_IN_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
     ZAPRET2_V3_OUT_BYTES="$ZAPRET2_DEFAULT_V3_QUEUE_BYTES"
-    ZAPRET2_V31_SCHEMA_REV=1
+    ZAPRET2_V31_SCHEMA_REV=2
     ZAPRET2_V31_HOLD="$ZAPRET2_DEFAULT_V31_HOLD"
     ZAPRET2_V31_TOTAL="$ZAPRET2_DEFAULT_V31_TOTAL"
     ZAPRET2_V31_SEG="$ZAPRET2_DEFAULT_V31_SEG"
@@ -1898,7 +1898,7 @@ tui_zapret2_menu() {
             3)
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
-                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только фрагментация ServerHello; normal — PAWS + фрагментация (по умолчанию).${NC}"
+                    echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только нарезка ServerHello (92 B при sh=0); normal — PAWS без нарезки ServerHello (по умолчанию).${NC}"
                 elif [ "$ZAPRET2_PROFILE" = v3 ]; then
                     echo -e "  ${DIM}bypass — полный пропуск iOS; exclude/split — только фрагментация ответа; normal — обычная обработка.${NC}"
                 elif [ "$ZAPRET2_PROFILE" = v5 ]; then

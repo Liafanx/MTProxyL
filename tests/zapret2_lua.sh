@@ -18,10 +18,14 @@ load_nft_settings
     ZAPRET2_CONF="$tmp/fresh-v31.conf"
     ZAPRET2_LUA_DIR="$tmp"
     zapret2_write_instance_conf 0 443
-    grep -Eq -- ':sh=[1-9][0-9]*:.*:ios=all(:|$)' "$ZAPRET2_CONF"
+    grep -qF -- ':sh=0:' "$ZAPRET2_CONF"
+    grep -Eq -- ':ios=all(:|$)' "$ZAPRET2_CONF"
     grep -qF -- ':nots=badsum:' "$ZAPRET2_CONF"
     grep -qF -- ':shlimit=2048:' "$ZAPRET2_CONF"
     grep -qF -- ':other_fragment=off' "$ZAPRET2_CONF"
+    ZAPRET2_V31_IOS=split zapret2_write_instance_conf 0 443 "$tmp/fresh-v31-split.conf"
+    grep -qF -- ':sh=92:' "$tmp/fresh-v31-split.conf"
+    grep -qF -- ':ios=split:' "$tmp/fresh-v31-split.conf"
 )
 if command -v jq >/dev/null; then
     _fresh=$(nft_status_json)

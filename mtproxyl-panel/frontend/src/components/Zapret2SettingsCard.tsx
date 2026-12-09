@@ -107,7 +107,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
     hold: status.v31_hold ?? '500',
     total: status.v31_total ?? '2560',
     seg: status.v31_seg ?? '1280',
-    chop: status.v31_chop ?? '92',
+    chop: status.v31_chop ?? '0',
     sh_limit: status.v31_sh_limit ?? '2048',
     other_fragment: (status.v31_other_fragment ?? 'off') as 'on' | 'off',
     nots: (status.v31_nots ?? 'badsum') as V31Nots,
@@ -213,7 +213,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1 (по умолчанию)</legend>
         <p className="text-xs text-text-secondary">
-          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (badsum), нарезка ServerHello для iOS, многопоточность по IP и встроенный адаптивный fallback SYN-лимитер.
+          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (badsum) с авто-эскалацией при fake_acked (badack → datanoack → badseq), многопоточность по IP и встроенный адаптивный fallback SYN-лимитер. Нарезка ServerHello выключена по умолчанию (sh=0).
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {coreFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}
@@ -538,7 +538,7 @@ function IOSModes({ mode, mss, busy, v3, v31, v5, bypassSupported, onChange }: {
           )}
           <p className="text-xs text-text-secondary">
             {v31
-              ? 'В профиле v3.1 «Обрабатывать как обычный клиент» (по умолчанию) применяет к iOS PAWS (TSval) и нарезку ServerHello; «Только дробление ServerHello» оставляет только нарезку ответа; «Исключить/Полный пропуск» полностью пропускает iOS.'
+              ? 'В профиле v3.1 «Обрабатывать как обычный клиент» (по умолчанию) применяет к iOS PAWS (TSval) без нарезки ServerHello (нарезка включается параметром sh); «Только дробление ServerHello» оставляет только нарезку ответа (92 байта, если sh=0); «Исключить/Полный пропуск» полностью пропускает iOS.'
               : v3
                 ? 'В профиле v3 режимы exclude и split оставляют фрагментацию ответа для iOS.'
                 : v5
