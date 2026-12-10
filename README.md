@@ -4442,7 +4442,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 /opt/mtproxyl/
 ├── mtproxyl.sh                  # Главный скрипт + CLI dispatcher
 ├── version                      # Номер установленной версии
-├── lib/                         # 69 модулей (список синхронен в mtproxyl.sh и install.sh)
+├── lib/                         # 71 модуль (список синхронен в mtproxyl.sh и install.sh)
 │   ├── colors.sh                # UI: цвета, символы
 │   ├── utils.sh                 # Утилиты, валидация, блокировки CLI
 │   ├── settings.sh              # Настройки (settings.conf)
