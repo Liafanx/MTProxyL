@@ -28,12 +28,6 @@ zapret2_free_own_queue() {
     zapret2_has_residue || return 0
     log_info "Найден работающий/остаточный экземпляр zapret2 — останавливаем перед установкой"
     zapret2_stop
-    # Процессы вне systemd (запуск руками, оборванная установка)
-    if pgrep -x nfqws2 >/dev/null 2>&1 || pgrep -f "$ZAPRET2_BIN" >/dev/null 2>&1; then
-        pkill -x nfqws2 2>/dev/null || true
-        pkill -f "$ZAPRET2_BIN" 2>/dev/null || true
-        sleep 1
-    fi
 }
 
 zapret2_find_free_queue() {
@@ -228,7 +222,7 @@ zapret2_queue_in_use() {
 zapret2_is_running() {
     systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1 && return 0
     nft list table ip "${ZAPRET2_NFT_TABLE}" &>/dev/null 2>&1 && return 0
-    pgrep -f "$ZAPRET2_BIN" >/dev/null 2>&1 && return 0
+    ! zapret2_have_instances && pgrep -f "$ZAPRET2_BIN" >/dev/null 2>&1 && return 0
     return 1
 }
 
@@ -238,10 +232,9 @@ zapret2_has_residue() {
     systemctl is-enabled "$ZAPRET2_SERVICE" &>/dev/null 2>&1 && return 0
     [ -f "/etc/systemd/system/${ZAPRET2_SERVICE}" ] && return 0
     [ -f "/usr/local/sbin/mtproxyl-zapret2-start.sh" ] && return 0
-    [ -d "$ZAPRET2_DIR" ] && return 0
-    [ -d "$ZAPRET2_ETC_DIR" ] && return 0
-    pgrep -f "$ZAPRET2_BIN" >/dev/null 2>&1 && return 0
-    pgrep -x nfqws2 >/dev/null 2>&1 && return 0
+    [ -f "$ZAPRET2_CONF" ] && return 0
+    if ! zapret2_have_instances && [ -d "$ZAPRET2_DIR" ]; then return 0; fi
+    ! zapret2_have_instances && pgrep -f "$ZAPRET2_BIN" >/dev/null 2>&1 && return 0
     return 1
 }
 
@@ -313,7 +306,7 @@ zapret2_detect_arch() {
 zapret2_check_bundle_config() {
     local _stage="$1" _conf _line
     install -m 600 /dev/null "$_stage/check.conf" || return 1
-    for _conf in "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}-"*.conf; do
+    for _conf in "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}-"*.conf "$(zapret2_instances_dir)"/*/mtproto*.conf; do
         [ -f "$_conf" ] || continue
         {
             printf '%s\n' --dry-run
@@ -327,7 +320,8 @@ zapret2_check_bundle_config() {
 }
 
 zapret2_download_bundle() (
-    local _arch _force="${1:-}" _mode="${2:-}" _restart=false
+    local _arch _force="${1:-}" _mode="${2:-}" _unit _profile _port
+    local -a _restart=()
     if [ "$_mode" != upgrade ]; then
         ensure_nftables_installed || return 1
     fi
@@ -390,8 +384,14 @@ zapret2_download_bundle() (
     fi
     printf 'zapret2 %s (%s)\n' "$ZAPRET2_RELEASE" "$(date -u +%F)" > "$_stage/new/version" || return 1
 
-    if [ "$_mode" = upgrade ] && systemctl is-active --quiet "$ZAPRET2_SERVICE"; then
-        _restart=true
+    if [ "$_mode" = upgrade ]; then
+        if systemctl is-active --quiet "$ZAPRET2_SERVICE"; then _restart+=("$ZAPRET2_SERVICE"); fi
+        for _profile in "$(zapret2_instances_dir)"/*/profile; do
+            [ -f "$_profile" ] || continue
+            _port=${_profile%/profile}; _port=${_port##*/}
+            _unit=$(zapret2_instance_unit "$_port")
+            if systemctl is-active --quiet "$_unit"; then _restart+=("$_unit"); fi
+        done
     fi
     local -a _applied=()
     for _file in "${_files[@]}"; do
@@ -399,8 +399,14 @@ zapret2_download_bundle() (
         _applied+=("$_file")
     done
     if [ "${#_applied[@]}" -eq "${#_files[@]}" ]; then
-        if ! $_restart || { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 &&
-                            systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; then
+        local _healthy=true
+        for _unit in "${_restart[@]}"; do
+            if ! systemctl restart "$_unit" || ! { sleep 1; systemctl is-active --quiet "$_unit"; }; then
+                _healthy=false
+                break
+            fi
+        done
+        if [ "$_healthy" = true ]; then
             log_success "Zapret2 ${ZAPRET2_RELEASE} установлен"
             return 0
         fi
@@ -418,19 +424,17 @@ zapret2_download_bundle() (
     if ! $_restored; then
         trap - EXIT
         log_error "Не удалось восстановить часть файлов Zapret2. Резервная копия: $_stage/old"
-    elif $_restart && ! systemctl restart "$ZAPRET2_SERVICE"; then
-        log_error "Прежние файлы Zapret2 возвращены, но служба не запустилась"
+    else
+        for _unit in "${_restart[@]}"; do
+            systemctl restart "$_unit" || log_error "Прежние файлы Zapret2 возвращены, но $_unit не запустилась"
+        done
     fi
     return 1
 )
 
 # Основной порт активного транспорта; явный ZAPRET2_PORT его перекрывает.
 zapret2_main_port() {
-    if [[ "${ZAPRET2_PORT:-}" =~ ^[0-9]+$ ]] && [ "$ZAPRET2_PORT" -ge 1 ] && [ "$ZAPRET2_PORT" -le 65535 ]; then
-        echo "$ZAPRET2_PORT"
-        return 0
-    fi
-    nft_default_port
+    nft_normalize_port "${ZAPRET2_PORT:-}" || nft_transport_port
 }
 
 # Совпадение по адресу сервера для правила nft: "ip saddr X " / "ip daddr X "
@@ -482,6 +486,12 @@ zapret2_tunnel_ifaces_present() {
 
 # Список портов для --filter-tcp: основной порт + ZAPRET2_EXTRA_PORTS.
 # Формат nfqws2: port1[-port2] через запятую, количество не ограничено.
+zapret2_public_ports() {
+    local _ports
+    _ports=$(zapret2_filter_ports)
+    if [ -n "${ZAPRET2_PORT:-}" ]; then printf '%s\n' "$_ports"; else zapret2_v3_bridge_filter_ports "$_ports"; fi
+}
+
 zapret2_filter_ports() {
     local _port; _port=$(zapret2_main_port)
     local _list="$_port"
@@ -529,7 +539,7 @@ zapret2_validate_extra_ports() {
 # Порты для NFT-правил: разворачиваем список в nft-синтаксис
 # ("443" -> "443", "443,8443,9000-9100" -> "{ 443, 8443, 9000-9100 }")
 zapret2_nft_port_spec() {
-    local _list; _list=$(zapret2_filter_ports)
+    local _list; _list=$(zapret2_public_ports)
     case "$_list" in
         *,*) echo "{ ${_list//,/, } }" ;;
         *)   echo "$_list" ;;
@@ -537,7 +547,7 @@ zapret2_nft_port_spec() {
 }
 
 zapret2_write_conf() {
-    local _port; _port=$(zapret2_filter_ports)
+    local _port; _port=$(zapret2_worker_ports)
     mkdir -p "$ZAPRET2_ETC_DIR"
     local _n _i _f
     _n=$(zapret2_instance_count)
@@ -576,10 +586,28 @@ zapret2_v3_bridge_filter_ports() {
         END { printf "\n" }'
 }
 
+# В nfqws2 виден порт после DNAT, поэтому добавляем соответствующий порт контейнера.
+zapret2_worker_ports() {
+    local _ports _public _binding _host _internal
+    _public=$(zapret2_public_ports)
+    _ports=$_public
+    if zapret2_is_bridge_target && [ -n "${DETECTED_CONTAINER:-}" ]; then
+        while read -r _binding _host; do
+            [[ "$_binding" =~ ^[0-9]+/tcp$ ]] || continue
+            _internal="${_binding%/tcp}"
+            if nft_overlapping_port "$_public" "$_host" >/dev/null &&
+               ! nft_overlapping_port "$_ports" "$_internal" >/dev/null; then
+                _ports+=",$_internal"
+            fi
+        done < <(docker inspect -f '{{range $p, $bs := .NetworkSettings.Ports}}{{range $bs}}{{printf "%s %s\n" $p .HostPort}}{{end}}{{end}}' "$DETECTED_CONTAINER" 2>/dev/null)
+    fi
+    printf '%s\n' "$_ports"
+}
+
 # Набор портов для prerouting в bridge-режиме (включает HostPort из docker inspect, если отличается от контейнерного).
 zapret2_v3_bridge_nft_port_spec() {
     local _list
-    _list=$(zapret2_v3_bridge_filter_ports "$(zapret2_filter_ports)")
+    _list=$(zapret2_public_ports)
     case "$_list" in
         *,*) echo "{ ${_list//,/, } }" ;;
         *)   echo "$_list" ;;
@@ -615,7 +643,6 @@ zapret2_write_instance_conf() {
         local _ios="all" _bridge="" _other_fragment=""
         if zapret2_is_bridge_target; then _bridge=":bridge=1"; fi
         [ "$ZAPRET2_V31_OTHER_FRAGMENT" != off ] || _other_fragment=":other_fragment=off"
-        _port=$(zapret2_v3_bridge_filter_ports "$_port")
         case "$ZAPRET2_V31_IOS" in
             bypass|exclude) _ios="bypass" ;;
             split)          _ios="split" ;;
@@ -631,7 +658,7 @@ zapret2_write_instance_conf() {
 --uid=${ZAPRET2_UID}:${ZAPRET2_GID}
 ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
---lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--lua-init=@${ZAPRET2_LUA}
 --filter-tcp=${_port}
 ${_excludes}
 --out-range=a
@@ -646,7 +673,6 @@ EOF
         local _hold="$ZAPRET2_V3_HOLD" _total="$ZAPRET2_V3_TOTAL" _chop="$ZAPRET2_V3_CHOP" _ios="split" _bridge="" _other_fragment=""
         if zapret2_is_bridge_target; then _bridge=":bridge=1"; fi
         [ "$ZAPRET2_V3_OTHER_FRAGMENT" != off ] || _other_fragment=":other_fragment=off"
-        _port=$(zapret2_v3_bridge_filter_ports "$_port")
         case "$ZAPRET2_IOS" in
             bypass) _ios="bypass" ;;
             normal) _ios="all" ;;
@@ -662,7 +688,7 @@ EOF
 --server
 ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
---lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--lua-init=@${ZAPRET2_LUA}
 --filter-tcp=${_port}
 ${_excludes}
 --out-range=a
@@ -680,7 +706,6 @@ EOF
         local _ios="$ZAPRET2_V5_IOS" _bridge=""
         if zapret2_is_bridge_target; then
             _bridge=":bridge=1"
-            _port=$(zapret2_v3_bridge_filter_ports "$_port")
         fi
         cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
@@ -689,7 +714,7 @@ EOF
 --uid=${ZAPRET2_UID}:${ZAPRET2_GID}
 ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
---lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--lua-init=@${ZAPRET2_LUA}
 --filter-tcp=${_port}
 ${_excludes}
 --out-range=a
@@ -703,7 +728,6 @@ EOF
     local _desync=lets_resend
     if [ "$_profile" = v4 ] && zapret2_is_bridge_target; then
         _desync=lets_resend:bridge=1
-        _port=$(zapret2_v3_bridge_filter_ports "$_port")
     fi
     cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
@@ -713,7 +737,7 @@ EOF
 ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-antidpi.lua
---lua-init=@${ZAPRET2_LUA_DIR}/mtproto.lua
+--lua-init=@${ZAPRET2_LUA}
 --filter-tcp=${_port}
 ${_excludes}
 --out-range=${_out}
@@ -910,7 +934,9 @@ zapret2_validate_v5() {
         zapret2_validate_v3_bytes "${10}" && zapret2_validate_v3_bytes "${11}"
 }
 
-zapret2_set_profile() (
+zapret2_set_profile() { nft_with_port_lock _zapret2_set_profile "$@"; }
+
+_zapret2_set_profile() (
     local _profile="$1" _win="$2" _len="$3"
     local _release="${4-$ZAPRET2_V2_RELEASE}" _ios="${5-$ZAPRET2_IOS}" _mss="${6-$ZAPRET2_IOS_MSS}"
     local _hold="${7-$ZAPRET2_V3_HOLD}" _total="${8-$ZAPRET2_V3_TOTAL}" _chop="${9-$ZAPRET2_V3_CHOP}"
@@ -1040,7 +1066,7 @@ zapret2_set_profile() (
             return 1
         fi
         _n_target=$(zapret2_instance_count)
-        _port=$(zapret2_filter_ports)
+        _port=$(zapret2_worker_ports)
         for ((_i = 0; _i < _n_target; _i++)); do
             _live=$(zapret2_instance_conf "$_i")
             _name="${_live##*/}"
@@ -1073,7 +1099,10 @@ zapret2_set_profile() (
             cp -p "$ZAPRET2_START_SCRIPT" "$_stage/prev-start.sh" || return 1
         fi
         [ -f "$ZAPRET2_LUA" ] && cp -p "$ZAPRET2_LUA" "$_stage/previous.lua"
-        systemctl is-active --quiet "$ZAPRET2_SERVICE" && _running=true
+        if systemctl is-active --quiet "$ZAPRET2_SERVICE"; then
+            zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
+            _running=true
+        fi
         mv -f "$_stage/next.lua" "$ZAPRET2_LUA" || return 1
     fi
 
@@ -1514,8 +1543,8 @@ _zapret2_v4_rules() {
         _in_chain=forward
         # Исходный публичный адрес сохраняется в conntrack после DNAT.
         _public="${DADDR/ip daddr/ct original ip daddr}"
-        _in_base="${_public}tcp dport $PORT "
-        _out_base="meta iif != 0 meta l4proto tcp ${_public}ct reply proto-src $PORT "
+        _in_base="ct direction original meta l4proto tcp ${_public}ct original proto-dst $PORT "
+        _out_base="meta iif != 0 ct direction reply meta l4proto tcp ${_public}ct original proto-dst $PORT "
         if [ "$IS_PRECISE" = true ] && [ -n "$CONTAINER" ]; then
             local _try _tries="${V4_WAIT_CONTAINER:-1}"
             for ((_try = 0; _try < _tries; _try++)); do
@@ -1556,7 +1585,13 @@ _zapret2_v4_rules() {
     nft "add chain ip $TABLE $_in_chain { type filter hook $_in_chain priority mangle; policy accept; }" || return 1
     iface_accept "$_in_chain" iifname || return 1
     iface_accept "$_in_chain" oifname || return 1
-    nft "add rule ip $TABLE $_in_chain ${_in_base}ct state invalid counter drop" || return 1
+    if [ "$IS_BRIDGE" = true ]; then
+        nft "add chain ip $TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+        iface_accept prerouting iifname || return 1
+        nft "add rule ip $TABLE prerouting ${DADDR}tcp dport $PORT ct state invalid counter drop" || return 1
+    else
+        nft "add rule ip $TABLE $_in_chain ${_in_base}ct state invalid counter drop" || return 1
+    fi
     if [ "$IOS_MODE" = bypass ] || [ "$IOS_MODE" = exclude ]; then
         nft "add rule ip $TABLE $_in_chain ${_in_base}$SYN_MATCH $IOS_FP counter ct mark set ct mark or $IOS_MARK" || return 1
         nft "add rule ip $TABLE $_in_chain ${_in_base}ct mark and $IOS_MARK != 0 counter accept comment \"mtproxyl v4 ios original\"" || return 1
@@ -1635,7 +1670,7 @@ zapret2_write_nft_script() {
                     'nft "add rule ip $TABLE prerouting ct mark $IOS_MARK counter accept"')
                 _post_ios='nft "add rule ip $TABLE postrouting ct mark $IOS_MARK counter accept"'
                 _fwd_ios=$(printf '%s\n' \
-                    'nft "add rule ip $TABLE forward ${DADDR_MATCH}tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
+                    'nft "add rule ip $TABLE forward ${DADDR_MATCH}meta l4proto tcp ct direction original ct original proto-dst $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
                     'nft "add rule ip $TABLE forward ${DADDR_MATCH}ct mark $IOS_MARK counter accept"' \
                     'nft "add rule ip $TABLE forward ${SADDR_MATCH}ct mark $IOS_MARK counter accept"')
                 ;;
@@ -1658,6 +1693,7 @@ zapret2_write_nft_script() {
 
     cat > "$_nft_script" << NFTSTART || return 1
 #!/bin/bash
+# MTPROXYL_TCP_PORTS=$(zapret2_public_ports)
 set -e
 ${_z2_dyn}
 
@@ -1773,26 +1809,28 @@ if [ "\$IS_BRIDGE" = "true" ]; then
     fi
 
     nft "add chain ip \$TABLE forward { type filter hook forward priority mangle; policy accept; }"
-    { [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; } || nft "add rule ip \$TABLE forward ct state invalid counter drop"
+    if [ "\$PROFILE" != v3.1 ]; then
+        nft "add chain ip \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
+        iface_accept prerouting iifname
+        nft "add rule ip \$TABLE prerouting \${DADDR}tcp dport \$BRIDGE_PRE_PORT ct state invalid counter drop"
+    fi
     iface_accept forward iifname
     iface_accept forward oifname
 ${_fwd_ios}
     if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; then
-        nft "add rule ip \$TABLE forward \${DADDR_MATCH}tcp dport \$PORT ct state invalid counter drop"
-        nft "add rule ip \$TABLE forward \${SADDR_MATCH}tcp sport \$PORT ct state invalid counter drop"
-        _zapret2_v3_queue_rules "\$TABLE" forward "\${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
+        _zapret2_v3_queue_rules "\$TABLE" forward "\${DADDR_MATCH}ct direction original meta mark and \$FWMARK == 0x00000000 meta l4proto tcp ct original proto-dst \$PORT " original "\$V3_IN_MATCH" "\$QNUM"
         nft "add chain ip \$TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
         iface_accept postrouting iifname
         iface_accept postrouting oifname
-        _zapret2_v3_queue_rules "\$TABLE" postrouting "meta iif != 0 meta mark and \$FWMARK == 0x00000000 meta l4proto tcp \${REPLY_ADDR}ct reply proto-src \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM"
+        _zapret2_v3_queue_rules "\$TABLE" postrouting "meta iif != 0 ct direction reply meta mark and \$FWMARK == 0x00000000 meta l4proto tcp \${REPLY_ADDR}ct original proto-dst \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM"
         if [ "\$PROFILE" = v3.1 ]; then
             _zapret2_v31_invalid_rules "\$TABLE" "\$FWMARK" "\$DADDR" "\$BRIDGE_PRE_PORT" "\$QNUM" true
         fi
     else
         [ "\$PROFILE" != v1 ] || nft "add rule ip \$TABLE forward \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE forward \$LIMIT_MATCH counter accept"
-        nft "add rule ip \$TABLE forward \${DADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT counter queue num \$QNUM bypass"
-        nft "add rule ip \$TABLE forward \${SADDR_MATCH}meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT counter queue num \$QNUM bypass"
+        nft "add rule ip \$TABLE forward \${DADDR_MATCH}ct direction original meta mark and \$FWMARK == 0x00000000 meta l4proto tcp ct original proto-dst \$PORT counter queue num \$QNUM bypass"
+        nft "add rule ip \$TABLE forward \${SADDR_MATCH}ct direction reply meta mark and \$FWMARK == 0x00000000 meta l4proto tcp ct original proto-dst \$PORT counter queue num \$QNUM bypass"
     fi
 else
     nft "add chain ip \$TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
@@ -1807,7 +1845,7 @@ ${_post_ios}
     fi
 
     nft "add chain ip \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
-    { [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; } || nft "add rule ip \$TABLE prerouting ct state invalid counter drop"
+    { [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; } || nft "add rule ip \$TABLE prerouting \${DADDR}tcp dport \$PORT ct state invalid counter drop"
     iface_accept prerouting iifname
 ${_pre_ios}
     if [ "\$PROFILE" = v3.1 ]; then
@@ -1846,7 +1884,8 @@ zapret2_write_service() {
         _unit_wants="${_unit_wants} docker.service"
     fi
 
-    cat > "/etc/systemd/system/${ZAPRET2_SERVICE}" << EOF
+    local _unit="${ZAPRET2_UNIT_DIR:-/etc/systemd/system}/${ZAPRET2_SERVICE}"
+    cat > "$_unit" << EOF
 [Unit]
 Description=MTProxyL Zapret2 MTProto fix
 After=${_unit_after}
@@ -1855,7 +1894,8 @@ Wants=${_unit_wants}
 [Service]
 Type=simple
 ExecStart=$_nft_script
-ExecStop=/usr/sbin/nft delete table ip ${ZAPRET2_NFT_TABLE}
+ExecStopPost=-/usr/sbin/nft delete table ip ${ZAPRET2_NFT_TABLE}
+SuccessExitStatus=143
 Restart=on-failure
 RestartSec=2
 StandardOutput=journal
@@ -1865,35 +1905,20 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
-    chmod 644 "/etc/systemd/system/${ZAPRET2_SERVICE}"
-    systemctl daemon-reload
+    chmod 644 "$_unit" || return 1
+    systemctl daemon-reload || return 1
     systemctl reset-failed "${ZAPRET2_SERVICE}" 2>/dev/null || true
     log_success "Служба создана: ${ZAPRET2_SERVICE}"
 
     # В bridge/precise IP контейнера может смениться — watcher переналожит
     # правила (он перезапускает именно zapret2-службу, если она активна).
-    install_bridge_watch_service
+    if _bridge_watch_needed && ! systemctl is-active "$BRIDGE_WATCH_UNIT" &>/dev/null; then
+        install_bridge_watch_service
+    fi
 }
 
 # true, если цель живёт в Docker bridge и трафик идёт через forward,
 # а не через pre/postrouting хоста.
-offer_disable_zapret2() {
-    local _reason="${1:-SYN limiter}"
-    zapret2_is_running || zapret2_in_effect 2>/dev/null || return 0
-
-    echo ""
-    log_warn "Сейчас активен Zapret2 fix — вместе с ${_reason} он не работает"
-    echo -e "  ${DIM}[1]${NC} Отключить Zapret2 и перейти на ${_reason} ${DIM}(рекомендуется)${NC}"
-    echo -e "  ${DIM}[2]${NC} Оставить Zapret2, отменить переключение"
-    local _c; _c=$(read_choice "выбор" "1")
-    [ "$_c" = "1" ] || { log_info "Отменено — Zapret2 остаётся активным"; return 1; }
-
-    zapret2_yield
-    log_success "Zapret2 отключён — можно включать ${_reason}"
-    return 0
-}
-
-
 zapret2_is_bridge_target() {
     case "${ZAPRET2_HOOK:-auto}" in
         forward) return 0 ;;
@@ -2103,6 +2128,9 @@ _zapret2_iface_accept() {
 # Сначала те же команды прогоняются в пустом сетевом пространстве: таблица
 # снимается целиком, и правило с ошибкой оставило бы очередь без правил.
 zapret2_apply_nft() {
+    if [ "${ZAPRET2_ADDITIONAL:-false}" != true ]; then
+        zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
+    fi
     ensure_nftables_installed || return 1
     if unshare -n true 2>/dev/null; then
         local _rec; _rec=$(mktemp) || return 1
@@ -2124,7 +2152,7 @@ zapret2_apply_nft() {
 }
 
 _zapret2_apply_nft_now() {
-    zapret2_apply_sysctl
+    [ "${ZAPRET2_ADDITIONAL:-false}" = true ] || zapret2_apply_sysctl
     [ "$ZAPRET2_PROFILE" != v3.1 ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=0 >/dev/null 2>&1 || true
     zapret2_conntrack_acct || return 1
 
@@ -2181,14 +2209,19 @@ _zapret2_apply_nft_now() {
         nft "add chain ip $_table forward { type filter hook forward priority mangle; policy accept; }"
         local _is_v3x=false
         { [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ]; } && _is_v3x=true
-        [ "$_is_v3x" = true ] || nft "add rule ip $_table forward ct state invalid counter drop"
+        if [ "$ZAPRET2_PROFILE" != v3.1 ]; then
+            local _public_ip; _public_ip=$(zapret2_ip_match daddr)
+            nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+            _zapret2_iface_accept "$_table" prerouting iifname
+            nft "add rule ip $_table prerouting ${_public_ip}tcp dport ${_port} ct state invalid counter drop" || return 1
+        fi
         _zapret2_iface_accept "$_table" forward iifname
         _zapret2_iface_accept "$_table" forward oifname
         local -a _fwd_rules=()
         if [ "$_is_v3x" != true ]; then
             case "$ZAPRET2_IOS" in
                 bypass|exclude)
-                    _fwd_rules+=("${_daddr_match}tcp dport ${_port} ${_syn_match} ${_ios_fp} counter ct mark set ${_ios_mark}")
+                    _fwd_rules+=("${_daddr_match}meta l4proto tcp ct original proto-dst ${_port} ${_syn_match} ${_ios_fp} counter ct mark set ${_ios_mark}")
                     _fwd_rules+=("${_daddr_match}ct mark ${_ios_mark} counter accept")
                     _fwd_rules+=("${_saddr_match}ct mark ${_ios_mark} counter accept")
                     ;;
@@ -2202,13 +2235,11 @@ _zapret2_apply_nft_now() {
             else
                 _in_m=$(zapret2_v3_bytes_match original); _out_m=$(zapret2_v3_bytes_match reply)
             fi
-            nft "add rule ip $_table forward ${_daddr_match}tcp dport ${_port} ct state invalid counter drop" || return 1
-            nft "add rule ip $_table forward ${_saddr_match}tcp sport ${_port} ct state invalid counter drop" || return 1
-            _zapret2_v3_queue_rules "$_table" forward "${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} " original "$_in_m" "$(zapret2_queue_spec)" || return 1
+            _zapret2_v3_queue_rules "$_table" forward "${_daddr_match}ct direction original meta mark and $_fwmark == 0x00000000 meta l4proto tcp ct original proto-dst ${_port} " original "$_in_m" "$(zapret2_queue_spec)" || return 1
             nft "add chain ip $_table postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }" || return 1
             _zapret2_iface_accept "$_table" postrouting iifname
             _zapret2_iface_accept "$_table" postrouting oifname
-            _zapret2_v3_queue_rules "$_table" postrouting "meta iif != 0 meta mark and $_fwmark == 0x00000000 meta l4proto tcp ${_reply_addr}ct reply proto-src ${_port} " reply "$_out_m" "$(zapret2_queue_spec)" || return 1
+            _zapret2_v3_queue_rules "$_table" postrouting "meta iif != 0 ct direction reply meta mark and $_fwmark == 0x00000000 meta l4proto tcp ${_reply_addr}ct original proto-dst ${_port} " reply "$_out_m" "$(zapret2_queue_spec)" || return 1
             if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
                 local _br_pre_port _br_da
                 _br_pre_port=$(zapret2_v3_bridge_nft_port_spec)
@@ -2218,8 +2249,8 @@ _zapret2_apply_nft_now() {
         else
             [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip $_table forward ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
             [ -z "$(zapret2_limit_match)" ] || nft "add rule ip $_table forward $(zapret2_limit_match) counter accept"
-            nft "add rule ip $_table forward ${_daddr_match}meta mark and $_fwmark == 0x00000000 tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
-            nft "add rule ip $_table forward ${_saddr_match}meta mark and $_fwmark == 0x00000000 tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+            nft "add rule ip $_table forward ${_daddr_match}ct direction original meta mark and $_fwmark == 0x00000000 meta l4proto tcp ct original proto-dst ${_port} counter queue num $(zapret2_queue_spec) bypass"
+            nft "add rule ip $_table forward ${_saddr_match}ct direction reply meta mark and $_fwmark == 0x00000000 meta l4proto tcp ct original proto-dst ${_port} counter queue num $(zapret2_queue_spec) bypass"
         fi
         local _why="цель в Docker bridge"
         [ "${ZAPRET2_HOOK:-auto}" = "forward" ] && _why="цепочка задана вручную"
@@ -2265,7 +2296,7 @@ _zapret2_apply_nft_now() {
     fi
 
     nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }"
-    [ "$_is_v3x" = true ] || nft "add rule ip $_table prerouting ct state invalid counter drop"
+    [ "$_is_v3x" = true ] || nft "add rule ip $_table prerouting ${_da}tcp dport ${_port} ct state invalid counter drop"
     _zapret2_iface_accept "$_table" prerouting iifname
     for _r in "${_pre_rules[@]}"; do nft "add rule ip $_table prerouting $_r"; done
     if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
@@ -2292,16 +2323,14 @@ zapret2_remove_nft() {
     log_success "NFT таблица ${ZAPRET2_NFT_TABLE} удалена"
 }
 
-zapret2_start() {
+zapret2_start() { nft_with_port_lock _zapret2_start; }
+
+_zapret2_start() {
     if [ ! -x "$ZAPRET2_BIN" ]; then
         log_error "Бинарник nfqws2 не найден: ${ZAPRET2_BIN}"
         return 1
     fi
-    if nft_limiter_in_effect; then
-        log_error "SYN-лимитер активен — вместе с ним zapret2 не запускается"
-        log_info "Сначала выключите лимитер: меню NFT → выключить правила"
-        return 1
-    fi
+    zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
     systemctl daemon-reload
     systemctl enable "$ZAPRET2_SERVICE" >/dev/null 2>&1 || true
     systemctl restart "$ZAPRET2_SERVICE" 2>/dev/null || true
@@ -2317,7 +2346,9 @@ zapret2_start() {
     fi
 }
 
-zapret2_stop() {
+zapret2_stop() { nft_with_port_lock _zapret2_stop; }
+
+_zapret2_stop() {
     systemctl stop "$ZAPRET2_SERVICE" 2>/dev/null || true
     systemctl disable "$ZAPRET2_SERVICE" 2>/dev/null || true
     nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
@@ -2330,12 +2361,12 @@ zapret2_cleanup_failed_install() {
     systemctl stop "$ZAPRET2_SERVICE" 2>/dev/null || true
     systemctl disable "$ZAPRET2_SERVICE" 2>/dev/null || true
 
-    pkill -9 -f "$ZAPRET2_BIN" 2>/dev/null || true
-    pkill -9 -x nfqws2 2>/dev/null || true
 
     nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
-    zapret2_remove_sysctl
-    zapret2_wscale_opt_remove
+    if ! zapret2_have_instances; then
+        zapret2_remove_sysctl
+        zapret2_wscale_opt_remove
+    fi
 
     rm -f "/etc/systemd/system/${ZAPRET2_SERVICE}"
     rm -f "/usr/local/sbin/mtproxyl-zapret2-start.sh"
@@ -2349,53 +2380,33 @@ zapret2_cleanup_failed_install() {
     log_success "Следы неудачной установки zapret2 очищены"
 }
 
-zapret2_start_existing() {
+zapret2_start_existing() { nft_with_port_lock _zapret2_start_existing; }
+
+_zapret2_start_existing() {
     if [ ! -x "$ZAPRET2_BIN" ]; then
         log_error "Zapret2 не установлен — используйте установку Zapret2"
         return 1
     fi
 
-    # Лимитер снимаем так же, как при установке: обе защиты фильтруют один
-    # трафик. Запуск уже установленного zapret2 этого не делал.
-    local _restore_limiter="false" _restore_limiter_service="false"
-    if nft_limiter_in_effect; then
-        _restore_limiter="true"
-        [ "${NFT_ENABLED:-false}" = "true" ] && _restore_limiter_service="true"
-
-        echo ""
-        echo -e "  ${YELLOW}⚠ SYN limiter активен — zapret2 его заменит.${NC}"
-        nft_limiter_yield
-    fi
-
-    zapret2_write_lua || {
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
-        return 1
-    }
-    zapret2_write_conf || {
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
-        return 1
-    }
+    zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
+    zapret2_write_lua && zapret2_write_conf || return 1
     if [ ! -f "/etc/systemd/system/${ZAPRET2_SERVICE}" ] && [ -w "/etc/systemd/system" ] &&
         [ "${ZAPRET2_START_SCRIPT}" = "/usr/local/sbin/mtproxyl-zapret2-start.sh" ]; then
         zapret2_write_service || {
-            _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
             return 1
         }
     fi
     local _tmp_start
     _tmp_start=$(mktemp "${ZAPRET2_START_SCRIPT}.XXXXXX") || {
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
         return 1
     }
     if ! zapret2_write_nft_script "$_tmp_start" || ! bash -n "$_tmp_start" ||
         ! zapret2_replace_start_script "$_tmp_start"; then
         rm -f "$_tmp_start"
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
         return 1
     fi
     rm -f "$_tmp_start"
     zapret2_apply_nft || {
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
         return 1
     }
     systemctl daemon-reload
@@ -2414,37 +2425,18 @@ zapret2_start_existing() {
         save_nft_settings
         log_error "zapret2 не запустился"
         journalctl -u "$ZAPRET2_SERVICE" -n 10 --no-pager 2>/dev/null || true
-        # Симметрично откату в enable_smart_mode: если zapret2 не поднялся,
-        # возвращаем то, что ради него сняли, а не оставляем сервер вообще
-        # без защиты.
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
         return 1
     fi
 }
 
-# Возврат лимитера после неудачного запуска zapret2.
-_zapret2_restore_limiter() {
-    [ "${1:-false}" = "true" ] || return 0
-    log_info "Возвращаю SYN limiter..."
-    # zapret2 не поднялся — гасим его флаг, иначе лимитер не вернуть.
-    ZAPRET2_SERVICE_ENABLED="false"
-    [ "${2:-false}" = "true" ] && NFT_ENABLED="true"
-    save_nft_settings
-    apply_nft_rules >/dev/null 2>&1 || true
-    if [ "${2:-false}" = "true" ]; then
-        install_nft_service >/dev/null 2>&1 || true
-    fi
-}
+zapret2_update_config() { nft_with_port_lock _zapret2_update_config; }
 
-zapret2_update_config() {
+_zapret2_update_config() {
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
         log_warn "Zapret2 не установлен"
         return 1
     fi
-    if nft_limiter_in_effect; then
-        log_warn "SYN-лимитер активен — настройки Zapret2 сохранены, но служба не запущена"
-        return 0
-    fi
+    zapret2_check_ports "$(zapret2_public_ports)" || return 1
 
     zapret2_write_lua || { log_error "Не удалось записать Lua для Zapret2"; return 1; }
     # Останавливаем текущий экземпляр перед проверкой занятости NFQUEUE —
@@ -2524,16 +2516,18 @@ zapret2_refresh_lua() {
     systemctl restart "$ZAPRET2_SERVICE" 2>/dev/null || true
 }
 
-zapret2_refresh_if_needed() {
+zapret2_refresh_if_needed() { nft_with_port_lock _zapret2_refresh_if_needed; }
+
+_zapret2_refresh_if_needed() {
+    if [ -x "$ZAPRET2_BIN" ] && { [ "${ZAPRET2_APPLIED:-false}" = true ] || zapret2_have_instances; }; then
+        zapret2_download_bundle "" upgrade || return 1
+    fi
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
         if [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
             save_nft_settings 2>/dev/null || true
             _ZAPRET2_V31_MIGRATED=false
         fi
         return 0
-    fi
-    if [ -x "$ZAPRET2_BIN" ]; then
-        zapret2_download_bundle "" upgrade || return 1
     fi
     local _script="$ZAPRET2_START_SCRIPT"
     local _want_qnum _active=false _need_profile_reload=false
@@ -2550,6 +2544,7 @@ zapret2_refresh_if_needed() {
     fi
 
     if ! zapret2_nft_profile_current "$ZAPRET2_PROFILE" ||
+        { [ "$_active" = true ] && ! grep -q '^# MTPROXYL_TCP_PORTS=' "$_script"; } ||
         { [ "$ZAPRET2_PROFILE" = v3.1 ] && [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ]; } ||
         { [ -f "$(zapret2_exclude_file)" ] && ! zapret2_exclude_attached; }; then
         _need_profile_reload=true
@@ -2593,7 +2588,9 @@ zapret2_autoconfigure_scope() {
     save_nft_settings
 }
 
-zapret2_install() {
+zapret2_install() { nft_with_port_lock _zapret2_install; }
+
+_zapret2_install() {
     echo ""
     echo -e "  ${BRIGHT_CYAN}${BOLD}Zapret2 MTProto fix${NC}"
     echo ""
@@ -2650,6 +2647,7 @@ zapret2_install() {
     local _yn; read_line _yn
     [[ "$_yn" =~ ^[nN] ]] && { log_info "Отменено"; return 0; }
 
+    zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
     zapret2_download_bundle "$_force" || return 1
     # Свой экземпляр снимаем до проверки очереди в любом случае: и при
     # переустановке, и когда настройки говорят «не установлен», а служба
@@ -2675,26 +2673,12 @@ zapret2_install() {
         fi
     fi
 
-    local _restore_limiter="false"
-    local _restore_limiter_service="false"
-
-    # Отключаем SYN limiter если активен: одновременно с zapret2 он не работает
-    if nft_limiter_in_effect; then
-        _restore_limiter="true"
-        [ "${NFT_ENABLED:-false}" = "true" ] && _restore_limiter_service="true"
-
-        echo ""
-        echo -e "  ${YELLOW}⚠ SYN limiter активен — zapret2 его заменит.${NC}"
-        nft_limiter_yield
-    fi
-
     zapret2_autoconfigure_scope
 
     zapret2_write_conf
     if ! zapret2_write_lua; then
         log_error "Не удалось записать Lua для Zapret2"
         zapret2_cleanup_failed_install || true
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
         return 1
     fi
     zapret2_write_service
@@ -2706,8 +2690,6 @@ zapret2_install() {
         log_warn "zapret2 не запустился — выполняю откат"
 
         zapret2_cleanup_failed_install || true
-
-        _zapret2_restore_limiter "$_restore_limiter" "$_restore_limiter_service"
 
         return 1
     fi
@@ -2734,7 +2716,9 @@ zapret2_install() {
     fi
 }
 
-zapret2_remove() {
+zapret2_remove() { nft_with_port_lock _zapret2_remove; }
+
+_zapret2_remove() {
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ] && ! zapret2_has_residue; then
         log_info "Zapret2 не установлен"; return 0
     fi
@@ -2745,18 +2729,21 @@ zapret2_remove() {
     [[ "$_yn" =~ ^[yY] ]] || { log_info "Отменено"; return 0; }
 
     zapret2_stop
-    zapret2_remove_sysctl
-    zapret2_wscale_opt_remove
+    if ! zapret2_have_instances; then
+        zapret2_remove_sysctl
+        zapret2_wscale_opt_remove
+    fi
     systemctl disable "$ZAPRET2_SERVICE" 2>/dev/null || true
     rm -f "/etc/systemd/system/${ZAPRET2_SERVICE}"
     rm -f "/usr/local/sbin/mtproxyl-zapret2-start.sh"
-    # Watcher bridge-режима живёт только ради правил zapret2
-    remove_bridge_watch_service 2>/dev/null || true
+    if ! zapret2_have_instances && ! nft_limiter_in_effect; then
+        remove_bridge_watch_service 2>/dev/null || true
+    fi
     systemctl daemon-reload 2>/dev/null || true
-    rm -f "$ZAPRET2_CONF"
-    rm -f "$ZAPRET2_LUA"
-    rm -rf "$ZAPRET2_DIR"
-    rm -rf "$ZAPRET2_ETC_DIR"
+    rm -f -- "$ZAPRET2_CONF" "${ZAPRET2_CONF%.conf}"-*.conf
+    if ! zapret2_have_instances; then
+        rm -rf -- "$ZAPRET2_DIR" "$ZAPRET2_ETC_DIR"
+    fi
 
     ZAPRET2_APPLIED="false"
     ZAPRET2_SERVICE_ENABLED="false"
@@ -2921,9 +2908,218 @@ zapret2_check_wscale() {
     fi
 }
 
+# ── Отдельные службы Zapret2 по публичному TCP-порту ───────────
+zapret2_instances_dir() {
+    printf '%s\n' "${ZAPRET2_INSTANCE_DIR:-$ZAPRET2_ETC_DIR/instances}"
+}
+
+zapret2_instance_unit() {
+    printf 'mtproxyl-zapret2@%s.service\n' "$1"
+}
+
+zapret2_instance_active_or_enabled() {
+    local _unit
+    _unit=$(zapret2_instance_unit "$1")
+    systemctl is-active "$_unit" &>/dev/null || systemctl is-enabled "$_unit" &>/dev/null ||
+        nft list table ip "MTProtoL_$1" &>/dev/null
+}
+
+zapret2_have_instances() {
+    local _profile
+    for _profile in "$(zapret2_instances_dir)"/*/profile; do
+        [ ! -f "$_profile" ] || return 0
+    done
+    return 1
+}
+
+zapret2_check_ports() {
+    local _ports="$1" _selected="${2:-}" _used _overlap _file _port
+    if nft_limiter_in_effect; then
+        _used=$(nft_limiter_ports)
+        _used+=",$(nft_saved_ports "$NFT_SCRIPT_FILE" || true)"
+        if _overlap=$(nft_overlapping_port "$_ports" "$_used"); then
+            log_error "TCP-порт $_overlap уже занят SYN-лимитером"
+            return 1
+        fi
+    fi
+    if [ -n "$_selected" ] && { [ "${ZAPRET2_APPLIED:-false}" = true ] || zapret2_in_effect ||
+            nft list table ip "$ZAPRET2_NFT_TABLE" &>/dev/null; }; then
+        _used=$(zapret2_public_ports)
+        _used+=",$(nft_saved_ports "$ZAPRET2_START_SCRIPT" || true)"
+        if _overlap=$(nft_overlapping_port "$_ports" "$_used"); then
+            log_error "TCP-порт $_overlap уже занят основным экземпляром Zapret2"
+            return 1
+        fi
+    fi
+    for _file in "$(zapret2_instances_dir)"/*/profile; do
+        [ -f "$_file" ] || continue
+        _port=${_file%/profile}; _port=${_port##*/}
+        [ "$_port" != "$_selected" ] || continue
+        if _overlap=$(nft_overlapping_port "$_ports" "$_port"); then
+            log_error "TCP-порт $_overlap уже назначен экземпляру Zapret2 :$_port"
+            return 1
+        fi
+    done
+    return 0
+}
+
+zapret2_check_primary_queue() {
+    local _file _reserved _end=$(( ZAPRET2_QNUM + $(zapret2_instance_count) - 1 ))
+    for _file in "$(zapret2_instances_dir)"/*/queue; do
+        [ -f "$_file" ] || continue
+        read -r _reserved < "$_file" || continue
+        [[ "$_reserved" =~ ^[0-9]{1,5}$ ]] || continue
+        if (( ZAPRET2_QNUM <= _reserved + 15 && _end >= _reserved )); then
+            log_error "Диапазон NFQUEUE основного Zapret2 пересекается с дополнительным экземпляром"
+            return 1
+        fi
+    done
+    return 0
+}
+
+zapret2_instance_queue() {
+    local _queue _file _reserved
+    for ((_queue=1000; _queue<=65520; _queue+=16)); do
+        for _file in "$(zapret2_instances_dir)"/*/queue; do
+            [ -f "$_file" ] || continue
+            read -r _reserved < "$_file" || continue
+            [ "$_reserved" != "$_queue" ] || continue 2
+        done
+        zapret2_range_in_use "$_queue" 16 && continue
+        if (( _queue + 15 < ZAPRET2_QNUM || _queue >= ZAPRET2_QNUM + 16 )); then
+            echo "$_queue"
+            return 0
+        fi
+    done
+    log_error "Свободный диапазон NFQUEUE для Zapret2 не найден"
+    return 1
+}
+
+zapret2_instance_status() {
+    local _format="${1:-}" _file _port _profile _active _sep=""
+    [ "$_format" != --json ] || printf '['
+    for _file in "$(zapret2_instances_dir)"/*/profile; do
+        [ -f "$_file" ] || continue
+        _port=${_file%/profile}; _port=${_port##*/}
+        _port=$(nft_normalize_port "$_port") || continue
+        read -r _profile < "$_file" || continue
+        _active=false
+        systemctl is-active "$(zapret2_instance_unit "$_port")" &>/dev/null && _active=true
+        if [ "$_format" = --json ]; then
+            printf '%s{"port":%s,"profile":"%s","service_active":%s}' "$_sep" "$_port" "$(json_escape "$_profile")" "$_active"
+            _sep=,
+        else
+            printf '  :%s  %s  %s\n' "$_port" "$_profile" "$([ "$_active" = true ] && echo работает || echo остановлен)"
+        fi
+    done
+    if [ "$_format" = --json ]; then printf ']\n'; fi
+}
+
+zapret2_instance_start() (
+    local _port="$1" _dir="$2" _profile _queue _unit
+    zapret2_check_ports "$_port" "$_port" || return 1
+    _unit=$(zapret2_instance_unit "$_port")
+    if systemctl is-active "$_unit" &>/dev/null; then
+        systemctl enable "$_unit" >/dev/null
+        return
+    fi
+    if [ ! -x "$ZAPRET2_BIN" ]; then
+        zapret2_download_bundle || return 1
+    fi
+    read -r _profile < "$_dir/profile" || return 1
+    if [ ! -f "$_dir/queue" ]; then
+        _queue=$(zapret2_instance_queue) || return 1
+        printf '%s\n' "$_queue" > "$_dir/queue" || return 1
+    else
+        read -r _queue < "$_dir/queue" || return 1
+    fi
+    if zapret2_range_in_use "$_queue" 16; then
+        log_error "Диапазон NFQUEUE экземпляра :$_port занят (начиная с $_queue)"
+        return 1
+    fi
+    zapret2_apply_sysctl || return 1
+    local ZAPRET2_HOOK="$ZAPRET2_HOOK"
+    if [ "$ZAPRET2_HOOK" = auto ] && web_is_enabled && web_layout_is_split &&
+        [ "$_port" = "$(web_public_port)" ]; then
+        ZAPRET2_HOOK=host
+    fi
+    local ZAPRET2_PORT="$_port" ZAPRET2_EXTRA_PORTS="" ZAPRET2_PROFILE="$_profile"
+    local ZAPRET2_QNUM="$_queue" ZAPRET2_SERVICE="$_unit" ZAPRET2_NFT_TABLE="MTProtoL_$_port"
+    local ZAPRET2_ETC_DIR="$_dir" ZAPRET2_CONF="$_dir/mtproto.conf" ZAPRET2_START_SCRIPT="$_dir/start.sh"
+    local ZAPRET2_DEBUG_LOG="$_dir/nfqws2.log" ZAPRET2_LUA="$_dir/mtproto.lua" ZAPRET2_ADDITIONAL=true
+    zapret2_write_lua && zapret2_write_conf && zapret2_write_service || return 1
+    if zapret2_apply_nft && systemctl start "$_unit" && systemctl enable "$_unit" >/dev/null; then
+        sleep 1
+        if systemctl is-active "$_unit" &>/dev/null; then
+            log_success "Экземпляр Zapret2 :$_port запущен ($_profile)"
+            return 0
+        fi
+    fi
+    zapret2_instance_stop "$_port" || true
+    log_error "Экземпляр Zapret2 :$_port не запустился"
+    return 1
+)
+
+zapret2_instance_stop() {
+    local _port="$1" _unit
+    _unit=$(zapret2_instance_unit "$_port")
+    if [ -f "${ZAPRET2_UNIT_DIR:-/etc/systemd/system}/$_unit" ]; then systemctl stop "$_unit" || return 1; fi
+    if systemctl is-enabled "$_unit" &>/dev/null; then systemctl disable "$_unit" >/dev/null || return 1; fi
+    if nft list table ip "MTProtoL_$_port" &>/dev/null; then nft delete table ip "MTProtoL_$_port" || return 1; fi
+}
+
+zapret2_instance_remove() {
+    local _port="$1" _dir="$2"
+    zapret2_instance_stop "$_port" || return 1
+    rm -f -- "${ZAPRET2_UNIT_DIR:-/etc/systemd/system}/$(zapret2_instance_unit "$_port")" || return 1
+    systemctl daemon-reload || return 1
+    rm -rf -- "$_dir" || return 1
+    if ! zapret2_have_instances && [ "${ZAPRET2_APPLIED:-false}" != true ]; then
+        zapret2_remove_sysctl
+        if ! nft_limiter_in_effect; then remove_bridge_watch_service; fi
+    fi
+}
+
+zapret2_instance_command() {
+    case "${1:-}" in
+        status) zapret2_instance_status "${2:-}" ;;
+        add|start|stop|remove) nft_with_port_lock _zapret2_instance_command "$@" ;;
+        *) log_error "Использование: nft zapret2-instance add PORT PROFILE | start/stop/remove PORT | status [--json]"; return 1 ;;
+    esac
+}
+
+_zapret2_instance_command() {
+    local _action="$1" _port _dir _profile="${3:-}"
+    _port=$(nft_normalize_port "${2:-}") || { log_error "Укажите TCP-порт от 1 до 65535"; return 1; }
+    _dir="$(zapret2_instances_dir)/$_port"
+    if [ "$_action" = add ]; then
+        [ "$#" -eq 3 ] || { log_error "Использование: nft zapret2-instance add PORT PROFILE"; return 1; }
+        case "$_profile" in v1|v2|v3|v3.1|v4|v5) ;; *) log_error "Недопустимый профиль Zapret2: $_profile"; return 1 ;; esac
+        [ ! -f "$_dir/profile" ] || { log_error "Экземпляр Zapret2 :$_port уже существует"; return 1; }
+        zapret2_check_ports "$_port" "$_port" || return 1
+        mkdir -p "$_dir" || return 1
+        printf '%s\n' "$_profile" > "$_dir/profile" || return 1
+        log_success "Добавлен экземпляр Zapret2 :$_port ($_profile)"
+        return 0
+    fi
+    [ "$#" -eq 2 ] || { log_error "Использование: nft zapret2-instance $_action PORT"; return 1; }
+    [ -f "$_dir/profile" ] || { log_error "Экземпляр Zapret2 :$_port не найден"; return 1; }
+    case "$_action" in
+        start) zapret2_instance_start "$_port" "$_dir" ;;
+        stop) zapret2_instance_stop "$_port" ;;
+        remove) zapret2_instance_remove "$_port" "$_dir" ;;
+    esac
+}
+
 # ── Полная очистка zapret2 при удалении MTProxyL ──────────────
 zapret2_full_cleanup() {
-    if [ "${ZAPRET2_APPLIED:-false}" = "true" ] || systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null; then
+    local _file _dir _port
+    for _file in "$(zapret2_instances_dir)"/*/profile; do
+        [ -f "$_file" ] || continue
+        _dir=${_file%/profile}; _port=${_dir##*/}
+        zapret2_instance_remove "$_port" "$_dir" || return 1
+    done
+    if [ "${ZAPRET2_APPLIED:-false}" = "true" ] || [ -d "$ZAPRET2_DIR" ] || systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null; then
         systemctl stop "$ZAPRET2_SERVICE" 2>/dev/null || true
         systemctl disable "$ZAPRET2_SERVICE" 2>/dev/null || true
         rm -f "/etc/systemd/system/${ZAPRET2_SERVICE}"

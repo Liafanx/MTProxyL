@@ -13,10 +13,47 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
   const { profile, v2_win, v2_len, v2_release_at, ios, ios_mss, v2_ios, v2_ios_mss, v3_hold, v3_total, v3_chop } = status;
   const v3Ready = Boolean(v3_hold && v3_total && v3_chop);
 
+  const [instancePort, setInstancePort] = useState('');
+  const [instanceProfile, setInstanceProfile] = useState<NonNullable<Status['profile']>>('v3.1');
+  const port = Number(instancePort);
+  const validPort = /^[0-9]{1,5}$/.test(instancePort) && port > 0 && port <= 65535;
+
   return (
     <Card>
       <CardHeader><CardTitle>Профили Zapret2</CardTitle></CardHeader>
       <CardContent className="space-y-5">
+        {status.instances && (
+          <section aria-label="Дополнительные экземпляры Zapret2" className="space-y-2 border-b border-border pb-4">
+            <h3 className="text-sm font-medium">Дополнительные экземпляры</h3>
+            {status.instances.map((instance) => (
+              <div key={instance.port} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="mr-auto">:{instance.port} · {instance.profile} · {instance.service_active ? 'работает' : 'остановлен'}</span>
+                <Button variant="outline" disabled={busy} onClick={() => void onChange({
+                  action: instance.service_active ? 'instance-stop' : 'instance-start', port: instance.port,
+                })}>{instance.service_active ? 'Остановить' : 'Запустить'}</Button>
+                <Button variant="danger" disabled={busy}
+                  onClick={() => void onChange({ action: 'instance-remove', port: instance.port })}>Удалить</Button>
+              </div>
+            ))}
+            <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              if (validPort) void onChange({ action: 'instance-add', port, profile: instanceProfile })
+                .then((saved) => { if (saved) setInstancePort(''); });
+            }}>
+              <label className="grid gap-1 text-sm">
+                Публичный TCP-порт
+                <Input inputMode="numeric" value={instancePort} onChange={(event) => setInstancePort(event.target.value)} />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Профиль
+                <Select aria-label="Профиль" value={instanceProfile} onChange={(event) => setInstanceProfile(event.target.value as NonNullable<Status['profile']>)}>
+                  {(['v1', 'v2', 'v3', 'v3.1', 'v4', 'v5'] as const).map((value) => <option key={value}>{value}</option>)}
+                </Select>
+              </label>
+              <Button type="submit" disabled={busy || !validPort}>Добавить</Button>
+            </form>
+          </section>
+        )}
         {profile && v2_win && v2_len && v2_release_at && (ios || (typeof v2_ios === 'boolean' && v2_ios_mss)) ? (
           <>
             <div className="space-y-2">

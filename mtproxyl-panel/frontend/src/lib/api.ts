@@ -1039,13 +1039,15 @@ export interface NftParam {
 }
 
 export interface NftStatus {
-  nft: { enabled: boolean; mode: string; service_active: boolean };
+  nft: { enabled: boolean; mode: string; service_active: boolean; port?: number; rules_active?: boolean };
   ios_fix_v1: { enabled: boolean };
   ios_fix_v2: { enabled: boolean };
   zapret2: {
     applied: boolean;
     service_active: boolean;
     profile?: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5';
+    port?: number;
+    instances?: { port: number; profile: string; service_active: boolean }[];
     v2_win?: string;
     v2_len?: string;
     v2_release_at?: string;
@@ -1158,6 +1160,8 @@ export type Zapret2Change =
   | { action: 'v4'; win: number; ack_win: number; len: number; release_at: number; in_bytes: number; out_bytes: number; total_min: number; total_max: number }
   | { action: 'v5'; burst: number; burst_window: number; window: number; idle_reset_mid: number; burst_mid: number; idle_reset: number; sh_chop: number; sh_limit: number; other_fragment: 'on' | 'off'; in_bytes: number; out_bytes: number }
   | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5' }
+  | { action: 'instance-add'; port: number; profile: NonNullable<NftStatus['zapret2']['profile']> }
+  | { action: 'instance-start' | 'instance-stop' | 'instance-remove'; port: number }
   | { action: 'settings'; win: number; len: number; release_at: number }
   | { action: 'ios'; ios: NonNullable<NftStatus['zapret2']['ios']> | 'on' | 'off'; mss: number }
   | { action: 'v3'; hold: number; total: number; chop: number; other_fragment?: NftStatus['zapret2']['v3_other_fragment'] }

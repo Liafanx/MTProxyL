@@ -959,7 +959,7 @@ async function checkZapret2(page, width) {
     key: `ZAPRET2_V3_${direction}_BYTES`, value: '12288', validator: 'range:0:1048576',
     description: `Бюджет v3 ${direction === 'IN' ? 'клиент → сервер' : 'сервер → клиент'}, байт (0 — без потолка)`,
   }));
-  let zapret2 = { applied: true, service_active: true, profile: 'v1',
+  let zapret2 = { applied: true, service_active: true, profile: 'v1', port: 9443, instances: [],
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '2560', v3_chop: '92', v3_other_fragment: 'on',
     v31_hold: '500', v31_total: '2560', v31_seg: '1280', v31_chop: '0', v31_sh_limit: '2048',
@@ -977,7 +977,7 @@ async function checkZapret2(page, width) {
   await page.route('**/api/mtproxyl/status', (route) =>
     reply(route, { enabled: true, mode: width < 600 ? 'reanimator' : 'manager', operation }));
   await page.route('**/api/mtproxyl/nft', (route) => reply(route, {
-    nft: { enabled: false, mode: 'classic', service_active: false }, ios_fix_v1: { enabled: false },
+    nft: { enabled: true, mode: 'smart_dec2026', service_active: true, port: 443 }, ios_fix_v1: { enabled: false },
     ios_fix_v2: { enabled: false }, meko_opt: { applied: false }, params: budgetParams,
     zapret2: old ? { applied: true, service_active: true, profile: 'v2' } : zapret2,
   }));
@@ -1015,6 +1015,15 @@ async function checkZapret2(page, width) {
     }
     if (change.action === 'add') entries = ['192.0.2.0/24'];
     if (change.action === 'remove') entries = [];
+    if (change.action === 'instance-add') {
+      zapret2.instances.push({ port: change.port, profile: change.profile, service_active: false });
+    }
+    if (change.action === 'instance-start' || change.action === 'instance-stop') {
+      zapret2.instances.find((instance) => instance.port === change.port).service_active = change.action === 'instance-start';
+    }
+    if (change.action === 'instance-remove') {
+      zapret2.instances = zapret2.instances.filter((instance) => instance.port !== change.port);
+    }
     const name = `nft:zapret2:${change.action}`;
     operation = { phase: 'done', name };
     return reply(route, { phase: 'running', name }, 202);
@@ -1088,6 +1097,22 @@ async function checkZapret2(page, width) {
       other_fragment: 'off', nots: 'badseq', shortch: 0, in_bytes: 4096, out_bytes: 8192,
       fb: 1, fb_fail: 3, fb_stall: 5000, fb_grace: 2000, fb_fwin: 120000, fb_ttl: 1800,
       fb_burst: 3, fb_bwin: 7100, fb_win: 6100, fb_mid: 32000, fb_bmid: 2, fb_reset: 66000 },
+  ]);
+  const instances = page.getByRole('region', { name: 'Дополнительные экземпляры Zapret2' });
+  await instances.getByLabel('Публичный TCP-порт').fill('10443');
+  await instances.getByLabel('Профиль', { exact: true }).selectOption('v5');
+  await instances.getByRole('button', { name: 'Добавить' }).click();
+  await instances.getByRole('button', { name: 'Запустить' }).click();
+  await instances.getByText(':10443 · v5 · работает', { exact: true }).waitFor();
+  await instances.getByRole('button', { name: 'Остановить' }).click();
+  await instances.getByText(':10443 · v5 · остановлен', { exact: true }).waitFor();
+  await instances.getByRole('button', { name: 'Удалить' }).click();
+  await instances.getByText(':10443 · v5 · остановлен', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(changes.slice(-4), [
+    { action: 'instance-add', port: 10443, profile: 'v5' },
+    { action: 'instance-start', port: 10443 },
+    { action: 'instance-stop', port: 10443 },
+    { action: 'instance-remove', port: 10443 },
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v3.1 overflow ${width}`);
   await page.screenshot({ path: path.join(output, `zapret2-v31-${width}.png`), fullPage: true });

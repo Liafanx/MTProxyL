@@ -476,7 +476,7 @@ cli_main() {
             ;;
 
         nft)
-            load_settings; load_nft_settings
+            load_settings; load_detect_settings; load_nft_settings
             case "${1:-}" in
                 apply)    check_root; apply_nft_rules ;;
                 remove)   check_root; remove_nft_rules ;;
@@ -496,6 +496,7 @@ cli_main() {
                 zapret2)       check_root; load_nft_settings; zapret2_install ;;
                 zapret2-start) check_root; load_nft_settings; zapret2_start_existing ;;
                 zapret2-stop)  check_root; load_nft_settings; zapret2_stop ;;
+                zapret2-instance) check_root; zapret2_instance_command "${@:2}" ;;
                 zapret2-refresh)
                     check_root
                     # Старый updater вызывает эту команду из уже заменённого CLI.
@@ -531,6 +532,7 @@ cli_main() {
                     echo -e "    ${GREEN}nft apply${NC}        Применить правила"
                     echo -e "    ${GREEN}nft remove${NC}       Удалить правила"
                     echo -e "    ${GREEN}nft smart-dec2026${NC} Smart Limiter December 2026 (чистый nftables, нормально работает только с WEB)"
+                    echo -e "    ${GREEN}nft zapret2-instance${NC} add PORT PROFILE | start/stop/remove PORT | status [--json]"
                     echo -e "    ${GREEN}nft smart${NC}        Smart By-MEKO (устаревший)"
                     echo -e "    ${GREEN}nft preset${NC} X     Режим лимитера (smart_dec2026/classic/smart)"
                     echo -e "    ${GREEN}nft service${NC}      Установить службу"

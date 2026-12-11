@@ -9,6 +9,7 @@ import (
 )
 
 type Zapret2Change struct {
+	Port      int    `json:"port"`
 	ACKWin    int    `json:"ack_win"`
 	InBytes   int    `json:"in_bytes"`
 	OutBytes  int    `json:"out_bytes"`
@@ -61,6 +62,20 @@ func (z Zapret2Change) Validate() error {
 
 func (z Zapret2Change) args() ([]string, error) {
 	switch z.Action {
+	case "instance-add", "instance-start", "instance-stop", "instance-remove":
+		if z.Port < 1 || z.Port > 65535 {
+			return nil, fmt.Errorf("Укажите TCP-порт от 1 до 65535")
+		}
+		args := []string{"zapret2-instance", z.Action[len("instance-"):], strconv.Itoa(z.Port)}
+		if z.Action == "instance-add" {
+			switch z.Profile {
+			case "v1", "v2", "v3", "v3.1", "v4", "v5":
+				args = append(args, z.Profile)
+			default:
+				return nil, fmt.Errorf("Выберите профиль Zapret2")
+			}
+		}
+		return args, nil
 	case "profile":
 		switch z.Profile {
 		case "v1":

@@ -16,6 +16,7 @@ import { useMtproxylOperation } from '@/hooks/useMtproxyl';
 // Порядок групп повторяет порядок разделов страницы.
 const GROUPS: { title: string; prefixes: string[]; legacy?: boolean }[] = [
   { title: 'Zapret2', prefixes: ['ZAPRET2_'] },
+  { title: 'Порт SYN-лимитера', prefixes: ['NFT_PORT'] },
   { title: 'Smart Limiter December 2026', prefixes: ['NFT_DEC2026_'] },
   {
     title: 'Smart-режим (By-MEKO)',
@@ -38,32 +39,15 @@ function groupOf(key: string): string {
   return 'Прочее';
 }
 
-/**
- * Какой способ защиты работает прямо сейчас.
- *
- * Zapret2 и лимитер обрабатывают один и тот же трафик и друг другу мешают,
- * поэтому MTProxyL включает их взаимоисключающе: установка Zapret2 снимает
- * лимитер, а включение Smart останавливает Zapret2. Страница показывает это
- * как выбор одного из двух, а не как два независимых переключателя.
- */
-type Defense = 'zapret2' | 'smart_dec2026' | 'smart' | 'classic' | 'none';
+type LimiterMode = 'smart_dec2026' | 'smart' | 'classic' | 'none';
 
-function activeDefense(status: NftStatus): Defense {
-  if (status.zapret2.service_active) return 'zapret2';
-  if (status.nft.service_active || status.nft.enabled) {
+function activeLimiter(status: NftStatus): LimiterMode {
+  if (status.nft.rules_active || status.nft.service_active || status.nft.enabled) {
     if (status.nft.mode === 'smart_dec2026') return 'smart_dec2026';
     return status.nft.mode === 'smart' ? 'smart' : 'classic';
   }
   return 'none';
 }
-
-const DEFENSE_LABEL: Record<Defense, string> = {
-  zapret2: 'Zapret2',
-  smart_dec2026: 'Smart Limiter December 2026',
-  smart: 'Smart-режим (By-MEKO, устар.)',
-  classic: 'Classic-лимитер',
-  none: 'ничего',
-};
 
 export function NftPage() {
   const [status, setStatus] = useState<NftStatus | null>(null);
@@ -99,18 +83,11 @@ export function NftPage() {
     [edits, status],
   );
 
-  /**
-   * Что переприменять после сохранения — решают изменённые ключи.
-   *
-   * Раньше действие выбиралось по сохранённому NFT_MODE, и правка параметров
-   * zapret2 при NFT_MODE=smart запускала лимитер, а тот по своей же
-   * взаимоисключающей логике останавливал zapret2. Возвращает null, когда
-   * применять нечего: подсистема не установлена или сейчас не работает.
-   */
+  // Обновление настроек привязано к выбранной подсистеме.
   const applyActionFor = (keys: string[]): NftAction | null => {
     const zapret = keys.some((k) => k.startsWith('ZAPRET2_'));
     const limiter = keys.some((k) => !k.startsWith('ZAPRET2_'));
-    const current = status ? activeDefense(status) : 'none';
+    const current = status ? activeLimiter(status) : 'none';
     const dec2026Touched = keys.some((k) => k.startsWith('NFT_DEC2026_'));
     const limiterAction: NftAction =
       current === 'smart_dec2026'
@@ -120,16 +97,14 @@ export function NftPage() {
           : status?.nft.mode === 'smart'
             ? (current === 'smart' ? 'apply' : 'smart')
             : 'apply';
-    if (zapret && !limiter) return status?.zapret2.applied ? 'zapret2-start' : null;
+    if (zapret && !limiter) return status?.zapret2.service_active ? 'zapret2-start' : null;
     if (limiter && !zapret) return limiterAction;
-    // Задели обе стороны — переприменяем ту, что защищает сейчас: включать
-    // выключенную защиту молча, за компанию с сохранением, нельзя.
+    if (status?.zapret2.service_active && current !== 'none') return null;
     switch (current) {
-      case 'zapret2':       return 'zapret2-start';
       case 'smart_dec2026': return 'apply';
       case 'smart':         return 'apply';
       case 'classic':       return 'apply';
-      default:              return null;
+      default:              return status?.zapret2.service_active ? 'zapret2-start' : null;
     }
   };
 
@@ -152,7 +127,7 @@ export function NftPage() {
       } else if (thenApply) {
         setNotice(
           `Сохранено параметров: ${dirty.length}. Применять пока нечего: ` +
-          'подсистема этих параметров не установлена или остановлена.',
+          'Примените настройки нужной службы её кнопкой.',
         );
         await load();
       } else {
@@ -211,7 +186,7 @@ export function NftPage() {
     return out;
   }, [status]);
 
-  const active = status ? activeDefense(status) : 'none';
+  const active = status ? activeLimiter(status) : 'none';
 
   return (
     <div className="p-4 lg:p-6 space-y-4">
@@ -242,29 +217,14 @@ export function NftPage() {
                 <CardTitle>Состояние</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <div className="pb-2 mb-1 border-b border-border">
-                  <span className="text-text-secondary">Сейчас защищает: </span>
-                  <span className="text-text-primary font-medium">{DEFENSE_LABEL[active]}</span>
-                  {active === 'none' && (
-                    <p className="text-xs text-warning mt-1">
-                      Ни один способ не активен — сервер работает без защиты от SYN-флуда и DPI.
-                    </p>
-                  )}
-                  {(active === 'classic' || active === 'smart') && (
-                    <p className="text-xs text-text-secondary mt-1">
-                      Этот режим отнесён к устаревшим — Smart Limiter December 2026 или Zapret2
-                      обеспечивают более предсказуемую работу.
-                    </p>
-                  )}
-                </div>
                 <StateRow
-                  label="Zapret2"
-                  on={status.zapret2.applied}
+                  label={`Основной Zapret2${status.zapret2.port ? ` :${status.zapret2.port}` : ''}`}
+                  on={status.zapret2.service_active}
                   extra={status.zapret2.service_active ? 'служба активна' : 'служба не запущена'}
                 />
                 <StateRow
-                  label={`Лимитер (${status.nft.mode})`}
-                  on={status.nft.enabled}
+                  label={`Лимитер (${status.nft.mode})${status.nft.port ? ` :${status.nft.port}` : ''}`}
+                  on={active !== 'none'}
                   extra={status.nft.service_active ? 'служба активна' : 'служба не запущена'}
                 />
                 <StateRow label="Базовая сетевая оптимизация" on={status.meko_opt.applied} />
@@ -278,7 +238,7 @@ export function NftPage() {
             <DefenseCard
               title="Zapret2"
               subtitle="Серверная обработка TCP-рукопожатия и фрагментация ServerHello (по умолчанию профиль v3.1). Клиенту ставить ничего не нужно."
-              active={active === 'zapret2'}
+              active={status.zapret2.service_active}
               activeLabel="Работает"
               installed={status.zapret2.applied}
               running={running}
@@ -286,11 +246,6 @@ export function NftPage() {
                 status.zapret2.applied ? runAction('zapret2-start') : runAction('zapret2')
               }
               activateLabel={status.zapret2.applied ? 'Активировать Zapret2' : 'Установить и активировать Zapret2'}
-              note={
-                active === 'smart_dec2026' || active === 'smart' || active === 'classic'
-                  ? 'Сейчас работает лимитер — при активации Zapret2 он будет снят.'
-                  : undefined
-              }
               extra={
                 <>
                   {status.zapret2.applied && (
@@ -331,11 +286,6 @@ export function NftPage() {
               running={running}
               onActivate={() => runAction('smart-dec2026')}
               activateLabel="Активировать December 2026"
-              note={
-                active === 'zapret2'
-                  ? 'Сейчас работает Zapret2 — при активации Smart Limiter December 2026 он будет остановлен.'
-                  : undefined
-              }
               extra={
                 <>
                   {active === 'smart_dec2026' && (
@@ -350,7 +300,7 @@ export function NftPage() {
                   >
                     Сбросить к дефолту
                   </Button>
-                  {(status.nft.enabled || status.nft.service_active) && (
+                  {active !== 'none' && (
                     <Button
                       variant="danger"
                       disabled={running}
@@ -576,7 +526,6 @@ interface DefenseCardProps {
   onActivate: () => void;
   activateLabel: string;
   /** Что произойдёт со вторым способом защиты при активации этого. */
-  note?: string;
   extra?: React.ReactNode;
 }
 
@@ -596,7 +545,6 @@ function DefenseCard({
   running,
   onActivate,
   activateLabel,
-  note,
   extra,
 }: DefenseCardProps) {
   return (
@@ -617,7 +565,6 @@ function DefenseCard({
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-text-secondary">{subtitle}</p>
-        {note && !active && <p className="text-xs text-warning">{note}</p>}
         <div className="flex flex-wrap gap-2">
           <Button disabled={running || active} onClick={onActivate}>
             {active ? 'Уже активен' : activateLabel}

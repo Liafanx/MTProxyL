@@ -14,9 +14,7 @@ tui_nft_menu() {
         local _zapret_active="false"
         nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1 && _zapret_active="true"
 
-        if [ "$_zapret_active" != "true" ] || nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
-            echo -e "  ${BOLD}NFT лимитер:${NC} $(nft_status_line)"
-        fi
+        echo -e "  ${BOLD}NFT лимитер :$(nft_default_port):${NC} $(nft_status_line)"
 
         if [ "${IOS_FIX_ENABLED:-false}" = "true" ]; then
             echo -e "  ${BOLD}iOS фикс v1:${NC} $(ios_fix_status_line)"
@@ -115,15 +113,10 @@ tui_nft_menu() {
             _counter_label="Счётчик правил SYN limiter"
         fi
         echo -e "  ${CYAN}[7]${NC}  ${_counter_label}"
-        # Флаг нужен и при разборе выбора: иначе скрытые пункты всё равно
-        # срабатывают, если ввести их номер руками.
-        local _limiter_items="false"
-        if [ "$_zapret_active" != "true" ] || nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
-            _limiter_items="true"
-            echo -e "  ${GREEN}[8]${NC}  Установить службу автозапуска"
-            echo -e "  ${RED}[9]${NC}  Удалить службу"
-            echo -e "  ${CYAN}[10]${NC} Добавить порт для текущих правил"
-        fi
+        echo -e "  ${GREEN}[8]${NC}  Установить службу автозапуска"
+        echo -e "  ${RED}[9]${NC}  Удалить службу"
+        echo -e "  ${CYAN}[10]${NC} Добавить порт для текущих правил"
+        echo -e "  ${CYAN}[13]${NC} Порт SYN-лимитера    [:$(nft_default_port)]"
         echo ""
         tui_section "Система и совместимость"
         echo -e "  ${CYAN}[11]${NC} Базовая сетевая оптимизация ${DIM}(BBR, очереди, keepalive)${NC}"
@@ -135,11 +128,17 @@ tui_nft_menu() {
 
          case "$choice" in
             2) tui_zapret2_menu ;;
+            13)
+                local _port
+                read_line _port "  TCP-порт SYN-лимитера (пусто = авто): "
+                if nft_set_param NFT_PORT "$_port" && nft_limiter_in_effect; then
+                    if [ "$NFT_ENABLED" = true ]; then install_nft_service; else apply_nft_rules; fi
+                fi
+                press_any_key ;;
             1)
-                if ! offer_disable_zapret2 "Smart Limiter December 2026"; then press_any_key; continue; fi
                 enable_smart_dec2026_mode; press_any_key ;;
             3)
-                if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
+                if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 if [ -z "${PROXY_PORT:-}" ]; then
                     log_error "Порт прокси не задан — запустите прокси"
                     press_any_key; continue
@@ -149,14 +148,12 @@ tui_nft_menu() {
             4)
                 remove_nft_rules || true; press_any_key ;;
             5)
-                if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
                 tui_nft_presets ;;
             6)
-                if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
                 tui_nft_settings ;;
             7) show_nft_drop_counter || true ;;
             8)
-                if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
+                if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 if [ -z "${PROXY_PORT:-}" ]; then
                     log_error "Порт прокси не задан — запустите прокси"
                     press_any_key; continue
@@ -164,17 +161,9 @@ tui_nft_menu() {
                 install_nft_service || true
                 press_any_key ;;
             9)
-                if [ "$_limiter_items" != "true" ]; then
-                    log_error "Пункт недоступен: SYN limiter не активен"
-                    press_any_key; continue
-                fi
                 remove_nft_service || true; press_any_key ;;
             10)
-                if [ "$_limiter_items" != "true" ]; then
-                    log_error "Пункт недоступен: SYN limiter не активен"
-                    press_any_key; continue
-                fi
-                if ! offer_disable_zapret2 "SYN limiter"; then press_any_key; continue; fi
+                if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 tui_nft_extra_menu ;;
             11) tui_meko_opt_menu ;;
             12) tui_nft_legacy_menu ;;
@@ -1006,7 +995,6 @@ tui_nft_legacy_menu() {
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1)
-                if ! offer_disable_zapret2 "Smart By-MEKO"; then press_any_key; continue; fi
                 enable_smart_mode; press_any_key ;;
             2) tui_nft_smart_settings_menu ;;
             3) tui_ios1_menu ;;
@@ -1810,6 +1798,33 @@ tui_zapret2_reset_defaults() {
     fi
 }
 
+tui_zapret2_instances() {
+    local _choice _port _profile _answer
+    while true; do
+        clear_screen
+        draw_header "ЭКЗЕМПЛЯРЫ ZAPRET2"
+        zapret2_instance_status
+        echo "  [1] Добавить   [2] Запустить   [3] Остановить   [4] Удалить   [0] Назад"
+        _choice=$(read_choice "выбор" "0")
+        case "$_choice" in
+            0) return ;;
+            1|2|3|4) read_line _port "  Публичный TCP-порт: " ;;
+            *) continue ;;
+        esac
+        case "$_choice" in
+            1)
+                read_line _profile "  Профиль v1/v2/v3/v3.1/v4/v5 [v3.1]: "
+                zapret2_instance_command add "$_port" "${_profile:-v3.1}" ;;
+            2) zapret2_instance_command start "$_port" ;;
+            3) zapret2_instance_command stop "$_port" ;;
+            4)
+                read_line _answer "  Удалить экземпляр :${_port}? [y/N]: "
+                [[ "$_answer" != [yY] ]] || zapret2_instance_command remove "$_port" ;;
+        esac
+        press_any_key
+    done
+}
+
 tui_zapret2_menu() {
     while true; do
         local _current_ios="$ZAPRET2_IOS" _current_mss="$ZAPRET2_IOS_MSS"
@@ -1871,6 +1886,7 @@ tui_zapret2_menu() {
 
         echo -e "  ${DIM}── Служба ───────────────────────────────────────${NC}"
         echo -e "  ${GREEN}[6]${NC}  Установить / переустановить"
+        echo -e "  ${CYAN}[13]${NC} Дополнительные экземпляры по портам"
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
             echo -e "  ${CYAN}[7]${NC}  Перезапустить"
             if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
@@ -1919,6 +1935,7 @@ tui_zapret2_menu() {
             4) tui_zapret2_exclude_menu ;;
             5) tui_zapret2_settings ;;
             6) zapret2_install; press_any_key ;;
+            13) tui_zapret2_instances ;;
             7)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     zapret2_start_existing
@@ -2088,46 +2105,14 @@ tui_zapret2_settings() {
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1)
-                echo ""
-                echo -e "  ${DIM}По умолчанию берётся публичный порт активного транспорта ($(nft_default_port)).${NC}"
-                echo -e "  ${DIM}Пусто — вернуться к порту из конфига.${NC}"
-                local _mp; read_line _mp "  Основной порт [$(zapret2_main_port)]: "
-                if [ -z "$_mp" ]; then
-                    if [ -n "${ZAPRET2_PORT:-}" ]; then
-                        ZAPRET2_PORT=""; save_nft_settings
-                        log_success "Основной порт снова из конфига: $(nft_default_port)"
-                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
-                    fi
-                elif [[ "$_mp" =~ ^[0-9]+$ ]] && [ "$_mp" -ge 1 ] && [ "$_mp" -le 65535 ]; then
-                    ZAPRET2_PORT="$_mp"; save_nft_settings
-                    log_success "Основной порт = ${_mp}"
-                    log_info "Фильтр nfqws2: $(zapret2_filter_ports)"
-                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
-                else
-                    log_error "Порт — число 1..65535"
-                fi
+                local _mp
+                read_line _mp "  Основной порт [$(zapret2_main_port)] (пусто = авто): "
+                if nft_set_param ZAPRET2_PORT "$_mp" && zapret2_in_effect; then zapret2_update_config; fi
                 press_any_key ;;
             2)
-                echo ""
-                echo -e "  ${DIM}Основной порт ($(zapret2_main_port)) добавляется автоматически.${NC}"
-                echo -e "  ${DIM}Формат: 8443,9000-9100. Пусто — убрать дополнительные порты.${NC}"
-                local _ep; read_line _ep "  Доп. порты [${ZAPRET2_EXTRA_PORTS:-нет}]: "
-                if [ -z "$_ep" ]; then
-                    if [ -n "${ZAPRET2_EXTRA_PORTS:-}" ]; then
-                        ZAPRET2_EXTRA_PORTS=""
-                        save_nft_settings
-                        log_success "Дополнительные порты убраны"
-                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
-                    fi
-                elif zapret2_validate_extra_ports "$_ep"; then
-                    ZAPRET2_EXTRA_PORTS="${_ep// /}"
-                    save_nft_settings
-                    log_success "Доп. порты = ${ZAPRET2_EXTRA_PORTS}"
-                    log_info "Фильтр nfqws2: $(zapret2_filter_ports)"
-                    [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
-                else
-                    log_error "Некорректный список. Пример: 8443,9000-9100"
-                fi
+                local _ep
+                read_line _ep "  Доп. порты (8443,9000-9100 или пусто): "
+                if nft_set_param ZAPRET2_EXTRA_PORTS "$_ep" && zapret2_in_effect; then zapret2_update_config; fi
                 press_any_key ;;
             3)
                 echo ""
@@ -2213,7 +2198,8 @@ tui_zapret2_settings() {
             6)
                 local _v; read_line _v "  NFQUEUE [${ZAPRET2_QNUM}]: "
                 if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 0 ] && [ "$_v" -le 65535 ]; then
-                    ZAPRET2_QNUM="$_v"; save_nft_settings
+                    if ! ( ZAPRET2_QNUM=$((10#$_v)); zapret2_check_primary_queue ); then press_any_key; continue; fi
+                    ZAPRET2_QNUM=$((10#$_v)); save_nft_settings
                     log_success "NFQUEUE = ${_v}"
                     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 elif [ -n "$_v" ]; then log_error "Диапазон: 0..65535"; fi

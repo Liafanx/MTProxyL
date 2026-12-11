@@ -332,10 +332,16 @@ web_carrier_survives_zapret2() {
 }
 
 web_zapret2_hurts() {
-    if ! web_is_only_mode && web_layout_is_split; then return 1; fi
     web_carrier_survives_zapret2 && return 1
-    [ "${ZAPRET2_PROFILE:-}" != "v5" ] || return 1
-    zapret2_in_effect 2>/dev/null
+    local _port _file _profile _ports
+    _port=$(web_public_port)
+    if [ "${ZAPRET2_PROFILE:-}" != v5 ] && zapret2_in_effect 2>/dev/null; then
+        _ports=$(zapret2_public_ports)
+        if nft_overlapping_port "$_port" "$_ports" >/dev/null; then return 0; fi
+    fi
+    _file="$(zapret2_instances_dir)/$_port/profile"
+    [ -r "$_file" ] && read -r _profile < "$_file" && [ "$_profile" != v5 ] &&
+        zapret2_instance_active_or_enabled "$_port"
 }
 
 web_warn_zapret2() {
@@ -1309,12 +1315,12 @@ _web_restore_runtime() {
 
 _web_suspend_mtproto_fixes() {
     load_nft_settings 2>/dev/null || true
-    if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null; then
+    if [ -z "${NFT_PORT:-}" ] && nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null; then
         WEB_ONLY_PREV_NFT="true"
         systemctl disable --now "${NFT_SYSTEMD_UNIT}" >/dev/null 2>&1 || true
         remove_nft_rules >/dev/null 2>&1 || true
     fi
-    if zapret2_in_effect 2>/dev/null; then
+    if [ -z "${ZAPRET2_PORT:-}" ] && zapret2_in_effect 2>/dev/null; then
         WEB_ONLY_PREV_ZAPRET2="true"
         zapret2_stop >/dev/null 2>&1 || true
     fi
@@ -1325,9 +1331,15 @@ _web_resume_mtproto_fixes() {
     load_nft_settings 2>/dev/null || true
     # Ручной выбор в WEB-only важнее защиты, снятой при переходе в этот режим.
     if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null; then
-        WEB_ONLY_PREV_NFT="true"; WEB_ONLY_PREV_ZAPRET2="false"
+        WEB_ONLY_PREV_NFT="true"
+        if nft_overlapping_port "$(nft_limiter_ports)" "$(zapret2_public_ports)" >/dev/null; then
+            WEB_ONLY_PREV_ZAPRET2="false"
+        fi
     elif zapret2_is_running; then
-        WEB_ONLY_PREV_NFT="false"; WEB_ONLY_PREV_ZAPRET2="true"
+        WEB_ONLY_PREV_ZAPRET2="true"
+        if nft_overlapping_port "$(nft_limiter_ports)" "$(zapret2_public_ports)" >/dev/null; then
+            WEB_ONLY_PREV_NFT="false"
+        fi
     fi
     if [ "${WEB_ONLY_PREV_NFT:-false}" = "true" ]; then
         apply_nft_rules >/dev/null 2>&1 && install_nft_service >/dev/null 2>&1 || \

@@ -11,6 +11,10 @@ func TestZapret2ChangeArgs(t *testing.T) {
 		change Zapret2Change
 		want   []string
 	}{
+		{Zapret2Change{Action: "instance-add", Port: 9443, Profile: "v5"}, []string{"zapret2-instance", "add", "9443", "v5"}},
+		{Zapret2Change{Action: "instance-start", Port: 9443}, []string{"zapret2-instance", "start", "9443"}},
+		{Zapret2Change{Action: "instance-stop", Port: 9443}, []string{"zapret2-instance", "stop", "9443"}},
+		{Zapret2Change{Action: "instance-remove", Port: 9443}, []string{"zapret2-instance", "remove", "9443"}},
 		{Zapret2Change{Action: "profile", Profile: "v2"}, []string{"zapret2-v2", "on"}},
 		{Zapret2Change{Action: "profile", Profile: "v1"}, []string{"zapret2-v2", "off"}},
 		{Zapret2Change{Action: "settings", Win: 768, Len: 256, ReleaseAt: 1400}, []string{"zapret2-v2", "set", "768", "256", "1400"}},

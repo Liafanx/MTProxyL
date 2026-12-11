@@ -20,6 +20,7 @@ NFT_BURST="1"
 NFT_METER_TIMEOUT="60s"
 NFT_TABLE="mtproxyl_limit"
 NFT_SERVER_IP=""
+NFT_PORT=""
 NFT_OTHER_ACTION="icmp-host-unreachable"
 
 # Базовая сетевая оптимизация
@@ -338,6 +339,7 @@ NFT_BURST='${NFT_BURST}'
 NFT_METER_TIMEOUT='${NFT_METER_TIMEOUT}'
 NFT_TABLE='${NFT_TABLE}'
 NFT_SERVER_IP='${NFT_SERVER_IP}'
+NFT_PORT='${NFT_PORT}'
 NFT_REJECT_MODE='${NFT_REJECT_MODE}'
 NFT_IOS_RATE='${NFT_IOS_RATE}'
 NFT_IOS_BURST='${NFT_IOS_BURST}'
@@ -563,7 +565,7 @@ load_nft_settings() {
             local _key="${BASH_REMATCH[1]}" _val="${BASH_REMATCH[2]}"
             case "$_key" in
                 NFT_ENABLED|NFT_MODE|NFT_RATE|NFT_BURST|NFT_METER_TIMEOUT|\
-                NFT_TABLE|NFT_SERVER_IP|\
+                NFT_TABLE|NFT_SERVER_IP|NFT_PORT|\
                 NFT_REJECT_MODE|NFT_IOS_RATE|NFT_IOS_BURST|\
                 NFT_OTHER_RATE|NFT_OTHER_BURST|\
                 NFT_IOS_LIMIT_ENABLED|NFT_OTHER_LIMIT_ENABLED|NFT_IOS_DETECT|\
@@ -844,8 +846,93 @@ prompt_apply_nft_rules() {
 }
 
 # В WEB-only защищаем публичный frontend, а не резервный порт MTProto.
-nft_default_port() {
+nft_transport_port() {
     if web_is_only_mode 2>/dev/null; then web_public_port; else echo "${PROXY_PORT:-443}"; fi
+}
+
+nft_default_port() {
+    nft_normalize_port "${NFT_PORT:-}" || nft_transport_port
+}
+
+# Блокировка общая для SYN-лимитера и всех экземпляров Zapret2.
+nft_with_port_lock() {
+    if [ -n "${_nft_port_lock_fd:-}" ]; then
+        "$@"
+        return
+    fi
+    local _nft_port_lock_fd _result=0
+    mkdir -p "$INSTALL_DIR" || return 1
+    exec {_nft_port_lock_fd}>"$INSTALL_DIR/.nft-ports.lock" || return 1
+    if flock "$_nft_port_lock_fd"; then
+        "$@" || _result=$?
+    else
+        _result=1
+    fi
+    exec {_nft_port_lock_fd}>&-
+    return "$_result"
+}
+
+nft_normalize_port() {
+    [[ "$1" =~ ^[0-9]{1,5}$ ]] || return 1
+    local _port=$((10#$1))
+    [ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || return 1
+    printf '%s\n' "$_port"
+}
+
+nft_overlapping_port() {
+    local -a _left _right
+    local _a _b _lo _hi _from _to
+    IFS=, read -r -a _left <<< "${1// /}"
+    IFS=, read -r -a _right <<< "${2// /}"
+    for _a in "${_left[@]}"; do
+        _lo=$(nft_normalize_port "${_a%-*}") && _hi=$(nft_normalize_port "${_a#*-}") || continue
+        for _b in "${_right[@]}"; do
+            _from=$(nft_normalize_port "${_b%-*}") && _to=$(nft_normalize_port "${_b#*-}") || continue
+            [ "$_lo" -le "$_to" ] && [ "$_from" -le "$_hi" ] || continue
+            if [ "$_lo" -lt "$_from" ]; then echo "$_from"; else echo "$_lo"; fi
+            return 0
+        done
+    done
+    return 1
+}
+
+nft_limiter_ports() {
+    local _ports _i
+    _ports=$(nft_default_port)
+    for ((_i=1; _i<=NFT_EXTRA_COUNT; _i++)); do
+        [ -z "${NFT_EXTRA_PORT[$_i]:-}" ] || _ports+=",${NFT_EXTRA_PORT[$_i]}"
+    done
+    if [ "${IOS2_FIX_ENABLED:-false}" = true ]; then
+        _ports+=",${IOS2_EXTERNAL_PORT}"
+    fi
+    printf '%s\n' "$_ports"
+}
+
+nft_saved_ports() {
+    [ -r "$1" ] && sed -n 's/^# MTPROXYL_TCP_PORTS=//p' "$1" | head -n 1
+}
+
+nft_check_limiter_ports() {
+    local _ports _used _overlap _file _port
+    _ports=$(nft_limiter_ports)
+    if zapret2_in_effect || nft list table ip "$ZAPRET2_NFT_TABLE" &>/dev/null; then
+        _used=$(zapret2_public_ports)
+        _used+=",$(nft_saved_ports "$ZAPRET2_START_SCRIPT" || true)"
+        if _overlap=$(nft_overlapping_port "$_ports" "$_used"); then
+            log_error "TCP-порт $_overlap уже занят основным экземпляром Zapret2"
+            return 1
+        fi
+    fi
+    for _file in "$(zapret2_instances_dir)"/*/profile; do
+        [ -f "$_file" ] || continue
+        _port=${_file%/profile}; _port=${_port##*/}
+        zapret2_instance_active_or_enabled "$_port" || continue
+        if _overlap=$(nft_overlapping_port "$_ports" "$_port"); then
+            log_error "TCP-порт $_overlap уже занят экземпляром Zapret2 :$_port"
+            return 1
+        fi
+    done
+    return 0
 }
 
 # ── Генерация NFT скрипта ─────────────────────────────────────
@@ -882,6 +969,7 @@ generate_nft_script() {
     # Заголовок
     cat > "$NFT_SCRIPT_FILE" << NFTEOF
 #!/bin/sh
+# MTPROXYL_TCP_PORTS=$(nft_limiter_ports)
 set -eu
 TABLE="${_table}"
 IOS2_TABLE="${_ios2_table}"
@@ -898,12 +986,25 @@ NFTEOF
         _ip_match='${SERVER_SET:+ip daddr $SERVER_SET }'
     fi
 
-    if [ "$NFT_MODE" = "smart_dec2026" ]; then
+    local -a _limiter_chains=(input)
+    if [ "$NFT_MODE" = smart_dec2026 ]; then
         _generate_smart_dec2026_rules "$_ip_match" "$_port"
-    elif [ "$NFT_MODE" = "smart" ]; then
-        _generate_smart_rules "$_ip_match" "$_port" "$_timeout"
     else
-        _generate_classic_rules "$_ip_match" "$_port" "$_timeout"
+        if [ "${DETECTED_NETWORK_MODE:-host}" = bridge ] || [ "${NFT_HOOK:-input}" = forward ]; then
+            _limiter_chains+=(forward)
+            cat >> "$NFT_SCRIPT_FILE" << 'FORWARDEOF'
+nft "add chain inet $TABLE forward { type filter hook forward priority 0; policy accept; }"
+FORWARDEOF
+        fi
+        local _chain _match
+        for _chain in "${_limiter_chains[@]}"; do
+            _match=$(nft_limiter_match "$_chain" "$_ip_match" "$_port")
+            if [ "$NFT_MODE" = smart ]; then
+                _generate_smart_rules "$_chain" "$_match" "$_timeout"
+            else
+                _generate_classic_rules "$_chain" "$_match" "$_timeout"
+            fi
+        done
     fi
 
     # Доп. правила (работают во всех режимах)
@@ -941,9 +1042,14 @@ NFTEOF
             esac
         fi
 
-        cat >> "$NFT_SCRIPT_FILE" << EXTRAEOF
-nft "add rule inet \$TABLE input ${_extra_ip_match}tcp dport ${_eport} tcp flags & (syn | ack) == syn meter mtproxyl_syn_extra_${_i} { ip saddr timeout ${_timeout} limit rate over ${_erate} burst ${_eburst} packets } counter ${_extra_action} comment \\"mtproxyl_extra_${_i}\\""
+        for _chain in "${_limiter_chains[@]}"; do
+            _match=$(nft_limiter_match "$_chain" "$_extra_ip_match" "$_eport")
+            local _meter_suffix=""
+            [ "$_chain" != forward ] || _meter_suffix=_forward
+            cat >> "$NFT_SCRIPT_FILE" << EXTRAEOF
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn meter mtproxyl_syn_extra_${_i}${_meter_suffix} { ip saddr timeout ${_timeout} limit rate over ${_erate} burst ${_eburst} packets } counter ${_extra_action} comment \\"mtproxyl_extra_${_i}\\""
 EXTRAEOF
+        done
     done
 
     # iOS Fix v2 (только в classic режиме, smart не нуждается)
@@ -976,20 +1082,31 @@ TAILEOF
     chmod +x "$NFT_SCRIPT_FILE"
 }
 
+nft_limiter_match() {
+    local _chain="$1" _ip_match="$2" _port="$3"
+    if [ "$_chain" = forward ]; then
+        printf '%smeta l4proto tcp ct status dnat ct direction original ct original proto-dst %s' "${_ip_match/ip daddr/ct original ip daddr}" "$_port"
+    else
+        printf '%stcp dport %s' "$_ip_match" "$_port"
+    fi
+}
+
 # ── Генерация Classic правил ──────────────────────────────────
 _generate_classic_rules() {
-    local _ip_match="$1" _port="$2" _timeout="$3"
+    local _chain="$1" _match="$2" _timeout="$3" _meter_suffix=""
+    [ "$_chain" != forward ] || _meter_suffix=_forward
     local _rate="${NFT_RATE:-1/second}"
     local _burst="${NFT_BURST:-1}"
 
     cat >> "$NFT_SCRIPT_FILE" << CLASSICEOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn meter mtproxyl_syn_main { ip saddr timeout ${_timeout} limit rate over ${_rate} burst ${_burst} packets } counter drop comment \\"mtproxyl_main\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn meter mtproxyl_syn_main${_meter_suffix} { ip saddr timeout ${_timeout} limit rate over ${_rate} burst ${_burst} packets } counter drop comment \\"mtproxyl_main\\""
 CLASSICEOF
 }
 
 # ── Генерация Smart правил (By-MEKO) ─────────────────────────
 _generate_smart_rules() {
-    local _ip_match="$1" _port="$2" _timeout="$3"
+    local _chain="$1" _match="$2" _timeout="$3" _meter_suffix=""
+    [ "$_chain" != forward ] || _meter_suffix=_forward
     local _ios_rate="${NFT_IOS_RATE:-15/second}"
     local _ios_burst="${NFT_IOS_BURST:-30}"
     local _other_rate="${NFT_OTHER_RATE:-54/minute}"
@@ -1007,15 +1124,15 @@ _generate_smart_rules() {
 
     if [ "$_ios_limit" = "true" ]; then
         cat >> "$NFT_SCRIPT_FILE" << SMART1EOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn ${_ios_match} meter mtproxyl_ios { ip saddr timeout ${_timeout} limit rate ${_ios_rate} burst ${_ios_burst} packets } counter accept comment \\"mtproxyl_smart_ios_accept\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn ${_ios_match} meter mtproxyl_ios${_meter_suffix} { ip saddr timeout ${_timeout} limit rate ${_ios_rate} burst ${_ios_burst} packets } counter accept comment \\"mtproxyl_smart_ios_accept\\""
 SMART1EOF
 
         cat >> "$NFT_SCRIPT_FILE" << SMART2EOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn ${_ios_match} counter reject with tcp reset comment \\"mtproxyl_smart_ios_reject\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn ${_ios_match} counter reject with tcp reset comment \\"mtproxyl_smart_ios_reject\\""
 SMART2EOF
     else
         cat >> "$NFT_SCRIPT_FILE" << SMART1NOLIMEOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn ${_ios_match} counter accept comment \\"mtproxyl_smart_ios_accept\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn ${_ios_match} counter accept comment \\"mtproxyl_smart_ios_accept\\""
 SMART1NOLIMEOF
     fi
 
@@ -1031,15 +1148,15 @@ SMART1NOLIMEOF
 
     if [ "$_other_limit" = "true" ]; then
         cat >> "$NFT_SCRIPT_FILE" << SMART3EOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn meter mtproxyl_other { ip saddr timeout ${_timeout} limit rate ${_other_rate} burst ${_other_burst} packets } counter accept comment \\"mtproxyl_smart_other_accept\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn meter mtproxyl_other${_meter_suffix} { ip saddr timeout ${_timeout} limit rate ${_other_rate} burst ${_other_burst} packets } counter accept comment \\"mtproxyl_smart_other_accept\\""
 SMART3EOF
 
         cat >> "$NFT_SCRIPT_FILE" << SMART4EOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn counter ${_other_action_cmd} comment \\"mtproxyl_smart_other_reject\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn counter ${_other_action_cmd} comment \\"mtproxyl_smart_other_reject\\""
 SMART4EOF
     else
         cat >> "$NFT_SCRIPT_FILE" << SMART3NOLIMEOF
-nft "add rule inet \$TABLE input ${_ip_match}tcp dport ${_port} tcp flags & (syn | ack) == syn counter accept comment \\"mtproxyl_smart_other_accept\\""
+nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn counter accept comment \\"mtproxyl_smart_other_accept\\""
 SMART3NOLIMEOF
     fi
 }
@@ -1313,19 +1430,17 @@ ensure_nftables_installed() {
     log_success "nftables установлен"
 }
 
-apply_nft_rules() {
-    if zapret2_in_effect 2>/dev/null; then
-        log_error "Zapret2 активен — вместе с ним SYN-лимитер не работает"
-        log_info "Сначала уберите zapret2: меню NFT → Zapret2 → удалить"
-        return 1
-    fi
+apply_nft_rules() { nft_with_port_lock _apply_nft_rules; }
+
+_apply_nft_rules() {
+    nft_check_limiter_ports || return 1
     ensure_nftables_installed || return 1
 
     # Сначала прогон в пустом сетевом пространстве: скрипт снимает таблицу
     # целиком, и правило с ошибкой оставило бы сервер без рабочих.
     local _new _err _line
     _new=$(_mktemp "$(dirname "$NFT_SCRIPT_FILE")") || return 1
-    NFT_SCRIPT_FILE="$_new" generate_nft_script
+    NFT_SCRIPT_FILE="$_new" generate_nft_script || { rm -f -- "$_new"; return 1; }
     if unshare -n true 2>/dev/null; then
         if ! _err=$(unshare -n /bin/sh "$_new" 2>&1 >/dev/null); then
             rm -f "$_new"
@@ -1341,39 +1456,20 @@ apply_nft_rules() {
             return 1
         fi
     fi
-    chmod 755 "$_new" && mv -f "$_new" "$NFT_SCRIPT_FILE" || { rm -f "$_new"; return 1; }
-    if /bin/sh "$NFT_SCRIPT_FILE"; then
+    if chmod 755 "$_new" && /bin/sh "$_new" && mv -f "$_new" "$NFT_SCRIPT_FILE"; then
         log_success "NFT правила применены (режим: ${NFT_MODE})"
     else
+        rm -f -- "$_new"
+        if [ -x "$NFT_SCRIPT_FILE" ]; then /bin/sh "$NFT_SCRIPT_FILE" >/dev/null 2>&1 || true; fi
         log_error "Не удалось применить NFT правила"
         return 1
     fi
 }
 
-# Лимитер и zapret2 фильтруют один и тот же трафик — работает только один.
+# Учитываем рабочие правила и автозапуск лимитера.
 nft_limiter_in_effect() {
     [ "${NFT_ENABLED:-false}" = "true" ] && return 0
     nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null
-}
-
-# Уступаем zapret2: правила и служба снимаются, флаг гасим — иначе после
-# перезагрузки лимитер возвращался и работал вместе с zapret2.
-nft_limiter_yield() {
-    nft_limiter_in_effect || return 0
-    remove_nft_rules >/dev/null 2>&1 || true
-    remove_nft_service >/dev/null 2>&1 || true
-    NFT_ENABLED="false"
-    save_nft_settings
-    log_info "SYN-лимитер выключен — вместе с zapret2 он не работает"
-}
-
-zapret2_yield() {
-    zapret2_is_running || zapret2_in_effect 2>/dev/null || return 0
-    zapret2_stop >/dev/null 2>&1 || true
-    ZAPRET2_APPLIED="false"
-    ZAPRET2_SERVICE_ENABLED="false"
-    save_nft_settings
-    log_info "Zapret2 остановлен — вместе с лимитером он не работает"
 }
 
 remove_nft_rules() {
@@ -1416,9 +1512,16 @@ while true; do
 
         if [ -n "\$IP" ] && [ "\$IP" != "\$LAST_IP" ]; then
             echo "Container IP changed: \${LAST_IP:-none} -> \$IP"
-            if systemctl is-active mtproxyl-zapret2.service >/dev/null 2>&1 || systemctl is-enabled mtproxyl-zapret2.service >/dev/null 2>&1; then
+            if systemctl is-active mtproxyl-zapret2.service >/dev/null 2>&1; then
                 systemctl restart mtproxyl-zapret2.service || true
-            elif [ -f "\$NFT_SCRIPT" ]; then
+            fi
+            systemctl list-units --type=service --state=active --no-legend --plain 'mtproxyl-zapret2@*.service' |
+                while read -r UNIT _REST; do
+                    [ -z "\$UNIT" ] || systemctl restart "\$UNIT" || true
+                done
+            if systemctl is-active "${NFT_SYSTEMD_UNIT}" >/dev/null 2>&1; then
+                systemctl restart "${NFT_SYSTEMD_UNIT}" || true
+            elif [ -f "\$NFT_SCRIPT" ] && nft list table inet "${NFT_TABLE}" >/dev/null 2>&1; then
                 /bin/sh "\$NFT_SCRIPT" || true
             fi
             LAST_IP="\$IP"
@@ -1477,12 +1580,10 @@ EOF
     log_success "Установлена watcher-служба для точного Docker bridge-режима"
 }
 
-install_nft_service() {
-    if zapret2_in_effect 2>/dev/null; then
-        log_error "Zapret2 активен — вместе с ним служба SYN-лимитера не ставится"
-        return 1
-    fi
-    generate_nft_script
+install_nft_service() { nft_with_port_lock _install_nft_service; }
+
+_install_nft_service() {
+    _apply_nft_rules || return 1
     local _table="${NFT_TABLE:-mtproxyl_limit}"
     local _ios2_table="${IOS2_NFT_TABLE}"
 
@@ -1504,11 +1605,10 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 SVCEOF
 
-    systemctl daemon-reload
-    systemctl enable "$NFT_SYSTEMD_UNIT" 2>/dev/null
-    systemctl restart "$NFT_SYSTEMD_UNIT" 2>/dev/null
+    systemctl daemon-reload && systemctl enable "$NFT_SYSTEMD_UNIT" &&
+        systemctl restart "$NFT_SYSTEMD_UNIT" || return 1
     NFT_ENABLED="true"
-    save_nft_settings
+    save_nft_settings || return 1
     log_success "Служба NFT limiter установлена и запущена (режим: ${NFT_MODE})"
 }
 
@@ -1516,7 +1616,7 @@ remove_nft_service() {
     systemctl disable --now "$NFT_SYSTEMD_UNIT" 2>/dev/null || true
     rm -f "/etc/systemd/system/${NFT_SYSTEMD_UNIT}"
     rm -f "$NFT_SCRIPT_FILE"
-    remove_bridge_watch_service
+    if ! zapret2_in_effect && ! zapret2_have_instances; then remove_bridge_watch_service; fi
     systemctl daemon-reload 2>/dev/null || true
     NFT_ENABLED="false"
     save_nft_settings
@@ -1568,7 +1668,9 @@ apply_nft_preset() {
 }
 
 # ── Smart Limiter December 2026: включение ────────────────────
-enable_smart_dec2026_mode() {
+enable_smart_dec2026_mode() { nft_with_port_lock _enable_smart_dec2026_mode; }
+
+_enable_smart_dec2026_mode() {
     echo ""
     echo -e "  ${BOLD}Smart Limiter December 2026${NC}"
     echo ""
@@ -1586,26 +1688,18 @@ enable_smart_dec2026_mode() {
         echo ""
     fi
 
-    local _zapret_was_running="false"
-    if zapret2_is_running || zapret2_in_effect 2>/dev/null; then
-        _zapret_was_running="true"
-        echo -e "  ${YELLOW}⚠ Zapret2 сейчас работает — Smart Limiter December 2026 его заменит и остановит.${NC}"
-        echo ""
-    fi
-
     local _yn; read_line _yn "  ${BOLD}Включить Smart Limiter December 2026? [Y/n]:${NC} "
     [[ "$_yn" =~ ^[nN] ]] && { log_info "Отменено"; return 0; }
 
+    ( IOS2_FIX_ENABLED=false nft_check_limiter_ports ) || return 1
+    local _prev_mode="$NFT_MODE" _prev_ios="$IOS2_FIX_ENABLED"
+
     if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
         IOS2_FIX_ENABLED="false"
-        nft delete table inet "${IOS2_NFT_TABLE}" 2>/dev/null || true
         log_info "iOS Fix v2 отключён (Smart Limiter December 2026 его заменяет)"
     fi
 
-    [ "$_zapret_was_running" = "true" ] && zapret2_yield
-
-    local _prev_mode="${NFT_MODE:-classic}"
-    NFT_MODE="smart_dec2026"
+    NFT_MODE=smart_dec2026
     # Не затираем уже настроенные пользователем NFT_DEC2026_* — лишь проверяем целостность.
     if ! nft_dec2026_validate; then
         NFT_DEC2026_ACTION="$NFT_DEC2026_DEFAULT_ACTION"
@@ -1619,25 +1713,19 @@ enable_smart_dec2026_mode() {
         NFT_DEC2026_IOS_MSS="$NFT_DEC2026_DEFAULT_IOS_MSS"
         NFT_DEC2026_IOS_DETECT="$NFT_DEC2026_DEFAULT_IOS_DETECT"
     fi
-    save_nft_settings
-    if ! apply_nft_rules; then
-        NFT_MODE="$_prev_mode"
-        save_nft_settings
-        log_error "Не удалось применить правила"
-        if [ "$_zapret_was_running" = "true" ]; then
-            log_info "Возвращаю Zapret2..."
-            zapret2_start_existing || true
-        fi
+    if ! apply_nft_rules || ! install_nft_service; then
+        NFT_MODE="$_prev_mode" IOS2_FIX_ENABLED="$_prev_ios"
         return 1
     fi
-    install_nft_service || true
 
     echo ""
     log_success "Smart Limiter December 2026 активирован"
 }
 
 # ── Smart режим: включение ────────────────────────────────────
-enable_smart_mode() {
+enable_smart_mode() { nft_with_port_lock _enable_smart_mode; }
+
+_enable_smart_mode() {
     echo ""
     echo -e "  ${BOLD}NFT Smart By-MEKO${NC}"
     echo ""
@@ -1659,39 +1747,23 @@ enable_smart_mode() {
     fi
 
     # Zapret2 и лимитер фильтруют один трафик — оставляем что-то одно.
-    local _zapret_was_running="false"
-    if zapret2_is_running || zapret2_in_effect 2>/dev/null; then
-        _zapret_was_running="true"
-        echo -e "  ${YELLOW}⚠ Zapret2 сейчас работает — Smart режим его заменит и остановит.${NC}"
-        echo ""
-    fi
-
     local _yn; read_line _yn "  ${BOLD}Включить Smart режим? [Y/n]:${NC} "
     [[ "$_yn" =~ ^[nN] ]] && { log_info "Отменено"; return 0; }
+
+    ( IOS2_FIX_ENABLED=false nft_check_limiter_ports ) || return 1
+    local _prev_mode="$NFT_MODE" _prev_ios="$IOS2_FIX_ENABLED"
 
     # Отключаем iOS Fix v2 если был
     if [ "${IOS2_FIX_ENABLED:-false}" = "true" ]; then
         IOS2_FIX_ENABLED="false"
-        nft delete table inet "${IOS2_NFT_TABLE}" 2>/dev/null || true
         log_info "iOS Fix v2 отключён (Smart режим его заменяет)"
     fi
 
-    [ "$_zapret_was_running" = "true" ] && zapret2_yield
-
     apply_nft_preset smart
-    save_nft_settings
-    if ! apply_nft_rules; then
-        log_error "Не удалось применить правила"
-        # Симметрично откату в zapret2_install: если Smart не поднялся,
-        # возвращаем то, что ради него остановили, а не оставляем сервер
-        # вообще без защиты.
-        if [ "$_zapret_was_running" = "true" ]; then
-            log_info "Возвращаю Zapret2..."
-            zapret2_start_existing || true
-        fi
+    if ! apply_nft_rules || ! install_nft_service; then
+        NFT_MODE="$_prev_mode" IOS2_FIX_ENABLED="$_prev_ios"
         return 1
     fi
-    install_nft_service || true
 
     echo ""
     log_success "Smart режим активирован"
@@ -1933,10 +2005,19 @@ ios2_fix_remove() {
 }
 
 # ── Доп. правила ─────────────────────────────────────────────
-nft_extra_add() {
+nft_extra_add() { nft_with_port_lock _nft_extra_add "$@"; }
+
+_nft_extra_add() {
     local _port="$1" _ip="${2:-}" _rate="${3:-1/second}" _burst="${4:-1}"
     [[ "$_port" =~ ^[0-9]+$ ]] && [ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || {
         log_error "Некорректный порт"; return 1; }
+    if nft_limiter_in_effect; then
+        (
+            NFT_EXTRA_COUNT=$((NFT_EXTRA_COUNT + 1))
+            NFT_EXTRA_PORT[$NFT_EXTRA_COUNT]="$_port"
+            nft_check_limiter_ports
+        ) || return 1
+    fi
     NFT_EXTRA_COUNT=$((NFT_EXTRA_COUNT + 1))
     local _idx=$NFT_EXTRA_COUNT
     NFT_EXTRA_PORT[$_idx]="$_port"
@@ -2325,6 +2406,7 @@ ios2_fix_status_line() {
 # Только то, что задаётся осознанно: производным состоянием управляют сами
 # команды применения, правка извне рассинхронизировала бы его с ядром.
 _NFT_SETTABLE=(
+    "NFT_PORT|custom:_validate_nft_optional_port|Основной порт SYN-лимитера (пусто = авто)"
     "NFT_RATE|custom:_validate_nft_rate|Лимит SYN в classic-режиме"
     "NFT_BURST|range:1:65535|Всплеск в classic-режиме"
     "NFT_METER_TIMEOUT|custom:_validate_nft_timeout|Время жизни записи счётчика"
@@ -2448,7 +2530,9 @@ _nft_find_settable() {
 
 # mtproxyl nft set <КЛЮЧ> <значение> — меняет только сохранённое значение.
 # Правила ядра переприменяются отдельно (nft apply / nft smart).
-nft_set_param() {
+nft_set_param() { nft_with_port_lock _nft_set_param "$@"; }
+
+_nft_set_param() {
     local _key="$1" _val="$2" _entry
     if [ -z "$_key" ]; then
         log_error "Использование: mtproxyl nft set <ключ> <значение>"
@@ -2490,6 +2574,14 @@ nft_set_param() {
         )
         return $?
     fi
+    case "$_key" in
+        NFT_PORT)
+            if nft_limiter_in_effect; then
+                ( NFT_PORT="$_val" nft_check_limiter_ports ) || return 1
+            fi ;;
+        ZAPRET2_PORT|ZAPRET2_EXTRA_PORTS)
+            ( printf -v "$_key" '%s' "$_val"; zapret2_check_ports "$(zapret2_public_ports)" ) || return 1 ;;
+    esac
     printf -v "$_key" '%s' "$_val"
     save_nft_settings
     log_success "${_key} = ${_val}"
@@ -2522,7 +2614,7 @@ nft_settable_json() {
 
 # Полное состояние NFT/iOS/Zapret2 одним документом.
 nft_status_json() {
-    local _syn_active="false" _zapret_active="false"
+    local _syn_active="false" _zapret_active="false" _limiter_rules="false"
     local _ios="$ZAPRET2_IOS" _mss="$ZAPRET2_IOS_MSS"
     [ "$ZAPRET2_PROFILE" != v3.1 ] || { _ios="$ZAPRET2_V31_IOS"; _mss="$ZAPRET2_V31_IOS_MSS"; }
     [ "$ZAPRET2_PROFILE" != v4 ] || { _ios="$ZAPRET2_V4_IOS"; _mss="$ZAPRET2_V4_IOS_MSS"; }
@@ -2530,13 +2622,15 @@ nft_status_json() {
     systemctl is-active "$NFT_SYSTEMD_UNIT" &>/dev/null && _syn_active="true"
     systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null && _zapret_active="true"
 
-    printf '{"nft":{"enabled":%s,"mode":"%s","service_active":%s},' \
+    nft list table inet "$NFT_TABLE" &>/dev/null && _limiter_rules=true
+    printf '{"nft":{"enabled":%s,"mode":"%s","service_active":%s,"port":%s,"rules_active":%s},' \
         "$([ "${NFT_ENABLED:-false}" = "true" ] && echo true || echo false)" \
-        "$(json_escape "${NFT_MODE:-classic}")" "$_syn_active"
+        "$(json_escape "${NFT_MODE:-classic}")" "$_syn_active" "$(nft_default_port)" "$_limiter_rules"
     printf '"ios_fix_v1":{"enabled":%s},"ios_fix_v2":{"enabled":%s},' \
         "$([ "${IOS_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)" \
         "$([ "${IOS2_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)"
-    printf '"zapret2":{"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v31_hold":"%s","v31_total":"%s","v31_seg":"%s","v31_chop":"%s","v31_sh_limit":"%s","v31_other_fragment":"%s","v31_nots":"%s","v31_shortch":"%s","v31_in_bytes":"%s","v31_out_bytes":"%s","v31_fb":"%s","v31_fb_fail":"%s","v31_fb_stall":"%s","v31_fb_grace":"%s","v31_fb_fwin":"%s","v31_fb_ttl":"%s","v31_fb_burst":"%s","v31_fb_bwin":"%s","v31_fb_win":"%s","v31_fb_mid":"%s","v31_fb_bmid":"%s","v31_fb_reset":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s","v5_burst":"%s","v5_burst_window":"%s","v5_window":"%s","v5_idle_reset_mid":"%s","v5_burst_mid":"%s","v5_idle_reset":"%s","v5_sh_chop":"%s","v5_sh_limit":"%s","v5_other_fragment":"%s","v5_in_bytes":"%s","v5_out_bytes":"%s"},' \
+    printf '"zapret2":{"port":%s,"instances":%s,"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v31_hold":"%s","v31_total":"%s","v31_seg":"%s","v31_chop":"%s","v31_sh_limit":"%s","v31_other_fragment":"%s","v31_nots":"%s","v31_shortch":"%s","v31_in_bytes":"%s","v31_out_bytes":"%s","v31_fb":"%s","v31_fb_fail":"%s","v31_fb_stall":"%s","v31_fb_grace":"%s","v31_fb_fwin":"%s","v31_fb_ttl":"%s","v31_fb_burst":"%s","v31_fb_bwin":"%s","v31_fb_win":"%s","v31_fb_mid":"%s","v31_fb_bmid":"%s","v31_fb_reset":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s","v5_burst":"%s","v5_burst_window":"%s","v5_window":"%s","v5_idle_reset_mid":"%s","v5_burst_mid":"%s","v5_idle_reset":"%s","v5_sh_chop":"%s","v5_sh_limit":"%s","v5_other_fragment":"%s","v5_in_bytes":"%s","v5_out_bytes":"%s"},' \
+        "$(zapret2_main_port)" "$(zapret2_instance_status --json)" \
         "$([ "${ZAPRET2_APPLIED:-false}" = "true" ] && echo true || echo false)" \
         "$_zapret_active" "$(json_escape "$ZAPRET2_PROFILE")" \
         "$(json_escape "$ZAPRET2_V2_WIN")" "$(json_escape "$ZAPRET2_V2_LEN")" \

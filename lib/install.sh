@@ -719,7 +719,10 @@ offer_tgbot_install() {
 }
 
 # Установка и запуск Zapret2 внутри мастера первичной настройки.
-_wizard_install_zapret2() {
+_wizard_install_zapret2() { nft_with_port_lock _wizard_install_zapret2_locked; }
+
+_wizard_install_zapret2_locked() {
+    zapret2_check_ports "$(zapret2_public_ports)" || return 1
     if ! zapret2_download_bundle; then
         log_error "Не удалось скачать zapret2 — можно установить позже: меню NFT → [2]"
         return 1
@@ -736,7 +739,6 @@ _wizard_install_zapret2() {
         fi
     fi
 
-    nft_limiter_yield
     zapret2_autoconfigure_scope
     zapret2_write_conf
     zapret2_write_lua

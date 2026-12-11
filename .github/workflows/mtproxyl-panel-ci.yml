@@ -8,12 +8,14 @@ on:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
       - 'tests/zapret2_v4*'
+      - 'tests/zapret2_multi_instance.sh'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   pull_request:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
       - 'tests/zapret2_v4*'
+      - 'tests/zapret2_multi_instance.sh'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   # Ручной запуск с любой ветки/тега (кнопка "Run workflow" в Actions —
   # GitHub сам показывает выбор ref, отдельный input для этого не нужен).
@@ -155,3 +157,8 @@ jobs:
 
       - name: Zapret2 v4 regression
         run: bash tests/zapret2_v4.sh
+
+      - name: Zapret2 instances and limiter regression
+        run: |
+          sudo apt-get install -y nftables jq
+          sudo bash tests/zapret2_multi_instance.sh
