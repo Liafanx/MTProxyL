@@ -1420,6 +1420,7 @@ web_enable() {
         return 1
     }
 
+    load_secrets
     local _problems
     _problems=$(web_preflight_problems "$_old_enabled")
     if [ -n "$_problems" ]; then
@@ -1458,7 +1459,6 @@ web_enable() {
     else
         log_info "Движок уходит с порта ${PROXY_PORT:-443} на ${WEB_LISTEN_ADDR:-127.0.0.1}..."
     fi
-    load_secrets
     generate_telemt_config || {
         _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1

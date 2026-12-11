@@ -143,6 +143,21 @@ fi
     if front_switch caddy; then exit 1; fi
     [ "$FRONT_SERVER" = haproxy ] && mtdd_web_direct_requested
 )
+(
+    MTDD_WEB_DIRECT=false
+    _superexpert_active() { return 1; }
+    is_proxy_running() { return 0; }
+    _web_prepare_frontend() { :; }
+    load_secrets() { users_loaded=true; }
+    web_preflight_problems() {
+        if [ "${users_loaded:-false}" = true ]; then touch "$t/preflight-users-loaded"; fi
+    }
+    web_dns_check_disabled() { return 1; }
+    web_warn_zapret2() { :; }
+    save_settings() { return 1; }
+    mtdd_web_direct_command on >/dev/null 2>&1 || true
+    test -f "$t/preflight-users-loaded"
+)
 if WEB_LAYOUT=split _mtdd_mgr_render "$t/invalid.json" >/dev/null 2>&1; then
     echo 'FAIL прямой WEB принят в split'
     exit 1
