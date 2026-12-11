@@ -38,13 +38,19 @@ _tui_web_layout_menu() {
 
 _tui_web_frontend_menu() {
     echo ""
-    echo -e "  ${BOLD}Frontend WEB Proxy${NC}"
+    if mtdd_web_direct_requested; then
+        echo -e "  ${BOLD}Сервер заглушки mtdd${NC}"
+    else
+        echo -e "  ${BOLD}Frontend WEB Proxy${NC}"
+    fi
     echo ""
-    echo -e "  ${CYAN}[1]${NC}  nginx MTProxyL   ${DIM}сертификат и конфиг управляются автоматически${NC}"
-    echo -e "  ${CYAN}[2]${NC}  Caddy MTProxyL   ${DIM}то же, но держит Caddy с layer4${NC}"
-    echo -e "  ${CYAN}[3]${NC}  HAProxy MTProxyL ${DIM}то же, но держит HAProxy с OpenSSL 3.5.7${NC}"
-    echo -e "  ${CYAN}[4]${NC}  внешний HAProxy  ${DIM}уже установлен на этой машине${NC}"
-    echo -e "  ${CYAN}[5]${NC}  внешний HAProxy → nginx MTProxyL ${DIM}публичный порт у HAProxy, TLS и заглушка у нас${NC}"
+    echo -e "  ${CYAN}[1]${NC}  nginx MTProxyL"
+    echo -e "  ${CYAN}[2]${NC}  Caddy MTProxyL"
+    echo -e "  ${CYAN}[3]${NC}  HAProxy MTProxyL"
+    if ! mtdd_web_direct_requested; then
+        echo -e "  ${CYAN}[4]${NC}  внешний HAProxy"
+        echo -e "  ${CYAN}[5]${NC}  внешний HAProxy → nginx MTProxyL"
+    fi
     echo ""
     echo -e "  ${DIM}[0]${NC}  Отмена"
     echo ""
@@ -253,6 +259,9 @@ tui_web_menu() {
             echo -e "  ${CYAN}[13]${NC} Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
         fi
         echo -e "  ${CYAN}[14]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
+        if mtdd_mgr_active; then
+            echo -e "  ${CYAN}[17]${NC} Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
+        fi
         if web_is_mtdd; then
             echo -e "  ${CYAN}[15]${NC} Экспертные параметры WEB mtdd"
             echo -e "  ${CYAN}[16]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
@@ -355,6 +364,10 @@ tui_web_menu() {
                     fi
                     press_any_key
                 fi ;;
+            17)
+                mtdd_mgr_active || continue
+                if mtdd_web_direct_requested; then mtdd_web_direct_command off; else mtdd_web_direct_command on; fi
+                press_any_key ;;
             0|"") return 0 ;;
         esac
     done

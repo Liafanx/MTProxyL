@@ -199,10 +199,12 @@ mtdd_web_direct_active() {
 
 mtdd_web_direct_decoy_port() { echo 15082; }
 
+mtdd_web_direct_decoy_origin() { mtdd_web_defaults_json | jq -er '.decoy'; }
+
 mtdd_web_direct_validate() {
-    if ! mtdd_mgr_active || ! front_is caddy || [ "${NGINX_CUSTOM_ENABLED:-false}" = true ] ||
+    if ! mtdd_mgr_active || [ "${NGINX_CUSTOM_ENABLED:-false}" = true ] ||
        [ "${WEB_FRONTEND:-nginx}" != nginx ] || web_layout_is_split || ! web_port_is_443; then
-        log_error 'Прямой WEB mtdd требует Manager, сгенерированный Caddy и общий порт 443'
+        log_error 'Прямой WEB mtdd требует Manager, управляемый frontend и общий порт 443'
         return 1
     fi
     if [ "${MASKING_ENABLED:-true}" != true ]; then
@@ -211,15 +213,17 @@ mtdd_web_direct_validate() {
     fi
     local _port="${WEB_TLS_PORT:-15444}" _decoy _used
     _decoy=$(mtdd_web_direct_decoy_port)
-    for _used in 80 443 "${WEB_LISTEN_PORT:-15080}" 15081 "${SELFMASK_NGINX_BACKEND_PORT:-8444}" \
-        "${PROXY_API_PORT:-9091}" "${PROXY_METRICS_PORT:-9090}"; do
+    local -a _ports=(80 443 "${WEB_LISTEN_PORT:-15080}" 15081 "${SELFMASK_NGINX_BACKEND_PORT:-8444}"
+        "${PROXY_API_PORT:-9091}" "${PROXY_METRICS_PORT:-9090}")
+    if front_is haproxy; then _ports+=("$FRONT_STATIC_PORT"); fi
+    for _used in "${_ports[@]}"; do
         if [ "$_port" -eq "$_used" ] || [ "$_decoy" -eq "$_used" ]; then
-            log_error "Порты заглушки Caddy :$_port или :$_decoy пересекаются со слушателем :$_used"
+            log_error "Порты заглушки :$_port или :$_decoy пересекаются со слушателем :$_used"
             return 1
         fi
     done
     if [ "$_port" -eq "$_decoy" ]; then
-        log_error "TLS и HTTP заглушки Caddy требуют разных портов"
+        log_error "TLS и HTTP заглушки требуют разных портов"
         return 1
     fi
     return 0
@@ -262,7 +266,13 @@ mtdd_web_direct_command() {
     local _next _old="${MTDD_WEB_DIRECT:-false}"
     case "${1:-status}" in
         status)
-            if mtdd_web_direct_active; then echo 'mtdd принимает WEB напрямую'; else echo 'Прямой WEB mtdd выключен'; fi
+            if mtdd_web_direct_active; then
+                echo "mtdd принимает WEB напрямую, заглушку держит $(front_title)"
+            elif mtdd_web_direct_requested; then
+                echo 'Прямой режим выбран и заработает после включения WEB'
+            else
+                echo 'Прямой WEB mtdd выключен'
+            fi
             return 0 ;;
         on)  _next=true; mtdd_web_direct_validate || return 1 ;;
         off) _next=false ;;

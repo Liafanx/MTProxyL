@@ -8,10 +8,7 @@ import (
 	"strings"
 )
 
-// WebStatus is the output of `mtproxyl web json`. WEB mode carries MTProto
-// inside ordinary HTTPS for the "WEB" proxy type: the engine
-// never terminates TLS; nginx or HAProxy forwards plain HTTP/1.1 to a private
-// listener.
+// WebStatus is the output of `mtproxyl web json`.
 type WebStatus struct {
 	Enabled        bool   `json:"enabled"`
 	ProxyMode      string `json:"proxy_mode"`
@@ -58,8 +55,11 @@ type WebStatus struct {
 	Reanimator    bool   `json:"reanimator,omitempty"`
 	EngineVersion string `json:"engine_version,omitempty"`
 	// Front/FrontTitle — держатель заглушки (nginx, caddy, haproxy).
-	Front      string `json:"front,omitempty"`
-	FrontTitle string `json:"front_title,omitempty"`
+	Front               string `json:"front,omitempty"`
+	FrontTitle          string `json:"front_title,omitempty"`
+	MTDDDirectSupported bool   `json:"mtdd_direct_supported,omitempty"`
+	MTDDDirectEnabled   bool   `json:"mtdd_direct_enabled,omitempty"`
+	MTDDDirectActive    bool   `json:"mtdd_direct_active,omitempty"`
 }
 
 // WebStatus reports the current WEB proxy configuration.
@@ -85,6 +85,14 @@ func (c *Client) WebEnable(ctx context.Context) (string, error) {
 // WebDisable turns WEB mode off and hands the public port back to the engine.
 func (c *Client) WebDisable(ctx context.Context) (string, error) {
 	out, err := c.run(ctx, "web", "disable")
+	return stripANSI(out), err
+}
+
+func (c *Client) WebDirect(ctx context.Context, action string) (string, error) {
+	if action != "on" && action != "off" {
+		return "", fmt.Errorf("unknown direct WEB action %q", action)
+	}
+	out, err := c.run(ctx, "web", "direct", action)
 	return stripANSI(out), err
 }
 

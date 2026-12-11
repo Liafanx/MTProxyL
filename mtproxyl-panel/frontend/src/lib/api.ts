@@ -280,6 +280,9 @@ export interface WebStatus {
   engine_version?: string;
   front?: 'nginx' | 'caddy' | 'haproxy';
   front_title?: string;
+  mtdd_direct_supported?: boolean;
+  mtdd_direct_enabled?: boolean;
+  mtdd_direct_active?: boolean;
 }
 
 export interface WebParam {
@@ -773,6 +776,11 @@ export const mtproxylApi = {
     request<MtproxylOperation>(MTPROXYL_BASE, '/web/enable', { method: 'POST' }),
   webDisable: () =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/web/disable', { method: 'POST' }),
+  webDirect: (action: 'on' | 'off') =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/web/direct', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
   webMode: (mode: 'web' | 'combined') =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/web/mode', {
       method: 'POST',

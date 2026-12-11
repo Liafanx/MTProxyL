@@ -52,6 +52,11 @@ front_units() {
     esac
 }
 
+front_needs_http80() {
+    [ "${SELFMASK_CERT_MODE:-letsencrypt}" != selfsigned ] ||
+        { web_is_enabled 2>/dev/null && web_has_selfsigned_selfmask; }
+}
+
 front_is_active() { systemctl is-active "$(front_service)" &>/dev/null; }
 
 front_stop() {
@@ -358,7 +363,7 @@ _front_context() {
     _FC_WEB="false"
     web_is_enabled 2>/dev/null && _FC_WEB="true"
     _FC_HTTP80="false"
-    [ "${SELFMASK_CERT_MODE:-letsencrypt}" != "selfsigned" ] && _FC_HTTP80="true"
+    front_needs_http80 && _FC_HTTP80="true"
     [ -f "${_FC_CERT_DIR}/fullchain.pem" ] || { log_error "Сертификат не найден"; return 1; }
     if [ "$_FC_WEB" = "true" ]; then
         _FC_WEB_DOMAIN=$(web_domain 2>/dev/null) || return 1
@@ -432,7 +437,7 @@ EOF
 _front_caddy_mtdd_fallback() {
     local _port="$1" _hosts _decoy
     _hosts=$(web_exact_hostnames | sed "s|^|https://|;s|$|:$_port|" | paste -sd ',' - | sed 's/,/, /g')
-    _decoy=$(mtdd_web_defaults_json | jq -er '.decoy') || return 1
+    _decoy=$(mtdd_web_direct_decoy_origin) || return 1
     cat <<EOF
 
 $_hosts {
@@ -682,12 +687,40 @@ backend mtproxyl_panel
 EOF
 }
 
+_front_haproxy_mtdd_fallback() {
+    local _port="$1" _web_crt="$2" _host_acl="$3" _decoy _selfmask_bind="" _selfmask_route=""
+    _decoy=$(mtdd_web_direct_decoy_origin) || return 1
+    local _hosts="${_FC_WEB_DOMAINS:-$_FC_WEB_DOMAIN}"
+    if [ "$_FC_SELFMASK" = true ]; then
+        _hosts+=" ${SELFMASK_DOMAIN}"
+        [ "$_web_crt" = "@mtproxyl/site" ] || _selfmask_bind=' crt "@mtproxyl/site"'
+        _selfmask_route="    use_backend mtproxyl_site if { ssl_fc } { ${_host_acl} ${SELFMASK_DOMAIN} }"
+    fi
+    cat <<EOF
+
+frontend mtproxyl_direct_decoy
+    bind 127.0.0.1:$(mtdd_web_direct_decoy_port)
+    bind 127.0.0.1:${_port} accept-proxy ssl crt "${_web_crt}"${_selfmask_bind} alpn h2,http/1.1
+    http-request return status 421 if !{ ${_host_acl} ${_hosts} }
+$(_front_haproxy_panel_rules)
+${_selfmask_route}
+    default_backend mtproxyl_web_decoy
+
+backend mtproxyl_web_decoy
+$(_front_haproxy_resp_headers)
+    server decoy ${_decoy}
+EOF
+}
+
 _front_haproxy_conf() {
     local _web_port="${WEB_TLS_PORT:-15444}" _pub="${PROXY_PORT:-443}"
     if web_mtdd_native_tls 2>/dev/null; then _pub=$(web_public_port); fi
-    local _shared="false" _direct="false"
-    if [ "$_FC_WEB" = "true" ]; then
-        if web_frontend_is_direct; then _direct="true"; else _shared="true"; fi
+    local _shared=false _direct=false _mtdd_direct=false
+    if [ "$_FC_WEB" = true ]; then
+        if mtdd_web_direct_active 2>/dev/null; then _mtdd_direct=true
+        elif web_frontend_is_direct; then _direct=true
+        else _shared=true
+        fi
     fi
     local _host_acl="hdr(host),field(1,:) -i"
 
@@ -782,7 +815,9 @@ backend mtproxyl_static
 EOF
     fi
 
-    if [ "$_FC_WEB" = "true" ]; then
+    if [ "$_mtdd_direct" = true ]; then
+        _front_haproxy_mtdd_fallback "$_web_port" "$_web_crt" "$_host_acl" || return 1
+    elif [ "$_FC_WEB" = true ]; then
         local _bind
         if [ "$_direct" = "true" ]; then
             _bind=$(_front_haproxy_binds "${WEB_PUBLIC_PORT:-443}" "ssl crt \"${_web_crt}\" alpn h2,http/1.1")
@@ -946,32 +981,30 @@ front_switch() {
         *) log_error "Держатель: nginx, caddy или haproxy"; return 1 ;;
     esac
     [ "$_new" = "$_old" ] && { log_info "Уже выбран: $(front_title "$_new")"; return 0; }
-    if [ "$_new" != caddy ] && mtdd_web_direct_requested 2>/dev/null; then
-        log_error 'Перед сменой Caddy выполните mtproxyl web direct off'
-        return 1
-    fi
     if [ "$_new" != "nginx" ] && web_frontend_has_haproxy 2>/dev/null; then
         log_error "WEB сейчас за внешним HAProxy — сначала верните frontend nginx: mtproxyl web set WEB_FRONTEND nginx"
         return 1
     fi
-    local _in_use="false"
-    { [ "${SELFMASK_ENABLED:-false}" = "true" ] || { web_is_enabled 2>/dev/null && web_uses_managed_nginx 2>/dev/null; }; } \
-        && _in_use="true"
+    local _in_use=false _old_custom="${NGINX_CUSTOM_ENABLED:-false}"
+    if front_in_use; then _in_use=true; fi
+    if mtdd_web_direct_requested 2>/dev/null && ! FRONT_SERVER="$_new" mtdd_web_direct_validate; then
+        return 1
+    fi
     FRONT_SERVER="$_new"
     if [ "${NGINX_CUSTOM_ENABLED:-false}" = "true" ]; then
         log_warn "Свой конфиг $(front_title "$_old") к $(front_title "$_new") не подходит — возвращаем сгенерированный"
         NGINX_CUSTOM_ENABLED="false"
     fi
-    if [ "$_in_use" = "true" ]; then
-        if ! front_install || ! _selfmask_configure_nginx; then
-            log_error "$(front_title "$_new") не поднялся — возвращаем $(front_title "$_old")"
-            FRONT_SERVER="$_old"
-            front_install >/dev/null 2>&1 || true
-            _selfmask_configure_nginx >/dev/null 2>&1 || true
-            return 1
-        fi
+    if [ "$_in_use" = true ] && ! front_install; then
+        FRONT_SERVER="$_old" NGINX_CUSTOM_ENABLED="$_old_custom"
+        return 1
     fi
-    save_settings || return 1
+    if { [ "$_in_use" = true ] && ! _selfmask_configure_nginx; } || ! save_settings; then
+        log_error "Не удалось применить $(front_title "$_new") — возвращаем $(front_title "$_old")"
+        FRONT_SERVER="$_old" NGINX_CUSTOM_ENABLED="$_old_custom"
+        if [ "$_in_use" = true ]; then _selfmask_configure_nginx || return 1; fi
+        return 1
+    fi
     log_success "Держатель заглушки: $(front_title "$_new")"
 }
 

@@ -171,8 +171,8 @@ install_args_help() {
 
   WEB Proxy
     --web yes|no               включить WEB Proxy
-    --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, Caddy держит
-                               TLS-заглушку и ACME. Требует --engine mtdd --web yes
+    --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, --front выбирает
+                               заглушку и ACME (по умолчанию nginx). Требует --engine mtdd --web yes
     --web-layout shared|split  один порт с FakeTLS по SNI либо свой порт
     --web-frontend nginx|haproxy|haproxy-nginx
                                встроенный nginx, внешний HAProxy либо
@@ -1585,14 +1585,13 @@ _install_args_validate_mgr_mtdd() {
         return 0
     fi
     if [ "$_IA_MTDD_WEB_DIRECT" = true ]; then
-        if [ "$_IA_WEB" != yes ] || [ "${_IA_FRONT:-caddy}" != caddy ] ||
+        if [ "$_IA_WEB" != yes ] ||
            [ "${_IA_WEB_LAYOUT:-shared}" != shared ] || [ "${_IA_WEB_FRONTEND:-nginx}" != nginx ] ||
            [ "${_IA_PORT:-443}" != 443 ] || [ "${_IA_WEB_PORT:-443}" != 443 ] ||
            [[ "${_IA_MASK,,}" =~ ^(off|no|false)$ ]]; then
-            log_error '--mtdd-web-direct yes требует WEB, Caddy, shared, порт 443 и маскировку'
+            log_error '--mtdd-web-direct yes требует WEB, управляемый frontend, shared, порт 443 и маскировку'
             return 1
         fi
-        _IA_FRONT=caddy
     fi
     _ia_mtdd_version_validate || return 1
     local _ok=true _k _s _r _a _b _why

@@ -931,12 +931,8 @@ _selfmask_free_ports() {
     # 1. Останавливаем наш PQ nginx если он уже запущен
     _selfmask_stop_own_nginx
 
-    # Самоподписанному сертификату порт 80 не нужен: ACME не используется,
-    # а mask-backend слушает только 127.0.0.1:<backend>. Не трогаем чужой
-    # nginx/панель на 80 порту.
-    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ]; then
-        return 0
-    fi
+    # При самоподписанном Selfmask порт 80 может требоваться сертификату WEB.
+    front_needs_http80 || return 0
 
     if [ -n "${PROXY_BIND_IP:-}" ]; then
         is_port_available 80 "$PROXY_BIND_IP" && return 0
@@ -1797,6 +1793,7 @@ _selfmask_activate_nginx_conf() {
     }
 
     _selfmask_install_pq_service "$_conf"
+    front_stop_others
     _selfmask_free_ports || { _selfmask_restore_port80_holders; return 1; }
 
     mkdir -p /var/lib/mtproxyl-nginx/{body,proxy,fastcgi}
@@ -1809,6 +1806,34 @@ _selfmask_activate_nginx_conf() {
         _selfmask_restore_port80_holders
         return 1
     }
+}
+
+_selfmask_nginx_mtdd_fallback() {
+    local _cert _decoy
+    _cert=$(web_cert_dir) || return 1
+    _decoy=$(mtdd_web_direct_decoy_origin) || return 1
+    cat <<EOF
+    server {
+        listen 127.0.0.1:$(mtdd_web_direct_decoy_port);
+        listen 127.0.0.1:${WEB_TLS_PORT:-15444} ssl proxy_protocol;
+        server_name $(web_exact_hostnames | paste -sd ' ');
+
+        ssl_certificate ${_cert}/fullchain.pem;
+        ssl_certificate_key ${_cert}/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        set_real_ip_from 127.0.0.1;
+        real_ip_header proxy_protocol;
+
+$(_selfmask_panel_proxy_block)
+        location / {
+            proxy_pass http://${_decoy};
+            proxy_set_header Host \$http_host;
+            proxy_set_header X-Forwarded-For \$remote_addr;
+            add_header X-Content-Type-Options nosniff always;
+            $(https_nginx_headers letsencrypt)
+        }
+    }
+EOF
 }
 
 _selfmask_configure_nginx() {
@@ -1842,7 +1867,7 @@ _selfmask_configure_nginx() {
     if [ "${SELFMASK_ENABLED:-false}" != "true" ] && [ "${SELFMASK_CONFIGURE_ACTIVE:-false}" != "true" ]; then
         _frontend_domain=$(web_domain 2>/dev/null)
     fi
-    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != "selfsigned" ]; then
+    if front_needs_http80; then
         _http80=$(cat << EOF
     server {
         listen $(proxy_listen_endpoint 80) default_server;
@@ -1882,8 +1907,12 @@ EOF
     # уходит на loopback. Без WEB конфиг остаётся прежним.
     local _mime; _mime=$(_selfmask_nginx_mime_block)
 
-    local _web_stream="" _web_map="" _web_server=""
-    if web_is_enabled 2>/dev/null; then
+    local _web_stream="" _web_map="" _web_server="" _mtdd_listen="" _mtdd_realip=""
+    if mtdd_web_direct_active 2>/dev/null; then
+        _web_server=$(_selfmask_nginx_mtdd_fallback) || return 1
+        _mtdd_listen="listen 127.0.0.1:${WEB_TLS_PORT:-15444} ssl proxy_protocol;"
+        _mtdd_realip=$'set_real_ip_from 127.0.0.1;\n        real_ip_header proxy_protocol;'
+    elif web_is_enabled 2>/dev/null; then
         _web_stream=$(web_nginx_stream_block) || {
             log_error "Не удалось собрать stream-блок WEB"; return 1; }
         if web_frontend_is_direct 2>/dev/null && [ -n "$_web_stream" ]; then
@@ -1919,6 +1948,8 @@ EOF
 
     server {
         listen 127.0.0.1:${SELFMASK_NGINX_BACKEND_PORT} ssl;
+        ${_mtdd_listen}
+        ${_mtdd_realip}
         server_name ${SELFMASK_DOMAIN};
         server_tokens off;
 
@@ -2954,6 +2985,10 @@ nginx_custom_test() {
 
 nginx_custom_enable() {
     check_root
+    if mtdd_web_direct_requested 2>/dev/null; then
+        log_error 'Перед включением своего конфига выполните mtproxyl web direct off'
+        return 1
+    fi
     if nginx_custom_active; then
         log_info "Свой конфиг $(front_title) уже включён"
         return 0
@@ -3352,12 +3387,17 @@ selfmask_apply() {
     else
         _selfmask_obtain_cert      || { _selfmask_restore_port80_holders; return 1; }
     fi
+    if web_is_enabled && web_has_selfsigned_selfmask; then
+        _web_obtain_cert || { _selfmask_restore_port80_holders; return 1; }
+    fi
+    if mtdd_web_direct_active; then mtdd_web_direct_sync_cert || return 1; fi
     SELFMASK_CONFIGURE_ACTIVE="true" _selfmask_configure_nginx || { _selfmask_restore_port80_holders; return 1; }
     _selfmask_apply_mtproxyl_settings || { _selfmask_restore_port80_holders; return 1; }
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ]; then
         _selfmask_setup_renewal || true
         _selfmask_handoff_cert_to_panel || true
     fi
+    if web_is_enabled && web_has_selfsigned_selfmask; then _selfmask_setup_renewal || true; fi
     _selfmask_restore_port80_holders
     selfmask_verify || return 1
 

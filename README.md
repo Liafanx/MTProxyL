@@ -441,7 +441,7 @@ mtproxyl install --help          # полный список аргументо�
 | `--web-hosts` | домены через запятую | пусто | Дополнительные имена с общими профилями и заглушкой; telemt 3.5.15+. Сертификат должен покрывать все имена. |
 | `--web-carrier` | `https`, `https-lanes`, `websocket`, `websocket-lanes` | `websocket` | Транспорт WEB. |
 | `--web-carriers` | список carrier через запятую | — | Запасные carrier после основного (telemt 3.5.4+). |
-| `--mtdd-web-direct` | `yes`, `no` | `no` | Manager с mtdd и Caddy. Публичный WEB TLS/kTLS на mtdd, Caddy обслуживает локальную TLS-заглушку и ACME. |
+| `--mtdd-web-direct` | `yes`, `no` | `no` | Manager с mtdd. Публичный WEB TLS/kTLS на mtdd, заглушку и ACME обслуживает `--front`. По умолчанию nginx. |
 | `--web-layout` | `shared`, `split` | `shared` | Раскладка совместного режима. |
 | `--web-frontend` | `nginx`, `haproxy`, `haproxy-nginx` | `nginx` | Встроенный nginx, существующий HAProxy на этой машине либо HAProxy перед встроенным nginx. |
 | `--web-haproxy-cert` | абсолютный путь | `/etc/haproxy/certs/<домен>.pem` | PEM с сертификатом и ключом для фрагмента HAProxy. |
@@ -1009,32 +1009,33 @@ mtproxyl web tls off
 
 <a id="mtdd-web-direct"></a>
 
-**Прямой WEB/TLS на mtdd.** В Manager с Caddy можно отдать общий публичный
+**Прямой WEB/TLS на mtdd.** В Manager можно отдать общий публичный
 порт 443 движку. mtdd принимает MTProto и завершает WEB TLS 1.3 с kTLS.
-Caddy обслуживает HTTP-01 и локальную TLS-заглушку. На публичном входе
+nginx, Caddy или HAProxy обслуживает HTTP-01 и локальную TLS-заглушку.
+По умолчанию выбран nginx. На публичном входе
 PROXY protocol выключен. Для собственного домена Selfmask mtdd передаёт
-адрес клиента на локальную TLS-заглушку Caddy через PROXY v2. Если
+адрес клиента на локальную TLS-заглушку через PROXY v2. Если
 используется внешний домен, mtdd сохраняет его как цель маскировки.
 
 Установка аргументами:
 
 ```bash
 mtproxyl install --mode manager --engine mtdd --port 443 \
-  --sni proxy.example.org --selfmask proxy.example.org \
+  --sni proxy.example.org --selfmask proxy.example.org --selfmask-cert selfsigned \
   --web yes --web-domain web.example.org --mtdd-web-direct yes
 ```
 
-Флаг выбирает Caddy, если `--front` опущен. Для существующей установки
-Manager с mtdd и Caddy используйте `mtproxyl web direct on`. Команда
-`mtproxyl web direct off` возвращает прежнюю раскладку, `status` показывает
-состояние. При переключении действующие подключения могут оборваться.
+После установки режим переключается через `mtproxyl web direct on|off`,
+а сервер заглушки — через `mtproxyl web frontend nginx|caddy|haproxy`.
+Оба параметра доступны в меню скрипта и в разделе «WEB Proxy» панели.
+Включение и отключение режима может оборвать действующие подключения.
 
-Домен WEB должен вести на сервер. Для собственного сертификата заглушки
-укажите домен Selfmask. Сертификат WEB выпускается обычным способом,
-MTProxyL копирует PEM в каталог mtdd при включении и после продления.
-Обычные HTTP-запросы к WEB-домену обслуживает локальный Caddy, в том числе
-путь панели, если он настроен. Режим рассчитан на общий порт 443 и ядро
-с поддержкой kTLS.
+Домен WEB должен вести на сервер и иметь доверенный сертификат. При
+`--selfmask-cert selfsigned` домен Selfmask может отсутствовать в DNS.
+В этом случае Let's Encrypt выпускает отдельный сертификат только для
+WEB-доменов. MTProxyL копирует его в каталог mtdd при включении и после
+продления. Локальный сервер заглушки также обслуживает настроенный путь
+панели на WEB-домене. Режим требует общий порт 443 и ядро с kTLS.
 
 Для статической и пустой заглушки mtdd используется локальная служба
 `mtproxyl-web-decoy` на `127.0.0.1:15081`. HTTP-origin задаётся адресом

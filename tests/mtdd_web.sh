@@ -101,6 +101,48 @@ if grep -Eq 'layer4|:25443|:25080|:443[[:space:]]' "$t/Caddyfile"; then
     echo 'FAIL Caddy слушает публичный порт или пересылает данные в mtdd'
     exit 1
 fi
+(
+    FRONT_SERVER=nginx
+    _selfmask_nginx_mtdd_fallback > "$t/nginx-direct.conf"
+    grep -q 'listen 127.0.0.1:25444 ssl proxy_protocol;' "$t/nginx-direct.conf"
+    grep -q 'listen 127.0.0.1:15082;' "$t/nginx-direct.conf"
+    grep -q 'real_ip_header proxy_protocol;' "$t/nginx-direct.conf"
+)
+(
+    FRONT_SERVER=haproxy
+    _front_context
+    _front_haproxy_conf > "$t/haproxy-direct.cfg"
+    grep -q 'bind 127.0.0.1:25444 accept-proxy ssl' "$t/haproxy-direct.cfg"
+    grep -q 'bind 127.0.0.1:15082' "$t/haproxy-direct.cfg"
+    if grep -Eq '^frontend mtproxyl_public|^    bind .*:443([[:space:]]|$)' "$t/haproxy-direct.cfg"; then
+        echo 'FAIL публичный порт занят HAProxy'
+        exit 1
+    fi
+    if WEB_TLS_PORT="$FRONT_STATIC_PORT" mtdd_web_direct_validate >/dev/null 2>&1; then
+        echo 'FAIL принят конфликт порта TLS-заглушки и раздатчика HAProxy'
+        exit 1
+    fi
+)
+(
+    SELFMASK_CERT_MODE=selfsigned
+    _selfmask_obtain_cert() { [ "$SELFMASK_CERT_MODE" = letsencrypt ] && [ "$SELFMASK_DOMAIN" = web.example.org ]; }
+    front_needs_http80
+    _web_obtain_cert
+    [ "$SELFMASK_CERT_MODE" = selfsigned ] && [ "$SELFMASK_DOMAIN" = example.org ]
+    if WEB_ENABLED=false front_needs_http80; then
+        echo 'FAIL самоподписанный Selfmask без WEB занимает порт 80'
+        exit 1
+    fi
+)
+(
+    front_install() { :; }
+    _selfmask_configure_nginx() { [ "$FRONT_SERVER" != caddy ]; }
+    save_settings() { :; }
+    front_switch nginx
+    front_switch haproxy
+    if front_switch caddy; then exit 1; fi
+    [ "$FRONT_SERVER" = haproxy ] && mtdd_web_direct_requested
+)
 if WEB_LAYOUT=split _mtdd_mgr_render "$t/invalid.json" >/dev/null 2>&1; then
     echo 'FAIL прямой WEB принят в split'
     exit 1

@@ -50,6 +50,7 @@ async function mock(page) {
   const engineSwitch = process.argv.includes('--engine-switch');
   const listenIp = process.argv.includes('--listen-ip');
   const state = {
+  webDirect: false, webFront: 'nginx', webActions: [],
   engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false, engineVersionPosts: [],
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
     bindIp: '', bindPosts: [],
@@ -279,14 +280,26 @@ async function mock(page) {
       {section:'web', key:'web.long_poll_seconds', type:'int', default:'25', validator:'range:1:60', description:'Тайм-аут long poll', hint:'1–60', hot_reload:false, override:'', has_override:false},
       {section:'web', key:'web.users', type:'json', default:'[]', validator:'custom:_mtdd_valid_json', description:'Пользователи WEB', hint:'JSON', hot_reload:false, override:'', has_override:false},
     ];
+    else if (url.pathname.endsWith('/mtproxyl/web/direct') || url.pathname.endsWith('/mtproxyl/web/frontend')) {
+      const body = route.request().postDataJSON();
+      state.webActions.push(body);
+      if (body.action) state.webDirect = body.action === 'on';
+      if (body.choice) state.webFront = body.choice;
+      const name = body.action ? `web:direct:${body.action}` : `web:frontend:${body.choice}`;
+      state.engineOperation = { phase: 'done', name };
+      data = { phase: 'running', name };
+    }
     else if (url.pathname.endsWith('/mtproxyl/web')) data = {
       enabled: true, domain: 'web.example.com', hosts: ['web.example.com', 'alt.example.com'],
       hosts_supported: true, secret_mode: 'dd', mtproto_enabled: true,
-      owner: 'mtproxyl',
+      owner: 'mtproxyl', front: state.webFront,
+      front_title: { nginx: 'nginx', caddy: 'Caddy', haproxy: 'HAProxy' }[state.webFront],
+      mtdd_direct_supported: mtdd, mtdd_direct_enabled: state.webDirect, mtdd_direct_active: state.webDirect,
       proxy_mode: 'combined', frontend: 'nginx', layout: 'shared', public_port: 443,
       listen_port: 15080, tls_port: 15444, mtproxy_port: 15443, problems: '', decoy_mode: 'empty',
     };
     else if (url.pathname.endsWith('/mtproxyl/web/params')) data = [
+      { key: 'WEB_FRONTEND', validator: 'enum:nginx,haproxy, haproxy-nginx', desc: 'Frontend WEB', value: 'nginx' },
       { key: 'WEB_DOMAIN', validator: 'custom:_validate_web_domain', desc: 'Публичный домен WEB', value: 'web.example.com' },
       { key: 'WEB_HOSTS', validator: 'custom:_validate_web_hosts', desc: 'Дополнительные WEB-домены через запятую', value: 'alt.example.com' },
       { key: 'WEB_DECOY_RESOLVE', validator: 'enum:never,startup', desc: 'DNS для HTTP-origin', value: 'never' },
@@ -1188,7 +1201,22 @@ async function checkZapret2(page, width) {
           await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();
           await page.getByText('web.long_poll_seconds', {exact:true}).waitFor();
           assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').locator('select').isDisabled());
+          await page.getByRole('button', { name: 'Включить прямой режим' }).click();
+          await page.getByRole('button', { name: 'Включить', exact: true }).click();
+          await page.getByRole('button', { name: 'Отключить прямой режим' }).waitFor();
+          const holder = page.getByRole('combobox', { name: 'Сервер заглушки' });
+          assert.equal(await holder.inputValue(), 'nginx');
+          assert.equal(await holder.locator('option').count(), 3);
+          await holder.selectOption('haproxy');
+          await page.getByRole('button', { name: 'Сменить', exact: true }).click();
+          await page.getByText('Порт 443 принимает mtdd. Сервер заглушки — HAProxy.').waitFor();
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `WEB direct overflow ${width}`);
           await page.screenshot({path:path.join(output, `mtdd-web-${width}.png`), fullPage:true});
+          await page.getByRole('button', { name: 'Отключить прямой режим' }).click();
+          await page.getByRole('button', { name: 'Отключить', exact: true }).click();
+          await page.getByRole('button', { name: 'Включить прямой режим' }).waitFor();
+          assert.deepEqual(state.webActions, [{ action: 'on' }, { choice: 'haproxy' }, { action: 'off' }]);
+          console.log(`WEB direct panel ${width}: ok`);
         }
         else if (process.argv.includes('--mtdd')) { await checkMtdd(page, state, width); await checkVless(page, width); }
         else if (process.argv.includes('--warp-mtu')) await checkWarpMTU(page, state, width);

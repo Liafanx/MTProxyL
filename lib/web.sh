@@ -174,9 +174,12 @@ web_has_own_cert() {
     [ -f "${_dir}/fullchain.pem" ] && [ -f "${_dir}/privkey.pem" ]
 }
 
-# Какой сертификат подставлять в nginx для WEB-ветки.
+web_has_selfsigned_selfmask() {
+    [ "${SELFMASK_CERT_MODE:-letsencrypt}" = selfsigned ] && mtdd_mgr_active && web_uses_managed_nginx
+}
+
 web_cert_dir() {
-    if web_has_own_cert; then web_own_cert_dir; else _selfmask_cert_dir; fi
+    if web_has_selfsigned_selfmask || web_has_own_cert; then web_own_cert_dir; else _selfmask_cert_dir; fi
 }
 
 # Клиент приходит снаружи, поэтому адресом сервера может быть только
@@ -1366,6 +1369,12 @@ _web_resume_mtproto_fixes() {
 
 # Порядок важен: пока движок держит публичный порт, nginx на него не сядет.
 _web_obtain_cert() {
+    if web_has_selfsigned_selfmask; then
+        local SELFMASK_DOMAIN SELFMASK_CERT_MODE=letsencrypt
+        SELFMASK_DOMAIN=$(web_domain) || return 1
+        _selfmask_obtain_cert
+        return $?
+    fi
     if [ -n "${WEB_HOSTS:-}" ] && web_has_own_cert && [ "$(web_domain)" != "${SELFMASK_DOMAIN:-}" ]; then
         _selfmask_obtain_web_cert
         return $?
@@ -1431,7 +1440,7 @@ web_enable() {
             _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         }
-        [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ] && _selfmask_setup_renewal || true
+        front_needs_http80 && _selfmask_setup_renewal || true
     elif [ "${SELFMASK_ENABLED:-false}" != "true" ]; then
         front_stop
     fi
@@ -1441,7 +1450,7 @@ web_enable() {
             _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         fi
-        log_info 'mtdd займёт публичный :443, Caddy обслуживает TLS-заглушку на loopback'
+        log_info "mtdd займёт публичный :443, $(front_title) обслуживает TLS-заглушку на loopback"
     elif web_is_only_mode; then
         log_info "WEB listener запускается на ${WEB_LISTEN_ADDR:-127.0.0.1}, $(web_frontend_title) принимает публичный :443..."
     elif web_layout_is_split; then
@@ -1473,7 +1482,7 @@ web_enable() {
     fi
 
     if [ "$_direct" = true ]; then
-        log_success "mtdd принимает WEB на :443, Caddy слушает TLS-заглушку на :${WEB_TLS_PORT:-15444}"
+        log_success "mtdd принимает WEB на :443, $(front_title) слушает TLS-заглушку на :${WEB_TLS_PORT:-15444}"
     elif web_uses_managed_nginx; then
         log_info "Настройка $(front_title) на публичном порту..."
         if ! _selfmask_configure_nginx || ! systemctl restart "$(front_service)" &>/dev/null; then
@@ -1649,13 +1658,20 @@ web_sync_profiles() {
 # как в менеджере, плюс owner, чтобы панель знала, что им можно управлять.
 _web_target_foreign_shown() { web_is_reanimator && ! web_target_managed && web_target_enabled 2>/dev/null; }
 
+web_sync_managed_cert() {
+    if mtdd_web_direct_active; then mtdd_web_direct_sync_cert "${1:-}"; return; fi
+    [ -n "${1:-}" ] && web_is_enabled && web_uses_managed_nginx && web_has_own_cert || return 0
+    [ "$(readlink -f -- "$1")" = "$(readlink -f -- "$(web_own_cert_dir)")" ] || return 0
+    if front_is_active; then systemctl reload "$(front_service)"; fi
+}
+
 web_status_json() {
     _web_target_foreign_shown && { _web_status_json_target; return 0; }
     local _d _addr _problems
     _d=$(web_domain 2>/dev/null)
     _addr=$(web_public_addr 2>/dev/null)
     _problems=$( { web_is_reanimator && web_target_problems; web_preflight_problems; } 2>/dev/null | tr '\n' ';')
-    printf '{"enabled":%s,"proxy_mode":"%s","mtproto_enabled":%s,"frontend":"%s","haproxy_ready":%s,"haproxy_cert":"%s","layout":"%s","public_port":%s,"proxy_port":%s,"domain":"%s","carrier":"%s","carriers":"%s","carriers_supported":%s,"secret_mode":"%s","public_addr":"%s","listen_port":%s,"tls_port":%s,"mtproxy_port":%s,"decoy_mode":"%s","decoy_source":"%s","decoy_dir":"%s","debug":%s,"sideband":%s,"base_path":"%s","base_path_saved":"%s","path_supported":%s,"problems":"%s","owner":"mtproxyl","reanimator":%s,"engine_version":"%s","front":"%s","front_title":"%s","hosts":%s,"hosts_supported":%s,"decoy_resolve":"%s"}\n' \
+    printf '{"enabled":%s,"proxy_mode":"%s","mtproto_enabled":%s,"frontend":"%s","haproxy_ready":%s,"haproxy_cert":"%s","layout":"%s","public_port":%s,"proxy_port":%s,"domain":"%s","carrier":"%s","carriers":"%s","carriers_supported":%s,"secret_mode":"%s","public_addr":"%s","listen_port":%s,"tls_port":%s,"mtproxy_port":%s,"decoy_mode":"%s","decoy_source":"%s","decoy_dir":"%s","debug":%s,"sideband":%s,"base_path":"%s","base_path_saved":"%s","path_supported":%s,"problems":"%s","owner":"mtproxyl","reanimator":%s,"engine_version":"%s","front":"%s","front_title":"%s","hosts":%s,"hosts_supported":%s,"decoy_resolve":"%s","mtdd_direct_supported":%s,"mtdd_direct_enabled":%s,"mtdd_direct_active":%s}\n' \
         "$(web_is_enabled && echo true || echo false)" \
         "$(json_escape "$(if web_is_reanimator; then web_is_enabled && echo combined || echo mtproto; else echo "${PROXY_MODE:-mtproto}"; fi)")" \
         "$(mtproto_is_enabled && echo true || echo false)" \
@@ -1676,7 +1692,10 @@ web_status_json() {
         "$(json_escape "$_problems")" "$(web_is_reanimator && echo true || echo false)" \
         "$(json_escape "$(web_engine_version)")" "$(front_server)" "$(front_title)" \
         "$(web_hostnames | jq -Rsc 'split("\n") | map(select(length > 0))')" \
-        "$( { web_is_mtdd || web_engine_at_least 3.5.15; } && echo true || echo false)" "${WEB_DECOY_RESOLVE:-never}"
+        "$( { web_is_mtdd || web_engine_at_least 3.5.15; } && echo true || echo false)" "${WEB_DECOY_RESOLVE:-never}" \
+        "$(mtdd_mgr_active && echo true || echo false)" \
+        "$(mtdd_web_direct_requested && echo true || echo false)" \
+        "$(mtdd_web_direct_active && echo true || echo false)"
 }
 
 # ── Проверка предусловий ──────────────────────────────────────
@@ -1714,7 +1733,7 @@ web_preflight_problems() {
     fi
     [ -n "$_d" ] || _p+="не задан домен: нужен свой FQDN с сертификатом"$'\n'
     if web_uses_managed_nginx && [ "${SELFMASK_ENABLED:-false}" = "true" ] \
-       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ]; then
+       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ] && ! web_has_selfsigned_selfmask; then
         _p+="WEB требует доверенный сертификат — переключите Selfmask на Let's Encrypt либо отключите его"$'\n'
     fi
     if web_frontend_is_haproxy && [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
@@ -2013,7 +2032,7 @@ web_status_print() {
         echo -e "   🩺 Диагностика      /web-status$(web_sideband_enabled && web_engine_supports_path && echo ', отчёты bridge включены')"
     fi
     if mtdd_web_direct_active; then
-        echo -e "   🪟 Порты            mtdd :443 (WEB TLS/kTLS), TLS-заглушка Caddy 127.0.0.1:${WEB_TLS_PORT:-15444}"
+        echo -e "   🪟 Порты            mtdd :443 (WEB TLS/kTLS), TLS-заглушка $(front_title) 127.0.0.1:${WEB_TLS_PORT:-15444}"
     elif web_frontend_is_haproxy_nginx && web_is_only_mode; then
         echo -e "   🧭 Раскладка        ${BOLD}WEB-only${NC} — без обычного MTProto"
         echo -e "   🪟 Порты            HAProxy :443 → nginx :${WEB_TLS_PORT:-15444} → WEB :${WEB_LISTEN_PORT:-15080}"
@@ -2118,7 +2137,7 @@ handle_web_command() {
     case "$subcmd" in
         tls) check_root; mtdd_web_tls "$@" ;;
         direct) check_root; mtdd_web_direct_command "$@" ;;
-        sync-direct-cert) check_root; mtdd_web_direct_sync_cert "${1:-}" ;;
+        sync-direct-cert) check_root; web_sync_managed_cert "${1:-}" ;;
         status)  load_secrets 2>/dev/null; web_status_print ;;
         json)    load_secrets 2>/dev/null; web_status_json ;;
         enable)  check_root; load_secrets; web_enable ;;
@@ -2334,6 +2353,10 @@ web_set_frontend() {
             fi
             ;;
         external|external-nginx)
+            if mtdd_web_direct_requested 2>/dev/null; then
+                log_error 'Перед подключением внешнего HAProxy выполните mtproxyl web direct off'
+                return 1
+            fi
             if ! front_is nginx; then
                 if front_in_use; then front_switch nginx || return 1
                 else FRONT_SERVER="nginx"; save_settings; fi

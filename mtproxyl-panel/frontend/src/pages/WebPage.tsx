@@ -51,6 +51,7 @@ export function WebPage() {
   const [links, setLinks] = useState<string | null>(null);
   const [haproxyConfig, setHAProxyConfig] = useState<string | null>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+  const [pendingDirect, setPendingDirect] = useState<'on' | 'off' | null>(null);
   const [pendingFrontend, setPendingFrontend] = useState<WebFrontendChoice | null>(null);
 
   const load = useCallback(async () => {
@@ -116,6 +117,16 @@ export function WebPage() {
     if (!target) return;
     try {
       start(await mtproxylFrontApi.setWebFrontend(target));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const changeDirect = async () => {
+    const action = pendingDirect;
+    setPendingDirect(null);
+    if (!action) return;
+    try {
+      start(await mtproxylApi.webDirect(action));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -278,7 +289,9 @@ export function WebPage() {
                     <Row
                       label="Порты"
                       value={
-                        status.frontend === 'haproxy-nginx'
+                        status.mtdd_direct_active
+                          ? `mtdd :${status.public_port} (WEB TLS/kTLS), ${fr} 127.0.0.1:${status.tls_port} (заглушка)`
+                          : status.frontend === 'haproxy-nginx'
                           ? `HAProxy :443 → nginx :${status.tls_port} → WEB :${status.listen_port}${status.layout === 'shared' ? `; MTProto :${status.mtproxy_port}` : status.layout === 'split' ? `, MTProto HAProxy :${status.proxy_port}` : ''}`
                           : status.frontend === 'haproxy'
                           ? status.layout === 'shared'
@@ -384,6 +397,30 @@ export function WebPage() {
               </Card>
             )}
 
+            {isManager && status.mtdd_direct_supported && !reanimator && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Прямой WEB/TLS на mtdd</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-sm text-text-secondary">
+                    {status.mtdd_direct_active
+                      ? `Порт 443 принимает mtdd. Сервер заглушки — ${fr}.`
+                      : status.mtdd_direct_enabled
+                        ? 'Режим выбран и заработает после включения WEB.'
+                        : 'mtdd сможет принимать общий порт 443 и завершать WEB TLS в ядре.'}
+                  </p>
+                  <Button
+                    variant="outline"
+                    onClick={() => setPendingDirect(status.mtdd_direct_enabled ? 'off' : 'on')}
+                    disabled={saving || running}
+                  >
+                    {status.mtdd_direct_enabled ? 'Отключить прямой режим' : 'Включить прямой режим'}
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
             {isManager && (
               <Card>
                 <CardHeader>
@@ -408,7 +445,9 @@ export function WebPage() {
                   {visibleParams.map((p) => (
                     <div key={p.key} className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <div className="text-sm text-text-primary">{p.desc}</div>
+                        <div className="text-sm text-text-primary">
+                          {p.key === 'WEB_FRONTEND' && status.mtdd_direct_enabled ? 'Сервер заглушки' : p.desc}
+                        </div>
                         <div className="font-mono text-xs text-text-secondary">{p.key}</div>
                       </div>
                       {p.key === 'WEB_CARRIERS' ? (
@@ -425,12 +464,13 @@ export function WebPage() {
                         </div>
                       ) : p.key === 'WEB_FRONTEND' ? (
                         <select
+                          aria-label={status.mtdd_direct_enabled ? 'Сервер заглушки' : 'Frontend WEB'}
                           value={frontendChoice}
                           disabled={saving || running || reanimator}
                           onChange={(e) => setPendingFrontend(e.target.value as WebFrontendChoice)}
                           className="rounded border border-border bg-surface px-2 py-1.5 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          {FRONTEND_CHOICES.map((c) => (
+                          {FRONTEND_CHOICES.filter((c) => !status.mtdd_direct_enabled || !c.id.startsWith('external')).map((c) => (
                             <option key={c.id} value={c.id}>{c.title}</option>
                           ))}
                         </select>
@@ -545,9 +585,21 @@ export function WebPage() {
         onClose={() => setConfirmDisable(false)}
       />
       <ConfirmDialog
+        open={pendingDirect !== null}
+        title={pendingDirect === 'off' ? 'Отключить прямой WEB/TLS?' : 'Включить прямой WEB/TLS?'}
+        message={status?.enabled
+          ? 'MTProxyL перенастроит общий порт 443. Действующие соединения могут оборваться.'
+          : 'Настройка вступит в силу после включения WEB.'}
+        confirmLabel={pendingDirect === 'off' ? 'Отключить' : 'Включить'}
+        onConfirm={() => void changeDirect()}
+        onClose={() => setPendingDirect(null)}
+      />
+      <ConfirmDialog
         open={pendingFrontend !== null}
-        title="Сменить frontend WEB?"
-        message={pendingFrontend === 'external' || pendingFrontend === 'external-nginx'
+        title={status?.mtdd_direct_enabled ? 'Сменить сервер заглушки?' : 'Сменить frontend WEB?'}
+        message={status?.mtdd_direct_enabled
+          ? `Заглушку и HTTP-01 будет обслуживать ${frontendTitle(pendingFrontend ?? 'nginx')}. Сайт может быть недоступен несколько секунд.`
+          : pendingFrontend === 'external' || pendingFrontend === 'external-nginx'
           ? `Публичный WEB будет принимать ваш HAProxy (${frontendTitle(pendingFrontend)}). MTProxyL его не меняет: после выбора добавьте фрагмент конфигурации и нажмите «Применить заново».`
           : `Заглушку и публичный TLS будет держать ${frontendTitle(pendingFrontend ?? 'nginx')}. Если держатель меняется, MTProxyL поставит сборку и переприменит Selfmask и WEB — сайт на несколько секунд станет недоступен.`}
         confirmLabel="Сменить"
@@ -556,7 +608,7 @@ export function WebPage() {
         onConfirm={() => void changeFrontend()}
         onClose={() => setPendingFrontend(null)}
       />
-      {engineKind === 'mtdd' && <>{isManager && <MtddWebTLSCard />}<ExpertPage sectionPrefix="web" /></>}
+      {engineKind === 'mtdd' && <>{isManager && !status?.mtdd_direct_enabled && <MtddWebTLSCard />}<ExpertPage sectionPrefix="web" /></>}
     </div>
   );
 }
