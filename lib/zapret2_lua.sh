@@ -868,6 +868,7 @@ local function reset_flow_state(state, keep_syn)
 	if not keep_syn then
 		state.paws_ios = nil
 		state.paws_syn_seq = nil
+		state.fb_entry, state.fb_ip_st, state.fb_ip, state.fb_syn_now = nil, nil, nil, nil
 	end
 	state.paws_ok = nil
 	state.paws_ready = nil
@@ -973,6 +974,8 @@ local function fb_get_ip(ip, now)
 		fa_nots_at = 0,
 		fa_nots_ok = 0,
 		fa_nots_fails = 0,
+		nots_base_fails = 0,
+		nots_base_last_fail = 0,
 		fa_ts_mode = nil,
 		fa_ts_until = 0,
 		fa_ts_at = 0,
@@ -1019,6 +1022,7 @@ local function fa_escalate(ip_st, ip, now, ttl_ms, bucket, cur_mode, reason, det
 		ip_st.fa_nots_at = now
 		ip_st.fa_nots_ok = 0
 		ip_st.fa_nots_fails = 0
+		ip_st.nots_base_fails, ip_st.nots_base_last_fail = 0, 0
 	end
 	ip_st.consec_fail = 0
 	fb_log(string.format("[nots] ON ip=%s bucket=%s %s->%s reason=%s%s ttl=%ds",
@@ -1041,6 +1045,9 @@ local function fb_mark_ok(state, now)
 				fb_log(string.format("[fb] RECOVERED ip=%s drops=%d", state.fb_ip or "?", ip_st.fb_drops))
 			end
 		end
+		if state.paws_fa_bucket == "nots" then
+			ip_st.nots_base_fails, ip_st.nots_base_last_fail = 0, 0
+		end
 		if state.paws_fa_bucket == "nots" and ip_st.fa_nots_mode == state.paws_effmode and now < ip_st.fa_nots_until then
 			ip_st.fa_nots_ok = ip_st.fa_nots_ok + 1
 			if ip_st.fa_nots_ok == 1 then
@@ -1057,7 +1064,7 @@ local function fb_mark_ok(state, now)
 	end
 end
 
-local function fb_eval_pending(ip_st, ip, now, cfg, nots_fb_enabled, nots_fb_ttl_ms)
+local function fb_eval_pending(ip_st, ip, now, cfg, fb_enabled, nots_fb_enabled, nots_fb_ttl_ms, nots_mode)
 	local pend = ip_st.pending
 	if #pend == 0 then return end
 	local keep = {}
@@ -1084,7 +1091,7 @@ local function fb_eval_pending(ip_st, ip, now, cfg, nots_fb_enabled, nots_fb_ttl
 					failed = true
 					reason = "paws_stall"
 				end
-			elseif had_sa_retry then
+			elseif fb_enabled and had_sa_retry then
 				if (e.closed_at and age_start >= cfg.closed_grace) or age_start >= cfg.stall_ms then
 					failed = true
 					reason = "sa_norep"
@@ -1102,6 +1109,15 @@ local function fb_eval_pending(ip_st, ip, now, cfg, nots_fb_enabled, nots_fb_ttl
 						if nots_fb_enabled and ip_st.fa_nots_ok == 0 and ip_st.fa_nots_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_nots_mode] then
 							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", ip_st.fa_nots_mode, "fail3_" .. reason, "")
 						end
+					elseif e.fa_bucket == "nots" and not (ip_st.fa_nots_mode and now < ip_st.fa_nots_until) and e.effmode == nots_mode and FA_NEXT_MODE[nots_mode] then
+						if ip_st.nots_base_last_fail > 0 and (now - ip_st.nots_base_last_fail) > cfg.fail_win then
+							ip_st.nots_base_fails, ip_st.nots_base_last_fail = 0, 0
+						end
+						ip_st.nots_base_fails = ip_st.nots_base_fails + 1
+						ip_st.nots_base_last_fail = now
+						if nots_fb_enabled and ip_st.nots_base_fails >= FA_FAIL_ESCALATE then
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", nots_mode, "fail3_" .. reason, "")
+						end
 					elseif e.fa_bucket == "ts" and ip_st.fa_ts_mode and now < ip_st.fa_ts_until and e.effmode == ip_st.fa_ts_mode then
 						ip_st.fa_ts_fails = ip_st.fa_ts_fails + 1
 						if nots_fb_enabled and ip_st.fa_ts_ok == 0 and ip_st.fa_ts_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_ts_mode] then
@@ -1109,7 +1125,7 @@ local function fb_eval_pending(ip_st, ip, now, cfg, nots_fb_enabled, nots_fb_ttl
 						end
 					end
 				end
-				if not escalated then
+				if fb_enabled and not escalated then
 					if ip_st.last_fail_at > 0 and (now - ip_st.last_fail_at) > cfg.fail_win then
 						ip_st.consec_fail = 0
 					end
@@ -1366,7 +1382,7 @@ function paws(ctx, desync)
 								fb_ip, fb_ip_st.fa_ts_mode, fb_ip_st.fa_ts_ok, fb_ip_st.fa_ts_fails))
 							fb_ip_st.fa_ts_mode = nil
 						end
-						fb_eval_pending(fb_ip_st, fb_ip, fb_now, cfg, nots_fb_enabled, nots_fb_ttl_ms)
+						fb_eval_pending(fb_ip_st, fb_ip, fb_now, cfg, true, nots_fb_enabled, nots_fb_ttl_ms, nots_mode)
 						if fb_ip_st.fb_active and fb_now < fb_ip_st.fb_until then
 							if not fb_syn_check(fb_ip_st, fb_now, cfg) then
 								return VERDICT_DROP
@@ -1391,13 +1407,29 @@ function paws(ctx, desync)
 		if ios_syn then
 			DLOG("paws: ios client")
 		end
-		if not fb_enabled and nots_fb_enabled then
+		if not fb_enabled and nots_fb_enabled and not (ios_syn and ios_mode == "bypass") then
 			local now = clock_getfloattime() * 1000
 			if now >= fb_sweep_at then fb_sweep(now) end
 			local ip = dis.ip and ntop(dis.ip.ip_src) or (dis.ip6 and ntop(dis.ip6.ip6_src))
 			if ip then
 				state.fb_ip = ip
-				state.fb_ip_st = fb_ips[ip]
+				state.fb_syn_now = now
+				local ip_st = fb_ips[ip]
+				if ip_st then
+					ip_st.last_seen = now
+					if ip_st.fa_nots_mode and now >= ip_st.fa_nots_until then
+						fb_log(string.format("[nots] OFF ip=%s bucket=nots mode=%s ok=%d fails=%d",
+							ip, ip_st.fa_nots_mode, ip_st.fa_nots_ok, ip_st.fa_nots_fails))
+						ip_st.fa_nots_mode = nil
+					end
+					if ip_st.fa_ts_mode and now >= ip_st.fa_ts_until then
+						fb_log(string.format("[nots] OFF ip=%s bucket=ts mode=%s ok=%d fails=%d",
+							ip, ip_st.fa_ts_mode, ip_st.fa_ts_ok, ip_st.fa_ts_fails))
+						ip_st.fa_ts_mode = nil
+					end
+					fb_eval_pending(ip_st, ip, now, fb_cfg(desync.arg), false, true, nots_fb_ttl_ms, nots_mode)
+				end
+				state.fb_ip_st = ip_st
 			end
 		end
 		if fb_need_register and fb_ip_st then
@@ -1461,7 +1493,7 @@ function paws(ctx, desync)
 
 	if bitand(flags, TH_FIN + TH_RST) ~= 0 then
 		if desync.outgoing then state.paws_sfin = true end
-		if fb_enabled and state.fb_entry and not state.fb_entry.ok and not state.fb_entry.closed_at then
+		if state.fb_entry and not state.fb_entry.ok and not state.fb_entry.closed_at then
 			if not desync.outgoing and state.fb_real_sh and state.paws_sisn
 					and bitand(flags, TH_ACK) ~= 0 and bitand(flags, TH_RST) == 0 then
 				local s_acked = (tcp.th_ack - state.paws_sisn) % SEQ_SPACE
@@ -1508,6 +1540,7 @@ function paws(ctx, desync)
 				effmode = desync.arg.iosmode
 			elseif mode ~= "chop" and not has_ts then
 				effmode = nots_mode
+				state.paws_fa_bucket = "nots"
 			end
 			if nots_fb_enabled and FA_NEXT_MODE[effmode] then
 				local ip_st = state.fb_ip_st or (state.fb_ip and fb_ips[state.fb_ip])
@@ -1523,7 +1556,29 @@ function paws(ctx, desync)
 				end
 			end
 			state.paws_effmode = effmode
-			if state.fb_entry then
+			if not fb_enabled and nots_fb_enabled and state.paws_fa_bucket and not state.fb_entry and state.fb_ip then
+				local now = state.fb_syn_now or (clock_getfloattime() * 1000)
+				local ip_st = state.fb_ip_st or fb_get_ip(state.fb_ip, now)
+				if ip_st then
+					state.fb_ip_st = ip_st
+					local entry = {
+						start_at = now,
+						paws_at = nil,
+						sa_cnt = 0,
+						got_data = false,
+						closed_at = nil,
+						ok = false,
+						done = false,
+						effmode = effmode,
+						fa_bucket = state.paws_fa_bucket,
+					}
+					if #ip_st.pending >= FB_MAX_PENDING then
+						table.remove(ip_st.pending, 1)
+					end
+					ip_st.pending[#ip_st.pending + 1] = entry
+					state.fb_entry = entry
+				end
+			elseif state.fb_entry then
 				state.fb_entry.effmode = effmode
 				state.fb_entry.fa_bucket = state.paws_fa_bucket
 			end
@@ -1562,7 +1617,7 @@ function paws(ctx, desync)
 				if fake_sent > 0 then
 					state.paws_fake_sent = fake_sent
 				end
-				if fb_enabled and fake_sent > 0 and state.fb_entry and not state.fb_entry.paws_at then
+				if fake_sent > 0 and state.fb_entry and not state.fb_entry.paws_at then
 					state.fb_entry.paws_at = clock_getfloattime() * 1000
 				end
 				state.paws_ready = true
@@ -1605,8 +1660,8 @@ function paws(ctx, desync)
 		return VERDICT_PASS
 	end
 
-	-- Входящие ACK/данные: проверка подтверждения реального ServerHello для fallback.
-	if fb_enabled and state.fb_entry and not state.fb_entry.ok then
+	-- Входящие ACK/данные: проверка подтверждения реального ServerHello для fallback / nots_fail3.
+	if state.fb_entry and not state.fb_entry.ok then
 		if #payload > 0 then
 			state.fb_entry.got_data = true
 		end

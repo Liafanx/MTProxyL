@@ -111,6 +111,7 @@ grep -q "$ZAPRET2_RELEASE" < <(tail -1 "$restarts")
 old_bundle
 active=false
 ZAPRET2_PROFILE=v1
+zapret2_apply_sysctl() { :; }
 ZAPRET2_START_SCRIPT="$tmp/start.sh"
 printf '#!/bin/bash\n' > "$ZAPRET2_START_SCRIPT"
 zapret2_refresh_if_needed

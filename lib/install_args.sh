@@ -134,7 +134,7 @@ install_args_help() {
     --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)
     --zapret2-nots badsum|badack|badseq|datanoack|chop
                                метод для без-TS клиентов в v3.1 (по умолчанию badsum)
-    --zapret2-fb on|off        адаптивный fallback SYN-лимитер в v3.1 (по умолчанию on)
+    --zapret2-fb on|off        адаптивный fallback SYN-лимитер в v3.1 (по умолчанию off)
     --zapret2-ios bypass|exclude|split|normal
                                режим обработки iOS
     --zapret2-ios-mss N        MSS/фрагмент для iOS (64..1460)

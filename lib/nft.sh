@@ -121,8 +121,15 @@ ZAPRET2_BYPASS_MATCH="tcp flags & (fin | syn | rst | ack) == ack"
 # кортежа оно отвечает ACK вместо нового соединения. Дефолт 2 — только
 # loopback, нам нужен 1.
 ZAPRET2_SYSCTL_FILE="/etc/sysctl.d/99-mtproxyl-zapret2.conf"
+ZAPRET2_MODPROBE_CT_FILE="/etc/modprobe.d/mtproxyl-conntrack.conf"
 ZAPRET2_TW_REUSE_VALUE="1"
+ZAPRET2_CT_ESTABLISHED_VALUE="3600"
+ZAPRET2_CT_TIME_WAIT_VALUE="60"
 ZAPRET2_ORIG_TW_REUSE=""
+ZAPRET2_ORIG_CT_BKT=""
+ZAPRET2_ORIG_CT_MAX=""
+ZAPRET2_ORIG_CT_ESTAB=""
+ZAPRET2_ORIG_CT_TW=""
 
 # Оптимизация TCP-буфера под дробление ClientHello.
 # При 16 МБ wscale выходит 9, гранулярность окна 512 байт, и win ACK = 2 даёт
@@ -154,8 +161,8 @@ ZAPRET2_DEFAULT_V3_CHOP="92"
 ZAPRET2_V3_SCHEMA_REV=1
 ZAPRET2_V3_RULES_REV=6
 ZAPRET2_DEFAULT_V3_QUEUE_BYTES=12288
-ZAPRET2_V31_SCHEMA_REV=2
-ZAPRET2_V31_RULES_REV=3
+ZAPRET2_V31_SCHEMA_REV=3
+ZAPRET2_V31_RULES_REV=4
 ZAPRET2_V31_PREV_PROFILE=v3
 ZAPRET2_V31_IOS=normal
 ZAPRET2_V31_IOS_MSS=92
@@ -169,7 +176,8 @@ ZAPRET2_DEFAULT_V31_NOTS="badsum"
 ZAPRET2_DEFAULT_V31_SHORTCH="0"
 ZAPRET2_DEFAULT_V31_IN_BYTES="4096"
 ZAPRET2_DEFAULT_V31_OUT_BYTES="8192"
-ZAPRET2_DEFAULT_V31_FB="1"
+ZAPRET2_DEFAULT_V31_MAX_PKTS="16"
+ZAPRET2_DEFAULT_V31_FB="0"
 ZAPRET2_DEFAULT_V31_FB_FAIL="3"
 ZAPRET2_DEFAULT_V31_FB_STALL="5000"
 ZAPRET2_DEFAULT_V31_FB_GRACE="2000"
@@ -464,6 +472,10 @@ ZAPRET2_EXCLUDE_IFACES='${ZAPRET2_EXCLUDE_IFACES}'
 ZAPRET2_QNUM='${ZAPRET2_QNUM}'
 ZAPRET2_FWMARK='${ZAPRET2_FWMARK}'
 ZAPRET2_ORIG_TW_REUSE='${ZAPRET2_ORIG_TW_REUSE}'
+ZAPRET2_ORIG_CT_BKT='${ZAPRET2_ORIG_CT_BKT}'
+ZAPRET2_ORIG_CT_MAX='${ZAPRET2_ORIG_CT_MAX}'
+ZAPRET2_ORIG_CT_ESTAB='${ZAPRET2_ORIG_CT_ESTAB}'
+ZAPRET2_ORIG_CT_TW='${ZAPRET2_ORIG_CT_TW}'
 ZAPRET2_UID='${ZAPRET2_UID}'
 ZAPRET2_GID='${ZAPRET2_GID}'
 ZAPRET2_DEBUG='${ZAPRET2_DEBUG}'
@@ -500,7 +512,7 @@ load_nft_settings() {
     ZAPRET2_V3_HOLD="$ZAPRET2_DEFAULT_V3_HOLD"
     ZAPRET2_V3_TOTAL="$ZAPRET2_DEFAULT_V3_TOTAL"
     ZAPRET2_V3_CHOP="$ZAPRET2_DEFAULT_V3_CHOP"
-    ZAPRET2_V31_SCHEMA_REV=2
+    ZAPRET2_V31_SCHEMA_REV=3
     _ZAPRET2_V31_MIGRATED=false
     ZAPRET2_V31_PREV_PROFILE=v3
     ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
@@ -595,6 +607,7 @@ load_nft_settings() {
                 ZAPRET2_PORT|ZAPRET2_FILTER_IP_ENABLED|ZAPRET2_FILTER_IP|\
                 ZAPRET2_EXCLUDE_IFACES|\
                 ZAPRET2_QNUM|ZAPRET2_FWMARK|ZAPRET2_DEBUG|ZAPRET2_ORIG_TW_REUSE|\
+                ZAPRET2_ORIG_CT_BKT|ZAPRET2_ORIG_CT_MAX|ZAPRET2_ORIG_CT_ESTAB|ZAPRET2_ORIG_CT_TW|\
                 ZAPRET2_UID|ZAPRET2_GID|ZAPRET2_HOOK|ZAPRET2_INSTANCES|ZAPRET2_QUEUE_LIMIT)
                     printf -v "$_key" '%s' "$_val"
                     [ "$_key" = "NFT_IOS_DETECT" ] && _have_ios_detect="true"
@@ -751,6 +764,7 @@ load_nft_settings() {
     # Мягкая миграция прежних заводских дефолтов v3.1:
     # rev 0 -> 1 (v1.8.20): badsum, other_fragment=off, sh_limit=2048, 4096/8192.
     # rev 1 -> 2 (v1.8.21): отключение нарезки ServerHello (sh=0) при активном PAWS (ios=normal, other_fragment=off).
+    # rev 2 -> 3 (v1.8.23): отключение SYN-дропера fb=0 по умолчанию (трекинг fake_acked + nots_fail3 отвязан от fb).
     if [ "$_v31_schema_loaded" -lt 1 ]; then
         [ "$ZAPRET2_V31_NOTS" = "datanoack" ] && ZAPRET2_V31_NOTS="$ZAPRET2_DEFAULT_V31_NOTS"
         [ "$ZAPRET2_V31_OTHER_FRAGMENT" = "on" ] && ZAPRET2_V31_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V31_OTHER_FRAGMENT"
@@ -765,7 +779,13 @@ load_nft_settings() {
         fi
         _ZAPRET2_V31_MIGRATED=true
     fi
-    ZAPRET2_V31_SCHEMA_REV=2
+    if [ "$_v31_schema_loaded" -lt 3 ]; then
+        if [ "$ZAPRET2_V31_FB" = "1" ]; then
+            ZAPRET2_V31_FB="$ZAPRET2_DEFAULT_V31_FB"
+        fi
+        _ZAPRET2_V31_MIGRATED=true
+    fi
+    ZAPRET2_V31_SCHEMA_REV=3
     zapret2_validate_ios "$ZAPRET2_V31_IOS" "$ZAPRET2_V31_IOS_MSS" || {
         ZAPRET2_V31_IOS=normal ZAPRET2_V31_IOS_MSS=92
     }

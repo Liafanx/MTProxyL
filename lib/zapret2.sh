@@ -117,7 +117,7 @@ zapret2_v3_bytes_match() {
 }
 
 zapret2_v31_bytes_match() {
-    local _direction="$1" _limit _def
+    local _direction="$1" _limit _def _pkts
     case "$_direction" in
         original) _def="$ZAPRET2_DEFAULT_V31_IN_BYTES"; _limit="${ZAPRET2_V31_IN_BYTES:-$_def}" ;;
         reply)    _def="$ZAPRET2_DEFAULT_V31_OUT_BYTES"; _limit="${ZAPRET2_V31_OUT_BYTES:-$_def}" ;;
@@ -126,7 +126,8 @@ zapret2_v31_bytes_match() {
     zapret2_validate_v3_bytes "$_limit" || _limit="$_def"
     _limit=$((10#$_limit))
     [ "$_limit" -gt 0 ] || return 0
-    printf 'ct %s bytes 0-%s' "$_direction" "$_limit"
+    _pkts="${ZAPRET2_DEFAULT_V31_MAX_PKTS:-16}"
+    printf 'ct %s bytes 0-%s ct %s packets 1-%s' "$_direction" "$_limit" "$_direction" "$_pkts"
 }
 
 # Одиночная очередь или IP-sticky jhash с общим seed для всех потоков одного клиента.
@@ -1100,7 +1101,9 @@ _zapret2_set_profile() (
         fi
         [ -f "$ZAPRET2_LUA" ] && cp -p "$ZAPRET2_LUA" "$_stage/previous.lua"
         if systemctl is-active --quiet "$ZAPRET2_SERVICE"; then
-            zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
+            if [ "${ZAPRET2_ADDITIONAL:-false}" != true ]; then
+                zapret2_check_ports "$(zapret2_public_ports)" && zapret2_check_primary_queue || return 1
+            fi
             _running=true
         fi
         mv -f "$_stage/next.lua" "$ZAPRET2_LUA" || return 1
@@ -1124,7 +1127,7 @@ _zapret2_set_profile() (
     fi
     if [ "$_updated" = true ] && { [ "$_running" = false ] ||
         { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; } &&
-        save_nft_settings; then
+        { [ "${ZAPRET2_ADDITIONAL:-false}" = true ] || save_nft_settings; }; then
         if [ "$_profile" = v3.1 ]; then
             log_success "$(zapret2_v31_command status)"
         elif [ "$_profile" = v5 ]; then
@@ -1752,6 +1755,8 @@ iface_accept() {
 sysctl -w net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE} >/dev/null 2>&1 || true
 [ "\$PROFILE" != v3.1 ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=0 >/dev/null 2>&1 || true
 $(declare -f _zapret2_enable_conntrack_accounting)
+$(declare -f _zapret2_conntrack_targets)
+$(declare -f _zapret2_apply_conntrack_tuning)
 $(declare -f _zapret2_jhash_queue_expr)
 $(declare -f _zapret2_v3_queue_rules)
 $(declare -f _zapret2_v31_invalid_rules)
@@ -1761,6 +1766,7 @@ if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ] || [ "\$PROFILE" = v4 ] || [ "
         echo "Zapret2: не удалось включить учёт пакетов conntrack" >&2
         exit 1
     }
+    _zapret2_apply_conntrack_tuning || true
 fi
 
 if [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
@@ -1927,15 +1933,87 @@ zapret2_is_bridge_target() {
     [ "${DETECTED_NETWORK_MODE:-host}" = "bridge" ] || [ "${NFT_HOOK:-input}" = "forward" ]
 }
 
-# Кладёт tcp_tw_reuse=1 и применяет сразу. Именно sysctl -w, а не --system:
-# последний перечитал бы все файлы и откатил чужие правки на ходу.
+# Безопасные цели nf_conntrack_max и hashsize по объёму RAM:
+_zapret2_conntrack_targets() {
+    local _mem_kb _max=131072 _bkt=32768
+    _mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    if [ "${_mem_kb:-0}" -ge 15728640 ]; then
+        _max=2097152; _bkt=524288
+    elif [ "${_mem_kb:-0}" -ge 6291456 ]; then
+        _max=1048576; _bkt=262144
+    elif [ "${_mem_kb:-0}" -ge 2621440 ]; then
+        _max=524288; _bkt=131072
+    elif [ "${_mem_kb:-0}" -ge 1048576 ]; then
+        _max=262144; _bkt=65536
+    fi
+    printf '%s %s\n' "$_max" "$_bkt"
+}
+
+# Тюнинг conntrack: поднимаем лимит и хэш-таблицу только если ниже цели,
+# снижаем таймауты established (3600с вместо 5 суток) и time_wait (60с) только если выше.
+_zapret2_apply_conntrack_tuning() {
+    local _hash="${ZAPRET2_HASH_FILE:-/sys/module/nf_conntrack/parameters/hashsize}"
+    local _tgt_max _tgt_bkt _cur_max _cur_bkt _cur_est _cur_tw
+    local _want_est="${ZAPRET2_CT_ESTABLISHED_VALUE:-3600}"
+    local _want_tw="${ZAPRET2_CT_TIME_WAIT_VALUE:-60}"
+    read -r _tgt_max _tgt_bkt <<< "$(_zapret2_conntrack_targets)"
+
+    _cur_max=$(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null || true)
+    if [[ "$_cur_max" =~ ^[0-9]+$ ]] && [ "$_cur_max" -lt "$_tgt_max" ]; then
+        sysctl -w "net.netfilter.nf_conntrack_max=${_tgt_max}" >/dev/null 2>&1 || true
+    fi
+    _cur_bkt=$(sysctl -n net.netfilter.nf_conntrack_buckets 2>/dev/null || true)
+    if [[ "$_cur_bkt" =~ ^[0-9]+$ ]] && [ "$_cur_bkt" -lt "$_tgt_bkt" ] && [ -w "$_hash" ] && [ /proc/self/ns/net -ef /proc/1/ns/net ]; then
+        printf '%s\n' "$_tgt_bkt" > "$_hash" 2>/dev/null || true
+    fi
+    _cur_est=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null || true)
+    if [[ "$_cur_est" =~ ^[0-9]+$ ]] && [ "$_cur_est" -gt "$_want_est" ]; then
+        sysctl -w "net.netfilter.nf_conntrack_tcp_timeout_established=${_want_est}" >/dev/null 2>&1 || true
+    fi
+    _cur_tw=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || true)
+    if [[ "$_cur_tw" =~ ^[0-9]+$ ]] && [ "$_cur_tw" -gt "$_want_tw" ]; then
+        sysctl -w "net.netfilter.nf_conntrack_tcp_timeout_time_wait=${_want_tw}" >/dev/null 2>&1 || true
+    fi
+}
+
+# Кладёт tcp_tw_reuse=1 и тюнинг conntrack, применяет сразу. Именно sysctl -w,
+# а не --system: последний перечитал бы все файлы и откатил чужие правки на ходу.
 zapret2_apply_sysctl() {
+    modprobe nf_conntrack 2>/dev/null || true
+    local _save_orig=false
     if [ -z "$ZAPRET2_ORIG_TW_REUSE" ]; then
         ZAPRET2_ORIG_TW_REUSE=$(sysctl -n net.ipv4.tcp_tw_reuse 2>/dev/null || echo "2")
-        save_nft_settings 2>/dev/null || true
+        _save_orig=true
     fi
+    local _cur_max _cur_bkt _cur_est _cur_tw _tgt_max _tgt_bkt
+    _cur_max=$(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null || true)
+    _cur_bkt=$(sysctl -n net.netfilter.nf_conntrack_buckets 2>/dev/null || true)
+    _cur_est=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null || true)
+    _cur_tw=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null || true)
+    if [ -z "$ZAPRET2_ORIG_CT_BKT" ] && [[ "$_cur_bkt" =~ ^[0-9]+$ ]]; then
+        ZAPRET2_ORIG_CT_BKT="$_cur_bkt"; _save_orig=true
+    fi
+    if [ -z "$ZAPRET2_ORIG_CT_MAX" ] && [[ "$_cur_max" =~ ^[0-9]+$ ]]; then
+        ZAPRET2_ORIG_CT_MAX="$_cur_max"; _save_orig=true
+    fi
+    if [ -z "$ZAPRET2_ORIG_CT_ESTAB" ] && [[ "$_cur_est" =~ ^[0-9]+$ ]]; then
+        ZAPRET2_ORIG_CT_ESTAB="$_cur_est"; _save_orig=true
+    fi
+    if [ -z "$ZAPRET2_ORIG_CT_TW" ] && [[ "$_cur_tw" =~ ^[0-9]+$ ]]; then
+        ZAPRET2_ORIG_CT_TW="$_cur_tw"; _save_orig=true
+    fi
+    [ "$_save_orig" = false ] || save_nft_settings || return 1
 
-    log_info "Параметры ядра: переиспользование портов за NAT"
+    read -r _tgt_max _tgt_bkt <<< "$(_zapret2_conntrack_targets)"
+    local _eff_max="$_tgt_max" _eff_bkt="$_tgt_bkt"
+    local _eff_est="${ZAPRET2_CT_ESTABLISHED_VALUE:-3600}"
+    local _eff_tw="${ZAPRET2_CT_TIME_WAIT_VALUE:-60}"
+    [[ "$_cur_max" =~ ^[0-9]+$ ]] && [ "$_cur_max" -gt "$_eff_max" ] && _eff_max="$_cur_max"
+    [[ "$_cur_bkt" =~ ^[0-9]+$ ]] && [ "$_cur_bkt" -gt "$_eff_bkt" ] && _eff_bkt="$_cur_bkt"
+    [[ "$_cur_est" =~ ^[0-9]+$ ]] && [ "$_cur_est" -lt "$_eff_est" ] && _eff_est="$_cur_est"
+    [[ "$_cur_tw" =~ ^[0-9]+$ ]] && [ "$_cur_tw" -lt "$_eff_tw" ] && _eff_tw="$_cur_tw"
+
+    log_info "Параметры ядра: переиспользование портов за NAT и тюнинг conntrack"
 
     cat > "$ZAPRET2_SYSCTL_FILE" << SYSEOF
 # MTProxyL: параметры ядра для zapret2
@@ -1943,8 +2021,26 @@ zapret2_apply_sysctl() {
 # недавно освободившийся порт, висят на SYN до таймаута.
 net.ipv4.tcp_tw_reuse = ${ZAPRET2_TW_REUSE_VALUE}
 SYSEOF
+    if [[ "$_cur_max" =~ ^[0-9]+$ ]]; then
+        cat >> "$ZAPRET2_SYSCTL_FILE" << SYSEOF
+# Тюнинг conntrack: запас по таблице и укороченные таймауты вместо 5 суток по умолчанию.
+net.netfilter.nf_conntrack_max = ${_eff_max}
+net.netfilter.nf_conntrack_tcp_timeout_established = ${_eff_est}
+net.netfilter.nf_conntrack_tcp_timeout_time_wait = ${_eff_tw}
+SYSEOF
+    fi
     chmod 644 "$ZAPRET2_SYSCTL_FILE"
     log_success "Записан ${ZAPRET2_SYSCTL_FILE}"
+
+    if [ -d "$(dirname "$ZAPRET2_MODPROBE_CT_FILE")" ] && [[ "$_cur_bkt" =~ ^[0-9]+$ ]]; then
+        printf '# MTProxyL: размер хэш-таблицы conntrack\noptions nf_conntrack hashsize=%s\n' "$_eff_bkt" > "$ZAPRET2_MODPROBE_CT_FILE"
+        chmod 644 "$ZAPRET2_MODPROBE_CT_FILE"
+    fi
+
+    _zapret2_apply_conntrack_tuning || true
+    if [[ "$_cur_max" =~ ^[0-9]+$ ]]; then
+        log_success "conntrack: max=$(sysctl -n net.netfilter.nf_conntrack_max 2>/dev/null) buckets=$(sysctl -n net.netfilter.nf_conntrack_buckets 2>/dev/null) established=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_established 2>/dev/null)s time_wait=$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait 2>/dev/null)s"
+    fi
 
     local _now
     if sysctl -w "net.ipv4.tcp_tw_reuse=${ZAPRET2_TW_REUSE_VALUE}" &>/dev/null; then
@@ -2106,10 +2202,22 @@ zapret2_wscale_opt_remove() {
 }
 
 zapret2_remove_sysctl() {
-    [ -f "$ZAPRET2_SYSCTL_FILE" ] || return 0
-    rm -f "$ZAPRET2_SYSCTL_FILE"
+    [ -f "$ZAPRET2_SYSCTL_FILE" ] || [ -f "$ZAPRET2_MODPROBE_CT_FILE" ] || return 0
+    rm -f "$ZAPRET2_SYSCTL_FILE" "$ZAPRET2_MODPROBE_CT_FILE"
     sysctl -w "net.ipv4.tcp_tw_reuse=${ZAPRET2_ORIG_TW_REUSE:-2}" &>/dev/null || true
+    [ -z "$ZAPRET2_ORIG_CT_MAX" ] || sysctl -w "net.netfilter.nf_conntrack_max=${ZAPRET2_ORIG_CT_MAX}" &>/dev/null || true
+    [ -z "$ZAPRET2_ORIG_CT_ESTAB" ] || sysctl -w "net.netfilter.nf_conntrack_tcp_timeout_established=${ZAPRET2_ORIG_CT_ESTAB}" &>/dev/null || true
+    [ -z "$ZAPRET2_ORIG_CT_TW" ] || sysctl -w "net.netfilter.nf_conntrack_tcp_timeout_time_wait=${ZAPRET2_ORIG_CT_TW}" &>/dev/null || true
     ZAPRET2_ORIG_TW_REUSE=""
+    local _hash="${ZAPRET2_HASH_FILE:-/sys/module/nf_conntrack/parameters/hashsize}"
+    if [[ "$ZAPRET2_ORIG_CT_BKT" =~ ^[0-9]+$ ]] && [ -w "$_hash" ] && [ /proc/self/ns/net -ef /proc/1/ns/net ] &&
+        [ "$(cat "$_hash")" != "$ZAPRET2_ORIG_CT_BKT" ]; then
+        printf '%s\n' "$ZAPRET2_ORIG_CT_BKT" > "$_hash" || log_warn "Не удалось восстановить hashsize"
+    fi
+    ZAPRET2_ORIG_CT_BKT=""
+    ZAPRET2_ORIG_CT_MAX=""
+    ZAPRET2_ORIG_CT_ESTAB=""
+    ZAPRET2_ORIG_CT_TW=""
     log_success "Параметры ядра zapret2 сняты"
 }
 
@@ -2442,7 +2550,7 @@ _zapret2_update_config() {
     # Останавливаем текущий экземпляр перед проверкой занятости NFQUEUE —
     # иначе он сам же держит свою очередь, и она ложно кажется занятой.
     systemctl stop "$ZAPRET2_SERVICE" 2>/dev/null || true
-    pkill -x nfqws2 2>/dev/null || true
+    zapret2_have_instances || pkill -x nfqws2 2>/dev/null || true
 
     # Проверяем занятость NFQUEUE и подбираем свободную
     if zapret2_range_in_use "${ZAPRET2_QNUM}"; then
@@ -2521,6 +2629,13 @@ zapret2_refresh_if_needed() { nft_with_port_lock _zapret2_refresh_if_needed; }
 _zapret2_refresh_if_needed() {
     if [ -x "$ZAPRET2_BIN" ] && { [ "${ZAPRET2_APPLIED:-false}" = true ] || zapret2_have_instances; }; then
         zapret2_download_bundle "" upgrade || return 1
+    fi
+    # Снимок нужен до первого запуска обновлённого start.sh.
+    if [ "${ZAPRET2_APPLIED:-false}" = true ] || zapret2_have_instances; then
+        if ! grep -q '^net[.]netfilter[.]nf_conntrack_max' "$ZAPRET2_SYSCTL_FILE" 2>/dev/null; then
+            zapret2_apply_sysctl || return 1
+        fi
+        _zapret2_refresh_v31_instances || return 1
     fi
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
         if [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
@@ -3038,6 +3153,24 @@ zapret2_instance_start() (
         return 1
     fi
     zapret2_apply_sysctl || return 1
+    _zapret2_instance_run "$_port" "$_dir" "$_profile" "$_queue" start
+)
+
+_zapret2_refresh_v31_instances() {
+    local _file _dir _port _queue
+    for _file in "$(zapret2_instances_dir)"/*/profile; do
+        [ -f "$_file" ] && grep -qxF v3.1 "$_file" || continue
+        _dir=${_file%/*}
+        _port=${_dir##*/}
+        [[ "$_port" =~ ^[0-9]+$ ]] && [ -f "$_dir/start.sh" ] || continue
+        read -r _queue < "$_dir/queue" && [[ "$_queue" =~ ^[0-9]+$ ]] || return 1
+        _zapret2_instance_run "$_port" "$_dir" v3.1 "$_queue" refresh || return 1
+    done
+}
+
+_zapret2_instance_run() (
+    local _port="$1" _dir="$2" _profile="$3" _queue="$4" _unit
+    _unit=$(zapret2_instance_unit "$_port")
     local ZAPRET2_HOOK="$ZAPRET2_HOOK"
     if [ "$ZAPRET2_HOOK" = auto ] && web_is_enabled && web_layout_is_split &&
         [ "$_port" = "$(web_public_port)" ]; then
@@ -3047,6 +3180,11 @@ zapret2_instance_start() (
     local ZAPRET2_QNUM="$_queue" ZAPRET2_SERVICE="$_unit" ZAPRET2_NFT_TABLE="MTProtoL_$_port"
     local ZAPRET2_ETC_DIR="$_dir" ZAPRET2_CONF="$_dir/mtproto.conf" ZAPRET2_START_SCRIPT="$_dir/start.sh"
     local ZAPRET2_DEBUG_LOG="$_dir/nfqws2.log" ZAPRET2_LUA="$_dir/mtproto.lua" ZAPRET2_ADDITIONAL=true
+    if [ "$5" = refresh ]; then
+        ZAPRET2_APPLIED=true
+        _zapret2_set_profile "$_profile" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
+        return
+    fi
     zapret2_write_lua && zapret2_write_conf && zapret2_write_service || return 1
     if zapret2_apply_nft && systemctl start "$_unit" && systemctl enable "$_unit" >/dev/null; then
         sleep 1
@@ -3076,6 +3214,7 @@ zapret2_instance_remove() {
     rm -rf -- "$_dir" || return 1
     if ! zapret2_have_instances && [ "${ZAPRET2_APPLIED:-false}" != true ]; then
         zapret2_remove_sysctl
+        save_nft_settings || return 1
         if ! nft_limiter_in_effect; then remove_bridge_watch_service; fi
     fi
 }

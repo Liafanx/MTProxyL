@@ -151,7 +151,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
     shortch: status.v31_shortch ?? '0',
     in_bytes: status.v31_in_bytes ?? '4096',
     out_bytes: status.v31_out_bytes ?? '8192',
-    fb: (status.v31_fb ?? '1') === '1' ? '1' : '0',
+    fb: (status.v31_fb ?? '0') === '1' ? '1' : '0',
     fb_fail: status.v31_fb_fail ?? '3',
     fb_stall: status.v31_fb_stall ?? '5000',
     fb_grace: status.v31_fb_grace ?? '2000',
@@ -250,7 +250,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1 (по умолчанию)</legend>
         <p className="text-xs text-text-secondary">
-          Компактный PAWS (2×1280 байт), режим без TCP Timestamps (badsum) с авто-эскалацией при fake_acked (badack → datanoack → badseq), многопоточность по IP и встроенный адаптивный fallback SYN-лимитер. Нарезка ServerHello выключена по умолчанию (sh=0).
+          Для клиентов без TCP Timestamps режим меняется после fake_acked или трёх последовательных сбоев. Это работает и при выключенном SYN-лимитере (fb). По умолчанию fb и нарезка ServerHello выключены. При ненулевом бюджете очередь принимает до 16 пакетов в каждом направлении.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {coreFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}

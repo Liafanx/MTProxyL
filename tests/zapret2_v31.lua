@@ -537,6 +537,78 @@ assert(paws({}, make_pkt({ src = nofb_ip, flags = TH_SYN, seq = 2000, tcp_opts =
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 6000, ack = 2001, tcp_opts = NOTS_OPTS, state = st_nf2, arg = arg_nofb })) == VERDICT_MODIFY)
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2501, tcp_opts = NOTS_OPTS, state = st_nf2, arg = arg_nofb })) == VERDICT_PASS)
 assert(#sent_packets == 2 and sent_packets[1].ack == (2501 + 66000) % 4294967296 and sent_packets[1].badsum == false)
+-- TrueOK на badack при fb=0 логирует [nots] RECOVERED.
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 6001, ack = 2600, payload = string.rep("S", 200), state = st_nf2, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = nofb_ip, flags = TH_ACK, seq = 2600, ack = 6201, state = st_nf2, arg = arg_nofb })) == VERDICT_PASS)
+assert(has_log("[nots] RECOVERED ip=" .. nofb_ip .. " bucket=nots mode=badack"))
+
+-- 14. nots_fail3 при fb=0: 3x paws_stall на badsum (без fake_acked) -> авто-эскалация badsum->badack без SYN-дропов -> RECOVERED.
+fb_logs = {}
+local f3_ip = "198.51.100.46"
+for i = 1, 3 do
+	local st_f3 = {}
+	assert(paws({}, make_pkt({ src = f3_ip, flags = TH_SYN, seq = 1000 * i, tcp_opts = NOTS_OPTS, state = st_f3, arg = arg_nofb })) == VERDICT_PASS)
+	assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 2000 * i, ack = 1000 * i + 1, tcp_opts = NOTS_OPTS, state = st_f3, arg = arg_nofb })) == VERDICT_MODIFY)
+	assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 2000 * i + 1, ack = 1000 * i + 501, tcp_opts = NOTS_OPTS, state = st_f3, arg = arg_nofb })) == VERDICT_PASS)
+	fake_now = fake_now + 5.1
+end
+sent_packets = {}
+local st_f3_ok = {}
+assert(paws({}, make_pkt({ src = f3_ip, flags = TH_SYN, seq = 9000, tcp_opts = NOTS_OPTS, state = st_f3_ok, arg = arg_nofb })) == VERDICT_PASS)
+assert(has_log("[nots] ON ip=" .. f3_ip .. " bucket=nots badsum->badack reason=fail3_paws_stall"))
+assert(not has_log("[fb] ON ip=" .. f3_ip))
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 9500, ack = 9001, tcp_opts = NOTS_OPTS, state = st_f3_ok, arg = arg_nofb })) == VERDICT_MODIFY)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9501, ack = 9501, tcp_opts = NOTS_OPTS, state = st_f3_ok, arg = arg_nofb })) == VERDICT_PASS)
+assert(#sent_packets == 2 and sent_packets[1].ack == (9501 + 66000) % 4294967296 and sent_packets[1].badsum == false)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 9501, ack = 9600, payload = string.rep("S", 200), state = st_f3_ok, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = f3_ip, flags = TH_ACK, seq = 9600, ack = 9701, state = st_f3_ok, arg = arg_nofb })) == VERDICT_PASS)
+assert(has_log("[nots] RECOVERED ip=" .. f3_ip .. " bucket=nots mode=badack"))
+
+-- 15. При fb=0 здоровый TS-клиент не создаёт fb_entry и сразу получает instance_cutoff(ctx, false) после PAWS.
+cutoffs = {}
+local st_ts_nofb = {}
+assert(paws({}, make_pkt({ src = "198.51.100.47", flags = TH_SYN, seq = 1000, tcp_opts = TS_OPTS, state = st_ts_nofb, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_SYN + TH_ACK, seq = 5000, ack = 1001, tcp_opts = TS_OPTS, state = st_ts_nofb, arg = arg_nofb })) == VERDICT_MODIFY)
+assert(st_ts_nofb.fb_entry == nil)
+assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1501, tcp_opts = TS_OPTS, state = st_ts_nofb, arg = arg_nofb })) == VERDICT_PASS)
+assert(paws({}, make_pkt({ src = "198.51.100.47", flags = TH_ACK, seq = 1501, ack = 5001, tcp_opts = TS_OPTS, state = st_ts_nofb, arg = arg_nofb })) == VERDICT_PASS)
+assert(#cutoffs == 1 and cutoffs[1].dir == false)
+
+-- 16. Закрытые соединения, разрыв окна и сброс серии после успеха.
+do
+    local ip = "198.51.100.48"
+    local function flow(ok)
+        local st = {}
+        local function pkt(out, flags, seq, ack, payload)
+            return paws({}, make_pkt({src = out and "203.0.113.1" or ip, outgoing = out, flags = flags,
+                seq = seq, ack = ack, payload = payload, tcp_opts = NOTS_OPTS, state = st, arg = arg_nofb}))
+        end
+        assert(pkt(false, TH_SYN, 1000, 0) == VERDICT_PASS)
+        assert(pkt(true, TH_SYN + TH_ACK, 5000, 1001) == VERDICT_MODIFY)
+        assert(pkt(true, TH_ACK, 5001, 1501) == VERDICT_PASS)
+        if ok then
+            pkt(true, TH_ACK, 5001, 1600, string.rep("S", 200))
+            pkt(false, TH_ACK, 1600, 5201)
+            assert(st.fb_entry.ok)
+        else
+            pkt(false, TH_RST, 1501, 5001)
+            assert(st.fb_entry.closed_at)
+        end
+        fake_now = fake_now + 2.1
+        return st.fb_ip_st.nots_base_fails
+    end
+    assert(flow(false) == 0)
+    assert(flow(false) == 1)
+    fake_now = fake_now + 121
+    assert(flow(false) == 1)
+    assert(flow(true) == 0)
+    assert(flow(false) == 0)
+    assert(flow(false) == 1)
+    assert(flow(false) == 2)
+    assert(flow(false) == 0)
+    assert(has_log("[nots] ON ip=" .. ip .. " bucket=nots badsum->badack reason=fail3_paws_cls"))
+    assert(not has_log("[fb] ON ip=" .. ip))
+end
 
 io.stdout = orig_stdout
 print("zapret2 v3.1 lua: ok")

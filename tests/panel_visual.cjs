@@ -977,7 +977,7 @@ async function checkZapret2(page, width) {
     ios_bypass_supported: true, v3_hold: '500', v3_total: '2560', v3_chop: '92', v3_other_fragment: 'on',
     v31_hold: '500', v31_total: '2560', v31_seg: '1280', v31_chop: '0', v31_sh_limit: '2048',
     v31_other_fragment: 'off', v31_nots: 'badsum', v31_shortch: '0', v31_in_bytes: '4096', v31_out_bytes: '8192',
-    v31_fb: '1', v31_fb_fail: '3', v31_fb_stall: '5000', v31_fb_grace: '2000', v31_fb_fwin: '120000',
+    v31_fb: width === 360 ? undefined : width === 390 ? '1' : '0', v31_fb_fail: '3', v31_fb_stall: '5000', v31_fb_grace: '2000', v31_fb_fwin: '120000',
     v31_fb_ttl: '1800', v31_fb_burst: '3', v31_fb_bwin: '7100', v31_fb_win: '6100', v31_fb_mid: '32000',
     v31_fb_bmid: '2', v31_fb_reset: '66000',
     v4_win: '500', v4_ack_win: '512', v4_split: '92', v4_release: '8192',
@@ -1100,6 +1100,7 @@ async function checkZapret2(page, width) {
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3.1' }).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3.1');
   const v31 = page.getByRole('group', { name: 'Параметры Zapret2 v3.1 (по умолчанию)', exact: true });
+  assert.equal(await v31.getByLabel('Адаптивный fallback SYN-лимитер (fb)').isChecked(), width === 390);
   await v31.getByLabel('Окно SYN+ACK (hold), байт', { exact: true }).fill('600');
   await v31.getByLabel('Метод без TCP Timestamps (nots)').selectOption('badseq');
   await page.getByRole('button', { name: 'Сохранить параметры v3.1', exact: true }).click();
@@ -1108,7 +1109,7 @@ async function checkZapret2(page, width) {
     { action: 'profile', profile: 'v3.1' },
     { action: 'v3.1', hold: 600, total: 2560, seg: 1280, chop: 0, sh_limit: 2048,
       other_fragment: 'off', nots: 'badseq', shortch: 0, in_bytes: 4096, out_bytes: 8192,
-      fb: 1, fb_fail: 3, fb_stall: 5000, fb_grace: 2000, fb_fwin: 120000, fb_ttl: 1800,
+      fb: width === 390 ? 1 : 0, fb_fail: 3, fb_stall: 5000, fb_grace: 2000, fb_fwin: 120000, fb_ttl: 1800,
       fb_burst: 3, fb_bwin: 7100, fb_win: 6100, fb_mid: 32000, fb_bmid: 2, fb_reset: 66000 },
   ]);
   const instances = page.getByRole('region', { name: 'Дополнительные экземпляры Zapret2' });
