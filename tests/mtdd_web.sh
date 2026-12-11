@@ -71,6 +71,49 @@ fi
 _MTDD_SECTIONS=web
 catalog=$(mtdd_expert_catalog_json)
 jq -e 'any(.[]; .key == "web.long_poll_seconds") and any(.[]; .key == "web.hosts" and .managed == true)' <<< "$catalog" >/dev/null
+# Прямой вход mtdd и отдельный Caddy для TLS-заглушки.
+WEB_ENABLED=true PROXY_MODE=combined WEB_LAYOUT=shared PROXY_PORT=443
+MTDD_WEB_DIRECT=true FRONT_SERVER=caddy WEB_TLS_PORT=25444
+SELFMASK_ENABLED=true SELFMASK_DOMAIN="$PROXY_DOMAIN"
+PROXY_PROTOCOL=true PROXY_PROTOCOL_TRUSTED_CIDRS=127.0.0.1/32
+native_dir=$(mtdd_web_direct_tls_dir)
+mkdir -p "$native_dir"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$native_dir/privkey.pem" -out "$native_dir/fullchain.pem" \
+    -subj /CN=web.example.org -days 1 >/dev/null 2>&1
+generate_mtdd_config
+jq -e --arg pem "$native_dir" '
+    .modes == ["ee","web"] and .proxy_host == "0.0.0.0" and .proxy_port == 443
+    and .proxy_protocol == false and (has("proxy_protocol_allow")|not)
+    and .fallback_host == "127.0.0.1" and .fallback_port == 25444 and .fallback_proxy_protocol == true
+    and .web.tls_cert_path == ($pem + "/fullchain.pem") and .web.tls_key_path == ($pem + "/privkey.pem")
+    and .web.decoy == "127.0.0.1:15082" and .web.long_poll_seconds == 30
+' "$MTDD_MGR_CONFIG" >/dev/null
+web_cert_dir() { printf '%s\n' "$native_dir"; }
+_selfmask_cert_dir() { printf '%s\n' "$native_dir"; }
+_front_context
+_front_caddy_conf > "$t/Caddyfile"
+grep -q 'servers 127.0.0.1:25444' "$t/Caddyfile"
+grep -q 'https://web.example.org:25444' "$t/Caddyfile"
+grep -q 'allow 127.0.0.1/32' "$t/Caddyfile"
+grep -q 'http://:15082' "$t/Caddyfile"
+if grep -Eq 'layer4|:25443|:25080|:443[[:space:]]' "$t/Caddyfile"; then
+    echo 'FAIL Caddy слушает публичный порт или пересылает данные в mtdd'
+    exit 1
+fi
+if WEB_LAYOUT=split _mtdd_mgr_render "$t/invalid.json" >/dev/null 2>&1; then
+    echo 'FAIL прямой WEB принят в split'
+    exit 1
+fi
+SELFMASK_ENABLED=false generate_mtdd_config
+jq -e '.proxy_port == 443 and (has("fallback_port")|not) and (has("fallback_proxy_protocol")|not)' "$MTDD_MGR_CONFIG" >/dev/null
+MTDD_WEB_DIRECT=false SELFMASK_ENABLED=false
+generate_mtdd_config
+jq -e '.proxy_port == 25443 and .proxy_protocol == true and (.web.tls_cert_path // "") == ""' "$MTDD_MGR_CONFIG" >/dev/null
+WEB_ENABLED=false PROXY_MODE=mtproto PROXY_PROTOCOL=false WEB_LAYOUT=split PROXY_PORT=8443
+generate_mtdd_config
+jq -e '(.web.tls_cert_path // "") == "" and (has("fallback_proxy_protocol")|not)' "$MTDD_MGR_CONFIG" >/dev/null
+
 # Родной WEB цели: возврат прежних полей сохраняет независимые изменения.
 MTPROXYL_MODE=reanimator; DETECTED_MODE=mtdd
 DETECTED_CONFIG_PATH="$t/target.json"; BACKUP_DIR="$t/backups"

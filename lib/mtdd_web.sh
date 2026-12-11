@@ -86,7 +86,7 @@ engine_web_snapshot() {
     mkdir -p "${_file%/*}" || return 1
     _tmp=$(mktemp "${_file}.XXXXXX") || return 1
     chmod 600 "$_tmp"
-    for _key in WEB_ENABLED PROXY_MODE; do printf '%s=%q\n' "$_key" "${!_key:-}"; done > "$_tmp"
+    for _key in WEB_ENABLED PROXY_MODE MTDD_WEB_DIRECT; do printf '%s=%q\n' "$_key" "${!_key:-}"; done > "$_tmp"
     for _entry in "${_WEB_SETTABLE[@]}"; do
         _key="${_entry%%|*}"
         printf '%s=%q\n' "$_key" "${!_key:-}"
@@ -189,7 +189,96 @@ mtdd_web_target_status() {
         debug:false,sideband:false,problems:"",haproxy_ready:false,haproxy_cert:"",public_addr:(.public_host//"")}' "$DETECTED_CONFIG_PATH"
 }
 
+mtdd_web_direct_requested() {
+    [ "${MTDD_WEB_DIRECT:-false}" = true ] && mtdd_mgr_active
+}
+
+mtdd_web_direct_active() {
+    mtdd_web_direct_requested && web_is_enabled
+}
+
+mtdd_web_direct_decoy_port() { echo 15082; }
+
+mtdd_web_direct_validate() {
+    if ! mtdd_mgr_active || ! front_is caddy || [ "${NGINX_CUSTOM_ENABLED:-false}" = true ] ||
+       [ "${WEB_FRONTEND:-nginx}" != nginx ] || web_layout_is_split || ! web_port_is_443; then
+        log_error 'Прямой WEB mtdd требует Manager, сгенерированный Caddy и общий порт 443'
+        return 1
+    fi
+    if [ "${MASKING_ENABLED:-true}" != true ]; then
+        log_error 'Прямой WEB mtdd требует включённой маскировки'
+        return 1
+    fi
+    local _port="${WEB_TLS_PORT:-15444}" _decoy _used
+    _decoy=$(mtdd_web_direct_decoy_port)
+    for _used in 80 443 "${WEB_LISTEN_PORT:-15080}" 15081 "${SELFMASK_NGINX_BACKEND_PORT:-8444}" \
+        "${PROXY_API_PORT:-9091}" "${PROXY_METRICS_PORT:-9090}"; do
+        if [ "$_port" -eq "$_used" ] || [ "$_decoy" -eq "$_used" ]; then
+            log_error "Порты заглушки Caddy :$_port или :$_decoy пересекаются со слушателем :$_used"
+            return 1
+        fi
+    done
+    if [ "$_port" -eq "$_decoy" ]; then
+        log_error "TLS и HTTP заглушки Caddy требуют разных портов"
+        return 1
+    fi
+    return 0
+}
+
+mtdd_web_direct_tls_dir() {
+    printf '%s\n' "$MTDD_MGR_DIR/web-tls/current"
+}
+
+mtdd_web_direct_sync_cert() (
+    mtdd_web_direct_active || return 0
+    local _lineage="${1:-}" _from _dest _parent _stage _old _link
+    _from=$(web_cert_dir) || return 1
+    if [ -n "$_lineage" ] && [ "$(readlink -f -- "$_lineage")" != "$(readlink -f -- "$_from")" ]; then
+        return 0
+    fi
+    mtdd_mgr_names
+    _dest=$(mtdd_web_direct_tls_dir)
+    _parent="${_dest%/*}"
+    if cmp -s "$_from/fullchain.pem" "$_dest/fullchain.pem" &&
+       cmp -s "$_from/privkey.pem" "$_dest/privkey.pem"; then
+        mtdd_web_tls_validate "$_dest/fullchain.pem" "$_dest/privkey.pem"
+        return
+    fi
+    install -d -m 0750 -o root -g "$MTDD_MGR_USER" "$_parent" || return 1
+    _stage=$(mktemp -d "$_parent/pair.XXXXXXXX") || return 1
+    _link="$_stage.link"
+    trap 'rm -f -- "$_link"; if [ "$(readlink -- "$_dest" 2>/dev/null)" != "${_stage##*/}" ]; then rm -rf -- "$_stage"; fi' EXIT
+    chown root:"$MTDD_MGR_USER" "$_stage" && chmod 0750 "$_stage" &&
+        install -m 0640 -o root -g "$MTDD_MGR_USER" "$_from/fullchain.pem" "$_stage/fullchain.pem" &&
+        install -m 0640 -o root -g "$MTDD_MGR_USER" "$_from/privkey.pem" "$_stage/privkey.pem" &&
+        mtdd_web_tls_validate "$_stage/fullchain.pem" "$_stage/privkey.pem" || return 1
+    _old=$(readlink -- "$_dest" 2>/dev/null) || _old=""
+    ln -s "${_stage##*/}" "$_link" && mv -fT "$_link" "$_dest" || return 1
+    if [[ "$_old" =~ ^pair\.[A-Za-z0-9]{8}$ ]]; then rm -rf -- "$_parent/$_old"; fi
+    if [ -n "$_lineage" ] && front_is_active; then systemctl reload "$(front_service)"; fi
+)
+
+mtdd_web_direct_command() {
+    local _next _old="${MTDD_WEB_DIRECT:-false}"
+    case "${1:-status}" in
+        status)
+            if mtdd_web_direct_active; then echo 'mtdd принимает WEB напрямую'; else echo 'Прямой WEB mtdd выключен'; fi
+            return 0 ;;
+        on)  _next=true; mtdd_web_direct_validate || return 1 ;;
+        off) _next=false ;;
+        *) log_error 'Использование: mtproxyl web direct on|off|status'; return 1 ;;
+    esac
+    [ "$_next" != "$_old" ] || return 0
+    MTDD_WEB_DIRECT=$_next
+    if mtdd_mgr_active && web_is_enabled; then
+        MTDD_WEB_DIRECT_PREVIOUS="$_old" web_enable
+    else
+        save_settings
+    fi
+}
+
 web_mtdd_native_tls() {
+    mtdd_web_direct_active && return 0
     web_is_mtdd || return 1
     local _config="${DETECTED_CONFIG_PATH:-}"
     if mtdd_mgr_active; then _config="$MTDD_MGR_TUNE"; fi
@@ -216,11 +305,16 @@ mtdd_web_tls_validate() {
 }
 
 mtdd_web_prepare_tls() {
+    mtdd_web_direct_active && return 0
     web_mtdd_native_tls || return 0
     local _config="${DETECTED_CONFIG_PATH:-}" _cert _key
     mtdd_mgr_active && _config="$MTDD_MGR_TUNE"
     _cert=$(jq -r '.web.tls_cert_path' "$_config"); _key=$(jq -r '.web.tls_key_path' "$_config")
     mtdd_web_tls_validate "$_cert" "$_key" || return 1
+    mtdd_web_persist_ktls
+}
+
+mtdd_web_persist_ktls() {
     mkdir -p /etc/modules-load.d && printf 'tls\n' > /etc/modules-load.d/mtproxyl-web-tls.conf
 }
 
@@ -236,6 +330,10 @@ _mtdd_web_tls_apply() {
 }
 
 mtdd_web_tls() {
+    if mtdd_web_direct_active; then
+        log_error 'В прямом режиме PEM берётся из настроек WEB. Для ручной пары выключите режим командой mtproxyl web direct off'
+        return 1
+    fi
     if web_is_reanimator && web_target_foreign_web && ! _web_target_has_block; then
         log_error 'WEB цели настроен отдельно; управляйте TLS в конфиге цели'
         return 1
@@ -268,6 +366,7 @@ mtdd_web_tls_host() {
 }
 
 mtdd_web_tls_port() {
+    if mtdd_web_direct_active; then web_public_port; return; fi
     if web_layout_is_split && ! web_is_only_mode; then
         web_is_reanimator && web_target_public_port || echo "${PROXY_PORT:-443}"
     else

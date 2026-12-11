@@ -2241,6 +2241,10 @@ _selfmask_install_deploy_hook() {
 _domain=\$(basename "\${RENEWED_LINEAGE:-}" 2>/dev/null)
 [ -n "\$_domain" ] || exit 0
 
+if [ -n "\${RENEWED_LINEAGE:-}" ]; then
+    ${INSTALL_DIR}/mtproxyl.sh web sync-direct-cert "\$RENEWED_LINEAGE" >/dev/null 2>&1 || true
+fi
+
 # Реаниматор держит настройки selfmask отдельно от менеджера. Через source,
 # а не grep: значения в одинарных кавычках.
 _ours=""

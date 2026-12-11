@@ -148,6 +148,7 @@ PANEL_SELFMASK_STATE_FILE="${INSTALL_DIR}/panel-selfmask.conf"
 # WEB Proxy (движок 3.5.1+). Публичный TLS держит nginx MTProxyL либо внешний
 # HAProxy. Домен и сайт по умолчанию берутся у Selfmask.
 WEB_ENABLED="false"
+MTDD_WEB_DIRECT="false"
 WEB_FRONTEND="nginx"       # nginx|haproxy, кто держит публичный TLS endpoint
 # shared — WEB и FakeTLS на одном публичном порту, nginx разводит их по SNI.
 # split — у WEB свой порт, движок остаётся на PROXY_PORT напрямую; тогда
@@ -327,6 +328,7 @@ SELFMASK_CERT_MODE='${SELFMASK_CERT_MODE}'
 
 # WEB Proxy
 WEB_ENABLED='${WEB_ENABLED}'
+MTDD_WEB_DIRECT='${MTDD_WEB_DIRECT}'
 WEB_FRONTEND='${WEB_FRONTEND}'
 WEB_LAYOUT='${WEB_LAYOUT}'
 WEB_PUBLIC_PORT='${WEB_PUBLIC_PORT}'
@@ -606,7 +608,7 @@ load_settings() {
                 SELFMASK_AUTO_RENEW|SELFMASK_TLS_PROTOCOLS|SELFMASK_CERT_MODE|\
                 PANEL_SELFMASK_ENABLED|PANEL_SELFMASK_PATH|PANEL_SELFMASK_PREV_LISTEN|\
                 PANEL_SELFMASK_PREV_BASE_PATH|\
-                WEB_ENABLED|WEB_FRONTEND|WEB_LAYOUT|WEB_PUBLIC_PORT|WEB_DOMAIN|WEB_HOSTS|WEB_DECOY_RESOLVE|WEB_CARRIER|WEB_CARRIERS|WEB_TARGET_ENABLED|WEB_TARGET_PORT|WEB_TARGET_PREV_SAVED|WEB_TARGET_PREV_PUBLIC_PORT|WEB_TARGET_PREV_PP_CIDRS|WEB_SECRET_MODE|\
+                WEB_ENABLED|MTDD_WEB_DIRECT|WEB_FRONTEND|WEB_LAYOUT|WEB_PUBLIC_PORT|WEB_DOMAIN|WEB_HOSTS|WEB_DECOY_RESOLVE|WEB_CARRIER|WEB_CARRIERS|WEB_TARGET_ENABLED|WEB_TARGET_PORT|WEB_TARGET_PREV_SAVED|WEB_TARGET_PREV_PUBLIC_PORT|WEB_TARGET_PREV_PP_CIDRS|WEB_SECRET_MODE|\
                 WEB_LISTEN_ADDR|WEB_LISTEN_PORT|WEB_TRUSTED_PROXY_CIDRS|\
                 WEB_TLS_PORT|WEB_MTPROXY_PORT|\
                 WEB_HAPROXY_CERT|\
@@ -713,6 +715,7 @@ load_settings() {
         combined) WEB_ENABLED="true" ;;
         *)        PROXY_MODE="$([ "$WEB_ENABLED" = "true" ] && echo combined || echo mtproto)" ;;
     esac
+    [ "$MTDD_WEB_DIRECT" = true ] || MTDD_WEB_DIRECT=false
     case "$WEB_LAYOUT" in
         shared|split) ;;
         *) WEB_LAYOUT="shared" ;;

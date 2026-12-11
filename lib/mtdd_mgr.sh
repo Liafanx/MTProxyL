@@ -147,10 +147,19 @@ _mtdd_mgr_route_state() {
 # сборка до квот (старый main) такой ключ не знает и не стартует.
 _mtdd_mgr_render() {
     local _out="$1" _usage="${2:-1}" _pub="" _fb_host="" _fb_port=""
-    local _web_json='{}' _web_split=false
+    local _web_json='{}' _web_split=false _web_direct=false _web_tls_dir="" _web_decoy_port="" _web_fallback_port=""
     if [ "${WEB_ENABLED:-false}" = true ]; then
         _web_json=$(mtdd_web_defaults_json) || return 1
         web_layout_is_split && _web_split=true
+        if mtdd_web_direct_active; then
+            mtdd_web_direct_validate || return 1
+            _web_direct=true
+            _web_tls_dir=$(mtdd_web_direct_tls_dir)
+            _web_decoy_port=$(mtdd_web_direct_decoy_port)
+            if [ "${SELFMASK_ENABLED:-false}" = true ] && [ "${SELFMASK_DOMAIN:-}" = "${PROXY_DOMAIN:-}" ]; then
+                _web_fallback_port="${WEB_TLS_PORT:-15444}"
+            fi
+        fi
     fi
     # Адрес в ссылках mtdd. Без CUSTOM_IP — прежний из конфига: иначе каждая
     # правка пользователя ходила бы в сеть, а сменившийся ответ давал бы
@@ -174,7 +183,8 @@ _mtdd_mgr_render() {
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
     MG_UPSTREAMS="$(_mtdd_mgr_upstream_rows)" MG_ROUTE="$(_mtdd_mgr_route_state)" \
     MG_WEB_ENABLED="${WEB_ENABLED:-false}" MG_PROXY_MODE="${PROXY_MODE:-mtproto}" \
-    MG_WEB_SPLIT="$_web_split" \
+    MG_WEB_SPLIT="$_web_split" MG_WEB_DIRECT="$_web_direct" MG_WEB_TLS_DIR="$_web_tls_dir" \
+    MG_WEB_FALLBACK_PORT="$_web_fallback_port" MG_WEB_DECOY_PORT="$_web_decoy_port" \
     MG_WEB_JSON="$_web_json" MG_WEB_MTPORT="${WEB_MTPROXY_PORT:-15443}" \
     MG_MANAGED="$MTDD_MGR_MANAGED_KEYS" \
     MG_PP="${PROXY_PROTOCOL:-false}" MG_PP_ALLOW="${PROXY_PROTOCOL_TRUSTED_CIDRS:-}" \
@@ -277,7 +287,18 @@ if e["MG_WEB_ENABLED"] == "true":
     c["web"] = web
     modes = [m for m in c.get("modes", ["ee"]) if m != "web"]
     c["modes"] = (["web"] if e["MG_PROXY_MODE"] == "web" else modes + ["web"])
-    if e["MG_WEB_SPLIT"] != "true" or e["MG_PROXY_MODE"] == "web":
+    if e["MG_WEB_DIRECT"] == "true":
+        c["proxy_port"] = 443
+        c["proxy_protocol"] = False
+        c.pop("proxy_protocol_allow", None)
+        if e["MG_WEB_FALLBACK_PORT"]:
+            c["fallback_host"] = "127.0.0.1"
+            c["fallback_port"] = int(e["MG_WEB_FALLBACK_PORT"])
+            c["fallback_proxy_protocol"] = True
+        web["decoy"] = "127.0.0.1:" + e["MG_WEB_DECOY_PORT"]
+        web["tls_cert_path"] = e["MG_WEB_TLS_DIR"] + "/fullchain.pem"
+        web["tls_key_path"] = e["MG_WEB_TLS_DIR"] + "/privkey.pem"
+    elif e["MG_WEB_SPLIT"] != "true" or e["MG_PROXY_MODE"] == "web":
         c["proxy_host"] = "127.0.0.1"
         c["proxy_port"] = int(e["MG_WEB_MTPORT"])
         c["public_port"] = port

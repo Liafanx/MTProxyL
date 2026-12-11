@@ -38,6 +38,11 @@ for bad in "--sni-policy drop" "--dc-restart 50" "--engine-url https://example.o
     [[ "$out" == *"у mtdd этого нет"* ]] || fail "${bad}: нет причины: $out"
 done
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --web yes --web-domain w.example.org) || fail "--web отклонён: $out"
+out=$(ia --engine mtdd --web yes --web-domain w.example.org --mtdd-web-direct yes) || fail "прямой WEB отклонён: $out"
+for invalid in '--engine binary' '--engine mtdd --web-layout split' '--engine mtdd --front nginx' '--engine mtdd --mask off'; do
+    # shellcheck disable=SC2086
+    out=$(ia $invalid --web yes --web-domain w.example.org --mtdd-web-direct yes) && fail "принято: $invalid"
+done
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --proxy-mode combined --web-domain w.example.org) || fail "--proxy-mode combined отклонён: $out"
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --user "slow|${TAG}|1700000000|true|0|0|0|0|||4000:0") && fail "скорость 4000 бит/с принята"
 [[ "$out" == *"8192"* ]] || fail "нет причины про скорость: $out"

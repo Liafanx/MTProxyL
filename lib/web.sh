@@ -68,6 +68,7 @@ web_frontend_is_direct() {
 # Порт, на который приходит клиент WEB. В ссылку он не пишется, но именно
 # он идёт в public_addr.
 web_public_port() {
+    if mtdd_web_direct_active 2>/dev/null && web_is_only_mode; then echo "${WEB_PUBLIC_PORT:-443}"; return; fi
     if web_is_mtdd && web_mtdd_native_tls && web_layout_is_split; then echo "${WEB_PUBLIC_PORT:-443}"; return; fi
     web_is_reanimator && { echo 443; return 0; }
     web_frontend_has_haproxy && { echo 443; return 0; }
@@ -1270,7 +1271,7 @@ _web_prepare_frontend() {
     if web_uses_managed_nginx; then
         _selfmask_install_deps || return 1
         _selfmask_install_pq_nginx || return 1
-        if ! web_frontend_is_direct && ! web_frontend_is_haproxy_nginx && ! web_nginx_has_stream; then
+        if ! mtdd_web_direct_active 2>/dev/null && ! web_frontend_is_direct && ! web_frontend_is_haproxy_nginx && ! web_nginx_has_stream; then
             log_info "Для общей раскладки нужен nginx со stream — устанавливаем сборку MTProxyL..."
             _selfmask_install_pq_nginx nginx force || return 1
             web_nginx_has_stream || { log_error "Установленный nginx не поддерживает stream"; return 1; }
@@ -1298,12 +1299,22 @@ _web_restore_runtime() {
     local _mode="$1" _enabled="$2" _was_running="${3:-true}"
     PROXY_MODE="$_mode"
     WEB_ENABLED="$_enabled"
+    MTDD_WEB_DIRECT="${4:-${MTDD_WEB_DIRECT:-false}}"
     save_settings || true
+    local _direct=false
+    if mtdd_web_direct_active 2>/dev/null; then
+        _direct=true
+        _selfmask_configure_nginx >/dev/null 2>&1 || true
+    fi
+    load_secrets
     generate_telemt_config >/dev/null 2>&1 || true
     if [ "$_was_running" = "true" ]; then
         MTPROXYL_QUIET_LINKS="true" restart_proxy_container >/dev/null 2>&1 || true
     else
         stop_proxy_container >/dev/null 2>&1 || true
+    fi
+    if [ "$_direct" = true ]; then
+        return 0
     fi
     if [ "${SELFMASK_ENABLED:-false}" = "true" ] \
        || { web_is_enabled && web_uses_managed_nginx; }; then
@@ -1375,7 +1386,7 @@ web_enable() {
         return 1
     fi
     local _old_mode="${1:-${PROXY_MODE:-mtproto}}" _old_enabled="${2:-${WEB_ENABLED:-false}}"
-    local _old_running="${3:-}"
+    local _old_running="${3:-}" _old_direct="${MTDD_WEB_DIRECT_PREVIOUS:-${MTDD_WEB_DIRECT:-false}}"
     [ -n "$_old_running" ] || { is_proxy_running && _old_running="true" || _old_running="false"; }
     if [ "$_old_enabled" != "true" ] && [ "$_old_mode" != "mtproto" ]; then
         _old_mode="mtproto"
@@ -1383,9 +1394,20 @@ web_enable() {
     [ "${PROXY_MODE:-mtproto}" = "mtproto" ] && PROXY_MODE="combined"
     WEB_ENABLED="true"
 
-    if web_is_mtdd; then mtdd_web_prepare_tls || return 1; fi
+    local _direct=false
+    if mtdd_web_direct_active; then
+        _direct=true
+        if ! mtdd_web_direct_validate; then
+            PROXY_MODE=$_old_mode WEB_ENABLED=$_old_enabled MTDD_WEB_DIRECT=$_old_direct
+            return 1
+        fi
+    fi
+    if web_is_mtdd && ! mtdd_web_prepare_tls; then
+        PROXY_MODE=$_old_mode WEB_ENABLED=$_old_enabled MTDD_WEB_DIRECT=$_old_direct
+        return 1
+    fi
     _web_prepare_frontend || {
-        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     }
 
@@ -1394,7 +1416,7 @@ web_enable() {
     if [ -n "$_problems" ]; then
         log_error "WEB Proxy включить нельзя:"
         printf '%s' "$_problems" | sed 's/^/    • /'
-        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     fi
 
@@ -1406,7 +1428,7 @@ web_enable() {
     if web_uses_managed_nginx; then
         log_info "Выпуск сертификата с WEB-доменом $(web_domain)..."
         _web_obtain_cert || {
-            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         }
         [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ] && _selfmask_setup_renewal || true
@@ -1414,38 +1436,49 @@ web_enable() {
         front_stop
     fi
 
-    if web_is_only_mode; then
+    if [ "$_direct" = true ]; then
+        if ! mtdd_web_direct_sync_cert || ! mtdd_web_persist_ktls; then
+            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
+            return 1
+        fi
+        log_info 'mtdd займёт публичный :443, Caddy обслуживает TLS-заглушку на loopback'
+    elif web_is_only_mode; then
         log_info "WEB listener запускается на ${WEB_LISTEN_ADDR:-127.0.0.1}, $(web_frontend_title) принимает публичный :443..."
     elif web_layout_is_split; then
         log_info "Прокси остаётся на порту ${PROXY_PORT:-443}, WEB принимает $(web_frontend_title) на :443..."
     else
         log_info "Движок уходит с порта ${PROXY_PORT:-443} на ${WEB_LISTEN_ADDR:-127.0.0.1}..."
     fi
+    load_secrets
     generate_telemt_config || {
-        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     }
-    load_secrets
-    # До настройки nginx движок сидит на loopback, и его ссылки сейчас нерабочие.
-    MTPROXYL_QUIET_LINKS="true" restart_proxy_container || true
-    # Молча продолжать нельзя: nginx сел бы на 443 перед мёртвым движком.
-    if ! is_proxy_running; then
+    if [ "$_direct" = true ] && ! _selfmask_configure_nginx; then
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
+        return 1
+    fi
+    local _restart_rc=0
+    MTPROXYL_QUIET_LINKS="true" restart_proxy_container || _restart_rc=$?
+    if { [ "$_direct" = true ] && [ "$_restart_rc" -ne 0 ]; } || ! is_proxy_running; then
         log_error "Движок не поднялся с WEB-конфигом — откатываем"
-        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     fi
 
     if ! _web_ensure_static_snapshot; then
         log_error "Статическая заглушка WEB не загрузилась — откатываем"
-        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+        _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     fi
 
-    if web_uses_managed_nginx; then
+    if [ "$_direct" = true ]; then
+        log_success "mtdd принимает WEB на :443, Caddy слушает TLS-заглушку на :${WEB_TLS_PORT:-15444}"
+    elif web_uses_managed_nginx; then
         log_info "Настройка $(front_title) на публичном порту..."
         if ! _selfmask_configure_nginx || ! systemctl restart "$(front_service)" &>/dev/null; then
             log_error "$(front_title) не поднялся — возвращаем прежний режим"
-            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running"
+            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         fi
     else
@@ -1739,7 +1772,7 @@ web_preflight_problems() {
     web_port_is_443 || _p+="публичный порт WEB $(web_public_port), а клиент ходит туда только на 443"$'\n'
     web_public_addr >/dev/null 2>&1 || _p+="не определён публичный IP"$'\n'
     if web_uses_managed_nginx && [ "$_already" = "true" ] \
-       && ! web_frontend_is_direct && ! web_frontend_is_haproxy_nginx && ! web_nginx_has_stream; then
+       && ! mtdd_web_direct_active 2>/dev/null && ! web_frontend_is_direct && ! web_frontend_is_haproxy_nginx && ! web_nginx_has_stream; then
         _p+="nginx активного WEB не поддерживает stream — примените WEB заново: mtproxyl web enable"$'\n'
     fi
     if web_uses_managed_nginx && front_is nginx && nginx_custom_active 2>/dev/null \
@@ -1827,11 +1860,19 @@ web_busy_ports() {
     else
         _ports="${WEB_MTPROXY_PORT:-15443} ${WEB_LISTEN_PORT:-15080} ${WEB_TLS_PORT:-15444}"
     fi
-    if web_is_mtdd && web_mtdd_native_tls; then _ports="$(mtdd_web_tls_port) ${WEB_LISTEN_PORT:-15080} $(web_public_port)"; fi
+    if mtdd_web_direct_active 2>/dev/null; then
+        _ports="$(web_public_port) ${WEB_LISTEN_PORT:-15080} ${WEB_TLS_PORT:-15444} $(mtdd_web_direct_decoy_port)"
+    elif web_is_mtdd && web_mtdd_native_tls; then
+        _ports="$(mtdd_web_tls_port) ${WEB_LISTEN_PORT:-15080} $(web_public_port)"
+    fi
     for _p in $_ports; do
         local _who _addr="${WEB_LISTEN_ADDR:-127.0.0.1}"
         if { web_frontend_is_direct || { web_is_mtdd && web_mtdd_native_tls; }; } && [ "$_p" = "$(web_public_port)" ]; then _addr="${PROXY_BIND_IP:-}"; fi
-        if web_is_mtdd && web_mtdd_native_tls && [ "$_p" = "$(mtdd_web_tls_port)" ]; then _addr=$(mtdd_web_tls_host); fi
+        if mtdd_web_direct_active 2>/dev/null; then
+            case "$_p" in "${WEB_TLS_PORT:-15444}"|"$(mtdd_web_direct_decoy_port)") _addr=127.0.0.1 ;; esac
+        elif web_is_mtdd && web_mtdd_native_tls && [ "$_p" = "$(mtdd_web_tls_port)" ]; then
+            _addr=$(mtdd_web_tls_host)
+        fi
         if [ -n "$_addr" ] && is_port_available "$_p" "$_addr"; then continue; fi
         _who=$(proxy_port_listeners "$_p" "$_addr")
         [ -n "$_who" ] || continue
@@ -1971,7 +2012,9 @@ web_status_print() {
     if [ "${WEB_DEBUG:-false}" = "true" ]; then
         echo -e "   🩺 Диагностика      /web-status$(web_sideband_enabled && web_engine_supports_path && echo ', отчёты bridge включены')"
     fi
-    if web_frontend_is_haproxy_nginx && web_is_only_mode; then
+    if mtdd_web_direct_active; then
+        echo -e "   🪟 Порты            mtdd :443 (WEB TLS/kTLS), TLS-заглушка Caddy 127.0.0.1:${WEB_TLS_PORT:-15444}"
+    elif web_frontend_is_haproxy_nginx && web_is_only_mode; then
         echo -e "   🧭 Раскладка        ${BOLD}WEB-only${NC} — без обычного MTProto"
         echo -e "   🪟 Порты            HAProxy :443 → nginx :${WEB_TLS_PORT:-15444} → WEB :${WEB_LISTEN_PORT:-15080}"
     elif web_frontend_is_haproxy_nginx && web_layout_is_split; then
@@ -2074,6 +2117,8 @@ handle_web_command() {
     shift 2>/dev/null || true
     case "$subcmd" in
         tls) check_root; mtdd_web_tls "$@" ;;
+        direct) check_root; mtdd_web_direct_command "$@" ;;
+        sync-direct-cert) check_root; mtdd_web_direct_sync_cert "${1:-}" ;;
         status)  load_secrets 2>/dev/null; web_status_print ;;
         json)    load_secrets 2>/dev/null; web_status_json ;;
         enable)  check_root; load_secrets; web_enable ;;
@@ -2089,6 +2134,7 @@ handle_web_command() {
         *)
             echo -e "  ${BOLD}WEB Proxy:${NC}"
             echo -e "    ${GREEN}web status${NC}    Статус"
+            echo -e "    ${GREEN}web direct${NC} on|off|status  Публичный WEB на mtdd"
             echo -e "    ${GREEN}web enable${NC}    Включить"
             echo -e "    ${GREEN}web disable${NC}   Выключить"
             echo -e "    ${GREEN}web mode${NC} web|combined  Переключить транспорт"
@@ -2312,6 +2358,14 @@ web_set_frontend() {
 }
 
 web_set_param() {
+    if mtdd_web_direct_requested 2>/dev/null; then
+        case "${1:-}:${2:-}" in
+            WEB_LAYOUT:shared|WEB_FRONTEND:nginx|WEB_PUBLIC_PORT:443) ;;
+            WEB_LAYOUT:*|WEB_FRONTEND:*|WEB_PUBLIC_PORT:*)
+                log_error 'Перед этой правкой выполните mtproxyl web direct off'
+                return 1 ;;
+        esac
+    fi
     if web_is_mtdd && [[ "${1:-}" == web.* ]]; then mtdd_expert_set "$@"; return; fi
     if web_is_mtdd; then
         case "${1:-}:${2:-}" in

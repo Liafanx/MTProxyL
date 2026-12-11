@@ -428,12 +428,52 @@ EOF
     printf '\t\t}\n\t}\n'
 }
 
+# Прямой WEB mtdd: Caddy принимает TLS-заглушку с клиентским адресом по PROXY v2.
+_front_caddy_mtdd_fallback() {
+    local _port="$1" _hosts _decoy
+    _hosts=$(web_exact_hostnames | sed "s|^|https://|;s|$|:$_port|" | paste -sd ',' - | sed 's/,/, /g')
+    _decoy=$(mtdd_web_defaults_json | jq -er '.decoy') || return 1
+    cat <<EOF
+
+$_hosts {
+	bind 127.0.0.1
+	tls $_FC_WEB_CERT_DIR/fullchain.pem $_FC_WEB_CERT_DIR/privkey.pem
+$(_front_caddy_panel_block)
+	reverse_proxy $_decoy
+$(_front_caddy_security_headers "	" site)
+}
+
+http://:$(mtdd_web_direct_decoy_port) {
+	bind 127.0.0.1
+$(_front_caddy_panel_block)
+	reverse_proxy $_decoy
+$(_front_caddy_security_headers "	" site)
+}
+EOF
+    if [ "$_FC_SELFMASK" = true ] && ! web_exact_hostnames | grep -Fxq "$SELFMASK_DOMAIN"; then
+        cat <<EOF
+
+https://$SELFMASK_DOMAIN:$_port {
+	bind 127.0.0.1
+	tls $_FC_CERT_DIR/fullchain.pem $_FC_CERT_DIR/privkey.pem
+$(_front_caddy_panel_block)
+	root * $SELFMASK_SITE_DIR
+	file_server
+$(_front_caddy_security_headers "	" site)
+}
+EOF
+    fi
+}
+
 _front_caddy_conf() {
     local _web_port="${WEB_TLS_PORT:-15444}" _pub="${PROXY_PORT:-443}"
     if web_mtdd_native_tls 2>/dev/null; then _pub=$(web_public_port); fi
-    local _shared="false" _direct="false"
-    if [ "$_FC_WEB" = "true" ]; then
-        if web_frontend_is_direct; then _direct="true"; else _shared="true"; fi
+    local _shared=false _direct=false _mtdd_direct=false
+    if [ "$_FC_WEB" = true ]; then
+        if mtdd_web_direct_active 2>/dev/null; then _mtdd_direct=true
+        elif web_frontend_is_direct; then _direct=true
+        else _shared=true
+        fi
     fi
 
     echo "# MTProxyL — сгенерировано автоматически, правки будут перезаписаны."
@@ -448,7 +488,7 @@ _front_caddy_conf() {
     echo "	servers {"
     echo "		protocols h1 h2"
     echo "	}"
-    if [ "$_shared" = "true" ]; then
+    if [ "$_shared" = true ] || [ "$_mtdd_direct" = true ]; then
         cat << EOF
 	servers 127.0.0.1:${_web_port} {
 		protocols h1 h2
@@ -459,6 +499,10 @@ _front_caddy_conf() {
 			tls
 		}
 	}
+EOF
+    fi
+    if [ "$_shared" = true ]; then
+        cat <<EOF
 	layer4 {
 		${PROXY_BIND_IP:-}:${_pub} {
 			@web tls sni ${_FC_WEB_DOMAINS:-$_FC_WEB_DOMAIN}
@@ -532,7 +576,9 @@ https://:${SELFMASK_NGINX_BACKEND_PORT} {
 EOF
     fi
 
-    if [ "$_FC_WEB" = "true" ]; then
+    if [ "$_mtdd_direct" = true ]; then
+        _front_caddy_mtdd_fallback "$_web_port" || return 1
+    elif [ "$_FC_WEB" = true ]; then
         local _addr _bind
         if [ "$_direct" = "true" ]; then
             _addr="${WEB_PUBLIC_PORT:-443}"; _bind=""
@@ -884,7 +930,7 @@ front_configure_alt() {
     case "$(front_server)" in
         caddy)   _front_caddy_conf > "$_tmp" ;;
         haproxy) _front_haproxy_conf > "$_tmp" ;;
-    esac
+    esac || { rm -f -- "$_tmp"; return 1; }
     chmod 600 "$_tmp"
     mv -f "$_tmp" "$_conf"
     _front_activate "$_conf" || return 1
@@ -900,6 +946,10 @@ front_switch() {
         *) log_error "Держатель: nginx, caddy или haproxy"; return 1 ;;
     esac
     [ "$_new" = "$_old" ] && { log_info "Уже выбран: $(front_title "$_new")"; return 0; }
+    if [ "$_new" != caddy ] && mtdd_web_direct_requested 2>/dev/null; then
+        log_error 'Перед сменой Caddy выполните mtproxyl web direct off'
+        return 1
+    fi
     if [ "$_new" != "nginx" ] && web_frontend_has_haproxy 2>/dev/null; then
         log_error "WEB сейчас за внешним HAProxy — сначала верните frontend nginx: mtproxyl web set WEB_FRONTEND nginx"
         return 1

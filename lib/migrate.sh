@@ -413,6 +413,7 @@ _mig_build_args() {
     fi
     if web_is_enabled 2>/dev/null; then
         _a+=(--web yes --web-layout "${WEB_LAYOUT:-shared}")
+        if mtdd_web_direct_requested 2>/dev/null; then _a+=(--mtdd-web-direct yes); fi
         _a+=(--web-carrier "${WEB_CARRIER:-websocket}")
         [ -n "${WEB_CARRIERS:-}" ] && _a+=(--web-carriers "$WEB_CARRIERS")
         _a+=(--web-secret-mode "${WEB_SECRET_MODE:-dd}")

@@ -55,6 +55,7 @@ _IA_ZAPRET2_SPLIT=""; _IA_ZAPRET2_RELEASE=""; _IA_ZAPRET2_PAWS=""
 _IA_ZAPRET2_IOS=""; _IA_ZAPRET2_IOS_MSS=""; _IA_ZAPRET2_QUEUE_BYTES=""
 _IA_ZAPRET2_NOTS=""; _IA_ZAPRET2_FB=""
 _IA_MTDD_NET_OPT=""
+_IA_MTDD_WEB_DIRECT=""
 _IA_MTDD_TUNE=(); _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
 _IA_SEEN=()
 
@@ -170,6 +171,8 @@ install_args_help() {
 
   WEB Proxy
     --web yes|no               включить WEB Proxy
+    --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, Caddy держит
+                               TLS-заглушку и ACME. Требует --engine mtdd --web yes
     --web-layout shared|split  один порт с FakeTLS по SNI либо свой порт
     --web-frontend nginx|haproxy|haproxy-nginx
                                встроенный nginx, внешний HAProxy либо
@@ -383,6 +386,12 @@ _install_args_parse() {
             --web-decoy-resolve) _IA_WEB_DECOY_RESOLVE="$_v" ;;
             --web-carrier)     _IA_WEB_CARRIER="$_v" ;;
             --web-carriers)    _IA_WEB_CARRIERS="${_v,,}" ;;
+            --mtdd-web-direct)
+                case "${_v,,}" in
+                    yes|true|on) _IA_MTDD_WEB_DIRECT=true ;;
+                    no|false|off) _IA_MTDD_WEB_DIRECT=false ;;
+                    *) log_error '--mtdd-web-direct: yes или no'; return 1 ;;
+                esac ;;
             --web-layout)      _IA_WEB_LAYOUT="$_v" ;;
             --web-frontend)    _IA_WEB_FRONTEND="${_v,,}" ;;
             --web-haproxy-cert) _IA_WEB_HAPROXY_CERT="$_v" ;;
@@ -1117,6 +1126,7 @@ run_installer_args() {
         *) echo ""; log_info "Справка: mtproxyl install --help"; return 1 ;;
     esac
     if [ "$_IA_MODE" = "reanimator" ]; then
+        [ -z "$_IA_MTDD_WEB_DIRECT" ] || { log_error '--mtdd-web-direct доступен только в Manager'; return 1; }
         run_installer_args_mtdd
         return
     fi
@@ -1549,8 +1559,9 @@ _install_args_web() {
         SELFMASK_CERT_EMAIL="${_IA_SELFMASK_EMAIL}"
         [ -n "$_IA_SELFMASK_TEMPLATE" ] && SELFMASK_SITE_SOURCE="$_IA_SELFMASK_TEMPLATE"
     fi
-    save_settings
-    web_enable
+    local _old_direct="${MTDD_WEB_DIRECT:-false}"
+    if [ -n "$_IA_MTDD_WEB_DIRECT" ]; then MTDD_WEB_DIRECT="$_IA_MTDD_WEB_DIRECT"; fi
+    MTDD_WEB_DIRECT_PREVIOUS="$_old_direct" web_enable
 }
 
 # ── Реаниматор с mtdd аргументами ──────────────────────────────
@@ -1568,9 +1579,20 @@ _ia_mtdd_version_validate() {
 
 _install_args_validate_mgr_mtdd() {
     if [ "$_IA_ENGINE_KIND" != "mtdd" ]; then
+        [ -z "$_IA_MTDD_WEB_DIRECT" ] || { log_error '--mtdd-web-direct требует --engine mtdd'; return 1; }
         # Реаниматор ставит mtdd с каналом без --engine — это его ключ.
         [ "$_IA_MODE" = reanimator ] || [ -z "$_IA_MTDD_CHANNEL" ] || { log_error "--mtdd-channel без --engine mtdd"; return 1; }
         return 0
+    fi
+    if [ "$_IA_MTDD_WEB_DIRECT" = true ]; then
+        if [ "$_IA_WEB" != yes ] || [ "${_IA_FRONT:-caddy}" != caddy ] ||
+           [ "${_IA_WEB_LAYOUT:-shared}" != shared ] || [ "${_IA_WEB_FRONTEND:-nginx}" != nginx ] ||
+           [ "${_IA_PORT:-443}" != 443 ] || [ "${_IA_WEB_PORT:-443}" != 443 ] ||
+           [[ "${_IA_MASK,,}" =~ ^(off|no|false)$ ]]; then
+            log_error '--mtdd-web-direct yes требует WEB, Caddy, shared, порт 443 и маскировку'
+            return 1
+        fi
+        _IA_FRONT=caddy
     fi
     _ia_mtdd_version_validate || return 1
     local _ok=true _k _s _r _a _b _why
