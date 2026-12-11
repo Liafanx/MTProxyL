@@ -1501,7 +1501,7 @@ web_enable() {
 
     _web_reapply_geoblock
     log_success "WEB Proxy включён: $(web_domain), carrier $(web_carriers_chain)"
-    _web_enable_links_tail
+    if [ "${MTPROXYL_QUIET_LINKS:-false}" != true ]; then _web_enable_links_tail; fi
 }
 
 # Итог включения — именно WEB-ссылки: обычные не менялись, а показывать их

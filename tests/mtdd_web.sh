@@ -150,7 +150,9 @@ fi
     _web_prepare_frontend() { :; }
     load_secrets() { users_loaded=true; }
     web_preflight_problems() {
-        if [ "${users_loaded:-false}" = true ]; then touch "$t/preflight-users-loaded"; fi
+        if [ "${users_loaded:-false}" = true ] && [ "${MTPROXYL_QUIET_LINKS:-false}" = true ]; then
+            touch "$t/preflight-users-loaded"
+        fi
     }
     web_dns_check_disabled() { return 1; }
     web_warn_zapret2() { :; }

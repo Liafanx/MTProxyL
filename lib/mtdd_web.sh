@@ -281,7 +281,7 @@ mtdd_web_direct_command() {
     [ "$_next" != "$_old" ] || return 0
     MTDD_WEB_DIRECT=$_next
     if mtdd_mgr_active && web_is_enabled; then
-        MTDD_WEB_DIRECT_PREVIOUS="$_old" web_enable
+        MTDD_WEB_DIRECT_PREVIOUS="$_old" MTPROXYL_QUIET_LINKS=true web_enable
     else
         save_settings
     fi
