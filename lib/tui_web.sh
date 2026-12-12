@@ -99,7 +99,7 @@ _tui_web_carrier_main_menu() {
     echo ""
     local _n; _n=$(read_choice "выбор" "0")
     case "$_n" in
-        1|2|3|4) web_set_param WEB_CARRIER "$(echo $WEB_CARRIER_ALL | cut -d' ' -f"$_n")" ;;
+        1|2|3|4) [ "$_n" -lt "$_i" ] || return 0; web_set_param WEB_CARRIER "$(echo $WEB_CARRIER_ALL | cut -d' ' -f"$_n")" ;;
     esac
 }
 
@@ -201,6 +201,12 @@ _tui_web_base_path_menu() {
     web_set_param WEB_BASE_PATH "$_p"
 }
 
+# В массив попадают только видимые действия текущего экрана.
+_tui_web_item() {
+    _web_actions+=("$1")
+    printf '  %b%-4s%b %b\n' "$2" "[$((${#_web_actions[@]} - 1))]" "$NC" "$3"
+}
+
 tui_web_menu() {
     while true; do
         clear_screen
@@ -226,32 +232,31 @@ tui_web_menu() {
         local _rean=false
         web_is_reanimator && _rean=true
 
+        local -a _web_actions=(back)
         tui_section "Управление"
         if web_is_enabled && ! web_can_disable; then
-            echo -e "  ${CYAN}[1]${NC}  Применить заново"
+            _tui_web_item toggle "${CYAN}" "Применить заново"
         elif web_is_enabled; then
-            echo -e "  ${YELLOW}[1]${NC}  Выключить"
+            _tui_web_item toggle "${YELLOW}" "Выключить"
         else
-            echo -e "  ${GREEN}[1]${NC}  Включить"
+            _tui_web_item toggle "${GREEN}" "Включить"
         fi
-        web_is_enabled && web_can_disable && echo -e "  ${CYAN}[2]${NC}  Применить заново           ${DIM}(пересобрать конфиги без выключения)${NC}"
-        echo -e "  ${CYAN}[3]${NC}  Ссылки tg://webproxy"
+        web_is_enabled && web_can_disable && _tui_web_item apply "${CYAN}" "Применить заново           ${DIM}(пересобрать конфиги без выключения)${NC}"
+        _tui_web_item links "${CYAN}" "Ссылки tg://webproxy"
         echo ""
         tui_section "Транспорт, домены и frontend"
         if [ "$_rean" = false ]; then
-            echo -e "  ${CYAN}[4]${NC}  Режим                      ${DIM}($(proxy_transport_mode_title))${NC}"
+            _tui_web_item mode "${CYAN}" "Режим                      ${DIM}($(proxy_transport_mode_title))${NC}"
             if mtproto_is_enabled; then
-                echo -e "  ${CYAN}[5]${NC}  Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
-            else
-                echo -e "  ${DIM}[5]  Раскладка не нужна без обычного MTProto${NC}"
+                _tui_web_item layout "${CYAN}" "Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
             fi
         fi
-        echo -e "  ${CYAN}[6]${NC}  Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[7]${NC}  Frontend                   ${DIM}($(web_frontend_title))${NC}"
-        echo -e "  ${CYAN}[8]${NC}  Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
-        echo -e "  ${CYAN}[9]${NC}  Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
-        echo -e "  ${CYAN}[10]${NC} Путь WEB                   ${DIM}($([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /"))${NC}"
-        [ "$_rean" = false ] && echo -e "  ${CYAN}[11]${NC} Проверка A-записи домена   ${DIM}($(web_dns_check_disabled && echo "выключена" || echo "включена"))${NC}"
+        _tui_web_item carrier "${CYAN}" "Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
+        [ "$_rean" = false ] && _tui_web_item frontend "${CYAN}" "Frontend                   ${DIM}($(web_frontend_title))${NC}"
+        _tui_web_item domain "${CYAN}" "Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
+        _tui_web_item hosts "${CYAN}" "Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
+        _tui_web_item path "${CYAN}" "Путь WEB                   ${DIM}($([ -n "${WEB_BASE_PATH:-}" ] && echo "/${WEB_BASE_PATH}/" || echo "корень /"))${NC}"
+        [ "$_rean" = false ] && _tui_web_item dns "${CYAN}" "Проверка A-записи домена   ${DIM}($(web_dns_check_disabled && echo "выключена" || echo "включена"))${NC}"
         echo ""
         tui_section "Заглушка, конфиг и диагностика"
         local _decoy_label="выключена"
@@ -259,32 +264,34 @@ tui_web_menu() {
             static_directory) _decoy_label=$(_selfmask_template_label "${SELFMASK_SITE_SOURCE:-stub}") ;;
             http_upstream) _decoy_label="HTTP-origin" ;;
         esac
-        echo -e "  ${CYAN}[12]${NC} Заглушка                   ${DIM}(${_decoy_label})${NC}"
+        _tui_web_item decoy "${CYAN}" "Заглушка                   ${DIM}(${_decoy_label})${NC}"
         if web_frontend_has_haproxy; then
-            echo -e "  ${CYAN}[13]${NC} Конфигурация HAProxy"
+            _tui_web_item config "${CYAN}" "Конфигурация HAProxy"
         else
-            echo -e "  ${CYAN}[13]${NC} Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
+            _tui_web_item config "${CYAN}" "Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
         fi
-        echo -e "  ${CYAN}[14]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
+        _tui_web_item headers "${CYAN}" "HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
         if web_is_mtdd; then
-            echo -e "  ${CYAN}[15]${NC} Экспертные параметры WEB mtdd"
-            echo -e "  ${CYAN}[16]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
+            _tui_web_item expert_or_debug "${CYAN}" "Экспертные параметры WEB mtdd"
+            _tui_web_item tls_or_reports "${CYAN}" "Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
             if mtdd_mgr_active; then
-                echo -e "  ${CYAN}[17]${NC} Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
+                _tui_web_item direct "${CYAN}" "Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
             fi
-            mtdd_supports http2 && echo -e "  ${CYAN}[18]${NC} HTTP/2 на своём TLS (${WEB_MTDD_HTTP2:-auto})"
-            mtdd_supports webrtc && echo -e "  ${CYAN}[19]${NC} WebRTC для Android (${WEB_MTDD_RTC:-auto})"
+            mtdd_supports http2 && _tui_web_item http2 "${CYAN}" "HTTP/2 на своём TLS (${WEB_MTDD_HTTP2:-auto})"
+            mtdd_supports webrtc && _tui_web_item webrtc "${CYAN}" "WebRTC для Android (${WEB_MTDD_RTC:-auto})"
         else
-            echo -e "  ${CYAN}[15]${NC} Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
-            echo -e "  ${CYAN}[16]${NC} Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
+            _tui_web_item expert_or_debug "${CYAN}" "Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
+            _tui_web_item tls_or_reports "${CYAN}" "Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local _c; _c=$(read_choice "выбор" "0")
 
-        case "$_c" in
-            1)
+        [ -n "$_c" ] && [ "$_c" != 0 ] || return 0
+        [[ "$_c" =~ ^[1-9][0-9]?$ ]] || continue
+        case "${_web_actions[_c]:-}" in
+            toggle)
                 if web_is_enabled && ! web_can_disable; then web_enable
                 elif web_is_enabled; then web_disable
                 else
@@ -292,9 +299,9 @@ tui_web_menu() {
                     web_enable
                 fi
                 press_any_key ;;
-            2) web_is_enabled && web_enable; press_any_key ;;
-            3) web_links_print; press_any_key ;;
-            4)
+            apply) web_is_enabled && web_enable; press_any_key ;;
+            links) web_links_print; press_any_key ;;
+            mode)
                 [ "$_rean" = false ] || continue
                 echo ""
                 echo -e "  ${CYAN}[1]${NC} Только WEB"
@@ -302,10 +309,10 @@ tui_web_menu() {
                 local _m; _m=$(read_choice "выбор" "$([ "${PROXY_MODE:-mtproto}" = web ] && echo 1 || echo 2)")
                 case "$_m" in 1) web_set_proxy_mode web ;; 2) web_set_proxy_mode combined ;; esac
                 press_any_key ;;
-            5) [ "$_rean" = false ] || continue; mtproto_is_enabled && _tui_web_layout_menu; press_any_key ;;
-            6) _tui_web_carrier_menu; press_any_key ;;
-            7) [ "$_rean" = false ] || continue; _tui_web_frontend_menu; press_any_key ;;
-            8)
+            layout) [ "$_rean" = false ] || continue; mtproto_is_enabled && _tui_web_layout_menu; press_any_key ;;
+            carrier) _tui_web_carrier_menu; press_any_key ;;
+            frontend) [ "$_rean" = false ] || continue; _tui_web_frontend_menu; press_any_key ;;
+            domain)
                 echo ""
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
                     echo -e "  ${DIM}Пусто — взять поддомен web.<домен Selfmask>${NC}"
@@ -315,13 +322,13 @@ tui_web_menu() {
                 local _d; read_line _d "  ${BOLD}Домен WEB [$(web_domain 2>/dev/null)]:${NC} "
                 web_set_param WEB_DOMAIN "$_d"
                 press_any_key ;;
-            9)
+            hosts)
                 local _hosts
                 read_line _hosts "  ${BOLD}Домены через запятую, пусто — убрать дополнительные:${NC} "
                 web_set_param WEB_HOSTS "$_hosts"
                 press_any_key ;;
-            10) _tui_web_base_path_menu; press_any_key ;;
-            11)
+            path) _tui_web_base_path_menu; press_any_key ;;
+            dns)
                 [ "$_rean" = false ] || continue
                 if web_dns_check_disabled; then
                     web_set_param WEB_DNS_CHECK true
@@ -331,8 +338,8 @@ tui_web_menu() {
                     web_set_param WEB_DNS_CHECK false
                 fi
                 press_any_key ;;
-            12) _tui_web_decoy_menu; press_any_key ;;
-            13)
+            decoy) _tui_web_decoy_menu; press_any_key ;;
+            config)
                 if web_frontend_has_haproxy; then
                     echo ""
                     web_haproxy_config
@@ -340,8 +347,8 @@ tui_web_menu() {
                 else
                     tui_nginx_custom_menu
                 fi ;;
-            14) tui_https_headers_menu ;;
-            15)
+            headers) tui_https_headers_menu ;;
+            expert_or_debug)
                 if web_is_mtdd; then
                     tui_mtdd_expert_menu web
                 else
@@ -355,7 +362,7 @@ tui_web_menu() {
                     fi
                     press_any_key
                 fi ;;
-            16)
+            tls_or_reports)
                 if web_is_mtdd; then
                     local _cert _key
                     read_line _cert "  PEM-сертификат (off — отключить TLS mtdd): "
@@ -373,11 +380,11 @@ tui_web_menu() {
                     fi
                     press_any_key
                 fi ;;
-            18)
+            http2)
                 web_is_mtdd && mtdd_supports http2 || continue
                 if [ "${WEB_MTDD_HTTP2:-auto}" = true ]; then mtdd_transport_command http2 off; else mtdd_transport_command http2 on; fi
                 press_any_key ;;
-            19)
+            webrtc)
                 web_is_mtdd && mtdd_supports webrtc || continue
                 local rtc order
                 read_line rtc "  Внешний IPv4@0.0.0.0:443[,0.0.0.0:3478] или off: "
@@ -387,11 +394,10 @@ tui_web_menu() {
                     mtdd_transport_command webrtc on "$rtc" "$order"
                 fi
                 press_any_key ;;
-            17)
+            direct)
                 mtdd_mgr_active || continue
                 if mtdd_web_direct_requested; then mtdd_web_direct_command off; else mtdd_web_direct_command on; fi
                 press_any_key ;;
-            0|"") return 0 ;;
         esac
     done
 }
