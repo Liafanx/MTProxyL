@@ -2471,23 +2471,37 @@ _selfmask_verify_public_listener() {
         }
         _options=(--insecure --resolve "${_domain}:${_port}:${_addr}")
     fi
-    if _result=$(curl -s --noproxy '*' --connect-timeout 4 --max-time 10 -o /dev/null \
-        -w '%{http_code} %{errormsg}' "${_options[@]}" "https://${_domain}:${_port}/"); then
+    # Служба уже active, но после перезапуска порт может открыться позже.
+    _http=000; _error=""
+    local _attempt _rc _deadline=$((SECONDS + 10)) _left
+    for _attempt in 1 2 3 4 5 6; do
+        _left=$((_deadline - SECONDS))
+        [ "$_left" -gt 0 ] || break
+        _rc=0
+        _result=$(curl -q -s --noproxy '*' --connect-timeout 4 --max-time "$_left" -o /dev/null \
+            -w '%{http_code} %{errormsg}' "${_options[@]}" "https://${_domain}:${_port}/") || _rc=$?
         _http=${_result%% *}
-        case "$_http" in
-            200|3[0-9][0-9]|403|404)
-                log_success "Вход прокси ${_domain}:${_port} отвечает (HTTP ${_http})"
-                return 0 ;;
+        _error=${_result#* }
+        case "$_rc" in
+            0)
+                case "$_http" in
+                    200|3[0-9][0-9]|403|404)
+                        log_success "Вход прокси ${_domain}:${_port} отвечает (HTTP ${_http}, попытка ${_attempt})"
+                        return 0 ;;
+                esac
+                break ;;
+            7|28|35|52|56)
+                [ "$_attempt" -lt 6 ] && [ "$SECONDS" -lt "$_deadline" ] || break
+                sleep 1 ;;
+            *) break ;;
         esac
-    fi
-    _http=${_result%% *}
-    _error=${_result#* }
+    done
     # При letsencrypt внешний запрос с самого сервера может не проходить из-за NAT hairpinning,
     # CDN или фаервола хостера — перепроверяем вход прокси напрямую по локальному адресу.
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != selfsigned ]; then
         local _local_ip="${PROXY_BIND_IP:-127.0.0.1}" _local_res _local_http
         case "$_local_ip" in ""|0.0.0.0|::|"[::]") _local_ip="127.0.0.1" ;; esac
-        if _local_res=$(curl -s --noproxy '*' --connect-timeout 4 --max-time 10 -o /dev/null \
+        if _local_res=$(curl -q -s --noproxy '*' --connect-timeout 4 --max-time 10 -o /dev/null \
             -w '%{http_code} %{errormsg}' --resolve "${_domain}:${_port}:${_local_ip}" "https://${_domain}:${_port}/"); then
             _local_http=${_local_res%% *}
             case "$_local_http" in
@@ -2498,6 +2512,9 @@ _selfmask_verify_public_listener() {
                     return 0 ;;
             esac
         fi
+        _local_http=${_local_res%% *}
+        local _local_error=${_local_res#* }
+        log_warn "Локальный вход ${_local_ip}:${_port} (SNI ${_domain}) не прошёл проверку (HTTP ${_local_http:-000})${_local_error:+: ${_local_error}}"
     fi
     log_warn "Запрос через вход прокси ${_domain}:${_port} не прошёл (HTTP ${_http:-000})${_error:+: ${_error}}"
     return 1

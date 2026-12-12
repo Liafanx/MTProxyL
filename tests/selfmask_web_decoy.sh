@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 INSTALL_DIR=/nonexistent
+source "$repo/lib/front.sh"
 source "$repo/lib/web.sh"
 source "$repo/lib/selfmask.sh"
 
