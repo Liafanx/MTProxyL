@@ -224,7 +224,7 @@ export function WebPage() {
         <h1 className="text-xl font-semibold text-text-primary">WEB Proxy</h1>
         <p className="text-sm text-text-secondary mt-1">
           {engineKind === 'mtdd'
-            ? 'WEB Proxy mtdd: HTTPS или WebSocket. TLS завершает выбранный frontend либо сам mtdd с собственной PEM-парой.'
+            ? 'WEB Proxy mtdd поддерживает HTTPS и WebSocket. Дополнительные транспорты зависят от сборки. TLS завершает выбранный frontend либо сам mtdd с собственной PEM-парой.'
             : <>Тип прокси WEB: MTProto внутри обычного HTTPS. TLS терминирует
               {` ${fr} `}MTProxyL либо внешний HAProxy; движок получает простой HTTP
               на приватном порту.</>}
@@ -450,7 +450,7 @@ export function WebPage() {
                         </div>
                         <div className="font-mono text-xs text-text-secondary">{p.key}</div>
                       </div>
-                      {p.key === 'WEB_CARRIERS' ? (
+                      {p.key === 'WEB_CARRIERS' && engineKind !== 'mtdd' ? (
                         <div className="space-y-1">
                           <CarrierOrderPicker
                             value={valueOf(p.key)}

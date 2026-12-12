@@ -2774,6 +2774,10 @@ selfmask_disable() {
         log_warn "Проверьте ссылки после отключения selfmask: mtproxyl secret link"
     fi
 
+    if mtdd_mgr_active && [ "${MTDD_OWN_TLS:-false}" = true ]; then
+        MTDD_OWN_TLS=false
+        _mtdd_own_tls_stop || log_warn "Проверьте mtproxyl-own-tls.service"
+    fi
     save_settings
 
     if web_is_enabled 2>/dev/null; then
@@ -3211,6 +3215,7 @@ handle_selfmask_command() {
     shift 2>/dev/null || true
 
     case "$subcmd" in
+        own-tls) check_root; mtdd_own_tls_command "$@" ;;
         status)
             if [ "${1:-}" = "--json" ]; then
                 selfmask_show_status_json
@@ -3391,6 +3396,7 @@ selfmask_apply() {
         _web_obtain_cert || { _selfmask_restore_port80_holders; return 1; }
     fi
     if mtdd_web_direct_active; then mtdd_web_direct_sync_cert || return 1; fi
+    if mtdd_own_tls_active; then mtdd_web_direct_sync_cert "" own || return 1; fi
     SELFMASK_CONFIGURE_ACTIVE="true" _selfmask_configure_nginx || { _selfmask_restore_port80_holders; return 1; }
     _selfmask_apply_mtproxyl_settings || { _selfmask_restore_port80_holders; return 1; }
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "letsencrypt" ]; then

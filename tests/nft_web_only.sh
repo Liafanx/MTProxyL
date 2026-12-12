@@ -75,3 +75,23 @@ _web_resume_mtproto_fixes
 grep -qx 9443 "$test_dir/zapret-port"
 grep -q -- '--filter-tcp=9443\|--filter-tcp 9443' "$ZAPRET2_CONF"
 echo 'WEB-only manual limiter/Zapret2: OK (nft in netns, service mocked)'
+
+# WebRTC обновляет активную цепочку и скрипт следующего запуска.
+engine_is_mtdd() { return 0; }
+mtdd_mgr_active() { return 0; }
+MTDD_MGR_CONFIG="$test_dir/rtc.json"
+echo '{"web":{"enabled":true,"carriers":["websocket","webrtc"],"rtc_listen":["0.0.0.0:443","0.0.0.0:3478"]}}' > "$MTDD_MGR_CONFIG"
+WEB_ENABLED=true
+generate_nft_script
+bash "$NFT_SCRIPT_FILE" >/dev/null
+mtdd_rtc_nft_refresh
+mtdd_rtc_nft_refresh
+rules=$(nft -nn list chain inet "$NFT_TABLE" input)
+[ "$(grep -c mtproxyl_webrtc <<< "$rules")" = 1 ]
+grep -Fq 'udp dport { 443, 3478 }' <<< "$rules"
+WEB_ENABLED=false
+mtdd_rtc_nft_refresh
+bash "$NFT_SCRIPT_FILE" >/dev/null
+rules=$(nft -nn list chain inet "$NFT_TABLE" input)
+if grep -q mtproxyl_webrtc <<< "$rules"; then exit 1; fi
+echo 'WebRTC UDP refresh and restart: OK'

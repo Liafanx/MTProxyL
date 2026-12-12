@@ -47,7 +47,7 @@ grep -E ' me_connections_per_dc ' <<< "$out" | grep -q "умолч. 16" || fail 
 
 # ── Медиа: на пользователя (все его IP), не на IP ─────────────
 out=$(mtdd_media_status)
-grep -q "все его IP и устройства вместе" <<< "$out" && grep -q "Не на IP" <<< "$out" || fail "медиа: $out"
+[ "$(grep -c "На пользователя:.*все IP и устройства секрета вместе" <<< "$out")" -eq 2 ] || fail "медиа: $out"
 
 # ── IP-статистика: seen/active из /v1/status ──────────────────
 cat > "$t/status.json" <<'EOF'

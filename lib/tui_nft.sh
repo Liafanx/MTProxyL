@@ -1886,24 +1886,24 @@ tui_zapret2_menu() {
 
         echo -e "  ${DIM}── Служба ───────────────────────────────────────${NC}"
         echo -e "  ${GREEN}[6]${NC}  Установить / переустановить"
-        echo -e "  ${CYAN}[13]${NC} Дополнительные экземпляры по портам"
+        echo -e "  ${CYAN}[7]${NC}  Дополнительные экземпляры по портам"
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-            echo -e "  ${CYAN}[7]${NC}  Перезапустить"
+            echo -e "  ${CYAN}[8]${NC}  Перезапустить"
             if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
-                echo -e "  ${CYAN}[8]${NC}  Остановить"
+                echo -e "  ${CYAN}[9]${NC}  Остановить"
             else
-                echo -e "  ${GREEN}[8]${NC}  Запустить"
+                echo -e "  ${GREEN}[9]${NC}  Запустить"
             fi
-            echo -e "  ${RED}[9]${NC}  Удалить"
+            echo -e "  ${RED}[10]${NC} Удалить"
         elif zapret2_has_residue; then
-            echo -e "  ${YELLOW}[9]${NC}  Очистить следы неудачной установки"
+            echo -e "  ${YELLOW}[10]${NC} Очистить следы неудачной установки"
         fi
         echo ""
 
         echo -e "  ${DIM}── Диагностика ──────────────────────────────────${NC}"
-        echo -e "  ${CYAN}[10]${NC} Диагностика (wscale + NFT + queue)"
-        echo -e "  ${CYAN}[11]${NC} Показать конфиг, Lua и NFT"
-        echo -e "  ${CYAN}[12]${NC} Логи службы$([ "${ZAPRET2_DEBUG:-false}" = "true" ] && echo " + Debug лог")"
+        echo -e "  ${CYAN}[11]${NC} Диагностика (wscale + NFT + queue)"
+        echo -e "  ${CYAN}[12]${NC} Показать конфиг, Lua и NFT"
+        echo -e "  ${CYAN}[13]${NC} Логи службы$([ "${ZAPRET2_DEBUG:-false}" = "true" ] && echo " + Debug лог")"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -1935,14 +1935,14 @@ tui_zapret2_menu() {
             4) tui_zapret2_exclude_menu ;;
             5) tui_zapret2_settings ;;
             6) zapret2_install; press_any_key ;;
-            13) tui_zapret2_instances ;;
-            7)
+            7) tui_zapret2_instances ;;
+            8)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     zapret2_start_existing
                     systemctl status "$ZAPRET2_SERVICE" --no-pager -l 2>/dev/null || true
                 fi
                 press_any_key ;;
-            8)
+            9)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
                         zapret2_stop
@@ -1951,7 +1951,7 @@ tui_zapret2_menu() {
                     fi
                 fi
                 press_any_key ;;
-            9)
+            10)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     zapret2_remove
                 elif zapret2_has_residue; then
@@ -1964,7 +1964,7 @@ tui_zapret2_menu() {
                     fi
                 fi
                 press_any_key ;;
-            10)
+            11)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     echo -e "  ${BOLD}=== systemd ===${NC}"
@@ -1997,7 +1997,7 @@ tui_zapret2_menu() {
                     log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
-            11)
+            12)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     echo -e "  ${BOLD}=== ${ZAPRET2_CONF} ===${NC}"
@@ -2012,7 +2012,7 @@ tui_zapret2_menu() {
                     log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
-            12)
+            13)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     journalctl -u "$ZAPRET2_SERVICE" -n 30 --no-pager 2>/dev/null || log_warn "Логов нет"

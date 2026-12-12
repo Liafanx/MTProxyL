@@ -375,6 +375,10 @@ _argsgen_build() {
     if [ "${_AG_ON[web]}" = "yes" ]; then
         _a+=(--web yes --web-layout "${WEB_LAYOUT:-shared}")
         if mtdd_web_direct_requested 2>/dev/null; then _a+=(--mtdd-web-direct yes); fi
+        if mtdd_mgr_active 2>/dev/null; then
+            [ "${WEB_MTDD_HTTP2:-auto}" = auto ] || _a+=(--mtdd-http2 "$WEB_MTDD_HTTP2")
+            [ -z "${WEB_MTDD_RTC:-}" ] || _a+=(--mtdd-rtc "$WEB_MTDD_RTC")
+        fi
         _a+=(--web-frontend "${WEB_FRONTEND:-nginx}")
         [ "${WEB_DNS_CHECK:-true}" = "false" ] && _a+=(--web-dns-check no)
         if [ "${WEB_FRONTEND:-nginx}" = "haproxy" ] && [ -n "${WEB_HAPROXY_CERT:-}" ]; then

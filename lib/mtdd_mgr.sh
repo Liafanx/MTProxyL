@@ -102,7 +102,7 @@ _mtdd_mgr_prepare_dirs() {
 # ── Конфиг ─────────────────────────────────────────────────────
 # Ключи, которые собирает менеджер из своих настроек. В tune.json их не
 # пускаем: иначе «Тюнинг mtdd» спорил бы с портом, доменом, маскировкой.
-MTDD_MGR_MANAGED_KEYS="proxy_host proxy_port public_host public_port control_host control_port allow_remote_control api_token_env api_read_token_env metrics_host metrics_port metrics_token_env tls_domain ad_tag users_path usage_state_path unique_ip_stats_path masking fallback_host fallback_port me_config_path me_secret_path proxy_protocol proxy_protocol_allow upstreams masking_scope me_nat_ip"
+MTDD_MGR_MANAGED_KEYS="own_tls proxy_host proxy_port public_host public_port control_host control_port allow_remote_control api_token_env api_read_token_env metrics_host metrics_port metrics_token_env tls_domain ad_tag users_path usage_state_path unique_ip_stats_path masking fallback_host fallback_port me_config_path me_secret_path proxy_protocol proxy_protocol_allow upstreams masking_scope me_nat_ip"
 
 # Ключи, без которых сборка всё равно работает: старый main их не знает.
 MTDD_MGR_OPTIONAL_KEYS="usage_state_path metrics_host metrics_port unique_ip_stats_path"
@@ -177,7 +177,14 @@ _mtdd_mgr_render() {
     if [ -n "${MASKING_HOST:-}" ] && { [ "$MASKING_HOST" != "$_dom" ] || [ "${MASKING_PORT:-443}" != 443 ]; }; then
         _fb_host="$MASKING_HOST"; _fb_port="${MASKING_PORT:-443}"
     fi
-    MG_PORT="${PROXY_PORT:-443}" MG_BIND="${PROXY_BIND_IP:-0.0.0.0}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
+    local _own_dir=""
+    if [ "${MTDD_OWN_TLS:-false}" = true ] && mtdd_own_tls_active; then
+        if [ "${WEB_ENABLED:-false}" = true ] && [ "$_web_direct" != true ]; then
+            log_error "Сначала отключите Selfmask own_tls или включите прямой WEB"; return 1
+        fi
+        _own_dir="$MTDD_MGR_DIR/own-tls/current"
+    fi
+    MG_OWN_DIR="$_own_dir" MG_PORT="${PROXY_PORT:-443}" MG_BIND="${PROXY_BIND_IP:-0.0.0.0}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
     MG_API_PORT="${PROXY_API_PORT:-9091}" MG_METRICS_PORT="${PROXY_METRICS_PORT:-9090}" \
     MG_DOMAIN="$_dom" MG_TAG="${AD_TAG:-}" MG_MASK="${MASKING_ENABLED:-true}" \
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
@@ -185,6 +192,7 @@ _mtdd_mgr_render() {
     MG_WEB_ENABLED="${WEB_ENABLED:-false}" MG_PROXY_MODE="${PROXY_MODE:-mtproto}" \
     MG_WEB_SPLIT="$_web_split" MG_WEB_DIRECT="$_web_direct" MG_WEB_TLS_DIR="$_web_tls_dir" \
     MG_WEB_FALLBACK_PORT="$_web_fallback_port" MG_WEB_DECOY_PORT="$_web_decoy_port" \
+    MG_RTC="${WEB_MTDD_RTC:-}" \
     MG_WEB_JSON="$_web_json" MG_WEB_MTPORT="${WEB_MTPROXY_PORT:-15443}" \
     MG_MANAGED="$MTDD_MGR_MANAGED_KEYS" \
     MG_PP="${PROXY_PROTOCOL:-false}" MG_PP_ALLOW="${PROXY_PROTOCOL_TRUSTED_CIDRS:-}" \
@@ -282,6 +290,11 @@ if direct == "1":
 if e["MG_WEB_ENABLED"] == "true":
     web = dict(c.get("web") or {})
     web.pop("base_path", None)
+    if e["MG_RTC"] == "off":
+        web.pop("rtc_listen", None)
+        web.pop("rtc_public_ip", None)
+    web.pop("carrier", None)
+    web.pop("carriers", None)
     web.update(json.loads(e["MG_WEB_JSON"]))
     web["enabled"] = True
     c["web"] = web
@@ -312,8 +325,17 @@ if e["MG_WEB_ENABLED"] == "true":
             trusted.append(own)
 elif "web" in c:
     c["web"]["enabled"] = False
+    if "carriers" in c["web"]:
+        c["web"].pop("carrier", None)
     if "modes" in c:
         c["modes"] = [m for m in c["modes"] if m != "web"] or ["ee"]
+if e["MG_OWN_DIR"]:
+    if "ee" not in c.get("modes", ["ee"]) or not c.get("masking", True):
+        sys.exit("own_tls требует ee и masking=true")
+    root = e["MG_OWN_DIR"]
+    c["own_tls"] = dict(cert_path=root+"/fullchain.pem", key_path=root+"/privkey.pem", site="127.0.0.1:15083")
+    for key in ("fallback_host", "fallback_port", "fallback_proxy_protocol"):
+        c.pop(key, None)
 with open(sys.argv[1], "w") as f:
     f.write(json.dumps(c, indent=2, ensure_ascii=False) + "\n")
 PY

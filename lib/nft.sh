@@ -956,6 +956,50 @@ nft_check_limiter_ports() {
 }
 
 # ── Генерация NFT скрипта ─────────────────────────────────────
+# UDP только в собственной таблице MTProxyL. Внешние правила администратора не меняем.
+_mtdd_rtc_ports() {
+    local cfg="${DETECTED_CONFIG_PATH:-}"
+    web_is_mtdd 2>/dev/null && web_is_enabled || return 0
+    mtdd_mgr_active && cfg="${MTDD_MGR_CONFIG:-}"
+    [ -s "$cfg" ] || return 0
+    jq -r 'select(.web.enabled != false and ((.web.carriers//[])|index("webrtc"))) |
+        [.web.rtc_listen] | flatten | .[] | strings | split(":")[-1]' "$cfg" |
+        awk '/^[0-9]+$/ && $1>0 && $1<=65535 && !seen[$1]++ {print $1+0}' | paste -sd, -
+}
+
+_mtdd_rtc_rule() {
+    if [ -n "$1" ]; then
+        printf 'nft "add rule inet $TABLE input meta nfproto ipv4 udp dport { %s } counter accept comment \\"mtproxyl_webrtc\\""\n' "$1"
+    fi
+}
+
+mtdd_rtc_nft_refresh() {
+    local table="${NFT_TABLE:-mtproxyl_limit}" ports rules
+    [[ "$table" =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+    ports=$(_mtdd_rtc_ports)
+    # Обновляем только строку WebRTC в сохранённом скрипте лимитера.
+    local file="${NFT_SCRIPT_FILE:-}" tmp
+    if [ -f "$file" ] && grep -q '^# MTPROXYL_TCP_PORTS=' "$file"; then
+        tmp=$(mktemp "$file.XXXXXX") || return 1
+        if ! RULE="$(_mtdd_rtc_rule "$ports")" awk '
+            /mtproxyl_webrtc/ {next}
+            {print}
+            /^nft "add chain inet \$TABLE input / {found=1; if (ENVIRON["RULE"]!="") print ENVIRON["RULE"]}
+            END {if (!found) exit 1}' "$file" > "$tmp" ||
+            ! chmod --reference="$file" "$tmp" || ! mv -f "$tmp" "$file"; then
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    rules=$(nft -a list chain inet "$table" input 2>/dev/null) || return 0
+    {
+        awk -v t="$table" '/comment "mtproxyl_webrtc"/ && $NF~/^[0-9]+$/ {print "delete rule inet "t" input handle "$NF}' <<< "$rules"
+        if [ -n "$ports" ]; then
+            echo "add rule inet $table input meta nfproto ipv4 udp dport { $ports } counter accept comment \"mtproxyl_webrtc\""
+        fi
+    } | nft -f -
+}
+
 generate_nft_script() {
     local _ip="${PROXY_BIND_IP:-}"
     if [ -n "$_ip" ]; then
@@ -998,6 +1042,9 @@ nft delete table inet "\$IOS2_TABLE" 2>/dev/null || true
 nft add table inet "\$TABLE"
 nft "add chain inet \$TABLE input { type filter hook input priority 0; policy accept; }"
 NFTEOF
+    local _rtc_ports
+    _rtc_ports=$(_mtdd_rtc_ports)
+    _mtdd_rtc_rule "$_rtc_ports" >> "$NFT_SCRIPT_FILE"
 
     # SERVER_IPS=all: адреса — при запуске скрипта, а не на момент записи.
     # Пусто и при запуске — правило без привязки к адресу.

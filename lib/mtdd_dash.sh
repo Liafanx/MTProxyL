@@ -969,6 +969,11 @@ def connections_section(data, prom):
         ("backpressure s2c", num(backpressure.get("s2c"))),
     ])
     handshakes = {}
+    for metric, title in (("web_tls", "WEB TLS"), ("own_tls", "Selfmask TLS")):
+        results = [f"{labels.get('result', '?')} {num(value)}" for labels, value in
+                   prom.get(f"mtdd_{metric}_handshakes_total", [])]
+        if results:
+            out += wrap_items([title + ": " + ", ".join(results)])
     for labels, value in prom.get("mtdd_handshakes_total", []):
         handshakes[labels.get("result", "")] = int(value)
     parts = []

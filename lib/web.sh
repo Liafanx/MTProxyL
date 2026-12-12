@@ -1003,7 +1003,7 @@ web_engine_supports_path() { web_is_mtdd || _web_engine_at_least "$WEB_PATH_MIN_
 WEB_CARRIERS_MIN_ENGINE_VERSION="3.5.4"
 WEB_CARRIER_ALL="websocket websocket-lanes https-lanes https"
 
-web_engine_supports_carriers() { ! web_is_mtdd && _web_engine_at_least "$WEB_CARRIERS_MIN_ENGINE_VERSION"; }
+web_engine_supports_carriers() { if web_is_mtdd; then mtdd_supports carriers; else _web_engine_at_least "$WEB_CARRIERS_MIN_ENGINE_VERSION"; fi; }
 
 # Запасные carrier после основного (без дубликата основного).
 web_carriers_effective() {
@@ -1017,6 +1017,7 @@ web_carriers_effective() {
 
 # Порядок перебора для подписи: «основной → запасной1 → запасной2».
 web_carriers_chain() {
+    if web_is_mtdd; then _mtdd_web_transport | jq -r '.carriers // [.carrier] | join(" → ")'; return; fi
     local _e; _e=$(web_carriers_effective)
     [ -n "$_e" ] && web_engine_supports_carriers || { printf '%s' "${WEB_CARRIER:-websocket}"; return 0; }
     printf '%s → %s' "${WEB_CARRIER:-websocket}" "${_e//,/ → }"
@@ -1035,6 +1036,7 @@ web_carrier_toml_value() {
 
 # Сохранённый перебор; до 1.6.37 он жил только экспертным web.carriers.
 web_carriers_saved() {
+    if web_is_mtdd; then _mtdd_web_transport | jq -r '(.carriers // [])|join(",")'; return; fi
     local _o
     if [ -z "${WEB_CARRIERS:-}" ] && ! web_is_reanimator && declare -F get_expert_override_value >/dev/null; then
         _o=$(get_expert_override_value web carriers 2>/dev/null | tr -d ' []"')
@@ -1500,6 +1502,7 @@ web_enable() {
     fi
 
     _web_reapply_geoblock
+    if web_is_mtdd; then mtdd_rtc_nft_refresh || log_warn "Проверьте правила UDP WebRTC"; fi
     log_success "WEB Proxy включён: $(web_domain), carrier $(web_carriers_chain)"
     if [ "${MTPROXYL_QUIET_LINKS:-false}" != true ]; then _web_enable_links_tail; fi
 }
@@ -1573,6 +1576,7 @@ web_disable() {
 
     if web_is_mtdd; then systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true; fi
     _web_reapply_geoblock
+    if web_is_mtdd; then mtdd_rtc_nft_refresh || log_warn "Проверьте правила UDP WebRTC"; fi
     log_success "WEB Proxy выключен"
 }
 
@@ -1659,6 +1663,7 @@ web_sync_profiles() {
 _web_target_foreign_shown() { web_is_reanimator && ! web_target_managed && web_target_enabled 2>/dev/null; }
 
 web_sync_managed_cert() {
+    if mtdd_own_tls_active; then mtdd_web_direct_sync_cert "${1:-}" own || return 1; fi
     if mtdd_web_direct_active; then mtdd_web_direct_sync_cert "${1:-}"; return; fi
     [ -n "${1:-}" ] && web_is_enabled && web_uses_managed_nginx && web_has_own_cert || return 0
     [ "$(readlink -f -- "$1")" = "$(readlink -f -- "$(web_own_cert_dir)")" ] || return 0
@@ -1667,7 +1672,16 @@ web_sync_managed_cert() {
 
 web_status_json() {
     _web_target_foreign_shown && { _web_status_json_target; return 0; }
-    local _d _addr _problems
+    local _d _addr _problems _carrier="${WEB_CARRIER:-}" _carriers
+    _carriers=$(web_carriers_saved)
+    if web_is_mtdd; then
+        local _cfg="${DETECTED_CONFIG_PATH:-}"
+        mtdd_mgr_active && _cfg="$MTDD_MGR_CONFIG"
+        if web_is_enabled && [ -s "$_cfg" ]; then
+            _carriers=$(jq -r '(.web.carriers//[])|join(",")' "$_cfg")
+            _carrier=$(jq -r '.web.carriers[0]//.web.carrier//"websocket"' "$_cfg")
+        fi
+    fi
     _d=$(web_domain 2>/dev/null)
     _addr=$(web_public_addr 2>/dev/null)
     _problems=$( { web_is_reanimator && web_target_problems; web_preflight_problems; } 2>/dev/null | tr '\n' ';')
@@ -1679,8 +1693,8 @@ web_status_json() {
         "$(json_escape "$(web_haproxy_cert)")" \
         "$(if web_is_only_mode; then echo web; elif web_layout_is_split; then echo split; else echo shared; fi)" \
         "$(web_public_port)" "$(web_is_reanimator && web_target_public_port || echo "${PROXY_PORT:-443}")" \
-        "$(json_escape "$_d")" "$(json_escape "${WEB_CARRIER:-}")" \
-        "$(json_escape "$(web_carriers_saved)")" "$(web_engine_supports_carriers && echo true || echo false)" \
+        "$(json_escape "$_d")" "$(json_escape "$_carrier")" \
+        "$(json_escape "$_carriers")" "$(web_engine_supports_carriers && echo true || echo false)" \
         "$(json_escape "${WEB_SECRET_MODE:-}")" "$(json_escape "$_addr")" \
         "${WEB_LISTEN_PORT:-15080}" "${WEB_TLS_PORT:-15444}" "${WEB_MTPROXY_PORT:-15443}" \
         "$(json_escape "${WEB_DECOY_MODE:-empty}")" "$(json_escape "${SELFMASK_SITE_SOURCE:-stub}")" \
@@ -2135,6 +2149,7 @@ handle_web_command() {
     local subcmd="${1:-status}"
     shift 2>/dev/null || true
     case "$subcmd" in
+        http2|webrtc) check_root; mtdd_transport_command "$subcmd" "$@" ;;
         tls) check_root; mtdd_web_tls "$@" ;;
         direct) check_root; mtdd_web_direct_command "$@" ;;
         sync-direct-cert) check_root; web_sync_managed_cert "${1:-}" ;;
@@ -2176,6 +2191,8 @@ _WEB_SETTABLE=(
     "WEB_DOMAIN|custom:_validate_web_domain|Публичный домен WEB Proxy"
     "WEB_HOSTS|custom:_validate_web_hosts|Дополнительные WEB-домены через запятую, telemt 3.5.15+; общие пользователи и заглушка; пусто — только основной домен"
     "WEB_CARRIER|enum:https,https-lanes,websocket,websocket-lanes|Транспорт carrier"
+    "WEB_MTDD_HTTP2|enum:auto,true,false|HTTP/2 на встроенном TLS mtdd (auto — из конфига)"
+    "WEB_MTDD_RTC|custom:_mtdd_valid_rtc|WebRTC для Android, внешний IPv4@0.0.0.0:443 или off. Добавьте webrtc в список носителей"
     "WEB_CARRIERS|custom:_validate_web_carriers_setting|Запасные carrier после основного через запятую, по порядку; пусто — без перебора (telemt 3.5.4+)"
     "WEB_SECRET_MODE|enum:plain,dd|Представление секрета в ссылке"
     "WEB_LISTEN_ADDR|custom:_validate_web_listen_addr|IPv4-адрес WEB и приватного MTProxy-listener'а (127.0.0.1, частный адрес или 0.0.0.0)"
@@ -2209,6 +2226,10 @@ _validate_web_base_path() {
 
 _validate_web_carriers_setting() {
     [ -z "$1" ] || [ "$1" = "none" ] && return 0
+    if web_is_mtdd; then
+        _mtdd_carriers_valid "$1" || { echo "Проверьте порядок и повторы носителей mtdd" >&2; return 1; }
+        return 0
+    fi
     _validate_web_carriers "$1" >&2
 }
 
@@ -2295,11 +2316,15 @@ web_settable_json() {
         IFS='|' read -r _k _v _d <<< "$_e"
         if web_is_mtdd; then
             case "$_k" in
-                WEB_CARRIERS|WEB_SECRET_MODE|WEB_DEBUG|WEB_DEBUG_SIDEBAND|WEB_DECOY_RESOLVE) continue ;;
-                WEB_CARRIER) _v="enum:websocket,https" ;;
+                WEB_MTDD_HTTP2) mtdd_supports http2 || continue ;;
+                WEB_MTDD_RTC) mtdd_supports webrtc || continue ;;
+                WEB_CARRIERS) mtdd_supports carriers || continue; _d="Носители mtdd по порядку через запятую (websocket,https)" ;;
+                WEB_SECRET_MODE|WEB_DEBUG|WEB_DEBUG_SIDEBAND|WEB_DECOY_RESOLVE) continue ;;
+                WEB_CARRIER) mtdd_supports carriers && continue; _v="enum:websocket,https" ;;
                 WEB_LISTEN_ADDR) _v="enum:127.0.0.1" ;;
             esac
         fi
+        if [[ "$_k" == WEB_MTDD_* ]] && ! web_is_mtdd; then continue; fi
         web_is_reanimator && _web_target_key_fixed "$_k" && continue
         [ "$_first" -eq 1 ] || printf ','
         _first=0
@@ -2392,14 +2417,18 @@ web_set_param() {
     if web_is_mtdd && [[ "${1:-}" == web.* ]]; then mtdd_expert_set "$@"; return; fi
     if web_is_mtdd; then
         case "${1:-}:${2:-}" in
-            WEB_CARRIER:https|WEB_CARRIER:websocket|WEB_SECRET_MODE:dd|WEB_CARRIERS:|WEB_DEBUG:false|WEB_DEBUG_SIDEBAND:false) ;;
-            WEB_CARRIER:*|WEB_CARRIERS:*|WEB_SECRET_MODE:*|WEB_DEBUG:true|WEB_DEBUG_SIDEBAND:true)
+            WEB_CARRIER:https|WEB_CARRIER:websocket|WEB_SECRET_MODE:dd|WEB_CARRIERS:*|WEB_DEBUG:false|WEB_DEBUG_SIDEBAND:false) ;;
+            WEB_CARRIER:*|WEB_SECRET_MODE:*|WEB_DEBUG:true|WEB_DEBUG_SIDEBAND:true)
                 log_error "mtdd поддерживает carrier https/websocket и секрет dd; диагностику bridge задаёт движок"; return 1 ;;
         esac
         if [ "${1:-}" = WEB_LISTEN_ADDR ] && [ "${2:-}" != 127.0.0.1 ]; then
             log_error "WEB listener mtdd должен быть на loopback"; return 1
         fi
     fi
+    case "$1" in
+        WEB_MTDD_RTC) web_is_mtdd && mtdd_supports webrtc || return 1 ;;
+        WEB_MTDD_HTTP2) web_is_mtdd && mtdd_supports http2 || return 1 ;;
+    esac
     local _key="$1" _val="$2" _entry
     if [ -z "$_key" ]; then
         log_error "Использование: mtproxyl web set <ключ> <значение>"
@@ -2430,11 +2459,17 @@ web_set_param() {
         [ "$_val" = "none" ] && _val=""
         WEB_CARRIERS="$_val"
         # Экспертный web.carriers перекрыл бы эту настройку — источник один.
-        delete_expert_override web carriers 2>/dev/null || true
+        if web_is_mtdd; then
+            local tcp="${_val#webrtc,}"
+            [ -z "$tcp" ] || WEB_CARRIER="${tcp%%,*}"
+        else
+            delete_expert_override web carriers 2>/dev/null || true
+        fi
     elif [ "$_key" = WEB_HOSTS ]; then
         _val=$(printf '%s' "${_val,,}" | tr -d '[:space:]')
         WEB_HOSTS="$_val"
     else
+        if [ "$_key" = WEB_CARRIER ] && web_is_mtdd; then WEB_CARRIERS="$_val"; fi
         printf -v "$_key" '%s' "$_val"
     fi
     save_settings
@@ -2445,7 +2480,7 @@ web_set_param() {
         log_warn "Ссылки tg://webproxy изменятся: после применения раздайте новые (mtproxyl web links)"
     fi
     if [ "$_key" = "WEB_CARRIERS" ] && [ -n "$_val" ] && ! web_engine_supports_carriers; then
-        log_warn "Движок $(web_engine_version) не умеет перебор — нужен telemt ${WEB_CARRIERS_MIN_ENGINE_VERSION}+, пока работает только ${WEB_CARRIER:-websocket}"
+        log_warn "Движок $(web_engine_version) не поддерживает список носителей, пока работает только ${WEB_CARRIER:-websocket}"
     fi
     if [ "$_key" = "WEB_DEBUG_SIDEBAND" ] && [ "$_val" = "true" ] && [ "${WEB_DEBUG:-false}" != "true" ]; then
         log_info "Отчёты заработают вместе с диагностикой: mtproxyl web set WEB_DEBUG true"
@@ -3304,6 +3339,7 @@ web_target_enable() {
         return 1
     fi
     _web_reapply_geoblock
+    if web_is_mtdd; then mtdd_rtc_nft_refresh || log_warn "Проверьте правила UDP WebRTC"; fi
     log_success "WEB Proxy у цели включён: $(web_domain), carrier $(web_carriers_chain)"
     [ -n "$_backup" ] && log_info "Резервная копия конфига цели: ${_backup}"
     echo ""
@@ -3358,6 +3394,7 @@ web_target_disable() {
         WEB_TARGET_PORT=""; save_settings || true
         systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true
         _web_reapply_geoblock
+        mtdd_rtc_nft_refresh || log_warn "Проверьте правила UDP WebRTC"
         log_success 'WEB Proxy у цели выключен'
         return 0
     fi
@@ -3379,5 +3416,6 @@ web_target_disable() {
     log_info "Цель возвращается на порт $(web_target_public_port)..."
     restart_target >/dev/null 2>&1 || true
     _web_reapply_geoblock
+    if web_is_mtdd; then mtdd_rtc_nft_refresh || log_warn "Проверьте правила UDP WebRTC"; fi
     log_success "WEB Proxy у цели выключен"
 }

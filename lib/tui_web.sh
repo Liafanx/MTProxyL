@@ -106,7 +106,14 @@ _tui_web_carrier_main_menu() {
 # Пункт перебора включается в конец очереди и выключается с места: порядок
 # перебора — порядок включения. Точная перестановка — в панели или web set.
 _tui_web_carrier_menu() {
-    if web_is_mtdd; then _tui_web_carrier_main_menu; return; fi
+    if web_is_mtdd; then
+        if ! mtdd_supports carriers; then _tui_web_carrier_main_menu; return; fi
+        local order
+        read_line order "  Порядок (websocket,https или https,websocket): " "$(web_carriers_saved)"
+        web_set_param WEB_CARRIERS "$order"
+        press_any_key
+        return
+    fi
     while true; do
         clear_screen
         draw_header "ТРАНСПОРТ CARRIER"
@@ -259,12 +266,14 @@ tui_web_menu() {
             echo -e "  ${CYAN}[13]${NC} Свой конфиг $(front_title)         ${DIM}($(nginx_custom_status_line))${NC}"
         fi
         echo -e "  ${CYAN}[14]${NC} HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
-        if mtdd_mgr_active; then
-            echo -e "  ${CYAN}[17]${NC} Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
-        fi
         if web_is_mtdd; then
             echo -e "  ${CYAN}[15]${NC} Экспертные параметры WEB mtdd"
             echo -e "  ${CYAN}[16]${NC} Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
+            if mtdd_mgr_active; then
+                echo -e "  ${CYAN}[17]${NC} Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
+            fi
+            mtdd_supports http2 && echo -e "  ${CYAN}[18]${NC} HTTP/2 на своём TLS (${WEB_MTDD_HTTP2:-auto})"
+            mtdd_supports webrtc && echo -e "  ${CYAN}[19]${NC} WebRTC для Android (${WEB_MTDD_RTC:-auto})"
         else
             echo -e "  ${CYAN}[15]${NC} Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
             echo -e "  ${CYAN}[16]${NC} Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
@@ -364,6 +373,20 @@ tui_web_menu() {
                     fi
                     press_any_key
                 fi ;;
+            18)
+                web_is_mtdd && mtdd_supports http2 || continue
+                if [ "${WEB_MTDD_HTTP2:-auto}" = true ]; then mtdd_transport_command http2 off; else mtdd_transport_command http2 on; fi
+                press_any_key ;;
+            19)
+                web_is_mtdd && mtdd_supports webrtc || continue
+                local rtc order
+                read_line rtc "  Внешний IPv4@0.0.0.0:443[,0.0.0.0:3478] или off: "
+                if [ "$rtc" = off ]; then mtdd_transport_command webrtc off
+                elif [ -n "$rtc" ]; then
+                    read_line order "  Носители по порядку: " "websocket,webrtc,https"
+                    mtdd_transport_command webrtc on "$rtc" "$order"
+                fi
+                press_any_key ;;
             17)
                 mtdd_mgr_active || continue
                 if mtdd_web_direct_requested; then mtdd_web_direct_command off; else mtdd_web_direct_command on; fi

@@ -299,6 +299,11 @@ async function mock(page) {
       listen_port: 15080, tls_port: 15444, mtproxy_port: 15443, problems: '', decoy_mode: 'empty',
     };
     else if (url.pathname.endsWith('/mtproxyl/web/params')) data = [
+      ...(mtdd ? [
+        {key: 'WEB_CARRIERS', validator: 'custom:_validate_web_carriers_setting', desc: 'Носители mtdd по порядку', value: 'websocket,webrtc,https'},
+        {key: 'WEB_MTDD_RTC', validator: 'custom:_mtdd_valid_rtc', desc: 'WebRTC для Android', value: '192.0.2.1@0.0.0.0:443,0.0.0.0:3478'},
+        {key: 'WEB_MTDD_HTTP2', validator: 'enum:auto,true,false', desc: 'HTTP/2 на встроенном TLS mtdd', value: 'auto'},
+      ] : []),
       { key: 'WEB_FRONTEND', validator: 'enum:nginx,haproxy, haproxy-nginx', desc: 'Frontend WEB', value: 'nginx' },
       { key: 'WEB_DOMAIN', validator: 'custom:_validate_web_domain', desc: 'Публичный домен WEB', value: 'web.example.com' },
       { key: 'WEB_HOSTS', validator: 'custom:_validate_web_hosts', desc: 'Дополнительные WEB-домены через запятую', value: 'alt.example.com' },
@@ -1199,6 +1204,8 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
         else if (process.argv.includes('--mtdd-web')) {
           await checkWeb(page, state, width);
+          await page.getByText('WEB_MTDD_RTC', {exact:true}).waitFor();
+          await page.getByText('WEB_MTDD_HTTP2', {exact:true}).waitFor();
           await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();
           await page.getByText('web.long_poll_seconds', {exact:true}).waitFor();
           assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').locator('select').isDisabled());

@@ -55,7 +55,7 @@ _IA_ZAPRET2_SPLIT=""; _IA_ZAPRET2_RELEASE=""; _IA_ZAPRET2_PAWS=""
 _IA_ZAPRET2_IOS=""; _IA_ZAPRET2_IOS_MSS=""; _IA_ZAPRET2_QUEUE_BYTES=""
 _IA_ZAPRET2_NOTS=""; _IA_ZAPRET2_FB=""
 _IA_MTDD_NET_OPT=""
-_IA_MTDD_WEB_DIRECT=""
+_IA_MTDD_WEB_DIRECT=""; _IA_MTDD_HTTP2=""; _IA_MTDD_RTC=""
 _IA_MTDD_TUNE=(); _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
 _IA_SEEN=()
 
@@ -182,7 +182,9 @@ install_args_help() {
     --web-hosts <домены>       дополнительные домены через запятую (telemt 3.5.15+)
     --web-decoy-resolve <режим> never или startup для DNS origin (telemt 3.5.14+)
     --web-carrier https|https-lanes|websocket|websocket-lanes
-    --web-carriers <список>    перебор carrier через запятую (telemt 3.5.4+)
+    --web-carriers <список>    перебор carrier через запятую (telemt 3.5.4+ или mtdd)
+    --mtdd-http2 yes|no        HTTP/2 на встроенном TLS mtdd
+    --mtdd-rtc IP@IP:порт      WebRTC, до четырёх UDP-адресов через запятую
     --web-port N               публичный порт WEB для WEB-only и split
     --web-dns-check yes|no     сверять A-запись WEB-домена (no — CDN, балансировщик)
     --web-secret-mode plain|dd
@@ -386,6 +388,15 @@ _install_args_parse() {
             --web-decoy-resolve) _IA_WEB_DECOY_RESOLVE="$_v" ;;
             --web-carrier)     _IA_WEB_CARRIER="$_v" ;;
             --web-carriers)    _IA_WEB_CARRIERS="${_v,,}" ;;
+            --mtdd-http2)
+                case "$_v" in
+                    yes|true|on) _IA_MTDD_HTTP2=true ;;
+                    no|false|off) _IA_MTDD_HTTP2=false ;;
+                    *) log_error '--mtdd-http2: yes или no'; return 1 ;;
+                esac ;;
+            --mtdd-rtc)
+                _mtdd_valid_rtc "$_v" || return 1
+                _IA_MTDD_RTC="$_v" ;;
             --mtdd-web-direct)
                 case "${_v,,}" in
                     yes|true|on) _IA_MTDD_WEB_DIRECT=true ;;
@@ -694,13 +705,18 @@ _install_args_validate() {
     if [ -n "$_IA_WEB_PATH" ] && ! _web_base_path_valid "$_IA_WEB_PATH"; then
         log_error "--web-path: до 128 символов, сегменты из латиницы, цифр, - и _ через /"; _ok=false
     fi
+    if [ -n "$_IA_MTDD_HTTP2$_IA_MTDD_RTC" ] && { [ "$_IA_ENGINE_KIND" != mtdd ] || [ "$_IA_WEB" != yes ]; }; then
+        log_error "--mtdd-http2 и --mtdd-rtc требуют --engine mtdd --web yes"; _ok=false
+    fi
     if [ -n "$_IA_WEB_CARRIER" ]; then
         case "$_IA_WEB_CARRIER" in
             https|https-lanes|websocket|websocket-lanes) ;;
             *) log_error "--web-carrier: https, https-lanes, websocket или websocket-lanes"; _ok=false ;;
         esac
     fi
-    if [ -n "$_IA_WEB_CARRIERS" ] \
+    if [ -n "$_IA_WEB_CARRIERS" ] && [ "${_IA_ENGINE_KIND:-}" = mtdd ]; then
+        _mtdd_carriers_valid "$_IA_WEB_CARRIERS" || { log_error "Неверный список --web-carriers для mtdd"; _ok=false; }
+    elif [ -n "$_IA_WEB_CARRIERS" ] \
        && ! [[ "$_IA_WEB_CARRIERS" =~ ^(https|https-lanes|websocket|websocket-lanes)(,(https|https-lanes|websocket|websocket-lanes)){0,3}$ ]]; then
         log_error "--web-carriers: список из https, https-lanes, websocket, websocket-lanes через запятую"; _ok=false
     fi
@@ -1543,6 +1559,11 @@ _install_args_web() {
     [ -n "$_IA_WEB_HOSTS" ]       && WEB_HOSTS="$_IA_WEB_HOSTS"
     [ -n "$_IA_WEB_DECOY_RESOLVE" ] && WEB_DECOY_RESOLVE="$_IA_WEB_DECOY_RESOLVE"
     [ -n "$_IA_WEB_CARRIER" ]     && WEB_CARRIER="$_IA_WEB_CARRIER"
+    [ -z "$_IA_MTDD_HTTP2" ] || WEB_MTDD_HTTP2="$_IA_MTDD_HTTP2"
+    if [ -n "$_IA_MTDD_RTC" ]; then
+        WEB_MTDD_RTC="$_IA_MTDD_RTC"
+        case "$_IA_MTDD_RTC" in off|auto) ;; *) WEB_CARRIERS=websocket,webrtc,https ;; esac
+    fi
     [ -n "$_IA_WEB_CARRIERS" ]    && WEB_CARRIERS="$_IA_WEB_CARRIERS"
     [ -n "$_IA_WEB_SECRET_MODE" ] && WEB_SECRET_MODE="$_IA_WEB_SECRET_MODE"
     [ -n "$_IA_WEB_PATH" ]        && WEB_BASE_PATH="$_IA_WEB_PATH"

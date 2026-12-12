@@ -414,6 +414,10 @@ _mig_build_args() {
     if web_is_enabled 2>/dev/null; then
         _a+=(--web yes --web-layout "${WEB_LAYOUT:-shared}")
         if mtdd_web_direct_requested 2>/dev/null; then _a+=(--mtdd-web-direct yes); fi
+        if mtdd_mgr_active 2>/dev/null; then
+            [ "${WEB_MTDD_HTTP2:-auto}" = auto ] || _a+=(--mtdd-http2 "$WEB_MTDD_HTTP2")
+            [ -z "${WEB_MTDD_RTC:-}" ] || _a+=(--mtdd-rtc "$WEB_MTDD_RTC")
+        fi
         _a+=(--web-carrier "${WEB_CARRIER:-websocket}")
         [ -n "${WEB_CARRIERS:-}" ] && _a+=(--web-carriers "$WEB_CARRIERS")
         _a+=(--web-secret-mode "${WEB_SECRET_MODE:-dd}")

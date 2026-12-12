@@ -28,6 +28,13 @@ if 'native' in sys.argv:
  config['masking']=True
  subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',str(root/'key.pem'),'-out',str(root/'cert.pem'),'-subj','/CN=web.example.org','-days','1'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
  config['web']['tls_cert_path']=str(root/'cert.pem');config['web']['tls_key_path']=str(root/'key.pem')
+if 'compat' in sys.argv:
+ assert 'native' in sys.argv
+ udp=[port(),port()]
+ config['web'].update(http2=True,carriers=['websocket','webrtc','https'],rtc_public_ip='192.0.2.1',
+                      rtc_listen=['127.0.0.1:'+str(p) for p in udp])
+ subprocess.run(['openssl','req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-keyout',str(root/'own.key'),'-out',str(root/'own.pem'),'-subj','/CN=example.org','-addext','subjectAltName=DNS:example.org'],check=True,capture_output=True)
+ config['own_tls']=dict(cert_path=str(root/'own.pem'),key_path=str(root/'own.key'),site='127.0.0.1:'+str(decoy))
 if 'proxy-protocol' in sys.argv:
  config['proxy_protocol']=True;config['proxy_protocol_allow']=['127.0.0.1/32']
 path=root/'config.json';path.write_text(json.dumps(config))
@@ -77,6 +84,26 @@ try:
      if not part:break
      answer+=part
     assert answer.startswith(b'HTTP/1.1 200') and len(answer)>500
+ if 'compat' in sys.argv:
+  for udp_port in udp:
+   with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+    try:sock.bind(("127.0.0.1",udp_port))
+    except OSError as err:assert err.errno==98
+    else:raise AssertionError('UDP listener missing')
+  ctx_tls.set_alpn_protocols(['h2','http/1.1'])
+  with socket.create_connection(('127.0.0.1',proxy),timeout=5) as raw:
+   with ctx_tls.wrap_socket(raw,server_hostname='web.example.org') as conn:
+    assert conn.selected_alpn_protocol()=='h2'
+  if ssl.OPENSSL_VERSION_INFO >= (3,5):
+   result=subprocess.run(['openssl','s_client','-connect',f'127.0.0.1:{proxy}','-servername','example.org','-groups','X25519MLKEM768','-brief'],input=b'',capture_output=True,timeout=8)
+   assert result.returncode==0 and b'X25519MLKEM768' in result.stderr,result.stderr
+  ctx_tls=ssl.create_default_context(cafile=str(root/'own.pem'))
+  ctx_tls.set_alpn_protocols(['http/1.1'])
+  with socket.create_connection(('127.0.0.1',proxy),timeout=5) as raw:
+   with ctx_tls.wrap_socket(raw,server_hostname='example.org') as conn:
+    conn.sendall(b'GET / HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n')
+    assert b'mtproxyl test decoy' in conn.makefile('rb').read()
+  print('OK own_tls, HTTP/2 ALPN, two UDP listeners')
  if 'close-regression' in sys.argv:
   import re,struct
   bootstrap=re.search(rb'bootstrap:"([A-Za-z0-9_-]{43})"',bridge).group(1).decode()

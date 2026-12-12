@@ -1,7 +1,7 @@
 #!/bin/bash
 # MTProxyL — «Экспертные параметры» для движка mtdd.
 # Каталог ключей JSON-конфига mtdd (умолчания и диапазоны — по парсеру mtdd
-# main 4369f7a, src/config.cpp) в той же форме, что каталог telemt: команды
+# dev 32eecf1, src/config.cpp) в той же форме, что каталог telemt: команды
 # `mtproxyl expert …`, экран эксперта в меню и страница панели работают
 # одинаково для обоих движков. Значения пишутся туда же, куда писал `tune`:
 # в Manager — tune.json (конфиг собирает MTProxyL), у цели — её config.json.
@@ -89,7 +89,13 @@ declare -a _MTDD_CATALOG=(
 "web|web.trusted_proxies|json|[127.0.0.1/32, ::1/128]|✘|custom:_mtdd_valid_json|до 64 IP/CIDR|От кого принимать X-Forwarded-For (ровно один адрес)"
 "web|web.hosts|json|[tls_domain]|✘|custom:_mtdd_valid_json|до 16 DNS-имён|Публичные хосты WEB"
 "web|web.base_path|string|пусто|✘|custom:_mtdd_valid_text|сегменты [A-Za-z0-9][A-Za-z0-9_-]* через /, до 128 символов|Подпуть, на котором живёт шлюз (метка v2)"
-"web|web.carrier|string|websocket|✘|enum:websocket,https|websocket, https|Транспорт новых сессий; мост сам переходит на https, если WebSocket не открылся"
+"web|web.carriers|json|[\"websocket\",\"https\"]|✘|custom:_mtdd_valid_json|websocket, https, webrtc без повторов (dev)|Носители WEB по приоритету; вместо web.carrier, вместе с ним нельзя"
+"web|web.http2|bool|false|✘|bool|только с web.tls_cert_path (dev)|HTTP/2 и WebSocket поверх HTTP/2 на собственном TLS-входе"
+"routing|server_hello_split|string|off|✘|enum:off,record,after_record|off, record, after_record (dev)|Один разрез внутри первой TLS-записи ответа"
+"routing|hello_pace_burst|u64|0|✘|range:0:64|0..64 (dev)|Сколько ServerHello подряд получает один адрес (IPv6 по /64); 0 — темп выключен"
+"routing|hello_pace_refill_ms|u64|6000|✘|range:100:600000|100..600000 (dev)|После burst — не чаще одного ServerHello на адрес за столько мс"
+"routing|hello_pace_wait_max_ms|u64|10000|✘|range:0:60000|0..60000 (dev)|Очередь длиннее — соединение закрывается без ServerHello через столько мс"
+"web|web.carrier|string|websocket|✘|enum:websocket,https|websocket, https, без web.carriers|Транспорт новых сессий; мост сам переходит на https, если WebSocket не открылся"
 "web|web.users|json|все|✘|custom:_mtdd_valid_json|имена|Кому доступен WEB (вдобавок к личным modes пользователей; новый способ — modes)"
 "web|web.decoy|string|— (обязателен)|✘|custom:_mtdd_valid_text|IP:порт|Сайт, который видят все без подлинной метки"
 "web|web.token_key_path|string|web-token.key рядом с users.json|✘|custom:_mtdd_valid_text|По правилам конфигурации mtdd|Ключ подписи токенов (создаётся с правами 0600)"
@@ -124,7 +130,7 @@ declare -a _MTDD_CATALOG=(
 "web|web.stripe_kib_min|u64|8|✘|range:4:4096|4..4096 (dev)|Минимальный объём полосы WEB, КиБ"
 "web|web.stripe_kib_max|u64|12|✘|range:4:4096|4..4096 (dev)|Максимальный объём полосы WEB, КиБ"
 "web|web.stripe_resend_ms|u64|2000|✘|range:300:30000|300..30000 (dev)|Задержка переотправки полосы WEB, мс"
-"web|web.rtc_listen|string|пусто|✘|custom:_mtdd_valid_text|IPv4:порт (dev, MTDD_WEBRTC)|UDP-адрес WebRTC DataChannel (экспериментальный)"
+"web|web.rtc_listen|json|пусто|✘|custom:_mtdd_valid_json|IPv4:порт или массив до 4 адресов (dev, MTDD_WEBRTC)|UDP-адрес WebRTC DataChannel (экспериментальный)"
 "web|web.rtc_public_ip|string|пусто|✘|custom:_mtdd_valid_text|unicast IPv4 (dev, MTDD_WEBRTC)|Публичный IP для WebRTC ICE"
 "web|web.rtc_delay_seconds|u64|5|✘|range:0:60|0..60 (dev)|Задержка старта WebRTC, сек"
 "web|web.rtc_probe_ms|u64|3000|✘|range:500:30000|500..30000 (dev)|Таймаут пробы WebRTC, мс"
@@ -209,7 +215,7 @@ _mtdd_expert_managed() {
     declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active || return 1
     _mtdd_mgr_is_managed_key "${1%%.*}" && return 0
     case "$1" in
-        web|web.enabled|web.listen|web.trusted_proxies|web.hosts|web.base_path|web.carrier|web.decoy) return 0 ;;
+        web|web.enabled|web.listen|web.trusted_proxies|web.hosts|web.base_path|web.carrier|web.carriers|web.decoy) return 0 ;;
         masking) return 0 ;;
         direct_fallback_enabled|direct_fallback_dcs)
             declare -F _mtdd_mgr_route_state >/dev/null \
@@ -324,10 +330,13 @@ _mtdd_install_export_args() {
 
 # Каталог для панели — та же форма, что expert_catalog_json у telemt.
 mtdd_expert_catalog_json() {
+    local _rtc=false
+    declare -F mtdd_supports >/dev/null && mtdd_supports webrtc && _rtc=true
     _mtdd_expert_values
     local _e _first=1 _ovr _hot
     printf '['
     for _e in "${_MTDD_CATALOG[@]}"; do
+        if [[ "$_e" == web\|web.rtc_* || "$_e" == web\|web.max_rtc_* ]] && [ "$_rtc" = false ]; then continue; fi
         _expert_parse "$_e"
         _ovr="${_MTDD_EV_OVR[$EXPERT_P_KEY]:-}"
         _hot=false; [ "$EXPERT_P_HOT" = "✔" ] && _hot=true
@@ -363,6 +372,8 @@ mtdd_expert_overrides_json() {
 
 # Текстовый список: раздел, ключ, значение (или умолчание), диапазон.
 mtdd_expert_show() {
+    local _rtc=false
+    declare -F mtdd_supports >/dev/null && mtdd_supports webrtc && _rtc=true
     _mtdd_expert_values
     echo ""; draw_header "ЭКСПЕРТНЫЕ ПАРАМЕТРЫ MTDD"; echo ""
     local _sec _e _v _mark _n=0
@@ -370,6 +381,7 @@ mtdd_expert_show() {
         echo -e "  ${BOLD}$(_mtdd_section_title "$_sec")${NC}"
         for _e in "${_MTDD_CATALOG[@]}"; do
             [ "${_e%%|*}" = "$_sec" ] || continue
+            if [[ "$_e" == web\|web.rtc_* || "$_e" == web\|web.max_rtc_* ]] && [ "$_rtc" = false ]; then continue; fi
             _expert_parse "$_e"; _n=$((_n + 1))
             _v="${_MTDD_EV_OVR[$EXPERT_P_KEY]:-}"
             _mark=""; [ "$EXPERT_P_HOT" = "✔" ] && _mark=" ${DIM}⚡${NC}"
@@ -479,7 +491,12 @@ mtdd_expert_set() {
     [ -z "$_verr" ] || { log_error "${_key}: ${_verr}"; return 1; }
     local _hot="$EXPERT_P_HOT" _json
     _json=$(_mtdd_expert_json "$EXPERT_P_TYPE" "$_val") || return 1
-    mtdd_config_set "${_key}=${_json}" || return 1
+    local -a _clear=()
+    case "$_key" in
+        web.carriers) _clear+=(web.carrier=@unset) ;;
+        web.carrier) _clear+=(web.carriers=@unset) ;;
+    esac
+    mtdd_config_set "${_clear[@]}" "${_key}=${_json}" || return 1
     log_success "${_key} = ${_val}"
     _mtdd_expert_apply_one "$_hot" "$_apply"
 }
@@ -542,6 +559,8 @@ handle_mtdd_expert_command() {
 
 # Меню: список с номерами, выбор — карточка параметра и ввод.
 tui_mtdd_expert_menu() {
+    local _rtc=false
+    declare -F mtdd_supports >/dev/null && mtdd_supports webrtc && _rtc=true
     local _MTDD_SECTIONS="${1:-$_MTDD_SECTIONS}"
     while true; do
         clear_screen
@@ -551,6 +570,7 @@ tui_mtdd_expert_menu() {
         for _sec in $_MTDD_SECTIONS; do
             for _e in "${_MTDD_CATALOG[@]}"; do
                 [ "${_e%%|*}" = "$_sec" ] || continue
+                if [[ "$_e" == web\|web.rtc_* || "$_e" == web\|web.max_rtc_* ]] && [ "$_rtc" = false ]; then continue; fi
                 _expert_parse "$_e"; _keys+=("$EXPERT_P_KEY")
             done
         done

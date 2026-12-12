@@ -87,6 +87,9 @@ tui_selfmask_menu() {
         echo -e "  ${CYAN}[7]${NC}  Подробный статус и требования"
         echo -e "  ${CYAN}[8]${NC}  Проверка selfmask (verify)"
         echo -e "  ${RED}[9]${NC}  Полностью удалить сборку PQ nginx"
+        if mtdd_mgr_active && mtdd_supports own_tls; then
+            echo -e "  ${CYAN}[10]${NC} Свой TLS mtdd ($(mtdd_own_tls_command status))"
+        fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -113,6 +116,8 @@ tui_selfmask_menu() {
             7) selfmask_show_status; press_any_key ;;
             8) selfmask_verify; press_any_key ;;
             9) selfmask_remove_pq_nginx; press_any_key ;;
+            10) if mtdd_own_tls_active; then mtdd_own_tls_command off; else mtdd_own_tls_command on; fi
+                press_any_key ;;
             0|"") return ;;
         esac
     done

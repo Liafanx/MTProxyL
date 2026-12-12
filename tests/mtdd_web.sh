@@ -40,8 +40,31 @@ fi
 printf 'MTDD_API_TOKEN=%064d\n' 1 > "$MTDD_MGR_ENV"
 generate_mtdd_config
 jq -e '.modes == ["ee","web"] and .proxy_host == "127.0.0.1" and .proxy_port == 25443 and .public_port == 443 and .proxy_protocol == true and .web.hosts == ["web.example.org","second.example.org"] and .web.base_path == "app/sync" and .web.decoy == "127.0.0.1:15081"' "$MTDD_MGR_CONFIG" >/dev/null
+(
+    echo '{"web":{"carriers":["https","websocket"]}}' > "$MTDD_MGR_TUNE"
+    generate_mtdd_config
+    if mtdd_supports carriers; then
+        jq -e '.web.carriers==["https","websocket"] and (.web|has("carrier")|not)' "$MTDD_MGR_CONFIG" >/dev/null
+    else
+        jq -e '.web.carrier=="https" and (.web|has("carriers")|not)' "$MTDD_MGR_CONFIG" >/dev/null
+    fi
+    if mtdd_supports webrtc; then
+        WEB_CARRIERS=websocket,webrtc,https
+        WEB_MTDD_RTC=192.0.2.1@0.0.0.0:443,0.0.0.0:3478
+        generate_mtdd_config
+        jq -e '.web.rtc_listen==["0.0.0.0:443","0.0.0.0:3478"] and .web.carriers[1]=="webrtc"' "$MTDD_MGR_CONFIG" >/dev/null
+        WEB_MTDD_RTC=off
+        generate_mtdd_config
+        jq -e '.web.rtc_listen==null and .web.carriers==["websocket","https"]' "$MTDD_MGR_CONFIG" >/dev/null
+    fi
+    ! _mtdd_carriers_valid websocket,websocket
+    ! _mtdd_carriers_valid https,webrtc
+    ! _mtdd_rtc_json 192.0.2.1@0.0.0.0:443,127.0.0.1:443 2>/dev/null
+    [ "$(_mtdd_carriers_filter websocket-lanes,https)" = https ]
+    rm -f "$MTDD_MGR_TUNE"
+)
 mtdd_config_set 'web.long_poll_seconds=30' 'shaping.media_upload.user_kbps=2000'
-jq -e '.web.long_poll_seconds == 30 and .web.carrier == "websocket" and .shaping.media_upload.user_kbps == 2000' "$MTDD_MGR_CONFIG" >/dev/null
+jq -e '.web.long_poll_seconds == 30 and ((.web.carrier == "websocket" and .web.carriers == null) or (.web.carrier == null and .web.carriers == ["websocket","https"])) and .shaping.media_upload.user_kbps == 2000' "$MTDD_MGR_CONFIG" >/dev/null
 mtdd_config_set 'shaping.media_download.total_kbps=16000'
 mtdd_config_set 'shaping.media_upload.user_kbps=@unset'
 jq -e '.shaping.media_download.total_kbps == 16000 and (.shaping.media_upload|has("user_kbps")|not)' "$MTDD_MGR_CONFIG" >/dev/null
@@ -89,6 +112,22 @@ jq -e --arg pem "$native_dir" '
     and .web.tls_cert_path == ($pem + "/fullchain.pem") and .web.tls_key_path == ($pem + "/privkey.pem")
     and .web.decoy == "127.0.0.1:15082" and .web.long_poll_seconds == 30
 ' "$MTDD_MGR_CONFIG" >/dev/null
+(
+    MTDD_OWN_TLS=true
+    MASKING_ENABLED=true
+    mkdir -p "$MTDD_MGR_DIR/own-tls"
+    ln -s "$native_dir" "$MTDD_MGR_DIR/own-tls/current"
+    WEB_MTDD_HTTP2=true
+    generate_mtdd_config
+    if mtdd_supports own_tls; then
+        jq -e '.own_tls.site=="127.0.0.1:15083" and .fallback_port==null and .web.http2' "$MTDD_MGR_CONFIG" >/dev/null
+        WEB_ENABLED=false PROXY_MODE=mtproto PROXY_PROTOCOL=false generate_mtdd_config
+        jq -e '.own_tls.site=="127.0.0.1:15083" and .fallback_host==null and .proxy_port==443' "$MTDD_MGR_CONFIG" >/dev/null
+    else
+        jq -e '.own_tls==null and .fallback_port==25444 and .web.http2==null' "$MTDD_MGR_CONFIG" >/dev/null
+    fi
+)
+generate_mtdd_config
 web_cert_dir() { printf '%s\n' "$native_dir"; }
 _selfmask_cert_dir() { printf '%s\n' "$native_dir"; }
 _front_context
@@ -181,8 +220,15 @@ systemctl() { return 1; }
 cp "$MTDD_MGR_CONFIG" "$DETECTED_CONFIG_PATH"
 web_target_public_port() { echo 443; }
 WEB_LAYOUT=shared
+if mtdd_supports carriers; then
+    jq '.web.carriers=["https","websocket"]' "$DETECTED_CONFIG_PATH" > "$t/order"
+    mv "$t/order" "$DETECTED_CONFIG_PATH"
+fi
 before=$(jq -Sc '{web,modes,proxy_host,proxy_port,proxy_protocol,proxy_protocol_allow,public_port}' "$DETECTED_CONFIG_PATH")
 mtdd_web_target_write >/dev/null
+if mtdd_supports carriers; then
+    jq -e '.web.carriers==["https","websocket"] and .web.carrier==null' "$DETECTED_CONFIG_PATH" >/dev/null
+fi
 jq -e '.modes == ["ee","web"] and .proxy_port == 25443 and .public_port == 443 and .web.enabled == true' "$DETECTED_CONFIG_PATH" >/dev/null
 # Очистка прежнего подпути цели включает WEB в корне и сохраняет прочий tuning.
 WEB_BASE_PATH=''
@@ -200,7 +246,7 @@ jq -e '.workers == 2' "$DETECTED_CONFIG_PATH" >/dev/null
 WEB_ENABLED=true; WEB_CARRIER=stream; WEB_CARRIERS=stream,websocket; WEB_SECRET_MODE=plain
 engine_web_snapshot telemt
 engine_web_restore mtdd
-[ "$WEB_CARRIER" = websocket ] && [ -z "$WEB_CARRIERS" ] && [ "$WEB_SECRET_MODE" = dd ]
+[ "$WEB_CARRIER" = websocket ] && [ "$WEB_CARRIERS" = websocket ] && [ "$WEB_SECRET_MODE" = dd ]
 engine_web_restore telemt
 [ "$WEB_CARRIER" = stream ] && [ "$WEB_CARRIERS" = stream,websocket ] && [ "$WEB_SECRET_MODE" = plain ]
 printf 'OK mtdd_web%s\n' "${MTPROXYL_TEST_MTDD_BIN:+ (real binary)}"

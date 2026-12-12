@@ -40,6 +40,7 @@
   - [Zapret2 MTProto fix](#cli-zapret2)
   - [Экземпляры Zapret2 и SYN-лимитер по портам](#zapret2-multi-port)
   - [WEB Proxy](#cli-web)
+    - [Транспорты mtdd и Selfmask с own_tls](#mtdd-transports)
     - [Прямой WEB/TLS на mtdd](#mtdd-web-direct)
   - [Selfmask](#cli-selfmask)
   - [Веб-панель](#cli-panel)
@@ -440,7 +441,9 @@ mtproxyl install --help          # полный список аргументо�
 | `--web-domain` | домен | — | Публичный домен WEB с A-записью на сервер. Обязателен без `--selfmask`. |
 | `--web-hosts` | домены через запятую | пусто | Дополнительные имена с общими профилями и заглушкой; telemt 3.5.15+. Сертификат должен покрывать все имена. |
 | `--web-carrier` | `https`, `https-lanes`, `websocket`, `websocket-lanes` | `websocket` | Транспорт WEB. |
-| `--web-carriers` | список carrier через запятую | — | Запасные carrier после основного (telemt 3.5.4+). |
+| `--web-carriers` | список carrier через запятую | — | Для telemt 3.5.4+ запасные после основного. Для mtdd полный список по приоритету. |
+| `--mtdd-http2` | `yes`, `no` | авто | HTTP/2 на встроенном TLS mtdd. |
+| `--mtdd-rtc` | `IPv4@IPv4:порт[,IPv4:порт]` | — | UDP для WebRTC на Android. Добавьте `webrtc` в `--web-carriers`. |
 | `--mtdd-web-direct` | `yes`, `no` | `no` | Manager с mtdd. Публичный WEB TLS/kTLS на mtdd, заглушку и ACME обслуживает `--front`. По умолчанию nginx. |
 | `--web-layout` | `shared`, `split` | `shared` | Раскладка совместного режима. |
 | `--web-frontend` | `nginx`, `haproxy`, `haproxy-nginx` | `nginx` | Встроенный nginx, существующий HAProxy на этой машине либо HAProxy перед встроенным nginx. |
@@ -1006,6 +1009,45 @@ MTProxyL, показаны для чтения и меняются в профи
 mtproxyl web tls /etc/mtdd/web-tls/cert.pem /etc/mtdd/web-tls/key.pem
 mtproxyl web tls off
 ```
+
+<a id="mtdd-transports"></a>
+#### Транспорты mtdd и Selfmask с own_tls
+
+MTProxyL проверяет возможности установленного mtdd и кандидата обновления через
+`--check-config`. В сборках с поддержкой `web.carriers` порядок по умолчанию —
+`websocket,https`. При отсутствии явной настройки сохраняется список из
+`tune.json` или конфига цели. Для mtdd 1.0.2 записывается один TCP-транспорт
+в `web.carrier`. При переходе с telemt варианты `*-lanes` исключаются.
+
+```bash
+mtproxyl web set WEB_CARRIERS https,websocket
+mtproxyl web enable
+```
+
+HTTP/2 требует встроенного TLS mtdd. WebRTC доступен на Android, требует IPv4
+и от одного до четырёх разных UDP-портов. Первым TCP-транспортом должен быть
+`websocket`. Оба режима требуют отключённых `web.stripes`. Пример для прямого
+WEB с действующим сертификатом (замените 192.0.2.1 внешним IPv4 сервера) —
+
+```bash
+mtproxyl web http2 on
+mtproxyl web webrtc on 192.0.2.1@0.0.0.0:443,0.0.0.0:3478 websocket,webrtc,https
+mtproxyl web enable
+```
+
+Для отключения используйте `mtproxyl web webrtc off` или `mtproxyl web http2 off`,
+затем `mtproxyl web enable`. Правила UDP обновляются в таблице лимитера MTProxyL.
+Если есть внешний файрвол, отдельно разрешите выбранные порты UDP.
+
+В Manager с включённым Selfmask на домене прокси команда
+`mtproxyl selfmask own-tls on` передаёт обработку TLS самому mtdd.
+Нужны режим `ee` и включённая маскировка. Сайт обслуживает локальная служба
+`mtproxyl-own-tls` на `127.0.0.1:15083`. Для Selfmask допускается самоподписанный
+сертификат. WEB можно оставить выключенным или использовать прямой WEB/TLS
+с отдельным действующим сертификатом. Путь панели через Selfmask несовместим
+с этим режимом. Проверка — `mtproxyl selfmask own-tls status`, возврат —
+`mtproxyl selfmask own-tls off`. Прежний frontend остаётся для ACME и возврата
+к обычному Selfmask.
 
 <a id="mtdd-web-direct"></a>
 
@@ -4517,7 +4559,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── detect.sh                # Reanimator: детект цели telemt/mtdd + тюнинг
 │   ├── mtdd.sh                  # Адаптер API/JSON/снимков цели mtdd
 │   ├── mtdd_mgr.sh              # Движок mtdd в режиме Manager (systemd)
-│   ├── mtdd_web.sh              # WEB Proxy для mtdd
+│   ├── mtdd_web.sh              # WEB mtdd, проверка транспортов и Selfmask own_tls
 │   ├── mtdd_dash.sh             # Дашборд метрик и истории IP для mtdd
 │   ├── mtdd_expert.sh           # Каталог экспертных параметров mtdd
 │   ├── mtdd_net.sh              # Опциональный сетевой профиль mtdd (sysctl/NAPI)

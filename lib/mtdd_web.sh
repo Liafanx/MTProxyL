@@ -1,8 +1,136 @@
 #!/bin/bash
 # WEB mtdd использует общий frontend и отдельный HTTP backend заглушки.
 
+# Проверяем тот же файл, который будет читать конфиг, включая кандидат обновления.
+mtdd_supports() (
+    local feature="$1" bin probe
+    if mtdd_mgr_active; then
+        bin="${MTDD_MGR_CHECK_BIN:-$MTDD_MGR_BIN}"
+    else
+        bin=$(mtdd_bin) || return 1
+    fi
+    [ -x "$bin" ] || return 1
+    probe=$(mktemp) || return 1
+    trap 'rm -f "$probe"' EXIT
+    jq -nc --arg feature "$feature" --arg users "$probe.users" '
+      {tls_domain:"example.org",public_host:"127.0.0.1",proxy_host:"127.0.0.1",proxy_port:14443,
+       control_host:"127.0.0.1",control_port:19090,metrics_port:0,workers:1,users_path:$users,
+       api_token_env:"MTPROXYL_PROBE_TOKEN",modes:["ee","web"],web:{enabled:true,
+       listen:"127.0.0.1:18080",hosts:["web.example.org"],decoy:"127.0.0.1:18081"}}
+       | if $feature=="own_tls" then .own_tls={cert_path:"/cert.pem",key_path:"/key.pem",site:"127.0.0.1:15081"}
+         elif $feature=="webrtc" then .web += {carriers:["websocket","webrtc"],rtc_listen:["0.0.0.0:443"],rtc_public_ip:"192.0.2.1"}
+         elif $feature=="http2" then .web += {http2:true,tls_cert_path:"/cert.pem",tls_key_path:"/key.pem"}
+         elif $feature=="carriers" then .web.carriers=["websocket","https"]
+         else error("unknown feature") end' > "$probe" || return 1
+    MTPROXYL_PROBE_TOKEN="" "$bin" --config "$probe" --check-config >/dev/null 2>&1
+)
+
+_mtdd_carriers_filter() {
+    tr ',' '\n' <<< "$1" | awk '/^(websocket|https|webrtc)$/ && !seen[$0]++' | paste -sd, -
+}
+
+_mtdd_carriers_valid() {
+    [[ "$1" =~ ^(websocket|https|webrtc)(,(websocket|https|webrtc)){0,2}$ ]] &&
+        [ "$1" = "$(_mtdd_carriers_filter "$1")" ] &&
+        { [[ "$1" != *webrtc* ]] || [[ "$1" =~ ^(webrtc,)?websocket(,|$) ]]; }
+}
+
+_mtdd_web_transport() {
+    local src="${MTDD_MGR_TUNE:-}" list="${WEB_CARRIERS:-}" first="${WEB_CARRIER:-websocket}" tcp
+    mtdd_mgr_active || src="${DETECTED_CONFIG_PATH:-}"
+    if [ -z "$list" ] && [ -s "$src" ]; then
+        list=$(jq -er 'if .web.carriers != null then .web.carriers | join(",") else "" end' "$src") || return 1
+    fi
+    if [ -n "$list" ]; then
+        if [[ "$list" == *-lanes* ]]; then list=$(_mtdd_carriers_filter "$list"); fi
+        if [ -n "$list" ] && ! _mtdd_carriers_valid "$list"; then
+            echo "mtdd: проверьте порядок и повторы web.carriers" >&2; return 1
+        fi
+    fi
+    if [ -z "$list" ]; then
+        if [ "$first" = https ]; then list=https; else list=websocket,https; fi
+    fi
+    if [[ "$list" == *webrtc* ]] && { [ "${WEB_MTDD_RTC:-}" = off ] || ! mtdd_supports webrtc; }; then
+        list=$(tr ',' '\n' <<< "$list" | grep -vx webrtc | paste -sd, -)
+    fi
+    if mtdd_supports carriers; then
+        jq -nc --arg list "$list" '{carriers:($list|split(","))}'
+    else
+        tcp="${list#webrtc,}"
+        jq -nc --arg first "${tcp%%,*}" '{carrier:$first}'
+    fi
+}
+
+_mtdd_rtc_json() {
+    python3 -I - "$1" <<'PYRTC'
+import ipaddress, json, sys
+try:
+    public, listeners = sys.argv[1].split("@")
+    public = ipaddress.IPv4Address(public)
+    if public.is_unspecified or public.is_multicast or public.is_loopback or public.is_reserved:
+        raise ValueError()
+    items = listeners.split(",")
+    ports = set()
+    for item in items:
+        host, port = item.split(":")
+        host = ipaddress.IPv4Address(host)
+        if host.is_multicast or host.is_reserved or not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise ValueError()
+        ports.add(int(port))
+    if not 1 <= len(items) <= 4 or len(ports) != len(items):
+        raise ValueError()
+    print(json.dumps({"rtc_public_ip":str(public),"rtc_listen":items}))
+except ValueError:
+    sys.exit("WebRTC: нужен IPv4@IPv4:порт с 1–4 адресами через запятую и разными портами")
+PYRTC
+}
+
+_mtdd_valid_rtc() {
+    case "$1" in ""|off|auto) return 0 ;; esac
+    _mtdd_rtc_json "$1" >/dev/null
+}
+
+_mtdd_transport_options() {
+    local transport="$1" rtc='{}' h2="${WEB_MTDD_HTTP2:-auto}"
+    if [ "$h2" != auto ] && mtdd_supports http2; then
+        if [ "$h2" = true ] && ! web_mtdd_native_tls; then
+            echo "mtdd: HTTP/2 требует встроенного TLS" >&2; return 1
+        fi
+        transport=$(jq -c --argjson h "$h2" '.http2=$h' <<< "$transport") || return 1
+    fi
+    case "${WEB_MTDD_RTC:-}" in
+        auto|"") ;;
+        off) ;;
+        *) if mtdd_supports webrtc; then
+               rtc=$(_mtdd_rtc_json "$WEB_MTDD_RTC") || return 1
+           fi ;;
+    esac
+    jq -c --argjson rtc "$rtc" '. + $rtc' <<< "$transport"
+}
+
+mtdd_transport_command() {
+    web_is_mtdd || { log_error "Нужен движок mtdd"; return 1; }
+    local kind="$1" value="${2:-}" list="${4:-websocket,webrtc,https}"
+    mtdd_supports "$kind" || { log_error "В этой сборке mtdd нет $kind"; return 1; }
+    case "$kind:$value" in
+        http2:on) web_set_param WEB_MTDD_HTTP2 true ;;
+        http2:off) web_set_param WEB_MTDD_HTTP2 false ;;
+        webrtc:off)
+            WEB_CARRIERS=$(_mtdd_carriers_filter "$(web_carriers_saved)" | tr ',' '\n' | grep -vx webrtc | paste -sd, -)
+            web_set_param WEB_MTDD_RTC off ;;
+        webrtc:on)
+            _mtdd_carriers_valid "$list" && [[ "$list" == *webrtc* ]] || { log_error "Проверьте порядок WebRTC"; return 1; }
+            _mtdd_rtc_json "${3:-}" >/dev/null || return 1
+            WEB_CARRIERS="$list"; WEB_CARRIER=websocket
+            web_set_param WEB_MTDD_RTC "${3:-}" ;;
+        *) log_error "mtproxyl web http2 on|off или web webrtc on IPv4@IPv4:порт[,IPv4:порт] [порядок] | off"; return 1 ;;
+    esac
+}
+
 mtdd_web_defaults_json() {
-    local _decoy="127.0.0.1:15081"
+    local _decoy="127.0.0.1:15081" _transport
+    _transport=$(_mtdd_web_transport) || return 1
+    _transport=$(_mtdd_transport_options "$_transport") || return 1
     if [ "${WEB_DECOY_MODE:-empty}" = http_upstream ]; then
         _decoy=$(python3 -I - "${WEB_DECOY_UPSTREAM:-}" <<'PY'
 import sys, urllib.parse
@@ -24,15 +152,23 @@ PY
     fi
     jq -nc --arg listen "${WEB_LISTEN_ADDR:-127.0.0.1}:${WEB_LISTEN_PORT:-15080}" \
         --argjson hosts "$(web_hostnames | jq -Rsc 'split("\n") | map(select(length > 0))')" \
-        --arg path "${WEB_BASE_PATH:-}" --arg carrier "${WEB_CARRIER:-websocket}" \
+        --arg path "${WEB_BASE_PATH:-}" --argjson transport "$_transport" \
         --arg trusted "${WEB_TRUSTED_PROXY_CIDRS:-127.0.0.1/32}" --arg decoy "$_decoy" \
-        '{listen:$listen,hosts:$hosts,carrier:$carrier,trusted_proxies:($trusted|split(",")),decoy:$decoy}
+        '$transport + {listen:$listen,hosts:$hosts,trusted_proxies:($trusted|split(",")),decoy:$decoy}
         + (if $path == "" then {} else {base_path:$path} end)'
 }
 
 mtdd_web_prepare_decoy() {
-    [ "${WEB_DECOY_MODE:-empty}" != http_upstream ] || return 0
-    local _arch _bin _root
+    local _unit=mtproxyl-web-decoy _port=15081 _root
+    if [ "${1:-}" = own ]; then
+        _unit=mtproxyl-own-tls; _port=15083
+        _root="${SELFMASK_SITE_DIR:-/var/www/mtproxyl-selfmask}"
+        [[ "$_root" =~ ^/[a-zA-Z0-9._/-]+$ ]] && [ -d "$_root" ] || return 1
+    else
+        [ "${WEB_DECOY_MODE:-empty}" != http_upstream ] || return 0
+        _root=$(web_effective_decoy_dir)
+    fi
+    local _arch _bin
     _arch=$(_front_arch) || return 1
     _bin=$(_front_static_bin)
     if [ ! -x "$_bin" ]; then
@@ -40,16 +176,15 @@ mtdd_web_prepare_decoy() {
         _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$_bin" \
             && chmod 755 "$_bin" || return 1
     fi
-    _root=$(web_effective_decoy_dir)
     # Пути проверяются WEB-валидатором до записи unit.
     [[ "$_root" != *$'\n'* && "$_root" != *'"'* && "$_root" != *'%'* && "$_root" != *'\\'* ]] || return 1
-    cat > /etc/systemd/system/mtproxyl-web-decoy.service <<EOF
+    cat > /etc/systemd/system/${_unit}.service <<EOF
 [Unit]
 Description=MTProxyL WEB decoy
 After=network.target
 
 [Service]
-ExecStart=${_bin} -listen 127.0.0.1:15081 -root "${_root}"
+ExecStart=${_bin} -listen 127.0.0.1:${_port} -root "${_root}"
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -60,8 +195,8 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
-    systemctl daemon-reload && systemctl enable mtproxyl-web-decoy.service >/dev/null 2>&1 \
-        && systemctl restart mtproxyl-web-decoy.service
+    systemctl daemon-reload && systemctl enable "${_unit}.service" >/dev/null 2>&1 \
+        && systemctl restart "${_unit}.service"
 }
 
 mtdd_web_links() {
@@ -100,7 +235,7 @@ engine_web_changes() {
         echo "Восстановление сохранённых WEB-настроек ${_to}"
     elif [ "$_to" = mtdd ] && [ "${WEB_ENABLED:-false}" = true ]; then
         case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) echo 'Смена carrier на websocket' ;; esac
-        [ -z "${WEB_CARRIERS:-}" ] || echo 'Отключение списка перебора carrier'
+        [ -z "${WEB_CARRIERS:-}" ] || echo "Носители mtdd: $(_mtdd_carriers_filter "$WEB_CARRIERS")"
         [ "${WEB_SECRET_MODE:-dd}" = dd ] || echo 'WEB-ссылки с представлением секрета dd'
         [[ "${WEB_HOSTS:-}" != *'*'* ]] || echo 'Удаление шаблонов из списка дополнительных WEB-доменов'
     fi
@@ -113,7 +248,9 @@ engine_web_restore() {
         source "$_file"
     elif [ "$_to" = mtdd ]; then
         case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) WEB_CARRIER=websocket ;; esac
-        WEB_CARRIERS=""; WEB_SECRET_MODE=dd
+        WEB_CARRIERS=$(_mtdd_carriers_filter "${WEB_CARRIERS:-}")
+        if [ -n "$WEB_CARRIERS" ]; then WEB_CARRIER="${WEB_CARRIERS%%,*}"; fi
+        WEB_SECRET_MODE=dd
         WEB_DEBUG=false; WEB_DEBUG_SIDEBAND=false
         WEB_HOSTS=$(printf '%s' "${WEB_HOSTS:-}" | tr ',' '\n' | awk 'NF && index($0,"*")==0' | paste -sd, -)
     fi
@@ -151,10 +288,10 @@ mtdd_web_target_write() {
             "$DETECTED_CONFIG_PATH" > "$_snapshot") || return 1
     fi
     _tmp=$(mktemp "${DETECTED_CONFIG_PATH}.web.XXXXXX") || return 1
-    jq --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
+    jq --arg rtc "${WEB_MTDD_RTC:-}" --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
         --argjson private "${WEB_MTPROXY_PORT:-15443}" \
         --argjson shared "$(web_layout_is_split && echo false || echo true)" '
-        .web = ((.web // {} | del(.base_path)) + $defaults + {enabled:true}) |
+        .web = ((.web // {} | del(.base_path,.carrier,.carriers) | if $rtc=="off" then del(.rtc_listen,.rtc_public_ip) else . end) + $defaults + {enabled:true}) |
         .modes = (((.modes // ["ee"]) | map(select(. != "web"))) + ["web"]) |
         if $shared then .proxy_host="127.0.0.1" | .proxy_port=$private | .public_port=$port |
             .proxy_protocol=true | .proxy_protocol_allow=["127.0.0.1/32","::1/128"] else . end' \
@@ -179,10 +316,10 @@ mtdd_web_target_unwrite() {
 }
 
 mtdd_web_target_status() {
-    jq --arg version "$(web_engine_version)" '{enabled:(if has("modes") then (.modes|index("web")!=null) else (.web.enabled//false) end),
+    jq --argjson supported "$(mtdd_supports carriers && echo true || echo false)" --arg version "$(web_engine_version)" '{enabled:(if has("modes") then (.modes|index("web")!=null) else (.web.enabled//false) end),
         engine_kind:"mtdd",engine_version:$version,proxy_mode:"target",mtproto_enabled:((.modes//["ee"])|any(.!="web")),
         frontend:"target",owner:"target",reanimator:true,hosts:(.web.hosts//[.tls_domain]),
-        domain:(.web.hosts[0]//.tls_domain//""),carrier:(.web.carrier//"websocket"),carriers:"",carriers_supported:false,
+        domain:(.web.hosts[0]//.tls_domain//""),carrier:(.web.carrier//.web.carriers[0]//"websocket"),carriers:((.web.carriers//[])|join(",")),carriers_supported:$supported,
         secret_mode:"dd",base_path:(.web.base_path//""),base_path_saved:(.web.base_path//""),path_supported:true,
         hosts_supported:true,public_port:(.public_port//.proxy_port),proxy_port:.proxy_port,
         listen_port:0,tls_port:0,mtproxy_port:0,layout:"target",decoy_mode:"http_upstream",decoy_dir:"",
@@ -234,14 +371,19 @@ mtdd_web_direct_tls_dir() {
 }
 
 mtdd_web_direct_sync_cert() (
-    mtdd_web_direct_active || return 0
     local _lineage="${1:-}" _from _dest _parent _stage _old _link
-    _from=$(web_cert_dir) || return 1
+    mtdd_mgr_names
+    if [ "${2:-}" = own ]; then
+        _from=$(_selfmask_cert_dir) || return 1
+        _dest="$MTDD_MGR_DIR/own-tls/current"
+    else
+        mtdd_web_direct_active || return 0
+        _from=$(web_cert_dir) || return 1
+        _dest=$(mtdd_web_direct_tls_dir)
+    fi
     if [ -n "$_lineage" ] && [ "$(readlink -f -- "$_lineage")" != "$(readlink -f -- "$_from")" ]; then
         return 0
     fi
-    mtdd_mgr_names
-    _dest=$(mtdd_web_direct_tls_dir)
     _parent="${_dest%/*}"
     if cmp -s "$_from/fullchain.pem" "$_dest/fullchain.pem" &&
        cmp -s "$_from/privkey.pem" "$_dest/privkey.pem"; then
@@ -403,7 +545,55 @@ EOF
 }
 
 mtdd_web_cleanup() {
+    _mtdd_own_tls_stop || true
     systemctl disable --now mtproxyl-web-decoy.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/mtproxyl-web-decoy.service /etc/modules-load.d/mtproxyl-web-tls.conf
     systemctl daemon-reload >/dev/null 2>&1 || true
+}
+
+mtdd_own_tls_active() {
+    [ "${MTDD_OWN_TLS:-false}" = true ] && mtdd_mgr_active &&
+        [ "${SELFMASK_ENABLED:-false}" = true ] && [ "${MASKING_ENABLED:-true}" = true ] &&
+        [ "${SELFMASK_DOMAIN:-}" = "${PROXY_DOMAIN:-}" ] && [ "${PROXY_MODE:-mtproto}" != web ] &&
+        mtdd_supports own_tls
+}
+
+_mtdd_own_tls_stop() {
+    [ -f /etc/systemd/system/mtproxyl-own-tls.service ] || return 0
+    systemctl disable --now mtproxyl-own-tls.service >/dev/null 2>&1 || return 1
+    rm -f /etc/systemd/system/mtproxyl-own-tls.service
+    systemctl daemon-reload
+}
+
+mtdd_own_tls_command() {
+    local old="${MTDD_OWN_TLS:-false}" next
+    mtdd_mgr_active || { log_error "Нужен Manager с mtdd"; return 1; }
+    case "${1:-status}" in
+        status) if mtdd_own_tls_active; then echo 'own_tls: on'; else echo 'own_tls: off'; fi; return 0 ;;
+        on) next=true ;;
+        off) next=false ;;
+        *) log_error 'mtproxyl selfmask own-tls on|off|status'; return 1 ;;
+    esac
+    if [ "$next" = true ]; then
+        MTDD_OWN_TLS=true mtdd_own_tls_active || {
+            log_error 'Требуются поддержка own_tls, включённый Selfmask на домене прокси и режим MTProto'; return 1; }
+        [ "${PANEL_SELFMASK_ENABLED:-false}" != true ] || { log_error "Сначала отключите путь панели через Selfmask"; return 1; }
+        if web_is_enabled && ! mtdd_web_direct_active; then
+            log_error 'Для совмещения с WEB включите mtproxyl web direct on'; return 1
+        fi
+        mtdd_web_direct_sync_cert "" own && mtdd_web_persist_ktls || return 1
+        mtdd_web_prepare_decoy own || { [ "$old" = true ] || _mtdd_own_tls_stop; return 1; }
+        sleep 1
+        systemctl is-active --quiet mtproxyl-own-tls.service || { _mtdd_own_tls_stop; return 1; }
+    fi
+    load_secrets; load_upstreams
+    MTDD_OWN_TLS=$next
+    if ! mtdd_mgr_reload_config || ! save_settings; then
+        MTDD_OWN_TLS=$old
+        mtdd_mgr_reload_config || log_error "Проверьте службу mtdd после отката"
+        [ "$old" = true ] || _mtdd_own_tls_stop
+        return 1
+    fi
+    [ "$next" = true ] || _mtdd_own_tls_stop
+    mtdd_own_tls_command status
 }
