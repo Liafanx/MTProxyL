@@ -142,12 +142,12 @@ type V31Nots = NonNullable<Status['v31_nots']>;
 function V31Options({ status, busy, onChange }: { status: Status; busy: boolean; onChange: Change }) {
   const initial = {
     hold: status.v31_hold ?? '500',
-    total: status.v31_total ?? '2560',
+    total: status.v31_total ?? '3584',
     seg: status.v31_seg ?? '1280',
     chop: status.v31_chop ?? '0',
     sh_limit: status.v31_sh_limit ?? '2048',
     other_fragment: (status.v31_other_fragment ?? 'off') as 'on' | 'off',
-    nots: (status.v31_nots ?? 'badsum') as V31Nots,
+    nots: (status.v31_nots ?? 'badack') as V31Nots,
     shortch: status.v31_shortch ?? '0',
     in_bytes: status.v31_in_bytes ?? '4096',
     out_bytes: status.v31_out_bytes ?? '8192',
@@ -260,8 +260,8 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
           <label className="block space-y-1.5 text-sm">
             <span>Метод без TCP Timestamps (nots)</span>
             <Select value={values.nots} onChange={(event) => setValues((current) => ({ ...current, nots: event.target.value as V31Nots }))}>
-              <option value="badsum">badsum (по умолчанию)</option>
-              <option value="badack">badack (резервный)</option>
+              <option value="badsum">badsum (резервный)</option>
+              <option value="badack">badack (по умолчанию)</option>
               <option value="badseq">badseq</option>
               <option value="datanoack">datanoack (устаревший)</option>
               <option value="chop">chop</option>

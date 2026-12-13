@@ -300,7 +300,7 @@ async function mock(page) {
     };
     else if (url.pathname.endsWith('/mtproxyl/web/params')) data = [
       ...(mtdd ? [
-        {key: 'WEB_CARRIERS', validator: 'custom:_validate_web_carriers_setting', desc: 'Носители mtdd по порядку', value: 'websocket,webrtc,https'},
+        {key: 'WEB_CARRIERS', validator: 'custom:_validate_web_carriers_setting', desc: 'Носители mtdd по порядку', value: 'websocket,https,webrtc'},
         {key: 'WEB_MTDD_RTC', validator: 'custom:_mtdd_valid_rtc', desc: 'WebRTC для Android', value: '192.0.2.1@0.0.0.0:443,0.0.0.0:3478'},
         {key: 'WEB_MTDD_HTTP2', validator: 'enum:auto,true,false', desc: 'HTTP/2 на встроенном TLS mtdd', value: 'auto'},
       ] : []),
@@ -980,8 +980,8 @@ async function checkZapret2(page, width) {
   let zapret2 = { applied: true, service_active: true, profile: 'v1', port: 9443, instances: [],
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '2560', v3_chop: '92', v3_other_fragment: 'on',
-    v31_hold: '500', v31_total: '2560', v31_seg: '1280', v31_chop: '0', v31_sh_limit: '2048',
-    v31_other_fragment: 'off', v31_nots: 'badsum', v31_shortch: '0', v31_in_bytes: '4096', v31_out_bytes: '8192',
+    v31_hold: '500', v31_total: '3584', v31_seg: '1280', v31_chop: '0', v31_sh_limit: '2048',
+    v31_other_fragment: 'off', v31_nots: 'badack', v31_shortch: '0', v31_in_bytes: '4096', v31_out_bytes: '8192',
     v31_fb: width === 360 ? undefined : width === 390 ? '1' : '0', v31_fb_fail: '3', v31_fb_stall: '5000', v31_fb_grace: '2000', v31_fb_fwin: '120000',
     v31_fb_ttl: '1800', v31_fb_burst: '3', v31_fb_bwin: '7100', v31_fb_win: '6100', v31_fb_mid: '32000',
     v31_fb_bmid: '2', v31_fb_reset: '66000',
@@ -1112,7 +1112,7 @@ async function checkZapret2(page, width) {
   await page.getByRole('button', { name: 'Сохранить параметры v3.1', exact: true, disabled: true }).waitFor();
   assert.deepEqual(changes.slice(-2), [
     { action: 'profile', profile: 'v3.1' },
-    { action: 'v3.1', hold: 600, total: 2560, seg: 1280, chop: 0, sh_limit: 2048,
+    { action: 'v3.1', hold: 600, total: 3584, seg: 1280, chop: 0, sh_limit: 2048,
       other_fragment: 'off', nots: 'badseq', shortch: 0, in_bytes: 4096, out_bytes: 8192,
       fb: width === 390 ? 1 : 0, fb_fail: 3, fb_stall: 5000, fb_grace: 2000, fb_fwin: 120000, fb_ttl: 1800,
       fb_burst: 3, fb_bwin: 7100, fb_win: 6100, fb_mid: 32000, fb_bmid: 2, fb_reset: 66000 },

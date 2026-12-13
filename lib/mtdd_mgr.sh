@@ -192,7 +192,6 @@ _mtdd_mgr_render() {
     MG_WEB_ENABLED="${WEB_ENABLED:-false}" MG_PROXY_MODE="${PROXY_MODE:-mtproto}" \
     MG_WEB_SPLIT="$_web_split" MG_WEB_DIRECT="$_web_direct" MG_WEB_TLS_DIR="$_web_tls_dir" \
     MG_WEB_FALLBACK_PORT="$_web_fallback_port" MG_WEB_DECOY_PORT="$_web_decoy_port" \
-    MG_RTC="${WEB_MTDD_RTC:-}" \
     MG_WEB_JSON="$_web_json" MG_WEB_MTPORT="${WEB_MTPROXY_PORT:-15443}" \
     MG_MANAGED="$MTDD_MGR_MANAGED_KEYS" \
     MG_PP="${PROXY_PROTOCOL:-false}" MG_PP_ALLOW="${PROXY_PROTOCOL_TRUSTED_CIDRS:-}" \
@@ -290,9 +289,6 @@ if direct == "1":
 if e["MG_WEB_ENABLED"] == "true":
     web = dict(c.get("web") or {})
     web.pop("base_path", None)
-    if e["MG_RTC"] == "off":
-        web.pop("rtc_listen", None)
-        web.pop("rtc_public_ip", None)
     web.pop("carrier", None)
     web.pop("carriers", None)
     web.update(json.loads(e["MG_WEB_JSON"]))
@@ -301,6 +297,8 @@ if e["MG_WEB_ENABLED"] == "true":
     modes = [m for m in c.get("modes", ["ee"]) if m != "web"]
     c["modes"] = (["web"] if e["MG_PROXY_MODE"] == "web" else modes + ["web"])
     if e["MG_WEB_DIRECT"] == "true":
+        if e["MG_PROXY_MODE"] == "web":
+            c["masking"] = True
         c["proxy_port"] = 443
         c["proxy_protocol"] = False
         c.pop("proxy_protocol_allow", None)
@@ -329,6 +327,14 @@ elif "web" in c:
         c["web"].pop("carrier", None)
     if "modes" in c:
         c["modes"] = [m for m in c["modes"] if m != "web"] or ["ee"]
+# rtc_listen без явного выбора WebRTC меняет приоритет в mtdd. tune.json сохраняем.
+if "web" in c and (not c["web"].get("enabled") or "webrtc" not in c["web"].get("carriers", [])):
+    web = c["web"]
+    for key in list(web):
+        if key.startswith(("rtc_", "max_rtc_")):
+            del web[key]
+    if not web.get("enabled"):
+        web.pop("carriers", None)
 if e["MG_OWN_DIR"]:
     if "ee" not in c.get("modes", ["ee"]) or not c.get("masking", True):
         sys.exit("own_tls требует ee и masking=true")
@@ -374,6 +380,12 @@ generate_mtdd_config() {
         _why=$(MTDD_BIN="${MTDD_MGR_CHECK_BIN:-$MTDD_MGR_BIN}" MTDD_CONFIG="$_cand" MTDD_ENV_FILE="$MTDD_MGR_ENV" \
             python3 -I -c "$(_mtdd_py_src)" cfg-check "$_cand" 2>&1) && { _ok=true; break; }
         _why="${_why:-проверка не прошла}"
+        # При откате на 1.0.2 даже http2=false не распознаётся. Оригинал остаётся в tune.json.
+        if [[ "$_why" == *"unknown web option: http2" ]] && jq -e '.web | has("http2")' "$_cand" >/dev/null; then
+            jq 'del(.web.http2)' "$_cand" > "${_cand}.n" && mv -f "${_cand}.n" "$_cand" ||
+                { rm -f "$_cand" "${_cand}.n"; log_error "Не удалось адаптировать конфиг WEB"; return 1; }
+            continue
+        fi
         _key=$(sed -n 's/.*unknown configuration option: \([a-z_]*\).*/\1/p' <<< "$_why" | head -1)
         case " ${MTDD_MGR_OPTIONAL_KEYS} " in
             *" ${_key:-—} "*)

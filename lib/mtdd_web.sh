@@ -50,7 +50,10 @@ _mtdd_web_transport() {
     if [ -z "$list" ]; then
         if [ "$first" = https ]; then list=https; else list=websocket,https; fi
     fi
-    if [[ "$list" == *webrtc* ]] && { [ "${WEB_MTDD_RTC:-}" = off ] || ! mtdd_supports webrtc; }; then
+    # В Manager один старый список из settings.conf не включает UDP.
+    local rtc="${WEB_MTDD_RTC:-}"
+    if mtdd_mgr_active && [[ "$rtc" != *@* ]]; then rtc=off; fi
+    if [[ "$list" == *webrtc* ]] && { [ "$rtc" = off ] || ! mtdd_supports webrtc; }; then
         list=$(tr ',' '\n' <<< "$list" | grep -vx webrtc | paste -sd, -)
     fi
     if mtdd_supports carriers; then
@@ -101,7 +104,7 @@ _mtdd_transport_options() {
     case "${WEB_MTDD_RTC:-}" in
         auto|"") ;;
         off) ;;
-        *) if mtdd_supports webrtc; then
+        *) if [[ "$transport" == *webrtc* ]] && mtdd_supports webrtc; then
                rtc=$(_mtdd_rtc_json "$WEB_MTDD_RTC") || return 1
            fi ;;
     esac
@@ -110,13 +113,12 @@ _mtdd_transport_options() {
 
 mtdd_transport_command() {
     web_is_mtdd || { log_error "Нужен движок mtdd"; return 1; }
-    local kind="$1" value="${2:-}" list="${4:-websocket,webrtc,https}"
-    mtdd_supports "$kind" || { log_error "В этой сборке mtdd нет $kind"; return 1; }
+    local kind="$1" value="${2:-}" list="${4:-websocket,https,webrtc}"
+    [[ "$kind:$value" == webrtc:off ]] || mtdd_supports "$kind" || { log_error "В этой сборке mtdd нет $kind"; return 1; }
     case "$kind:$value" in
         http2:on) web_set_param WEB_MTDD_HTTP2 true ;;
         http2:off) web_set_param WEB_MTDD_HTTP2 false ;;
         webrtc:off)
-            WEB_CARRIERS=$(_mtdd_carriers_filter "$(web_carriers_saved)" | tr ',' '\n' | grep -vx webrtc | paste -sd, -)
             web_set_param WEB_MTDD_RTC off ;;
         webrtc:on)
             _mtdd_carriers_valid "$list" && [[ "$list" == *webrtc* ]] || { log_error "Проверьте порядок WebRTC"; return 1; }
@@ -249,7 +251,10 @@ engine_web_restore() {
     elif [ "$_to" = mtdd ]; then
         case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) WEB_CARRIER=websocket ;; esac
         WEB_CARRIERS=$(_mtdd_carriers_filter "${WEB_CARRIERS:-}")
-        if [ -n "$WEB_CARRIERS" ]; then WEB_CARRIER="${WEB_CARRIERS%%,*}"; fi
+        if [ -n "$WEB_CARRIERS" ]; then
+            local tcp="${WEB_CARRIERS#webrtc,}"
+            WEB_CARRIER="${tcp%%,*}"
+        fi
         WEB_SECRET_MODE=dd
         WEB_DEBUG=false; WEB_DEBUG_SIDEBAND=false
         WEB_HOSTS=$(printf '%s' "${WEB_HOSTS:-}" | tr ',' '\n' | awk 'NF && index($0,"*")==0' | paste -sd, -)
@@ -288,10 +293,10 @@ mtdd_web_target_write() {
             "$DETECTED_CONFIG_PATH" > "$_snapshot") || return 1
     fi
     _tmp=$(mktemp "${DETECTED_CONFIG_PATH}.web.XXXXXX") || return 1
-    jq --arg rtc "${WEB_MTDD_RTC:-}" --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
+    jq --argjson defaults "$_defaults" --argjson port "$(web_target_public_port)" \
         --argjson private "${WEB_MTPROXY_PORT:-15443}" \
         --argjson shared "$(web_layout_is_split && echo false || echo true)" '
-        .web = ((.web // {} | del(.base_path,.carrier,.carriers) | if $rtc=="off" then del(.rtc_listen,.rtc_public_ip) else . end) + $defaults + {enabled:true}) |
+        .web = ((.web // {} | del(.base_path,.carrier,.carriers) | if (($defaults.carriers // []) | index("webrtc")) then . else del(.rtc_listen,.rtc_public_ip) end) + $defaults + {enabled:true}) |
         .modes = (((.modes // ["ee"]) | map(select(. != "web"))) + ["web"]) |
         if $shared then .proxy_host="127.0.0.1" | .proxy_port=$private | .public_port=$port |
             .proxy_protocol=true | .proxy_protocol_allow=["127.0.0.1/32","::1/128"] else . end' \
@@ -339,14 +344,19 @@ mtdd_web_direct_decoy_port() { echo 15082; }
 mtdd_web_direct_decoy_origin() { mtdd_web_defaults_json | jq -er '.decoy'; }
 
 mtdd_web_direct_validate() {
-    if ! mtdd_mgr_active || [ "${NGINX_CUSTOM_ENABLED:-false}" = true ] ||
-       [ "${WEB_FRONTEND:-nginx}" != nginx ] || web_layout_is_split || ! web_port_is_443; then
-        log_error 'Прямой WEB mtdd требует Manager, управляемый frontend и общий порт 443'
-        return 1
+    mtdd_mgr_active || { log_error "Прямой WEB доступен только в Manager с движком mtdd"; return 1; }
+    [ "${NGINX_CUSTOM_ENABLED:-false}" != true ] || {
+        log_error "Отключите собственный конфиг nginx в меню WEB Proxy перед переключением"; return 1; }
+    [ "${WEB_FRONTEND:-nginx}" = nginx ] || {
+        log_error "Внешний HAProxy управляет входом. В меню Frontend выберите nginx, Caddy или HAProxy под управлением MTProxyL"; return 1; }
+    if ! web_is_only_mode && web_layout_is_split; then
+        log_error "Порты разделены (split). Выберите общий порт 443 в меню «Раскладка портов»"; return 1
     fi
-    if [ "${MASKING_ENABLED:-true}" != true ]; then
-        log_error 'Прямой WEB mtdd требует включённой маскировки'
-        return 1
+    if ! web_port_is_443; then
+        log_error "Сейчас WEB использует порт $(web_public_port). Для прямого WEB нужен порт 443"; return 1
+    fi
+    if [ "${MASKING_ENABLED:-true}" != true ] && ! web_is_only_mode; then
+        log_error 'Для прямого WEB включите «Настройки → Маскировка»'; return 1
     fi
     local _port="${WEB_TLS_PORT:-15444}" _decoy _used
     _decoy=$(mtdd_web_direct_decoy_port)
@@ -384,6 +394,10 @@ mtdd_web_direct_sync_cert() (
     if [ -n "$_lineage" ] && [ "$(readlink -f -- "$_lineage")" != "$(readlink -f -- "$_from")" ]; then
         return 0
     fi
+    if [ ! -r "$_from/fullchain.pem" ] || [ ! -r "$_from/privkey.pem" ]; then
+        log_error "Не удалось прочитать fullchain.pem и privkey.pem из $_from. Проверьте выпуск сертификата и права доступа"
+        return 1
+    fi
     _parent="${_dest%/*}"
     if cmp -s "$_from/fullchain.pem" "$_dest/fullchain.pem" &&
        cmp -s "$_from/privkey.pem" "$_dest/privkey.pem"; then
@@ -416,17 +430,24 @@ mtdd_web_direct_command() {
                 echo 'Прямой WEB mtdd выключен'
             fi
             return 0 ;;
-        on)  _next=true; mtdd_web_direct_validate || return 1 ;;
+        on)  _next=true; MTDD_WEB_DIRECT=true mtdd_web_direct_validate || return 1 ;;
         off) _next=false ;;
         *) log_error 'Использование: mtproxyl web direct on|off|status'; return 1 ;;
     esac
-    [ "$_next" != "$_old" ] || return 0
+    [ "$_next" != "$_old" ] || { mtdd_web_direct_command status; return; }
     MTDD_WEB_DIRECT=$_next
     if mtdd_mgr_active && web_is_enabled; then
-        MTDD_WEB_DIRECT_PREVIOUS="$_old" MTPROXYL_QUIET_LINKS=true web_enable
-    else
-        save_settings
+        if ! MTDD_WEB_DIRECT_PREVIOUS="$_old" MTPROXYL_QUIET_LINKS=true web_enable; then
+            MTDD_WEB_DIRECT="$_old"
+            log_error 'Не удалось переключить прямой WEB/TLS. Проверьте сообщение выше и состояние через mtproxyl web status'
+            return 1
+        fi
+    elif ! save_settings; then
+        MTDD_WEB_DIRECT="$_old"
+        log_error 'Не удалось сохранить выбор прямого WEB/TLS в settings.conf'
+        return 1
     fi
+    mtdd_web_direct_command status
 }
 
 web_mtdd_native_tls() {
@@ -442,6 +463,7 @@ mtdd_web_tls_validate() {
     [[ "$_cert" = /* && "$_key" = /* && "$_cert" != *$'\n'* && "$_key" != *$'\n'* ]] \
         && [ -r "$_cert" ] && [ -r "$_key" ] || { log_error 'Укажите абсолютные пути читаемых PEM-файлов'; return 1; }
     if web_is_reanimator; then _mask=$(mtdd_cfg_get masking); else _mask="${MASKING_ENABLED:-true}"; fi
+    if web_is_only_mode && mtdd_web_direct_active; then _mask=true; fi
     [ "$_mask" != false ] || { log_error 'Встроенный TLS mtdd требует включённой маскировки'; return 1; }
     openssl x509 -in "$_cert" -noout -checkend 0 >/dev/null 2>&1 && openssl pkey -in "$_key" -noout >/dev/null 2>&1 \
         || { log_error 'Проверьте PEM-файлы и срок действия сертификата'; return 1; }

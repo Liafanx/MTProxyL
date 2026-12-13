@@ -48,6 +48,28 @@ jq -e '.modes == ["ee","web"] and .proxy_host == "127.0.0.1" and .proxy_port == 
     else
         jq -e '.web.carrier=="https" and (.web|has("carriers")|not)' "$MTDD_MGR_CONFIG" >/dev/null
     fi
+    # Старые значения WEB-only из settings и tune не должны включать UDP.
+    (
+        PROXY_MODE=web WEB_CARRIERS=webrtc,websocket,https WEB_MTDD_RTC=""
+        echo '{"me_connections_per_dc":1,"web":{"http2":false,"rtc_listen":["0.0.0.0:3478"],"rtc_public_ip":"192.0.2.1"}}' > "$MTDD_MGR_TUNE"
+        cp "$MTDD_MGR_TUNE" "$t/before-rtc"
+        generate_mtdd_config
+        jq -e '.modes==["web"] and .me_connections_per_dc==1 and .web.rtc_listen==null and .web.rtc_public_ip==null and ((.web.carriers//[.web.carrier])|index("webrtc")==null)' "$MTDD_MGR_CONFIG" >/dev/null
+        cmp "$MTDD_MGR_TUNE" "$t/before-rtc"
+        save_settings(){ :; }
+        mtdd_transport_command webrtc off
+        [ "$WEB_MTDD_RTC:$WEB_CARRIERS" = off:websocket,https ]
+        WEB_MTDD_RTC=""
+        WEB_CARRIERS=""
+        generate_mtdd_config
+        jq -e '.web.rtc_listen==null' "$MTDD_MGR_CONFIG" >/dev/null
+        if mtdd_supports webrtc; then
+            mtdd_transport_command webrtc on 192.0.2.1@0.0.0.0:3478
+            generate_mtdd_config
+            jq -e '.web.carriers==["websocket","https","webrtc"] and .web.rtc_listen==["0.0.0.0:3478"]' "$MTDD_MGR_CONFIG" >/dev/null
+        fi
+    )
+    rm -f "$MTDD_MGR_TUNE"
     if mtdd_supports webrtc; then
         WEB_CARRIERS=websocket,webrtc,https
         WEB_MTDD_RTC=192.0.2.1@0.0.0.0:443,0.0.0.0:3478
@@ -196,8 +218,30 @@ fi
     web_dns_check_disabled() { return 1; }
     web_warn_zapret2() { :; }
     save_settings() { return 1; }
-    mtdd_web_direct_command on >/dev/null 2>&1 || true
+    if mtdd_web_direct_command on >"$t/save-error" 2>&1; then exit 1; fi
+    grep -q settings.conf "$t/save-error"
+    [ "$MTDD_WEB_DIRECT" = false ]
     test -f "$t/preflight-users-loaded"
+    for reason in split custom external port masking; do
+        (
+            case "$reason" in
+                split) WEB_LAYOUT=split; message=split ;;
+                custom) NGINX_CUSTOM_ENABLED=true; message="собственный конфиг" ;;
+                external) WEB_FRONTEND=haproxy; message="Внешний HAProxy" ;;
+                port) PROXY_PORT=9443; message=9443 ;;
+                masking) MASKING_ENABLED=false; message="Маскировка" ;;
+            esac
+            if mtdd_web_direct_command on >"$t/reason" 2>&1; then exit 1; fi
+            grep -q "$message" "$t/reason"
+            [ "$MTDD_WEB_DIRECT" = false ]
+        )
+    done
+)
+(
+    PROXY_MODE=web MASKING_ENABLED=false WEB_LAYOUT=split WEB_PUBLIC_PORT=443
+    generate_mtdd_config
+    jq -e '.modes==["web"] and .masking==true and .proxy_port==443 and .web.tls_key_path!=null' "$MTDD_MGR_CONFIG" >/dev/null
+    [ "$MASKING_ENABLED" = false ]
 )
 if WEB_LAYOUT=split _mtdd_mgr_render "$t/invalid.json" >/dev/null 2>&1; then
     echo 'FAIL прямой WEB принят в split'

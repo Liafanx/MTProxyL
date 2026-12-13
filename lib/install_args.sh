@@ -127,13 +127,13 @@ install_args_help() {
                                Zapret2 MTProto fix (по умолчанию yes, профиль v3.1)
     --zapret2-profile v3.1|v5|v4|v3|v2|v1
                                профиль Zapret2 (v3.1 по умолчанию, v5 — безопасный лимитер, v4 — эксп.)
-    --zapret2-paws N|N-M       объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 2560, 2.5K, 0)
+    --zapret2-paws N|N-M       объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 3584, 3.5K, 0)
     --zapret2-win N            окно SYN+ACK (v1/v2/v3/v3.1/v4)
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
     --zapret2-split N          длина фрагмента (v1/v2 split, v3/v4/v5 SH_CHOP; в v3.1 по умолчанию 0)
     --zapret2-release N        порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)
     --zapret2-nots badsum|badack|badseq|datanoack|chop
-                               метод для без-TS клиентов в v3.1 (по умолчанию badsum)
+                               метод для без-TS клиентов в v3.1 (по умолчанию badack)
     --zapret2-fb on|off        адаптивный fallback SYN-лимитер в v3.1 (по умолчанию off)
     --zapret2-ios bypass|exclude|split|normal
                                режим обработки iOS
@@ -1562,7 +1562,7 @@ _install_args_web() {
     [ -z "$_IA_MTDD_HTTP2" ] || WEB_MTDD_HTTP2="$_IA_MTDD_HTTP2"
     if [ -n "$_IA_MTDD_RTC" ]; then
         WEB_MTDD_RTC="$_IA_MTDD_RTC"
-        case "$_IA_MTDD_RTC" in off|auto) ;; *) WEB_CARRIERS=websocket,webrtc,https ;; esac
+        case "$_IA_MTDD_RTC" in off|auto) ;; *) WEB_CARRIERS=websocket,https,webrtc ;; esac
     fi
     [ -n "$_IA_WEB_CARRIERS" ]    && WEB_CARRIERS="$_IA_WEB_CARRIERS"
     [ -n "$_IA_WEB_SECRET_MODE" ] && WEB_SECRET_MODE="$_IA_WEB_SECRET_MODE"
@@ -1609,7 +1609,7 @@ _install_args_validate_mgr_mtdd() {
         if [ "$_IA_WEB" != yes ] ||
            [ "${_IA_WEB_LAYOUT:-shared}" != shared ] || [ "${_IA_WEB_FRONTEND:-nginx}" != nginx ] ||
            [ "${_IA_PORT:-443}" != 443 ] || [ "${_IA_WEB_PORT:-443}" != 443 ] ||
-           [[ "${_IA_MASK,,}" =~ ^(off|no|false)$ ]]; then
+           { [ "${_IA_PROXY_MODE:-}" != web ] && [[ "${_IA_MASK,,}" =~ ^(off|no|false)$ ]]; }; then
             log_error '--mtdd-web-direct yes требует WEB, управляемый frontend, shared, порт 443 и маскировку'
             return 1
         fi

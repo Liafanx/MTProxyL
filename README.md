@@ -549,7 +549,7 @@ mtproxyl install --help          # полный список аргументо�
 | `--web-carrier` | `https`, `https-lanes`, `websocket`, `websocket-lanes` | `websocket` | Транспорт WEB. |
 | `--web-carriers` | список carrier через запятую | — | Для telemt 3.5.4+ запасные после основного. Для mtdd полный список по приоритету. |
 | `--mtdd-http2` | `yes`, `no` | авто | HTTP/2 на встроенном TLS mtdd. |
-| `--mtdd-rtc` | `IPv4@IPv4:порт[,IPv4:порт]` | — | UDP для WebRTC на Android. Добавьте `webrtc` в `--web-carriers`. |
+| `--mtdd-rtc` | `IPv4@IPv4:порт[,IPv4:порт]` | — | Включает WebRTC на Android. Если указываете `--web-carriers`, добавьте `webrtc` в конец списка. |
 | `--mtdd-web-direct` | `yes`, `no` | `no` | Manager с mtdd. Публичный WEB TLS/kTLS на mtdd, заглушку и ACME обслуживает `--front`. По умолчанию nginx. |
 | `--web-layout` | `shared`, `split` | `shared` | Раскладка совместного режима. |
 | `--web-frontend` | `nginx`, `haproxy`, `haproxy-nginx` | `nginx` | Встроенный nginx, существующий HAProxy на этой машине либо HAProxy перед встроенным nginx. |
@@ -1130,6 +1130,13 @@ mtproxyl web set WEB_CARRIERS https,websocket
 mtproxyl web enable
 ```
 
+В Manager **WebRTC выключен по умолчанию**. При пересборке конфига прежний
+список транспортов или `rtc_listen` в `tune.json` сами по себе не включают UDP.
+Для включения укажите адрес и порты через меню WEB Proxy, панель или команду
+`mtproxyl web webrtc on`. Без заданного вручную порядка WebRTC будет последним.
+Для уже работающего прокси с нежелательным WebRTC выполните
+`mtproxyl web webrtc off`, затем `mtproxyl web enable`.
+
 HTTP/2 требует встроенного TLS mtdd. WebRTC доступен на Android, требует IPv4
 и от одного до четырёх разных UDP-портов. Первым TCP-транспортом должен быть
 `websocket`. Оба режима требуют отключённых `web.stripes`. Пример для прямого
@@ -1137,7 +1144,7 @@ WEB с действующим сертификатом (замените 192.0.2
 
 ```bash
 mtproxyl web http2 on
-mtproxyl web webrtc on 192.0.2.1@0.0.0.0:443,0.0.0.0:3478 websocket,webrtc,https
+mtproxyl web webrtc on 192.0.2.1@0.0.0.0:443,0.0.0.0:3478 websocket,https,webrtc
 mtproxyl web enable
 ```
 
@@ -1156,6 +1163,13 @@ mtproxyl web enable
 к обычному Selfmask.
 
 <a id="mtdd-web-direct"></a>
+
+**Как выбрать TLS в меню WEB Proxy.** Если сертификат выпускает MTProxyL
+и вы хотите передать порт 443 движку, включите «Прямой WEB/TLS на mtdd».
+Скрипт сам подставит сертификат WEB. Пункт «Свой сертификат WEB mtdd»
+нужен для ручного указания путей к сертификату и приватному ключу PEM.
+Он не переключает публичный порт. В прямом режиме заполнять его не требуется.
+Если WEB выключен, выбор прямого режима сохранится до включения WEB.
 
 **Прямой WEB/TLS на mtdd.** В Manager можно отдать общий публичный
 порт 443 движку. mtdd принимает MTProto и завершает WEB TLS 1.3 с kTLS.
@@ -1935,7 +1949,7 @@ mtproxyl nft set ZAPRET2_V31_OUT_BYTES 8192
 
 Ноль снимает потолок соответствующего направления. На серверах с несколькими ядрами (Linux ≥ 5.10, nftables ≥ 0.9.8) профили v3.1, v3, v4 и v5 автоматически распределяют очереди по ядрам с привязкой к IP клиента (`ZAPRET2_INSTANCES=auto`), с откатом на 1 очередь на старых ядрах; в v1/v2 сохраняется настройка `ZAPRET2_QUEUE_LIMIT` в пакетах.
 
-Профиль **v3.1** предлагается по умолчанию при первой установке Zapret2 (`mtproxyl nft zapret2-v3.1 status|on|off|set`, метод `badsum` с авто-эскалацией и `sh=0` по умолчанию, все параметры редактируются в CLI, TUI и панели). Профиль **v3** (ios+all) сохранён отдельным вариантом; значения по умолчанию — окно 500, объём 2560 и фрагмент 92 байта (`mtproxyl nft zapret2-v3 set <окно> <поток> <фрагмент>`). На уже установленном Zapret2 профиль при обновлении не меняется: переключиться на v3.1 можно командой `mtproxyl nft zapret2-v3.1 on`, через TUI-меню или кнопкой в веб-панели.
+Профиль **v3.1** предлагается по умолчанию при первой установке Zapret2 (`mtproxyl nft zapret2-v3.1 status|on|off|set`, по умолчанию `total=3584`, `nots=badack` и `sh=0`, все параметры редактируются в CLI, TUI и панели). Профиль **v3** (ios+all) сохранён отдельным вариантом; значения по умолчанию — окно 500, объём 2560 и фрагмент 92 байта (`mtproxyl nft zapret2-v3 set <окно> <поток> <фрагмент>`). На уже установленном Zapret2 профиль при обновлении не меняется: переключиться на v3.1 можно командой `mtproxyl nft zapret2-v3.1 on`, через TUI-меню или кнопкой в веб-панели.
 
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
@@ -1945,9 +1959,10 @@ mtproxyl nft zapret2-rm       # Удалить
 mtproxyl nft zapret2-wscale   # Проверить wscale / win ACK
 ```
 
-MTProxyL использует [Zapret2 v1.0.7](https://github.com/bol-van/zapret2/releases/tag/v1.0.7).
-При обновлении MTProxyL установленная сборка Zapret2 обновляется с сохранением
-конфигурации. Архив проверяется по SHA256. Активная служба перезапускается, при
+MTProxyL использует [Zapret2 v1.0.9](https://github.com/bol-van/zapret2/releases/tag/v1.0.9).
+При обновлении профиля v3.1 прежние значения по умолчанию `2560` и `badsum`
+заменяются на `3584` и `badack` соответственно. Другие значения сохраняются.
+При обновлении MTProxyL установленная сборка Zapret2 обновляется автоматически. Архив проверяется по SHA256. Активная служба перезапускается, при
 сбое возвращается прежняя сборка. Остановленная служба остаётся выключенной.
 
 <a id="cli-web"></a>

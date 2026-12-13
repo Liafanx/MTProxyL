@@ -273,12 +273,14 @@ tui_web_menu() {
         _tui_web_item headers "${CYAN}" "HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
         if web_is_mtdd; then
             _tui_web_item expert_or_debug "${CYAN}" "Экспертные параметры WEB mtdd"
-            _tui_web_item tls_or_reports "${CYAN}" "Встроенный TLS mtdd        ${DIM}(PEM-файлы)${NC}"
+            _tui_web_item tls_or_reports "${CYAN}" "Свой сертификат WEB mtdd   ${DIM}(вручную, PEM)${NC}"
+            echo -e "       ${DIM}Ручные пути к файлам сертификата и ключа. Порт не меняется.${NC}"
             if mtdd_mgr_active; then
-                _tui_web_item direct "${CYAN}" "Прямой WEB/TLS на mtdd     ${DIM}($(mtdd_web_direct_requested && echo 'включён' || echo 'выключен'))${NC}"
+                _tui_web_item direct "${CYAN}" "Прямой WEB/TLS на mtdd     ${DIM}($(if ! mtdd_web_direct_requested; then echo выключен; elif web_is_enabled; then echo включён; else echo 'выбран, WEB выключен'; fi))${NC}"
+                echo -e "       ${DIM}mtdd принимает :443. Сертификат WEB подставляется автоматически.${NC}"
             fi
             mtdd_supports http2 && _tui_web_item http2 "${CYAN}" "HTTP/2 на своём TLS (${WEB_MTDD_HTTP2:-auto})"
-            mtdd_supports webrtc && _tui_web_item webrtc "${CYAN}" "WebRTC для Android (${WEB_MTDD_RTC:-auto})"
+            mtdd_supports webrtc && _tui_web_item webrtc "${CYAN}" "WebRTC для Android (${WEB_MTDD_RTC:-off})"
         else
             _tui_web_item expert_or_debug "${CYAN}" "Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
             _tui_web_item tls_or_reports "${CYAN}" "Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
@@ -364,6 +366,11 @@ tui_web_menu() {
                 fi ;;
             tls_or_reports)
                 if web_is_mtdd; then
+                    if mtdd_web_direct_requested; then
+                        log_info "В прямом режиме используется сертификат WEB. Для ручных PEM сначала отключите прямой WEB/TLS"
+                        press_any_key
+                        continue
+                    fi
                     local _cert _key
                     read_line _cert "  PEM-сертификат (off — отключить TLS mtdd): "
                     if [ "$_cert" = off ]; then mtdd_web_tls off
@@ -390,7 +397,7 @@ tui_web_menu() {
                 read_line rtc "  Внешний IPv4@0.0.0.0:443[,0.0.0.0:3478] или off: "
                 if [ "$rtc" = off ]; then mtdd_transport_command webrtc off
                 elif [ -n "$rtc" ]; then
-                    read_line order "  Носители по порядку: " "websocket,webrtc,https"
+                    read_line order "  Носители по порядку: " "websocket,https,webrtc"
                     mtdd_transport_command webrtc on "$rtc" "$order"
                 fi
                 press_any_key ;;

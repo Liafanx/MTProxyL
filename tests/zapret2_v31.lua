@@ -194,7 +194,7 @@ sent_packets = {}
 assert(paws({}, make_pkt({ outgoing = true, flags = TH_ACK, seq = 5001, ack = 1518, payload = string.rep("S", 202), state = st1_on, arg = arg_on })) == VERDICT_DROP)
 assert(#sent_packets == 3 and sent_packets[1].len == 92 and sent_packets[2].len == 92 and sent_packets[3].len == 18)
 
--- 2. No-TS клиент (Windows): badsum (по умолчанию), badack (+66000) и datanoack (совместимость).
+-- 2. No-TS клиент (Windows): badsum (совместимость), badack (+66000) и datanoack (совместимость).
 sent_packets = {}
 local st_win = {}
 assert(paws({}, make_pkt({ src = "198.51.100.12", flags = TH_SYN, seq = 2000, tcp_opts = NOTS_OPTS, state = st_win })) == VERDICT_PASS)
@@ -609,6 +609,41 @@ do
     assert(has_log("[nots] ON ip=" .. ip .. " bucket=nots badsum->badack reason=fail3_paws_cls"))
     assert(not has_log("[fb] ON ip=" .. ip))
 end
+
+-- 17. Новые значения, обе группы, прямое подтверждение и серия из трёх зависаний.
+local function check_v31(ip, opts, stalled)
+    local arg = base_arg({nots="badack", total="3584", fb="0"})
+    local function flow(mode)
+        local st = {}
+        local function send(pkt)
+            pkt.state, pkt.arg, pkt.tcp_opts = st, arg, opts
+            if not pkt.outgoing then pkt.src = ip end
+            return paws({}, make_pkt(pkt))
+        end
+        sent_packets = {}
+        send({flags=TH_SYN, seq=1000})
+        send({outgoing=true, flags=TH_SYN+TH_ACK, seq=5000, ack=1001})
+        send({outgoing=true, flags=TH_ACK, seq=5001, ack=1501})
+        assert(st.paws_effmode == mode, tostring(st.paws_effmode) .. " expected " .. mode)
+        assert(#sent_packets == 3 and sent_packets[1].len == 1280 and sent_packets[2].len == 1280 and sent_packets[3].len == 1024)
+        return send
+    end
+    for _,mode in ipairs(opts == TS_OPTS and {"ts","badack","datanoack","badseq"} or {"badack","datanoack","badseq"}) do
+        if stalled then
+            for i=1,3 do flow(mode); fake_now = fake_now + 5.1 end
+        else
+            flow(mode)({flags=TH_ACK, seq=1501, ack=8585, ip_tos=0xfc})
+        end
+    end
+    flow("badsum")({flags=TH_ACK, seq=1501, ack=8585, ip_tos=0xfc})
+    local send = flow("badsum")
+    send({outgoing=true, flags=TH_ACK, seq=5001, ack=1600, payload=string.rep("S",200)})
+    send({flags=TH_ACK, seq=1600, ack=5201})
+    if opts == NOTS_OPTS then assert(has_log("[nots] RECOVERED ip=" .. ip .. " bucket=nots mode=badsum")) end
+end
+check_v31("192.0.2.61", NOTS_OPTS, false)
+check_v31("192.0.2.62", NOTS_OPTS, true)
+check_v31("192.0.2.63", TS_OPTS, false)
 
 io.stdout = orig_stdout
 print("zapret2 v3.1 lua: ok")

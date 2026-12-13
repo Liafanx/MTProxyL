@@ -1312,6 +1312,7 @@ _web_restore_runtime() {
         _selfmask_configure_nginx >/dev/null 2>&1 || true
     fi
     load_secrets
+    if declare -F load_upstreams >/dev/null; then load_upstreams; fi
     generate_telemt_config >/dev/null 2>&1 || true
     if [ "$_was_running" = "true" ]; then
         MTPROXYL_QUIET_LINKS="true" restart_proxy_container >/dev/null 2>&1 || true
@@ -1418,11 +1419,13 @@ web_enable() {
         return 1
     fi
     _web_prepare_frontend || {
+        log_error "Не удалось подготовить $(front_title) для WEB"
         _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     }
 
     load_secrets
+    if declare -F load_upstreams >/dev/null; then load_upstreams; fi
     local _problems
     _problems=$(web_preflight_problems "$_old_enabled")
     if [ -n "$_problems" ]; then
@@ -1435,11 +1438,16 @@ web_enable() {
     web_dns_check_disabled && log_warn "A-запись $(web_domain) не сверяется (WEB_DNS_CHECK=false): домен должен вести на CDN или балансировщик, который шлёт трафик на этот сервер :443"
     web_warn_zapret2
 
-    save_settings || return 1
+    if ! save_settings; then
+        PROXY_MODE=$_old_mode WEB_ENABLED=$_old_enabled MTDD_WEB_DIRECT=$_old_direct
+        log_error "Не удалось записать настройки WEB в settings.conf"
+        return 1
+    fi
 
     if web_uses_managed_nginx; then
         log_info "Выпуск сертификата с WEB-доменом $(web_domain)..."
         _web_obtain_cert || {
+            log_error "Не удалось получить сертификат WEB для $(web_domain)"
             _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         }
@@ -1449,7 +1457,13 @@ web_enable() {
     fi
 
     if [ "$_direct" = true ]; then
-        if ! mtdd_web_direct_sync_cert || ! mtdd_web_persist_ktls; then
+        if ! mtdd_web_direct_sync_cert; then
+            log_error "Не удалось подготовить PEM-файлы для службы mtdd"
+            _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
+            return 1
+        fi
+        if ! mtdd_web_persist_ktls; then
+            log_error "Не удалось сохранить настройку kTLS в /etc/modules-load.d"
             _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
             return 1
         fi
@@ -1462,10 +1476,12 @@ web_enable() {
         log_info "Движок уходит с порта ${PROXY_PORT:-443} на ${WEB_LISTEN_ADDR:-127.0.0.1}..."
     fi
     generate_telemt_config || {
+        log_error "Не удалось собрать или проверить конфигурацию движка для WEB"
         _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     }
     if [ "$_direct" = true ] && ! _selfmask_configure_nginx; then
+        log_error "Не удалось настроить локальную заглушку $(front_title) для прямого WEB"
         _web_restore_runtime "$_old_mode" "$_old_enabled" "$_old_running" "$_old_direct"
         return 1
     fi
@@ -2192,7 +2208,7 @@ _WEB_SETTABLE=(
     "WEB_HOSTS|custom:_validate_web_hosts|Дополнительные WEB-домены через запятую, telemt 3.5.15+; общие пользователи и заглушка; пусто — только основной домен"
     "WEB_CARRIER|enum:https,https-lanes,websocket,websocket-lanes|Транспорт carrier"
     "WEB_MTDD_HTTP2|enum:auto,true,false|HTTP/2 на встроенном TLS mtdd (auto — из конфига)"
-    "WEB_MTDD_RTC|custom:_mtdd_valid_rtc|WebRTC для Android, внешний IPv4@0.0.0.0:443 или off. Добавьте webrtc в список носителей"
+    "WEB_MTDD_RTC|custom:_mtdd_valid_rtc|WebRTC для Android выключен по умолчанию. Введите внешний IPv4@0.0.0.0:443 для включения или off для отключения"
     "WEB_CARRIERS|custom:_validate_web_carriers_setting|Запасные carrier после основного через запятую, по порядку; пусто — без перебора (telemt 3.5.4+)"
     "WEB_SECRET_MODE|enum:plain,dd|Представление секрета в ссылке"
     "WEB_LISTEN_ADDR|custom:_validate_web_listen_addr|IPv4-адрес WEB и приватного MTProxy-listener'а (127.0.0.1, частный адрес или 0.0.0.0)"
@@ -2426,7 +2442,9 @@ web_set_param() {
         fi
     fi
     case "$1" in
-        WEB_MTDD_RTC) web_is_mtdd && mtdd_supports webrtc || return 1 ;;
+        WEB_MTDD_RTC)
+            web_is_mtdd && { [ "${2:-}" = off ] || mtdd_supports webrtc; } || {
+                log_error "Для WebRTC нужен mtdd с поддержкой этого транспорта"; return 1; } ;;
         WEB_MTDD_HTTP2) web_is_mtdd && mtdd_supports http2 || return 1 ;;
     esac
     local _key="$1" _val="$2" _entry
@@ -2464,6 +2482,14 @@ web_set_param() {
             [ -z "$tcp" ] || WEB_CARRIER="${tcp%%,*}"
         else
             delete_expert_override web carriers 2>/dev/null || true
+        fi
+    elif [ "$_key" = WEB_MTDD_RTC ]; then
+        WEB_MTDD_RTC="$_val"
+        if [[ "$_val" == *@* ]] && [[ "${WEB_CARRIERS:-}" != *webrtc* ]]; then
+            WEB_CARRIERS=websocket,https,webrtc
+            WEB_CARRIER=websocket
+        elif [ "$_val" = off ]; then
+            WEB_CARRIERS=$(tr ',' '\n' <<< "${WEB_CARRIERS:-}" | awk '$0!="webrtc" && NF' | paste -sd, -)
         fi
     elif [ "$_key" = WEB_HOSTS ]; then
         _val=$(printf '%s' "${_val,,}" | tr -d '[:space:]')

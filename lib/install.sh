@@ -814,7 +814,7 @@ run_fix_arsenal_wizard() {
     echo -e "  ${BRIGHT_CYAN}${BOLD}Сетевой фикс / SYN-лимитер${NC}"
     echo ""
     echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1${NC} ${DIM}(по умолчанию)${NC}"
-    echo -e "        ${DIM}Компактный PAWS (2×1280 B), поддержка без-TS клиентов, iOS и адаптивный fallback-лимитер.${NC}"
+    echo -e "        ${DIM}PAWS (3584 Б), поддержка без-TS клиентов, iOS и адаптивный fallback-лимитер.${NC}"
     echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v5${NC} ${DIM}(безопасный, но медленный)${NC}"
     echo -e "        ${DIM}Per-IP SYN-лимитер без зажима TCP-окна + фрагментация ServerHello.${NC}"
     echo -e "    ${BRIGHT_CYAN}[3]${NC} ${BOLD}Smart Limiter December 2026${NC} ${DIM}(то же самое что и v5, чистый nftables)${NC}"

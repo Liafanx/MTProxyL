@@ -43,6 +43,7 @@ for front in nginx caddy haproxy; do
     out=$(ia --engine mtdd --front "$front" --web yes --web-domain w.example.org \
         --selfmask mask.example.org --selfmask-cert selfsigned --mtdd-web-direct yes) || fail "$front: $out"
 done
+out=$(ia --engine mtdd --proxy-mode web --web-domain w.example.org --mask off --mtdd-web-direct yes) || fail "прямой WEB-only отклонён: $out"
 for invalid in '--engine binary' '--engine mtdd --web-layout split' '--engine mtdd --web-frontend haproxy' '--engine mtdd --mask off'; do
     # shellcheck disable=SC2086
     out=$(ia $invalid --web yes --web-domain w.example.org --mtdd-web-direct yes) && fail "принято: $invalid"

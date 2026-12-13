@@ -794,7 +794,7 @@ zapret2_write_v31_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     cat > "$_dst" << LUAEOF
 -- Zapret2 MTProto fix v3.1 — MTProxyL
--- Компактный PAWS + badsum для без-TS клиентов + per-IP эскалация по fake_acked + адаптивный fallback SYN-лимитер.
+-- Компактный PAWS + badack для без-TS клиентов + per-IP эскалация по fake_acked + адаптивный fallback SYN-лимитер.
 local SEQ_SPACE = 4294967296
 local DEF_HOLD = ${ZAPRET2_V31_HOLD}
 local DEF_SHORT_CH = ${ZAPRET2_V31_SHORTCH}
@@ -823,19 +823,19 @@ local DEF_FB_RESET = ${ZAPRET2_V31_FB_RESET}
 local FB_MAX_IPS = 8192
 local FB_MAX_PENDING = 24
 local FA_FAIL_ESCALATE = 3
-local FA_NEXT_MODE = {
-	badsum = "badack",
-	ts = "badack",
-	badack = "datanoack",
-	datanoack = "badseq",
-}
-local FA_RANK = {
-	badsum = 0,
-	ts = 0,
-	badack = 1,
-	datanoack = 2,
-	badseq = 3,
-}
+local FA_NEXT = {ts="badack", badack="datanoack", datanoack="badseq", badseq="badsum"}
+local FA_RANK = {ts=0, badack=1, datanoack=2, badseq=3, badsum=4}
+local function fa_next_mode(mode, base, bucket)
+	if bucket == "nots" and base == "badsum" then
+		if mode == "badsum" then return "badack" end
+		if mode == "badseq" then return nil end
+	end
+	return FA_NEXT[mode]
+end
+local function fa_rank(mode, base, bucket)
+	if bucket == "nots" and base == "badsum" and mode == "badsum" then return 0 end
+	return FA_RANK[mode] or 0
+end
 LUAEOF
     cat >> "$_dst" << 'LUAEOF'
 
@@ -987,16 +987,16 @@ local function fb_get_ip(ip, now)
 	return st
 end
 
--- Пер-IP лестница после fake_acked: badsum/ts -> badack -> datanoack -> badseq (раздельно для no-TS и TS).
+-- Для TS и без TS ведём независимое состояние.
 -- Возвращает true, если выполнена эскалация на новую ступень.
-local function fa_escalate(ip_st, ip, now, ttl_ms, bucket, cur_mode, reason, detail)
+local function fa_escalate(ip_st, ip, now, ttl_ms, bucket, nots_mode, cur_mode, reason, detail)
 	if not ip_st then return false end
-	local next_mode = FA_NEXT_MODE[cur_mode]
+	local next_mode = fa_next_mode(cur_mode, nots_mode, bucket)
 	if not next_mode then return false end
-	local next_rank = FA_RANK[next_mode] or 0
+	local next_rank = fa_rank(next_mode, nots_mode, bucket)
 	if bucket == "ts" then
 		if ip_st.fa_ts_mode and now < ip_st.fa_ts_until then
-			local cur_rank = FA_RANK[ip_st.fa_ts_mode] or 0
+			local cur_rank = fa_rank(ip_st.fa_ts_mode, nots_mode, bucket)
 			if cur_rank > next_rank then return false end
 			if cur_rank == next_rank then
 				ip_st.fa_ts_until = now + ttl_ms
@@ -1010,7 +1010,7 @@ local function fa_escalate(ip_st, ip, now, ttl_ms, bucket, cur_mode, reason, det
 		ip_st.fa_ts_fails = 0
 	else
 		if ip_st.fa_nots_mode and now < ip_st.fa_nots_until then
-			local cur_rank = FA_RANK[ip_st.fa_nots_mode] or 0
+			local cur_rank = fa_rank(ip_st.fa_nots_mode, nots_mode, bucket)
 			if cur_rank > next_rank then return false end
 			if cur_rank == next_rank then
 				ip_st.fa_nots_until = now + ttl_ms
@@ -1106,22 +1106,22 @@ local function fb_eval_pending(ip_st, ip, now, cfg, fb_enabled, nots_fb_enabled,
 				if (reason == "paws_stall" or reason == "paws_cls") then
 					if e.fa_bucket == "nots" and ip_st.fa_nots_mode and now < ip_st.fa_nots_until and e.effmode == ip_st.fa_nots_mode then
 						ip_st.fa_nots_fails = ip_st.fa_nots_fails + 1
-						if nots_fb_enabled and ip_st.fa_nots_ok == 0 and ip_st.fa_nots_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_nots_mode] then
-							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", ip_st.fa_nots_mode, "fail3_" .. reason, "")
+						if nots_fb_enabled and ip_st.fa_nots_ok == 0 and ip_st.fa_nots_fails >= FA_FAIL_ESCALATE and fa_next_mode(ip_st.fa_nots_mode, nots_mode, "nots") then
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", nots_mode, ip_st.fa_nots_mode, "fail3_" .. reason, "")
 						end
-					elseif e.fa_bucket == "nots" and not (ip_st.fa_nots_mode and now < ip_st.fa_nots_until) and e.effmode == nots_mode and FA_NEXT_MODE[nots_mode] then
+					elseif e.fa_bucket == "nots" and not (ip_st.fa_nots_mode and now < ip_st.fa_nots_until) and e.effmode == nots_mode and fa_next_mode(nots_mode, nots_mode, "nots") then
 						if ip_st.nots_base_last_fail > 0 and (now - ip_st.nots_base_last_fail) > cfg.fail_win then
 							ip_st.nots_base_fails, ip_st.nots_base_last_fail = 0, 0
 						end
 						ip_st.nots_base_fails = ip_st.nots_base_fails + 1
 						ip_st.nots_base_last_fail = now
 						if nots_fb_enabled and ip_st.nots_base_fails >= FA_FAIL_ESCALATE then
-							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", nots_mode, "fail3_" .. reason, "")
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "nots", nots_mode, nots_mode, "fail3_" .. reason, "")
 						end
 					elseif e.fa_bucket == "ts" and ip_st.fa_ts_mode and now < ip_st.fa_ts_until and e.effmode == ip_st.fa_ts_mode then
 						ip_st.fa_ts_fails = ip_st.fa_ts_fails + 1
-						if nots_fb_enabled and ip_st.fa_ts_ok == 0 and ip_st.fa_ts_fails >= FA_FAIL_ESCALATE and FA_NEXT_MODE[ip_st.fa_ts_mode] then
-							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "ts", ip_st.fa_ts_mode, "fail3_" .. reason, "")
+						if nots_fb_enabled and ip_st.fa_ts_ok == 0 and ip_st.fa_ts_fails >= FA_FAIL_ESCALATE and fa_next_mode(ip_st.fa_ts_mode, nots_mode, "ts") then
+							escalated = fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, "ts", nots_mode, ip_st.fa_ts_mode, "fail3_" .. reason, "")
 						end
 					end
 				end
@@ -1344,7 +1344,7 @@ function paws(ctx, desync)
 	local payload = dis.payload or ""
 	local fb_enabled = (tonumber(desync.arg.fb) or 0) > 0
 	local ios_mode = desync.arg.ios or "all"
-	local nots_mode = desync.arg.nots or "badsum"
+	local nots_mode = desync.arg.nots or "badack"
 	local nots_fb_enabled = (desync.arg.nots_fb ~= "0")
 	local nots_fb_ttl_ms = (tonumber(desync.arg.nots_fb_ttl) or tonumber(desync.arg.fb_ttl) or DEF_FB_TTL) * 1000
 
@@ -1466,7 +1466,8 @@ function paws(ctx, desync)
 	local is_ct_invalid = not desync.outgoing and dis.ip and dis.ip.ip_tos
 			and bitand(dis.ip.ip_tos, 0xfc) == 0xfc
 	if is_ct_invalid then
-		if nots_fb_enabled and FA_NEXT_MODE[state.paws_effmode]
+		local bucket = state.paws_has_ts and "ts" or "nots"
+		if nots_fb_enabled and fa_next_mode(state.paws_effmode, nots_mode, bucket)
 				and state.paws_ready and state.paws_fake_sent and state.paws_fake_sent > 0
 				and not state.fb_real_sh and not state.paws_sfin and state.paws_sisn
 				and bitand(flags, TH_FIN + TH_SYN + TH_RST + TH_ACK) == TH_ACK then
@@ -1478,8 +1479,7 @@ function paws(ctx, desync)
 					local ip = state.fb_ip or ntop(dis.ip.ip_src)
 					local ip_st = state.fb_ip_st or (ip and fb_get_ip(ip, now))
 					if ip_st and ip then
-						local bucket = state.paws_has_ts and "ts" or "nots"
-						fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, bucket, state.paws_effmode,
+						fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, bucket, nots_mode, state.paws_effmode,
 							"fake_acked", string.format(" ack=%d", s_acked))
 					end
 					if state.fb_entry then
@@ -1542,7 +1542,7 @@ function paws(ctx, desync)
 				effmode = nots_mode
 				state.paws_fa_bucket = "nots"
 			end
-			if nots_fb_enabled and FA_NEXT_MODE[effmode] then
+			if nots_fb_enabled and fa_next_mode(effmode, nots_mode, has_ts and "ts" or "nots") then
 				local ip_st = state.fb_ip_st or (state.fb_ip and fb_ips[state.fb_ip])
 				if ip_st then
 					local now = clock_getfloattime() * 1000

@@ -1182,12 +1182,12 @@ _tui_zapret2_v31_params_menu() {
             6) if [ "$_other" = on ]; then _other=off; else _other=on; fi ;;
             7)
                 echo ""
-                echo -e "  ${GREEN}[1]${NC} badsum    ${DIM}(по умолчанию, битая контрольная сумма TCP)${NC}"
-                echo -e "  ${CYAN}[2]${NC} badack    ${DIM}(сдвиг ack +66000, резерв если хостинг чинит badsum)${NC}"
+                echo -e "  ${CYAN}[1]${NC} badsum    ${DIM}(резервный)${NC}"
+                echo -e "  ${GREEN}[2]${NC} badack    ${DIM}(по умолчанию)${NC}"
                 echo -e "  ${CYAN}[3]${NC} badseq    ${DIM}(сдвиг sequence)${NC}"
                 echo -e "  ${CYAN}[4]${NC} datanoack ${DIM}(PSH без ACK, устаревший)${NC}"
                 echo -e "  ${CYAN}[5]${NC} chop      ${DIM}(только нарезка ответа)${NC}"
-                local _nm; _nm=$(read_choice "метод" "1")
+                local _nm; _nm=$(read_choice "метод" "2")
                 case "$_nm" in
                     1) _nots=badsum ;;
                     2) _nots=badack ;;

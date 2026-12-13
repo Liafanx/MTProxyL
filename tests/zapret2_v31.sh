@@ -27,12 +27,12 @@ ZAPRET2_MODPROBE_CT_FILE="$t/mtproxyl-conntrack.conf"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3.1 ]
 [ "$ZAPRET2_V31_HOLD" = 500 ]
-[ "$ZAPRET2_V31_TOTAL" = 2560 ]
+[ "$ZAPRET2_V31_TOTAL" = 3584 ]
 [ "$ZAPRET2_V31_SEG" = 1280 ]
 [ "$ZAPRET2_V31_CHOP" = 0 ]
 [ "$ZAPRET2_V31_SH_LIMIT" = 2048 ]
 [ "$ZAPRET2_V31_OTHER_FRAGMENT" = off ]
-[ "$ZAPRET2_V31_NOTS" = badsum ]
+[ "$ZAPRET2_V31_NOTS" = badack ]
 [ "$ZAPRET2_V31_SHORTCH" = 0 ]
 [ "$ZAPRET2_V31_IN_BYTES" = 4096 ]
 [ "$ZAPRET2_V31_OUT_BYTES" = 8192 ]
@@ -99,9 +99,9 @@ ZAPRET2_V31_IN_BYTES='12288'
 ZAPRET2_V31_OUT_BYTES='12288'
 EOF
 load_nft_settings
-[ "$ZAPRET2_V31_SCHEMA_REV" = 3 ]
+[ "$ZAPRET2_V31_SCHEMA_REV" = 4 ]
 [ "$_ZAPRET2_V31_MIGRATED" = true ]
-[ "$ZAPRET2_V31_CHOP:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES:$ZAPRET2_V31_FB" = "0:badsum:off:2048:4096:8192:0" ]
+[ "$ZAPRET2_V31_CHOP:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES:$ZAPRET2_V31_FB" = "0:badack:off:2048:4096:8192:0" ]
 
 # Обновление с v1.8.21 (SCHEMA_REV=1, CHOP=92, IOS=normal, OTHER_FRAGMENT=off, FB=1) -> CHOP=0, FB=0.
 cat > "$NFT_CONF" << 'EOF'
@@ -113,7 +113,7 @@ ZAPRET2_V31_OTHER_FRAGMENT='off'
 ZAPRET2_V31_FB='1'
 EOF
 load_nft_settings
-[ "$ZAPRET2_V31_SCHEMA_REV" = 3 ]
+[ "$ZAPRET2_V31_SCHEMA_REV" = 4 ]
 [ "$_ZAPRET2_V31_MIGRATED" = true ]
 [ "$ZAPRET2_V31_CHOP:$ZAPRET2_V31_FB" = "0:0" ]
 
@@ -151,10 +151,10 @@ EOF
 load_nft_settings
 [ "$ZAPRET2_V31_CHOP:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES" = "120:badseq:off:4096:16384:24576" ]
 
-# При ZAPRET2_V31_SCHEMA_REV='3' явный выбор прежних значений (включая FB=1) сохраняется без повторной миграции.
+# При ZAPRET2_V31_SCHEMA_REV='4' явный выбор прежних значений (включая FB=1) сохраняется без повторной миграции.
 cat > "$NFT_CONF" << 'EOF'
 ZAPRET2_PROFILE='v3.1'
-ZAPRET2_V31_SCHEMA_REV='3'
+ZAPRET2_V31_SCHEMA_REV='4'
 ZAPRET2_V31_CHOP='92'
 ZAPRET2_V31_IOS='normal'
 ZAPRET2_V31_NOTS='datanoack'
@@ -170,6 +170,28 @@ load_nft_settings
 
 rm -f "$NFT_CONF"
 load_nft_settings
+
+(
+    for rev in 2 3 4; do
+        cat > "$NFT_CONF" <<EOF
+ZAPRET2_V31_SCHEMA_REV='$rev'
+ZAPRET2_V31_TOTAL='2560'
+ZAPRET2_V31_NOTS='badsum'
+ZAPRET2_V31_FB='1'
+EOF
+        load_nft_settings
+        [ "$ZAPRET2_V31_SCHEMA_REV:$ZAPRET2_V31_RULES_REV" = 4:5 ]
+        case "$rev" in
+            2) [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_FB" = 3584:badack:0 ] ;;
+            3) [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_FB" = 3584:badack:1 ] ;;
+            4) [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS" = 2560:badsum ] ;;
+        esac
+    done
+    sed -i "s/REV='4'/REV='3'/;s/2560/4096/;s/badsum/badseq/" "$NFT_CONF"
+    load_nft_settings
+    [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS" = 4096:badseq ]
+    rm -f "$NFT_CONF"
+)
 
 # 3. Валидация v3.1 и сниженный порог PAWS 512 байт.
 zapret2_validate_v31 500 2560 1280 92 2048 off badsum 0 4096 8192 1 3 5000 2000 120000 1800 3 7100 6100 32000 2 66000
@@ -219,16 +241,18 @@ elif command -v lua >/dev/null; then
     lua "$repo/tests/zapret2_v31.lua" "$ZAPRET2_LUA"
 fi
 
-if [ -x /opt/mtproxyl-zapret2/bin/nfqws2 ] && [ -f /opt/mtproxyl-zapret2/lua/zapret-lib.lua ]; then
-    cp /opt/mtproxyl-zapret2/lua/zapret-lib.lua "$ZAPRET2_LUA_DIR/zapret-lib.lua"
+_nfq=${TEST_NFQWS2:-/opt/mtproxyl-zapret2/bin/nfqws2}
+_zlib=${TEST_ZAPRET_LIB:-/opt/mtproxyl-zapret2/lua/zapret-lib.lua}
+if [ -x "$_nfq" ] && [ -f "$_zlib" ]; then
+    cp "$_zlib" "$ZAPRET2_LUA_DIR/zapret-lib.lua"
     zapret2_write_instance_conf 0 443 "$ZAPRET2_CONF" v3.1
-    grep -q 'paws:mode=ts:iosmode=ts:nots=badsum:fake=ssh:hold=500:shortch=0:holdwin=500:total=2560:seg=1280:' "$ZAPRET2_CONF"
+    grep -q 'paws:mode=ts:iosmode=ts:nots=badack:fake=ssh:hold=500:shortch=0:holdwin=500:total=3584:seg=1280:' "$ZAPRET2_CONF"
     grep -q ':sh=0:' "$ZAPRET2_CONF"
     grep -q ':shlimit=2048:' "$ZAPRET2_CONF"
     grep -q ':other_fragment=off' "$ZAPRET2_CONF"
     grep -q ':ios=all:fb=0:' "$ZAPRET2_CONF"
     { printf '%s\n' --dry-run; cat "$ZAPRET2_CONF"; } > "$t/dry.conf"
-    /opt/mtproxyl-zapret2/bin/nfqws2 "@$t/dry.conf" >/dev/null
+    "$_nfq" "@$t/dry.conf" >/dev/null
     # Предохранитель ios=split + sh=0 -> sh=92.
     ZAPRET2_V31_IOS=split zapret2_write_instance_conf 0 443 "$t/split.conf" v3.1
     grep -q ':sh=92:' "$t/split.conf"
@@ -316,7 +340,7 @@ for hook in host forward; do
         zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
         bash -n "$ZAPRET2_START_SCRIPT"
         zapret2_nft_profile_current v3.1
-        grep -qx 'V31_RULES_REV=4' "$ZAPRET2_START_SCRIPT"
+        grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
         grep -q 'nf_conntrack_tcp_be_liberal=0' "$ZAPRET2_START_SCRIPT"
         grep -q '_zapret2_apply_conntrack_tuning' "$ZAPRET2_START_SCRIPT"
         if unshare -n true 2>/dev/null; then
@@ -398,21 +422,21 @@ EOF
     zapret2_write_service() { zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"; }
     load_nft_settings
     zapret2_refresh_if_needed
-    grep -qx "ZAPRET2_V31_SCHEMA_REV='3'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_SCHEMA_REV='4'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_FB='0'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_CHOP='0'" "$NFT_CONF"
-    grep -qx "ZAPRET2_V31_NOTS='badsum'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_NOTS='badack'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_OTHER_FRAGMENT='off'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_SH_LIMIT='2048'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_IN_BYTES='4096'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_OUT_BYTES='8192'" "$NFT_CONF"
-    grep -qx 'V31_RULES_REV=4' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
     grep -qx 'QNUM="200-201"' "$ZAPRET2_START_SCRIPT"
     grep -qx 'V3_IN_MATCH="ct original bytes 0-4096 ct original packets 1-16"' "$ZAPRET2_START_SCRIPT"
     grep -qx 'V3_OUT_MATCH="ct reply bytes 0-8192 ct reply packets 1-16"' "$ZAPRET2_START_SCRIPT"
     [ -f "$ZAPRET2_CONF" ] && [ -f "${ZAPRET2_CONF%.conf}-1.conf" ]
     grep -q ':sh=0:' "$ZAPRET2_CONF"
-    grep -q 'nots=badsum' "$ZAPRET2_CONF"
+    grep -q 'nots=badack' "$ZAPRET2_CONF"
     grep -q 'shlimit=2048' "$ZAPRET2_CONF"
     grep -q 'other_fragment=off' "$ZAPRET2_CONF"
 
@@ -436,14 +460,14 @@ EOF
     _zapret2_validate_profile_lua() { return 0; }
     load_nft_settings
     zapret2_refresh_if_needed
-    grep -qx "ZAPRET2_V31_SCHEMA_REV='3'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_SCHEMA_REV='4'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_FB='0'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_CHOP='0'" "$NFT_CONF"
-    grep -qx 'V31_RULES_REV=4' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
     grep -q ':sh=0:' "$ZAPRET2_CONF"
     grep -q ':sh=0:' "${ZAPRET2_CONF%.conf}-1.conf"
 
-    # Обновление с v1.8.22 (SCHEMA_REV=2, FB=1, V31_RULES_REV=3 -> SCHEMA_REV=3, FB=0, V31_RULES_REV=4, packets 1-16).
+    # Обновление с v1.8.22 (SCHEMA_REV=2, FB=1, V31_RULES_REV=3 -> SCHEMA_REV=4, FB=0, V31_RULES_REV=5, packets 1-16).
     sed -i "s/^ZAPRET2_V31_SCHEMA_REV=.*/ZAPRET2_V31_SCHEMA_REV='2'/" "$NFT_CONF"
     sed -i "s/^ZAPRET2_V31_FB=.*/ZAPRET2_V31_FB='1'/" "$NFT_CONF"
     sed -i 's/^V31_RULES_REV=.*/V31_RULES_REV=3/' "$ZAPRET2_START_SCRIPT"
@@ -452,10 +476,10 @@ EOF
     ! zapret2_nft_profile_current v3.1
     load_nft_settings
     zapret2_refresh_if_needed
-    grep -qx "ZAPRET2_V31_SCHEMA_REV='3'" "$NFT_CONF"
+    grep -qx "ZAPRET2_V31_SCHEMA_REV='4'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_FB='0'" "$NFT_CONF"
     grep -q ':ios=all:fb=0:' "$ZAPRET2_CONF"
-    grep -qx 'V31_RULES_REV=4' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
     grep -qx 'V3_IN_MATCH="ct original bytes 0-4096 ct original packets 1-16"' "$ZAPRET2_START_SCRIPT"
     grep -qx 'V3_OUT_MATCH="ct reply bytes 0-8192 ct reply packets 1-16"' "$ZAPRET2_START_SCRIPT"
 
@@ -470,7 +494,7 @@ EOF
     _zapret2_refresh_v31_instances
     cmp "$NFT_CONF" "$t/before"
     grep -qx 'QNUM="320-321"' "$extra/start.sh"
-    grep -qx 'V31_RULES_REV=4' "$extra/start.sh"
+    grep -qx 'V31_RULES_REV=5' "$extra/start.sh"
     grep -q ':ios=all:fb=0:' "$extra/mtproto.conf"
     grep -q 'nots_base_fails' "$extra/mtproto.lua"
 )
