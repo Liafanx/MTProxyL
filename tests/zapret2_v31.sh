@@ -235,10 +235,10 @@ ZAPRET2_HOOK=host
 )
 
 zapret2_write_lua "$ZAPRET2_LUA"
-if command -v luajit >/dev/null; then
-    luajit "$repo/tests/zapret2_v31.lua" "$ZAPRET2_LUA"
-elif command -v lua >/dev/null; then
-    lua "$repo/tests/zapret2_v31.lua" "$ZAPRET2_LUA"
+if runner=$(command -v luajit || command -v lua); then
+    for debug in false true; do
+        "$runner" "$repo/tests/zapret2_v31.lua" "$ZAPRET2_LUA" "$debug"
+    done
 fi
 
 _nfq=${TEST_NFQWS2:-/opt/mtproxyl-zapret2/bin/nfqws2}
@@ -491,12 +491,31 @@ EOF
     echo V31_RULES_REV=3 > "$extra/start.sh"
     cp "$NFT_CONF" "$t/before"
     ZAPRET2_PROFILE=v2
-    _zapret2_refresh_v31_instances
+    _zapret2_refresh_v3_instances
     cmp "$NFT_CONF" "$t/before"
     grep -qx 'QNUM="320-321"' "$extra/start.sh"
     grep -qx 'V31_RULES_REV=5' "$extra/start.sh"
     grep -q ':ios=all:fb=0:' "$extra/mtproto.conf"
     grep -q 'nots_base_fails' "$extra/mtproto.lua"
+
+    # Для v3 меняется только Lua активной службы, повторная проверка не перезапускает её.
+    echo v3 > "$extra/profile"
+    cp "$extra/start.sh" "$t/start.before"
+    ZAPRET2_PROFILE=v3 zapret2_write_lua "$t/v3.lua"
+    systemctl() { return 1; }
+    _zapret2_refresh_v3_instances
+    grep -q 'nots_base_fails' "$extra/mtproto.lua"
+    systemctl() {
+        [ "$1" = is-active ] && return 0
+        echo "$*" >> "$t/restarts"
+    }
+    _zapret2_refresh_v3_instances
+    _zapret2_refresh_v3_instances
+    cmp "$extra/mtproto.lua" "$t/v3.lua"
+    cmp "$extra/start.sh" "$t/start.before"
+    cmp "$NFT_CONF" "$t/before"
+    [ "$(cat "$t/restarts")" = "restart $(zapret2_instance_unit 9443)" ]
+    [ "$ZAPRET2_PROFILE" = v2 ]
 )
 
 # 7c. Цели conntrack по RAM (_zapret2_conntrack_targets).

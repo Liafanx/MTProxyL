@@ -20,7 +20,7 @@ load_nft_settings
     zapret2_write_instance_conf 0 443
     grep -qF -- ':sh=0:' "$ZAPRET2_CONF"
     grep -Eq -- ':ios=all(:|$)' "$ZAPRET2_CONF"
-    grep -qF -- ':nots=badsum:' "$ZAPRET2_CONF"
+    grep -qF -- ':nots=badack:' "$ZAPRET2_CONF"
     grep -qF -- ':shlimit=2048:' "$ZAPRET2_CONF"
     grep -qF -- ':other_fragment=off' "$ZAPRET2_CONF"
     ZAPRET2_V31_IOS=split zapret2_write_instance_conf 0 443 "$tmp/fresh-v31-split.conf"
@@ -381,7 +381,7 @@ refute '$SYN_MATCH $IOS_FP' "$tmp/v3-start.sh"
 (
     ZAPRET2_HOOK=forward DETECTED_CONTAINER=review-proxy
     docker() { printf '%s\n' '443/tcp 18443' '443/tcp 18443' '53/udp 53' '8080/tcp 18080'; }
-    zapret2_write_instance_conf 0 443 "$tmp/v3-bridge.conf"
+    zapret2_write_instance_conf 0 "$(zapret2_worker_ports)" "$tmp/v3-bridge.conf"
     grep -qxF -- '--filter-tcp=443,18443' "$tmp/v3-bridge.conf"
     grep -qF -- ':bridge=1' "$tmp/v3-bridge.conf"
     zapret2_write_nft_script "$tmp/v3-bridge-start.sh"
@@ -411,8 +411,9 @@ grep -qxF 'IOS_MODE="normal"' "$tmp/ios-normal.sh"
 refute 'ct mark set $IOS_MARK' "$tmp/ios-normal.sh"
 refute 'ct mark $IOS_MARK counter accept' "$tmp/ios-normal.sh"
 
-if command -v lua >/dev/null; then
-    lua - "$tmp/v3.lua" <<'LUA'
+if runner=$(command -v luajit || command -v lua); then
+    for debug in false true; do
+        "$runner" - "$tmp/v3.lua" "$debug" <<'LUA'
 TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 TCP_KIND_TS = 8
 VERDICT_PASS, VERDICT_MODIFY, VERDICT_DROP = 0, 1, 2
@@ -442,7 +443,13 @@ function deepcopy(value)
     for key, item in pairs(value) do copy[key] = deepcopy(item) end
     return copy
 end
-function DLOG() end
+b_debug = arg[2] == "true"
+local dynamic_logs = 0
+function DLOG(msg)
+    if msg ~= "paws: ios client" and msg ~= "paws: ios chop only" then
+        dynamic_logs = dynamic_logs + 1
+    end
+end
 dofile(arg[1])
 
 local ios_options = {
@@ -519,7 +526,10 @@ send = connection(ios_options, 'all')
 assert(send(false, TH_SYN, 65535, '') == VERDICT_PASS)
 verdict, dis = send(true, TH_SYN + TH_ACK, 65535, '')
 assert(verdict == VERDICT_MODIFY and dis.tcp.th_win == 500)
+assert((dynamic_logs > 0) == b_debug, "unexpected dynamic DLOG count: " .. dynamic_logs)
+print("zapret2 v3 lua: ok, b_debug=" .. tostring(b_debug))
 LUA
+    done
 fi
 
 # Переключение v3 -> v2 -> v3 сохраняет настройки и число экземпляров.

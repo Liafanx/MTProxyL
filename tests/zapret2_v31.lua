@@ -36,7 +36,13 @@ function find_tcp_option(options, kind)
 	return nil
 end
 
-function DLOG() end
+b_debug = arg[2] == "true"
+local dynamic_logs = 0
+function DLOG(msg)
+	if msg ~= "paws: ios client" and msg ~= "paws: ios chop only" then
+		dynamic_logs = dynamic_logs + 1
+	end
+end
 function ntop(ip) return tostring(ip) end
 
 local fake_now = 1000.0
@@ -646,4 +652,5 @@ check_v31("192.0.2.62", NOTS_OPTS, true)
 check_v31("192.0.2.63", TS_OPTS, false)
 
 io.stdout = orig_stdout
-print("zapret2 v3.1 lua: ok")
+assert((dynamic_logs > 0) == b_debug, "unexpected dynamic DLOG count: " .. dynamic_logs)
+print("zapret2 v3.1 lua: ok, b_debug=" .. tostring(b_debug))

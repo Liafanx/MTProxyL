@@ -2635,7 +2635,7 @@ _zapret2_refresh_if_needed() {
         if ! grep -q '^net[.]netfilter[.]nf_conntrack_max' "$ZAPRET2_SYSCTL_FILE" 2>/dev/null; then
             zapret2_apply_sysctl || return 1
         fi
-        _zapret2_refresh_v31_instances || return 1
+        _zapret2_refresh_v3_instances || return 1
     fi
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
         if [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
@@ -3156,15 +3156,22 @@ zapret2_instance_start() (
     _zapret2_instance_run "$_port" "$_dir" "$_profile" "$_queue" start
 )
 
-_zapret2_refresh_v31_instances() {
-    local _file _dir _port _queue
+_zapret2_refresh_v3_instances() {
+    local _file _dir _port _queue _profile _unit
     for _file in "$(zapret2_instances_dir)"/*/profile; do
-        [ -f "$_file" ] && grep -qxF v3.1 "$_file" || continue
+        [ -f "$_file" ] && read -r _profile < "$_file" || continue
+        [[ "$_profile" == v3 || "$_profile" == v3.1 ]] || continue
         _dir=${_file%/*}
         _port=${_dir##*/}
         [[ "$_port" =~ ^[0-9]+$ ]] && [ -f "$_dir/start.sh" ] || continue
-        read -r _queue < "$_dir/queue" && [[ "$_queue" =~ ^[0-9]+$ ]] || return 1
-        _zapret2_instance_run "$_port" "$_dir" v3.1 "$_queue" refresh || return 1
+        if [ "$_profile" = v3 ]; then
+            _unit=$(zapret2_instance_unit "$_port")
+            systemctl is-active "$_unit" &>/dev/null || continue
+            ZAPRET2_PROFILE=v3 ZAPRET2_LUA="$_dir/mtproto.lua" ZAPRET2_SERVICE="$_unit" zapret2_refresh_lua || return 1
+        else
+            read -r _queue < "$_dir/queue" && [[ "$_queue" =~ ^[0-9]+$ ]] || return 1
+            _zapret2_instance_run "$_port" "$_dir" v3.1 "$_queue" refresh || return 1
+        fi
     done
 }
 

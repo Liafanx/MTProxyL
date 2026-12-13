@@ -92,7 +92,7 @@ zapret2_write_lua() {
     fi
     local _ios_mss=0
     [ "$ZAPRET2_IOS" != split ] || _ios_mss="$ZAPRET2_IOS_MSS"
-    cat > "$_dst" << LUAEOF
+    cat > "$_dst" << LUAEOF || return 1
 -- Zapret2 MTProto fix — MTProxyL
 -- Серверный обход: disorder + badsum + window control
 -- https://github.com/Liafanx/MTProxyL
@@ -161,13 +161,12 @@ function lets_resend(ctx, desync)
     return VERDICT_DROP
 end
 LUAEOF
-    [ "$?" -eq 0 ] || return 1
     if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
 }
 
 zapret2_write_v5_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
-    cat > "$_dst" << 'LUAEOF'
+    cat > "$_dst" << 'LUAEOF' || return 1
 -- Zapret2 MTProto fix v5 — безопасный SYN-лимитер + нарезка ServerHello (MTProxyL)
 -- Нормально работает только с WEB Proxy: без зажима окна и модификации ClientHello.
 local SEQ_SPACE = 4294967296
@@ -460,7 +459,6 @@ function syn_limit(ctx, desync)
 	return VERDICT_PASS
 end
 LUAEOF
-    [ "$?" -eq 0 ] || return 1
     if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
 }
 
@@ -837,7 +835,7 @@ local function fa_rank(mode, base, bucket)
 	return FA_RANK[mode] or 0
 end
 LUAEOF
-    cat >> "$_dst" << 'LUAEOF'
+    cat >> "$_dst" << 'LUAEOF' || return 1
 
 local bridge_pending = {}
 local bridge_count, bridge_sweep_at = 0, 0
@@ -1305,7 +1303,7 @@ local function send_fakes(desync, opt)
 		if not rawsend_payload_segmented(fake, piece(opt.banner, off, len), off) then break end
 		sent = sent + len
 	end
-	DLOG("paws: sent "..sent.." mode="..opt.mode.." ok="..tostring(ok))
+	if b_debug then DLOG("paws: sent "..sent.." mode="..opt.mode.." ok="..tostring(ok)) end
 	return sent
 end
 
@@ -1585,16 +1583,16 @@ function paws(ctx, desync)
 			if effmode == "chop" then
 				state.paws_ok = true
 				state.paws_ready = true
-				DLOG("paws: synack chop-only ts="..tostring(has_ts))
+				if b_debug then DLOG("paws: synack chop-only ts="..tostring(has_ts)) end
 				return VERDICT_PASS
 			end
 			state.paws_ok = (effmode == "badseq") or (effmode == "badack") or (effmode == "datanoack") or (effmode == "badsum") or has_ts
-			DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts))
+			if b_debug then DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts)) end
 			local hw = tonumber(desync.arg.holdwin) or DEF_HOLDWIN
 			if state.paws_ok and hw > 0 then
 				tcp.th_win = hw
 				state.paws_holdwin = hw
-				DLOG("paws: synack win "..hw)
+				if b_debug then DLOG("paws: synack win "..hw) end
 				return VERDICT_MODIFY
 			end
 			return VERDICT_PASS
@@ -1622,7 +1620,7 @@ function paws(ctx, desync)
 				end
 				state.paws_ready = true
 				local sent = flush_tail(desync, state)
-				DLOG("paws: tail flushed "..sent)
+				if b_debug then DLOG("paws: tail flushed "..sent) end
 			end
 			return VERDICT_PASS
 		end
@@ -1654,7 +1652,7 @@ function paws(ctx, desync)
 			if offset + #payload >= lim then
 				instance_cutoff(ctx, true)
 			end
-			DLOG("paws: sh chopped "..limit.."/"..#payload.." by "..sh.." at "..offset)
+			if b_debug then DLOG("paws: sh chopped "..limit.."/"..#payload.." by "..sh.." at "..offset) end
 			return VERDICT_DROP
 		end
 		return VERDICT_PASS
@@ -1688,7 +1686,7 @@ function paws(ctx, desync)
 		local ch_len = 5 + payload:byte(4) * 256 + payload:byte(5)
 		if ch_len <= short_ch then
 			state.paws_ready = true
-			DLOG("paws: short CH "..ch_len.." <= "..short_ch..", skip PAWS")
+			if b_debug then DLOG("paws: short CH "..ch_len.." <= "..short_ch..", skip PAWS") end
 			return VERDICT_PASS
 		end
 	end
@@ -1699,7 +1697,7 @@ function paws(ctx, desync)
 		if not rawsend_payload_segmented(desync, head) then return VERDICT_PASS end
 		if not stash(state, dis, payload:sub(lim_hold + 1), lim_hold) then return VERDICT_PASS end
 		state.paws_hold = true
-		DLOG("paws: hold "..lim_hold.." of "..#payload)
+		if b_debug then DLOG("paws: hold "..lim_hold.." of "..#payload) end
 		return VERDICT_DROP
 	end
 	if stash(state, dis, payload, 0) then return VERDICT_DROP end
@@ -1708,7 +1706,6 @@ function paws(ctx, desync)
 	return VERDICT_PASS
 end
 LUAEOF
-    [ "$?" -eq 0 ] || return 1
     if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт v3.1 записан: ${ZAPRET2_LUA}"; fi
 }
 
@@ -1720,7 +1717,7 @@ zapret2_write_paws_lua() {
         _total="$ZAPRET2_DEFAULT_V3_TOTAL"
         _chop="$ZAPRET2_DEFAULT_V3_CHOP"
     }
-    cat > "$_dst" << LUAEOF
+    cat > "$_dst" << LUAEOF || return 1
 -- Zapret2 MTProto fix v3 — MTProxyL
 -- Профиль ios+all: обработка всех клиентов на этапе рукопожатия.
 -- https://github.com/Liafanx/MTProxyL
@@ -1860,7 +1857,7 @@ local function send_fakes(desync, opt)
 		if not rawsend_payload_segmented(fake, piece(opt.banner, off, len), off) then break end
 		sent = sent + len
 	end
-	DLOG("paws: sent "..sent.." mode="..opt.mode.." ok="..tostring(ok).." seqoff="..opt.seqoff)
+	if b_debug then DLOG("paws: sent "..sent.." mode="..opt.mode.." ok="..tostring(ok).." seqoff="..opt.seqoff) end
 	return sent
 end
 
@@ -1926,13 +1923,13 @@ function paws(ctx, desync)
 			if mode ~= "chop" and mode ~= "badseq" and not has_ts then effmode = "badseq" end
 			state.paws_effmode = effmode
 			state.paws_ok = (effmode == "badseq") or (mode == "chop") or has_ts
-			DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts))
+			if b_debug then DLOG("paws: synack mode="..mode.." eff="..effmode.." ts="..tostring(has_ts)) end
 			if mode == "chop" then state.paws_ready = true; return VERDICT_PASS end
 			local hw = tonumber(desync.arg.holdwin) or DEF_HOLDWIN
 			if state.paws_ok and hw > 0 then
 				tcp.th_win = hw
 				state.paws_holdwin = hw
-				DLOG("paws: synack win "..hw)
+				if b_debug then DLOG("paws: synack win "..hw) end
 				return VERDICT_MODIFY
 			end
 			return VERDICT_PASS
@@ -1951,7 +1948,7 @@ function paws(ctx, desync)
 				})
 				state.paws_ready = true
 				local sent = flush_tail(desync, state)
-				DLOG("paws: tail flushed "..sent)
+				if b_debug then DLOG("paws: tail flushed "..sent) end
 			end
 			return VERDICT_PASS
 		end
@@ -1965,7 +1962,7 @@ function paws(ctx, desync)
 						return VERDICT_PASS
 					end
 				end
-				DLOG("paws: sh chopped "..#payload.." by "..sh.." at "..offset)
+				if b_debug then DLOG("paws: sh chopped "..#payload.." by "..sh.." at "..offset) end
 				return VERDICT_DROP
 			end
 		end
@@ -1989,7 +1986,7 @@ function paws(ctx, desync)
 		if not rawsend_payload_segmented(desync, head) then return VERDICT_PASS end
 		if not stash(state, dis, payload:sub(hold + 1), hold) then return VERDICT_PASS end
 		state.paws_hold = true
-		DLOG("paws: hold "..hold.." of "..#payload)
+		if b_debug then DLOG("paws: hold "..hold.." of "..#payload) end
 		return VERDICT_DROP
 	end
 	if stash(state, dis, payload, 0) then return VERDICT_DROP end
@@ -1998,7 +1995,6 @@ function paws(ctx, desync)
 	return VERDICT_PASS
 end
 LUAEOF
-    [ "$?" -eq 0 ] || return 1
     if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
 }
 
