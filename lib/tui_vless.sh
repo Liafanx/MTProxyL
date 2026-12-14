@@ -35,6 +35,8 @@ tui_vless_menu() {
         echo -e "  ${CYAN}[6]${NC}  Обновить Xray-core"
         echo -e "  ${CYAN}[7]${NC}  Откатить Xray-core"
         echo -e "  ${CYAN}[8]${NC}  Перезапустить и переприменить"
+        echo -e "  ${CYAN}[9]${NC}  Редактировать конфиг Xray    ${DIM}(sendThrough и другие настройки)${NC}"
+        echo -e "  ${RED}[10]${NC} Сбросить ручные правки Xray"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -48,6 +50,11 @@ tui_vless_menu() {
             6) handle_vless_command update ;;
             7) handle_vless_command rollback ;;
             8) handle_vless_command recover ;;
+            9) handle_vless_command config edit ;;
+            10)
+                local confirm
+                read_line confirm "  Вернуть конфиг активной ссылки без ручных правок? [y/N]: "
+                [[ "$confirm" =~ ^[Yy]$ ]] && handle_vless_command config reset ;;
             0|"") return ;;
         esac
         press_any_key

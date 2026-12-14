@@ -38,7 +38,7 @@ press_any_key() { :; }
 cat > "$(_vless_bin)" <<'BIN'
 #!/bin/sh
 [ "$1" = version ] && { echo "Xray 26.11.9 (test)"; exit 0; }
-[ "$1" = run ] && exit 0
+[ "$1" = run ] && [ "${XRAY_REJECT:-0}" = 1 ] && exit 1
 exit 0
 BIN
 chmod 755 "$(_vless_bin)"
@@ -122,6 +122,57 @@ grep -q '"realitySettings"' "$(_vless_conf)" || fail "нет reality в конф
 grep -q "\"port\": $(_vless_port)" "$(_vless_conf)" || fail "нет socks-порта"
 grep -q "$ID1" "$(_vless_conf)" && fail "id попал в конфиг"
 
+# Старые ручные дополнения переживают пересборку и смену ссылки.
+cfg=$(_vless_conf)
+jq '.outbounds[0].sendThrough="192.0.2.41" | .outbounds[0].streamSettings.sockopt={tcpKeepAliveIdle:60}
+    | .dns={servers:["192.0.2.53"]}' "$cfg" > "$t/custom" && cp "$t/custom" "$cfg" || fail "подготовка конфига"
+vless_config_write || fail "пересборка с ручными правками"
+jq -e '.outbounds[0].sendThrough=="192.0.2.41" and .outbounds[0].streamSettings.sockopt.tcpKeepAliveIdle==60
+    and .dns.servers==["192.0.2.53"]' "$cfg" >/dev/null || fail "ручные параметры сброшены"
+_vless_config_build "$URI2" 41555 "$t/probe.json" || fail "подготовка тестовой ссылки"
+jq -e '.inbounds[0].port==41555 and .outbounds[0].sendThrough=="192.0.2.41" and
+    .outbounds[0].streamSettings.realitySettings==null' "$t/probe.json" >/dev/null || fail "временный конфиг"
+
+(
+    unset VISUAL
+    EDITOR="$t/editor"
+    cat > "$EDITOR" <<'EDIT'
+#!/bin/bash
+jq "$EDIT_FILTER" "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+EDIT
+    chmod +x "$EDITOR"
+    export EDIT_FILTER='.outbounds[0].sendThrough="198.51.100.27"'
+    : > "$t/restart.log"
+    handle_vless_command config edit || fail "редактор"
+    [ ! -s "$t/restart.log" ] || fail "редактор запустил отключённый Xray"
+    jq -e '.outbounds[0].sendThrough=="198.51.100.27"' "$cfg" >/dev/null || fail "редактор не сохранил правку"
+    cp "$cfg" "$t/saved"
+    VLESS_ENABLED=true
+    sleep() { :; }
+    EDITOR=true handle_vless_command config edit || fail "выход без изменений"
+    for EDIT_FILTER in '.inbounds[0].listen="0.0.0.0"' '.outbounds[0].settings.vnext[0].port=1234' 'empty' '.,.'; do
+        handle_vless_command config edit >/dev/null 2>&1 && fail "приняты недопустимые изменения"
+        cmp -s "$cfg" "$t/saved" || fail "потерян прежний файл"
+    done
+    EDIT_FILTER='.outbounds[0].sendThrough="192.0.2.42"'
+    XRAY_REJECT=1 handle_vless_command config edit >/dev/null 2>&1 && fail "ошибка run -test потеряна"
+    cmp -s "$cfg" "$t/saved" && [ ! -s "$t/restart.log" ] || fail "ошибка проверки изменила службу"
+    systemctl() {
+        if [ "$1" = restart ]; then
+            echo restart >> "$t/restart.log"
+            ! grep -q '192.0.2.42' "$cfg"
+        fi
+    }
+    handle_vless_command config edit >/dev/null 2>&1 && fail "потерян отказ запуска"
+    cmp -s "$cfg" "$t/saved" && [ "$(wc -l < "$t/restart.log")" = 2 ] || fail "нет отката Xray"
+    printf '{bad json' > "$cfg"
+    vless_config_write >/dev/null 2>&1 && fail "повреждённый файл затёрт"
+    grep -qF '{bad json' "$cfg" || fail "повреждённый файл не сохранён"
+    handle_vless_command config reset || fail "сброс файла"
+    jq -e '.outbounds[0].sendThrough==null and .dns==null' "$cfg" >/dev/null || fail "правки остались"
+    cp "$t/saved" "$cfg"
+) || exit 1
+
 # Смена ссылки при включённом VLESS перезапускает только Xray, не движок:
 # иначе панель на 443 движка пропадает вместе с ответом на запрос.
 VLESS_ENABLED=true
@@ -129,6 +180,9 @@ VLESS_ACTIVE=$ID1
 _engine_calls=0
 : > "$t/restart.log"
 vless_link_use "$ID2" >/dev/null || fail "link use при включённом VLESS"
+jq -e '.outbounds[0] | .sendThrough=="198.51.100.27" and .streamSettings.network=="ws" and
+    .streamSettings.realitySettings==null and .streamSettings.sockopt.tcpKeepAliveIdle==60 and
+    .settings.vnext[0].port==8443' "$cfg" >/dev/null || fail "смена ссылки смешала параметры"
 [ "$_engine_calls" = 0 ] || fail "link use перезапустил движок"
 grep -q '^restart$' "$t/restart.log" || fail "link use не перезапустил Xray"
 grep -q "ExecStart=$INSTALL_DIR/vless/xray run -c $INSTALL_DIR/vless/config.json" "$t/systemd/mtproxyl-vless.service" \

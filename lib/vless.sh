@@ -68,7 +68,7 @@ _vless_core_usable() {
 _vless_core_install() {
     local _force="${1:-false}" _dir; _dir=$(_vless_dir)
     mkdir -p "$_dir" || return 1
-    chmod 700 "$_dir"
+    _vless_dir_permissions || return 1
     if [ "$_force" != true ] && [ "$(_vless_core_version)" = "$VLESS_VERSION" ] && _vless_core_usable; then
         log_success "Xray ${VLESS_VERSION} уже установлен"
         return 0
@@ -186,11 +186,11 @@ vless_link_use() {
     local _id="${1:-}"
     check_root
     [ -n "$(_vless_link_row "$_id")" ] || { log_error "Ссылки ${_id} нет"; return 1; }
-    VLESS_ACTIVE="$_id"; save_settings
-    log_success "Активная ссылка: ${_id}"
     if [ "${VLESS_ENABLED:-false}" = true ]; then
-        vless_reload_active || return 1
+        VLESS_ACTIVE="$_id" vless_reload_active || return 1
     fi
+    VLESS_ACTIVE="$_id"; save_settings || return 1
+    log_success "Активная ссылка: ${_id}"
     return 0
 }
 
@@ -407,26 +407,139 @@ _vless_ensure_user() {
         || { log_error "Не удалось создать пользователя ${VLESS_USER}"; return 1; }
 }
 
-vless_config_write() {
-    local _id="${VLESS_ACTIVE:-}" _uri _dir _conf
-    _dir=$(_vless_dir); _conf=$(_vless_conf)
-    [ -n "$_id" ] || { log_error "Не выбрана активная ссылка"; return 1; }
+# Из старого файла сохраняем настройки Xray, кроме полей активной ссылки и входа SOCKS.
+_vless_config_build() (
+    local _uri="$1" _port="$2" _dst="$3" _src="${4:-$(_vless_conf)}" _base
+    umask 077
+    _base=$(mktemp "${_dst}.base.XXXXXX") || return 1
+    trap 'rm -f -- "$_base"' EXIT
+    _vless_parse build "$_uri" "$_port" "$_base" || return 1
+    if [ ! -f "$_src" ]; then
+        mv -f "$_base" "$_dst"
+        return
+    fi
+    jq -es '
+      if length != 2 then error("Ожидается один JSON-объект") else . end
+      | .[0] as $base | .[1]
+      | if type != "object" or (.inbounds | length) != 1 or .inbounds[0].tag != "socks-in"
+           or .outbounds[0].tag != "vless-out"
+           or ([.outbounds[] | select(.tag == "vless-out")] | length) != 1
+        then error("Нужны вход socks-in и первый выход vless-out") else . end
+      | .inbounds[0] *= $base.inbounds[0]
+      | .outbounds[0] |= (
+          del(.settings.vnext, .streamSettings.tlsSettings, .streamSettings.realitySettings,
+              .streamSettings.tcpSettings, .streamSettings.wsSettings, .streamSettings.grpcSettings,
+              .streamSettings.httpupgradeSettings, .streamSettings.xhttpSettings, .streamSettings.kcpSettings)
+          * $base.outbounds[0]
+        )
+    ' "$_base" "$_src" > "$_dst" 2>/dev/null || {
+        log_error "Неверный JSON конфигурации Xray. Проверьте вход socks-in и первый выход vless-out. Для сброса: mtproxyl vless config reset" >&2
+        return 1
+    }
+)
+
+_vless_config_check() {
+    [ -x "$(_vless_bin)" ] || { log_error "Сначала установите Xray-core: mtproxyl vless update"; return 1; }
+    "$(_vless_bin)" run -test -c "$1" >/dev/null 2>&1 || {
+        log_error "Xray не принял конфигурацию. Рабочий файл не изменён"
+        return 1
+    }
+}
+
+_vless_dir_permissions() {
+    local _dir; _dir=$(_vless_dir)
+    if id "$VLESS_USER" &>/dev/null; then
+        chown "root:$VLESS_USER" "$_dir" && chmod 750 "$_dir"
+    else
+        chmod 700 "$_dir"
+    fi
+}
+
+_vless_config_permissions() {
+    _vless_dir_permissions && chmod 600 "$1" || return 1
+    if id "$VLESS_USER" &>/dev/null; then
+        chown "root:$VLESS_USER" "$1" && chmod 640 "$1"
+    fi
+}
+
+_vless_config_install() {
+    _vless_config_permissions "$1" && mv -f "$1" "$(_vless_conf)"
+}
+
+_vless_active_uri() {
+    local _id="${VLESS_ACTIVE:-}" _uri
+    [ -n "$_id" ] || { log_error "Не выбрана активная ссылка" >&2; return 1; }
     _uri=$(_vless_link_uri "$_id")
-    [ -n "$_uri" ] || { log_error "Ссылка ${_id} не найдена"; return 1; }
-    mkdir -p "$_dir" || return 1
-    local _tmp="${_conf}.new.json" _test_err=""
-    _vless_parse build "$_uri" "$(_vless_port)" "$_tmp" || { rm -f "$_tmp"; return 1; }
-    if ! _test_err=$("$(_vless_bin)" run -test -c "$_tmp" 2>&1); then
-        rm -f "$_tmp"
-        _test_err=$(printf '%s\n' "$_test_err" | grep -v '^[[:space:]]*$' | tail -n 3 | tr '\n' ' ')
-        log_error "Xray не принял конфиг ссылки${_test_err:+: ${_test_err}}"
+    [ -n "$_uri" ] || { log_error "Ссылка ${_id} не найдена" >&2; return 1; }
+    printf '%s\n' "$_uri"
+}
+
+vless_config_write() (
+    local _uri _tmp
+    _uri=$(_vless_active_uri) || return 1
+    _tmp=$(mktemp "$(_vless_dir)/.new.XXXXXX.json") || return 1
+    trap 'rm -f -- "$_tmp"' EXIT
+    _vless_config_build "$_uri" "$(_vless_port)" "$_tmp" &&
+        _vless_config_check "$_tmp" && _vless_config_install "$_tmp"
+)
+
+vless_config_change() (
+    check_root || return 1
+    local _action="$1" _conf _dir _uri _port _editor _old=false
+    _conf=$(_vless_conf)
+    _uri=$(_vless_active_uri) || return 1
+    _port=$(_vless_port)
+    [ -x "$(_vless_bin)" ] || { log_error "Сначала установите Xray-core: mtproxyl vless update"; return 1; }
+    umask 077
+    _dir=$(mktemp -d "$(_vless_dir)/.edit.XXXXXX") || return 1
+    trap 'rm -rf -- "$_dir"' EXIT
+    if [ -f "$_conf" ]; then
+        cp "$_conf" "$_dir/previous.json" || return 1
+        _old=true
+    fi
+    if [ "$_action" = edit ]; then
+        _editor="${VISUAL:-${EDITOR:-nano}}"
+        command -v "$_editor" >/dev/null || _editor="vi"
+        _vless_config_build "$_uri" "$_port" "$_dir/config.json" || return 1
+        cp "$_dir/config.json" "$_dir/original.json" || return 1
+        log_info "Для исходящего IP добавьте sendThrough в объект vless-out. Ссылку и вход SOCKS задаёт MTProxyL."
+        "$_editor" "$_dir/config.json" || { log_error "Ошибка редактора"; return 1; }
+        if cmp -s "$_dir/config.json" "$_dir/original.json"; then
+            log_info "Файл не изменён"
+            return 0
+        fi
+        [ -f "$_dir/config.json" ] || { log_error "Редактор не сохранил файл"; return 1; }
+        _vless_config_build "$_uri" "$_port" "$_dir/next.json" "$_dir/config.json" || return 1
+        jq -es 'length == 2 and .[0] == .[1]' "$_dir/config.json" "$_dir/next.json" >/dev/null || {
+            log_error "Параметры ссылки и локального SOCKS задаёт MTProxyL. Изменения не применены"
+            return 1
+        }
+    else
+        _vless_parse build "$_uri" "$_port" "$_dir/next.json" || return 1
+    fi
+    _vless_config_check "$_dir/next.json" || return 1
+    if { [ "$_old" = true ] && ! cmp -s "$_conf" "$_dir/previous.json"; } ||
+       { [ "$_old" = false ] && [ -f "$_conf" ]; }; then
+        log_error "Конфиг изменился во время редактирования. Повторите операцию"
         return 1
     fi
-    chmod 640 "$_tmp"
-    chown "root:${VLESS_USER}" "$_tmp" 2>/dev/null || chmod 600 "$_tmp"
-    mv -f "$_tmp" "$_conf" || return 1
-    chmod 750 "$_dir"; chown "root:${VLESS_USER}" "$_dir" 2>/dev/null || true
-}
+    _vless_config_install "$_dir/next.json" || return 1
+    if [ "${VLESS_ENABLED:-false}" = true ]; then
+        if ! { systemctl restart "$VLESS_UNIT" && sleep 1 && systemctl is-active --quiet "$VLESS_UNIT"; }; then
+            if [ "$_old" = true ]; then
+                _vless_config_install "$_dir/previous.json" && systemctl restart "$VLESS_UNIT" ||
+                    { log_error "Не удалось восстановить Xray"; return 1; }
+            else
+                rm -f "$_conf"
+            fi
+            log_error "Xray не запустился с новым конфигом. Изменения отменены"
+            return 1
+        fi
+        log_success "Конфиг сохранён, Xray перезапущен"
+    else
+        log_success "Конфиг сохранён. Изменения применятся при включении VLESS"
+    fi
+)
 
 vless_service_write() {
     local _unit="$(_vless_unit_dir)/${VLESS_UNIT}"
@@ -616,12 +729,17 @@ vless_test_json() {
                 _port=$(_vless_pick_temp_port)
                 _tmp_cfg=$(mktemp /tmp/mtproxyl-vless-test.XXXXXX.json)
                 _tmp_log=$(mktemp /tmp/mtproxyl-vless-test.XXXXXX.log)
-                if ! _err=$(_vless_parse build "$_uri" "$_port" "$_tmp_cfg" 2>&1); then
-                    _err="Ошибка разбора ссылки: ${_err}"
+                if ! _err=$(_vless_config_build "$_uri" "$_port" "$_tmp_cfg" 2>&1); then
+                    _err="Ошибка подготовки конфигурации Xray: ${_err}"
                     rm -f "$_tmp_cfg" "$_tmp_log"
                     _tmp_cfg="" _tmp_log=""
+                elif ! _vless_ensure_user >/dev/null || ! command -v setpriv >/dev/null ||
+                     ! _vless_config_permissions "$_tmp_cfg"; then
+                    _err="Не удалось подготовить проверку от имени $VLESS_USER (требуется setpriv)"
+                    rm -f "$_tmp_cfg" "$_tmp_log"
                 else
-                    "$(_vless_bin)" run -c "$_tmp_cfg" >"$_tmp_log" 2>&1 &
+                    setpriv --reuid "$VLESS_USER" --regid "$VLESS_USER" --clear-groups \
+                        "$(_vless_bin)" run -c "$_tmp_cfg" >"$_tmp_log" 2>&1 &
                     _tmp_pid=$!
                     _dbg="временный запуск Xray на 127.0.0.1:${_port} (служба выключена)"
                 fi
@@ -1112,7 +1230,10 @@ handle_vless_command() {
             esac ;;
         test)
             if [ "${2:-}" = --json ]; then vless_test_json; else vless_test; fi ;;
-        update)   check_root; _vless_core_install true && { [ "${VLESS_ENABLED:-false}" = true ] && vless_service_restart; } ;;
+        update)
+            check_root
+            _vless_core_install true || return 1
+            if [ "${VLESS_ENABLED:-false}" = true ]; then vless_service_restart; fi ;;
         rollback) check_root; vless_core_rollback ;;
         recover)
             shift
@@ -1128,6 +1249,11 @@ handle_vless_command() {
             check_root
             VLESS_DEFER_RESTART=false
             _vless_engine_apply ;;
+        config)
+            case "${2:-}" in
+                edit|reset) vless_config_change "$2" ;;
+                *) log_error "Использование: mtproxyl vless config edit|reset"; return 1 ;;
+            esac ;;
         watch)    vless_watch ;;
         help|*)
             echo -e "  ${BOLD}VLESS (Xray-core):${NC}"
@@ -1143,6 +1269,7 @@ handle_vless_command() {
             echo -e "    ${GREEN}vless test${NC} [--json]     Выходной IP, Telegram, DC"
             echo -e "    ${GREEN}vless update${NC}            Обновить Xray-core"
             echo -e "    ${GREEN}vless rollback${NC}          Предыдущая сборка Xray"
+            echo -e "    ${GREEN}vless config edit|reset${NC}  Изменить конфиг Xray или сбросить правки"
             echo -e "    ${GREEN}vless recover${NC}           Перезапустить и переприменить"
             ;;
     esac
