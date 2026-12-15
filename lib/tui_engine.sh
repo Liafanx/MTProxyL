@@ -146,7 +146,7 @@ tui_engine_menu() {
         command -v systemctl >/dev/null && echo -e "  ${CYAN}[7]${NC}  Имя службы движка"
         command -v docker >/dev/null && echo -e "  ${YELLOW}[8]${NC}  Очистить неиспользуемые Docker-образы"
         [ -z "$(mtdd_mgr_unsupported_reason)" ] && \
-            echo -e "  ${CYAN}[9]${NC}  Сменить движок на mtdd     ${DIM}(ключи и ссылки сохранятся)${NC}"
+            echo -e "  ${CYAN}[9]${NC}  Сменить движок на mtdd     ${DIM}(выбор канала или версии)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""

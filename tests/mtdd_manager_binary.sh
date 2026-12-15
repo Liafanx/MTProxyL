@@ -71,6 +71,28 @@ cmp "$t/old" "$MTDD_MGR_BIN"
 cmp "$t/old" "$MTDD_MGR_DIR/prev/mtdd.prev"
 unset -f install
 [ -z "$(find "$MTDD_MGR_DIR" -maxdepth 1 -name '.compat.*' -print -quit)" ]
+# Сборки dev без номера проверяются по схеме, а не только по выводу --version.
+write_binary "$t/dev" dev-b5e9c62 0
+write_binary "$t/unknown" nonsense 0
+_mtdd_mgr_current_binary_ok "$t/dev"
+if _mtdd_mgr_current_binary_ok "$t/unknown"; then exit 1; fi
+if _mtdd_mgr_current_binary_ok "$t/old"; then exit 1; fi
+[[ "$_MTDD_COMPAT_ERROR" == *1.0.1* ]]
+write_binary "$t/bad-dev" dev-abcdef0 9
+sed -i 's/exit 9 ;;/echo "unknown field modes" >\&2; exit 9 ;;/' "$t/bad-dev"
+if _mtdd_mgr_current_binary_ok "$t/bad-dev"; then exit 1; fi
+[[ "$_MTDD_COMPAT_ERROR" == *'unknown field modes'* ]]
+cp "$t/dev" "$MTDD_MGR_BIN"
+fetch_source="$t/current"
+mtdd_mgr_ensure_installed --current main > /dev/null
+cmp "$t/current" "$MTDD_MGR_BIN"
+cmp "$t/dev" "$MTDD_MGR_DIR/prev/mtdd.prev"
+[ "$(cat "$MTDD_CHANNEL_FILE")" = main ]
+fetch_source="$t/bad-dev"
+if mtdd_mgr_ensure_installed --current dev > "$t/error" 2>&1; then exit 1; fi
+grep -q 'unknown field modes' "$t/error"
+cmp "$t/current" "$MTDD_MGR_BIN"
+[ "$(cat "$MTDD_CHANNEL_FILE")" = main ]
 if [ -n "${MTPROXYL_TEST_MTDD_BIN:-}" ]; then
     _mtdd_mgr_current_binary_ok "$MTPROXYL_TEST_MTDD_BIN"
 fi

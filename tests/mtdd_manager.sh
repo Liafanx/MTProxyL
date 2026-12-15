@@ -374,6 +374,7 @@ run_proxy_container() {
 _fetch_fail=false
 mtdd_mgr_ensure_installed() {
     [ "${1:-}" = --current ] || fail 'переход без проверки совместимости mtdd'
+    echo "${2:-}" > "$t/channel"
     echo "fetch:$ENGINE_KIND" >> "$t/switch.log"
     [ "$_fetch_fail" != true ]
 }
@@ -395,9 +396,20 @@ WEB_ENABLED=false; PROXY_PROTOCOL=false
 sed -i 's/4000:0/16384:0/' "$SECRETS_FILE"
 grep -q "рекламный тег" <<< "$(AD_TAG="" mtdd_mgr_switch_blockers)" && fail "переход без ad-tag отклоняется"
 _fetch_fail=true
+for channel in main dev 1.0.3 v1.0.2; do
+    engine_switch_kind mtdd --mtdd-channel "$channel" --yes > "$t/out" 2>&1 && fail 'переход при недоступном канале'
+    [ "$(cat "$t/channel")" = "${channel#v}" ] && [ "$ENGINE_KIND" = telemt ] || fail "канал $channel"
+done
+: > "$t/switch.log"
+for args in 'mtdd --mtdd-channel beta' 'telemt --mtdd-channel dev' 'mtdd --mtdd-channel' 'mtdd --plan --yes' 'mtdd --mtdd-channel dev --mtdd-channel main'; do
+    read -ra argv <<< "$args"
+    if engine_switch_kind "${argv[@]}" > "$t/out" 2>&1; then fail "приняты $args"; fi
+done
+[ ! -s "$t/switch.log" ] || fail 'неверный ввод изменил движок'
 engine_switch_kind mtdd --yes > "$t/out" 2>&1 && fail 'переход без совместимого бинарника'
 [ "$ENGINE_KIND" = telemt ] && [ "$(cat "$t/switch.log")" = fetch:mtdd ] \
     && [ ! -s "$t/saved" ] || fail 'сбой загрузки остановил движок или сохранил настройки'
+[ "$(cat "$t/channel")" = main ] || fail "канал по умолчанию"
 _fetch_fail=false; : > "$t/switch.log"
 engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "переход на mtdd: $(cat "$t/out")"
 [ "$(tr '\n' ' ' < "$t/switch.log")" = "fetch:mtdd remove:telemt autostart:mtdd run:mtdd:mgr " ] || fail "порядок перехода: $(cat "$t/switch.log")"
@@ -441,7 +453,7 @@ WEB_ENABLED=true; PROXY_MODE=combined; WEB_CARRIER=stream; WEB_CARRIERS=stream,w
 WEB_DOMAIN=web.example.org; WEB_HOSTS=""; WEB_BASE_PATH=""
 ENGINE_KIND=telemt; mtdd_mgr_ctx
 plan=$(engine_switch_kind mtdd --plan) || fail "WEB preview"
-jq -e '.from == "telemt" and .to == "mtdd" and (.blockers|length)==0 and (.changes|length)>0' <<< "$plan" >/dev/null || fail "WEB plan"
+jq -e '.from == "telemt" and .to == "mtdd" and .mtdd_channel == "main" and (.blockers|length)==0 and (.changes|length)>0' <<< "$plan" >/dev/null || fail "WEB plan"
 [ "$WEB_CARRIER" = stream ] || fail "preview изменил carrier"
 generate_telemt_config() {
     [ "$ENGINE_KIND" = mtdd ] || return 0

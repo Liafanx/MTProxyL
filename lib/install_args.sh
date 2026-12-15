@@ -61,9 +61,12 @@ _IA_SEEN=()
 
 install_args_help() {
     cat <<'EOF'
-  Установка менеджера аргументами (без вопросов)
+  Установка аргументами (без вопросов)
 
     mtproxyl install --mode manager [параметры]
+    --mode manager|reanimator  по умолчанию manager
+    --target mtdd              обязателен для reanimator
+    --help, -h                 показать эту справку
 
   Движок
     --engine binary|docker     чем держать telemt: бинарник MTProxyL-Telemt
@@ -75,10 +78,10 @@ install_args_help() {
     --engine-sha256 <хеш>      sha256 файла по ссылке (без него — без проверки)
     --service-name random|standard
                                имя службы и бинарника движка: случайное
-                               (по умолчанию) или mtproxyl-telemt
+                               (по умолчанию) или стандартное для движка
     --engine mtdd              движок mtdd вместо telemt: бинарник из релизов
                                ugDeDe/mtdd под systemd; --ad-tag по желанию
-    --mtdd-channel main|dev|X.Y.Z  сборка mtdd (по умолчанию последняя)
+    --mtdd-channel main|latest|dev|X.Y.Z  сборка mtdd (по умолчанию main)
                                У mtdd нет: --engine-url/sha256,
                                --sni-policy, --dc-restart*; скорость --user
                                от 8192 бит/с; свой тег пользователя поддержан
@@ -98,6 +101,12 @@ install_args_help() {
     --mtdd-tune ключ=значение  параметр каталога expert mtdd; можно повторять
                                числа, true/false, списки через запятую
     --mtdd-net-opt yes|no      оптимизация ядра и NAPI для mtdd (по умолчанию no)
+
+  mtdd с WEB в Manager (--engine mtdd --web yes)
+    --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, --front выбирает
+                               заглушку и ACME (по умолчанию nginx). Требует --engine mtdd --web yes
+    --mtdd-http2 yes|no        HTTP/2 на встроенном TLS mtdd
+    --mtdd-rtc off|auto|IP@IP:порт   WebRTC, до четырёх UDP-адресов через запятую
 
   Прокси
     --proxy-mode mtproto|web|combined
@@ -171,8 +180,6 @@ install_args_help() {
 
   WEB Proxy
     --web yes|no               включить WEB Proxy
-    --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, --front выбирает
-                               заглушку и ACME (по умолчанию nginx). Требует --engine mtdd --web yes
     --web-layout shared|split  один порт с FakeTLS по SNI либо свой порт
     --web-frontend nginx|haproxy|haproxy-nginx
                                встроенный nginx, внешний HAProxy либо
@@ -183,8 +190,6 @@ install_args_help() {
     --web-decoy-resolve <режим> never или startup для DNS origin (telemt 3.5.14+)
     --web-carrier https|https-lanes|websocket|websocket-lanes
     --web-carriers <список>    перебор carrier через запятую (telemt 3.5.4+ или mtdd)
-    --mtdd-http2 yes|no        HTTP/2 на встроенном TLS mtdd
-    --mtdd-rtc IP@IP:порт      WebRTC, до четырёх UDP-адресов через запятую
     --web-port N               публичный порт WEB для WEB-only и split
     --web-dns-check yes|no     сверять A-запись WEB-домена (no — CDN, балансировщик)
     --web-secret-mode plain|dd
@@ -210,16 +215,26 @@ install_args_help() {
                                задаётся только вместе с --tgbot-token
 
   Прочее
-    --force                    ставить поверх существующей установки
+    --force, --yes, -y         ставить поверх существующей установки
+
+  Другие имена аргументов
+    --ip = --host, --domain = --sni, --tag = --ad-tag, --ram = --memory
+    --limiter = --syn-limiter, --zapret2-chop = --zapret2-split
+    --shaping-mode = --shaping, --bot-admin = --tgbot-admin, --bot-token = --tgbot-token
+    --mtdd-media-download-user-mbps = --mtdd-media-user-mbps
+    --mtdd-media-download-total-mbps = --mtdd-media-total-mbps
+    --mtdd-media-download-burst-kib = --mtdd-media-burst-kib
+    --mtdd-media-download-dcs = --mtdd-media-dcs
 
   Реаниматор с mtdd (ставится официальным установщиком mtdd)
     mtproxyl install --mode reanimator --target mtdd [--ad-tag <32 hex>] [параметры]
-    --mtdd-channel main|dev|X.Y.Z  сборка mtdd (по умолчанию последняя)
-    Подходят: --port, --sni, --host, --ad-tag, --secret, --user,
+    --mtdd-channel main|latest|dev|X.Y.Z  сборка mtdd (по умолчанию main)
+    Подходят: --engine-version, --mtdd-tune, --mtdd-net-opt, --mtdd-media-*,
+    --port, --sni, --host, --ad-tag, --secret, --user,
     --mask, --cpus, --memory, --server-ips, --selfmask*, --front, фиксы
     (--zapret2, --syn-limiter, --limiter-action, --meko), шейпинг, --geoip,
     --api*, --block*, --tgbot-*, --web*.
-    У mtdd нет: --engine*, --service-name, --proxy-mode web|combined,
+    У цели mtdd нет: --engine, --engine-url, --engine-sha256, --service-name, --proxy-mode web|combined,
     --sni-policy, --dc-restart*, --api-port, --metrics-port.
     Если mtdd уже стоит, его не переставляем: заводим пользователей и фиксы.
 

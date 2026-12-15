@@ -1770,14 +1770,17 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 		var req struct {
-			Kind    string `json:"kind"`
-			Confirm bool   `json:"confirm"`
+			MtddChannel string `json:"mtdd_channel"`
+			Kind        string `json:"kind"`
+			Confirm     bool   `json:"confirm"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm || (req.Kind != "telemt" && req.Kind != "mtdd") {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Укажите движок и подтвердите смену")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm || !mtproxylctl.ValidEngineSwitch(req.Kind, req.MtddChannel) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Проверьте движок, канал mtdd и подтверждение смены")
 			return
 		}
-		if !runner.Start("engine:kind", func(ctx context.Context) (string, error) { return client.EngineKindSwitch(ctx, req.Kind) }) {
+		if !runner.Start("engine:kind", func(ctx context.Context) (string, error) {
+			return client.EngineKindSwitch(ctx, req.Kind, req.MtddChannel)
+		}) {
 			writeError(w, http.StatusConflict, "operation_busy", "Другая операция MTProxyL уже выполняется")
 			return
 		}

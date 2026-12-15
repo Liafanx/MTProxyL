@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ArrowRightLeft } from 'lucide-react';
+import { Select } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -13,6 +15,11 @@ export function EngineSwitchCard() {
   const { enabled, mode, engineKind, refresh } = useMtproxyl();
   const [plan, setPlan] = useState<SwitchPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [channel, setChannel] = useState('main');
+  const [version, setVersion] = useState('');
+  const canChoose = plan?.to === 'mtdd' && !!plan.mtdd_channel;
+  const selection = channel === 'version' ? version.trim() : channel;
+  const invalidVersion = canChoose && channel === 'version' && !/^v?\d+\.\d+\.\d+(-mtproxyl\.\d+)?$/.test(selection);
   const [previewing, setPreviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const { operation, start, dismiss, running } = useMtproxylOperation(
@@ -23,6 +30,8 @@ export function EngineSwitchCard() {
 
   const preview = async () => {
     setError(null);
+    setChannel('main');
+    setVersion('');
     setPreviewing(true);
     try {
       setPlan(await mtproxylApi.engineKindPlan(engineKind === 'mtdd' ? 'telemt' : 'mtdd'));
@@ -34,7 +43,7 @@ export function EngineSwitchCard() {
   };
 
   const confirm = async () => {
-    if (!plan || plan.blockers.length || running || submitting) return;
+    if (!plan || plan.blockers.length || invalidVersion || running || submitting) return;
     if (plan.from !== engineKind || (plan.to !== 'telemt' && plan.to !== 'mtdd')) {
       setPlan(null);
       setError('Движок изменился. Проверьте переход заново.');
@@ -43,7 +52,7 @@ export function EngineSwitchCard() {
     }
     setSubmitting(true);
     try {
-      start(await mtproxylApi.engineKindSwitch(plan.to));
+      start(await mtproxylApi.engineKindSwitch(plan.to, canChoose ? selection : undefined));
       setPlan(null);
     } catch (e) {
       setPlan(null);
@@ -74,6 +83,19 @@ export function EngineSwitchCard() {
               <p className="text-warning">Переход пока недоступен:</p>
               <ul className="list-disc pl-5 space-y-2">{plan.blockers.map((reason, i) => <li key={i}>{reason}</li>)}</ul>
             </> : <>
+              {canChoose && <div className="space-y-2">
+                <label className="block font-medium text-text-primary" htmlFor="mtdd-channel">Сборка mtdd</label>
+                <Select id="mtdd-channel" value={channel} disabled={submitting} onChange={(e) => setChannel(e.target.value)}>
+                  <option value="main">main — последняя стабильная</option>
+                  <option value="dev">dev — тестовая</option>
+                  <option value="version">Указать версию</option>
+                </Select>
+                {channel === 'version' && <>
+                  <Input aria-label="Версия mtdd" placeholder="Например, 1.0.3" value={version} disabled={submitting}
+                    onChange={(e) => setVersion(e.target.value)} />
+                  {invalidVersion && version && <p className="text-warning">Введите номер версии, например 1.0.3.</p>}
+                </>}
+              </div>}
               <p>Прокси перезапустится, активные соединения переподключатся. При ошибке MTProxyL вернёт прежний движок.</p>
               {plan.changes.length > 0 && <>
                 <p className="font-medium text-text-primary">Изменения настроек</p>
@@ -83,7 +105,7 @@ export function EngineSwitchCard() {
           </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setPlan(null)} disabled={submitting}>Отмена</Button>
-            <Button onClick={() => void confirm()} disabled={!plan || plan.blockers.length > 0 || running || submitting}>
+            <Button onClick={() => void confirm()} disabled={!plan || plan.blockers.length > 0 || invalidVersion || running || submitting}>
               {submitting ? 'Переключаем…' : 'Подтвердить переключение'}
             </Button>
           </DialogFooter>

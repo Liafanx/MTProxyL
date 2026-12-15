@@ -145,10 +145,11 @@ func (c *Client) EngineRollback(ctx context.Context, tag string) (string, error)
 
 // EngineKindPlan describes configuration changes required by an engine switch.
 type EngineKindPlan struct {
-	From     string   `json:"from"`
-	To       string   `json:"to"`
-	Blockers []string `json:"blockers"`
-	Changes  []string `json:"changes"`
+	MtddChannel string   `json:"mtdd_channel,omitempty"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Blockers    []string `json:"blockers"`
+	Changes     []string `json:"changes"`
 }
 
 func (c *Client) EngineKindPlan(ctx context.Context, kind string) (*EngineKindPlan, error) {
@@ -166,10 +167,23 @@ func (c *Client) EngineKindPlan(ctx context.Context, kind string) (*EngineKindPl
 	return &plan, nil
 }
 
-func (c *Client) EngineKindSwitch(ctx context.Context, kind string) (string, error) {
-	if kind != "mtdd" && kind != "telemt" {
-		return "", fmt.Errorf("неизвестный движок %q", kind)
+var mtddChannelRE = regexp.MustCompile(`^(main|dev|v?[0-9]+\.[0-9]+\.[0-9]+(-mtproxyl\.[0-9]+)?)$`)
+
+func ValidEngineSwitch(kind, channel string) bool {
+	if kind == "telemt" {
+		return channel == ""
 	}
-	out, err := c.run(ctx, "engine", "kind", kind, "--yes")
+	return kind == "mtdd" && (channel == "" || mtddChannelRE.MatchString(channel))
+}
+
+func (c *Client) EngineKindSwitch(ctx context.Context, kind, channel string) (string, error) {
+	if !ValidEngineSwitch(kind, channel) {
+		return "", fmt.Errorf("некорректный движок или канал mtdd")
+	}
+	args := []string{"engine", "kind", kind}
+	if channel != "" {
+		args = append(args, "--mtdd-channel", strings.TrimPrefix(channel, "v"))
+	}
+	out, err := c.run(ctx, append(args, "--yes")...)
 	return stripANSI(out), err
 }

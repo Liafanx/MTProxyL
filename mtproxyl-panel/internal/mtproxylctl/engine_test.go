@@ -65,7 +65,7 @@ func TestEngineKindPreviewAndConfirmedSwitch(t *testing.T) {
 	body := `#!/bin/sh
 case "$*" in
  'engine kind mtdd --plan') echo '{"from":"telemt","to":"mtdd","blockers":[],"changes":["carrier: websocket"]}' ;;
- 'engine kind mtdd --yes') echo changed ;;
+ 'engine kind mtdd --yes'|'engine kind mtdd --mtdd-channel main --yes'|'engine kind mtdd --mtdd-channel dev --yes'|'engine kind mtdd --mtdd-channel 1.0.3 --yes') echo changed ;;
  'web tls /etc/mtdd/cert.pem /etc/mtdd/key.pem') echo tls ;;
  'web tls off') echo frontend ;;
  *) exit 9 ;;
@@ -79,11 +79,15 @@ esac
 	if err != nil || plan.To != "mtdd" || len(plan.Changes) != 1 {
 		t.Fatalf("preview: %+v %v", plan, err)
 	}
-	if _, err := c.EngineKindSwitch(context.Background(), "mtdd"); err != nil {
-		t.Fatal(err)
+	for _, channel := range []string{"", "main", "dev", "1.0.3"} {
+		if _, err := c.EngineKindSwitch(context.Background(), "mtdd", channel); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := c.EngineKindSwitch(context.Background(), "--yes"); err == nil {
-		t.Fatal("invalid kind accepted")
+	for _, pair := range [][2]string{{"--yes", ""}, {"telemt", "main"}, {"mtdd", "--yes"}, {"mtdd", "dev --plan"}, {"mtdd", "1.2"}} {
+		if ValidEngineSwitch(pair[0], pair[1]) {
+			t.Fatalf("invalid choice accepted: %v", pair)
+		}
 	}
 	if _, err := c.WebTLS(context.Background(), "/etc/mtdd/cert.pem", "/etc/mtdd/key.pem", false); err != nil {
 		t.Fatal(err)

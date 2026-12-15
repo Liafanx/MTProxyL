@@ -480,7 +480,7 @@ mtdd_mgr_fetch() {
     MTDD_FETCH_DATE=""
     if _mtdd_fetch_channel "$_ch" "$_tmpd"; then
         if [ "$_current" = --current ] && ! _mtdd_mgr_current_binary_ok "${_tmpd}/${MTDD_ASSET}"; then
-            log_error "Сборка канала ${_ch} не поддерживает текущий конфиг MTProxyL: нужен mtdd ${MTDD_MGR_CURRENT_MIN_VERSION}+ с WEB и modes"
+            log_error "mtdd (${_ch}): $_MTDD_COMPAT_ERROR"
             rm -rf "$_tmpd"
             return 1
         fi
@@ -533,34 +533,52 @@ MTDD_MGR_CURRENT_MIN_VERSION="1.0.1"
 
 # Версия и проверка схемы: метки main/dev могут не совпадать с возможностями файла.
 _mtdd_mgr_current_binary_ok() {
-    local _bin="$1" _v _probe _rc
-    _v=$("$_bin" --version 2>/dev/null | sed -nE 's/^mtdd ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -n 1)
-    [ -n "$_v" ] && _version_ge "$_v" "$MTDD_MGR_CURRENT_MIN_VERSION" || return 1
-    _probe=$(mktemp "${MTDD_MGR_DIR}/.compat.XXXXXX") || return 1
+    local _bin="$1" _v _probe _reason _rc=0
+    _MTDD_COMPAT_ERROR=""
+    if ! _v=$("$_bin" --version 2>&1); then
+        _MTDD_COMPAT_ERROR="не удалось определить версию: ${_v:0:240}"
+        return 1
+    fi
+    if [[ "$_v" =~ ^mtdd[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)([-+[:space:]].*)?$ ]]; then
+        if ! _version_ge "${BASH_REMATCH[1]}" "$MTDD_MGR_CURRENT_MIN_VERSION"; then
+            _MTDD_COMPAT_ERROR="установлен $_v, нужен mtdd ${MTDD_MGR_CURRENT_MIN_VERSION}+ с WEB и modes"
+            return 1
+        fi
+    elif ! [[ "$_v" =~ ^mtdd[[:space:]]+dev-[0-9a-fA-F]{7,64}$ ]]; then
+        _MTDD_COMPAT_ERROR="неизвестный формат версии: ${_v:0:120}"
+        return 1
+    fi
+    _probe=$(mktemp "${MTDD_MGR_DIR}/.compat.XXXXXX") || { _MTDD_COMPAT_ERROR="не удалось создать файл проверки"; return 1; }
     jq -nc --arg users "${_probe}.users" '{tls_domain:"example.org",public_host:"127.0.0.1",proxy_host:"127.0.0.1",
         proxy_port:14443,control_host:"127.0.0.1",control_port:19090,metrics_port:0,workers:1,users_path:$users,
         api_token_env:"MTPROXYL_MTDD_COMPAT_TOKEN",modes:["ee","web"],me_ipv6:"auto",
         web:{enabled:true,listen:"127.0.0.1:18080",hosts:["web.example.org"],decoy:"127.0.0.1:18081"},
         shaping:{media_download:{user_kbps:0},media_upload:{user_kbps:0}}}' > "$_probe" \
-        || { rm -f "$_probe"; return 1; }
-    MTPROXYL_MTDD_COMPAT_TOKEN="" "$_bin" --config "$_probe" --check-config >/dev/null 2>&1
-    _rc=$?
+        || { rm -f "$_probe"; _MTDD_COMPAT_ERROR="не удалось собрать проверочный конфиг"; return 1; }
+    _reason=$(MTPROXYL_MTDD_COMPAT_TOKEN="" "$_bin" --config "$_probe" --check-config 2>&1) || _rc=$?
     rm -f "$_probe"
-    return "$_rc"
+    if [ "$_rc" != 0 ]; then
+        _MTDD_COMPAT_ERROR="$_v, проверка WEB и modes завершилась с кодом $_rc. ${_reason:0:600}"
+        return 1
+    fi
+    return 0
 }
 
 mtdd_mgr_ensure_installed() {
     mtdd_mgr_names
-    local _current="${1:-}"
+    local _current="${1:-}" _ch="${2:-}" _why
     [ "${WEB_ENABLED:-false}" != true ] || _current=--current
-    if [ -x "$MTDD_MGR_BIN" ]; then
-        [ "$_current" = --current ] || return 0
-        _mtdd_mgr_current_binary_ok "$MTDD_MGR_BIN" && return 0
-        log_info "Установленный mtdd несовместим с новым конфигом — обновление до совместимой сборки"
+    # Явный выбор при смене движка важнее прежнего файла и канала.
+    if [ -z "$_ch" ]; then
+        if [ -x "$MTDD_MGR_BIN" ]; then
+            [ "$_current" = --current ] || return 0
+            _mtdd_mgr_current_binary_ok "$MTDD_MGR_BIN" && return 0
+            log_info "$_MTDD_COMPAT_ERROR. Проверяем обновление mtdd"
+        fi
+        _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null || true)
+        case "$_ch" in main|dev) ;; *) _mtdd_valid_version "$_ch" || _ch=main ;; esac
     fi
-    local _ch; _ch=$(cat "$MTDD_CHANNEL_FILE" 2>/dev/null)
-    case "$_ch" in main|dev) ;; *) _mtdd_valid_version "$_ch" || _ch=main ;; esac
-    local _why; _why=$(mtdd_mgr_unsupported_reason)
+    _why=$(mtdd_mgr_unsupported_reason)
     [ -z "$_why" ] || { log_error "mtdd здесь не поставить: ${_why}"; return 1; }
     mtdd_mgr_fetch "$_ch" "$_current"
 }
@@ -943,23 +961,46 @@ _selfmask_refresh_after_engine_switch() {
 }
 
 engine_switch_kind() {
-    local _to="${1:-}" _yes="${2:-}"
+    local _to="${1:-}" _yes="" _channel=""
     _require_manager_mode || return 1
     if [ -z "$_to" ]; then
         echo -e "  ${DIM}Движок Manager:${NC} ${ENGINE_KIND:-telemt}"
-        echo -e "  ${DIM}Сменить: mtproxyl engine kind telemt|mtdd${NC}"
+        echo -e "  ${DIM}Сменить: mtproxyl engine kind telemt или mtproxyl engine kind mtdd [--mtdd-channel main|dev|X.Y.Z]${NC}"
         return 0
     fi
     case "$_to" in telemt|mtdd) ;; *) log_error "Движок: telemt или mtdd"; return 1 ;; esac
+    shift
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --yes|--plan)
+                [ -z "$_yes" ] || { log_error "Выберите --plan или --yes"; return 1; }
+                _yes="$1" ;;
+            --mtdd-channel)
+                if [ "$_to" != mtdd ] || [ -n "$_channel" ] || [ -z "${2:-}" ]; then
+                    log_error "--mtdd-channel применяется только при переходе на mtdd и требует значения"
+                    return 1
+                fi
+                case "$2" in
+                    main|dev) _channel="$2" ;;
+                    *) _mtdd_valid_version "$2" || { log_error "Версия mtdd: main, dev или X.Y.Z"; return 1; }
+                       _channel="${2#v}" ;;
+                esac
+                shift ;;
+            *) log_error "Неизвестный аргумент смены движка: $1"; return 1 ;;
+        esac
+        shift
+    done
     check_root
     [ "${ENGINE_KIND:-telemt}" = "$_to" ] && { log_info "Движок уже ${_to}"; return 0; }
     load_secrets
+    if declare -F load_upstreams >/dev/null; then load_upstreams || return 1; fi
     if [ "$_yes" = --plan ]; then
         local _blockers="" _changes
         _blockers=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
         _changes=$(engine_web_changes "$_to")
         jq -nc --arg from "${ENGINE_KIND:-telemt}" --arg to "$_to" --arg blockers "$_blockers" --arg changes "$_changes" \
-            '{from:$from,to:$to,blockers:($blockers|split("\n")|map(select(length>0))),changes:($changes|split("\n")|map(select(length>0)))}'
+            --arg channel "${_channel:-main}" \
+            '{from:$from,to:$to,mtdd_channel:(if $to=="mtdd" then $channel else null end),blockers:($blockers|split("\n")|map(select(length>0))),changes:($changes|split("\n")|map(select(length>0)))}'
         return
     fi
     local _b; _b=$( { [ "$_to" != mtdd ] || mtdd_mgr_switch_blockers; engine_web_switch_blockers "$_to"; } )
@@ -971,9 +1012,14 @@ engine_switch_kind() {
     local _from="${ENGINE_KIND:-telemt}"
     local _changes; _changes=$(engine_web_changes "$_to")
     [ -z "$_changes" ] || printf '%s\n' "$_changes" | sed 's/^/    • /'
+    if [ "$_to" = mtdd ] && [ -z "$_channel" ]; then
+        if [ "$_yes" = --yes ]; then _channel=main
+        else _channel=$(mtdd_pick_channel) || return 1
+        fi
+    fi
     if [ "$_yes" != "--yes" ]; then
         echo ""
-        echo -e "  ${BOLD}Смена движка: ${_from} → ${_to}${NC}"
+        echo -e "  ${BOLD}Смена движка: ${_from} → ${_to}${_channel:+ ($_channel)}${NC}"
         echo -e "  ${DIM}Ключи, ссылки, лимиты и статистика сохранятся; прокси перезапустится.${NC}"
         echo -e "  ${DIM}Не поднимется — вернётся ${_from}.${NC}"
         local _yn; read_line _yn "  ${BOLD}Продолжить? [y/N]:${NC} "
@@ -985,7 +1031,7 @@ engine_switch_kind() {
         [ "${ENGINE_SERVICE_NAMING:-}" = random ] && [ -z "${MTDD_SERVICE_NAME:-}" ] \
             && MTDD_SERVICE_NAME=$(binengine_random_name)
         _engine_kind_set mtdd
-        if ! mtdd_mgr_ensure_installed --current; then
+        if ! mtdd_mgr_ensure_installed --current "$_channel"; then
             _engine_kind_set "$_from"
             log_error "Движок не сменён: совместимую сборку mtdd подготовить не удалось"
             return 1

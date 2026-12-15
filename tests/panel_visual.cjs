@@ -161,7 +161,7 @@ async function mock(page) {
     }
     else if (url.pathname.endsWith('/mtproxyl/engine/kind/plan')) data = {
       from:state.engineKind, to:url.searchParams.get('kind'), blockers:state.engineBlockers,
-      changes:['Смена carrier на websocket'],
+      mtdd_channel:state.engineKind==='telemt'?'main':undefined, changes:['Смена carrier на websocket'],
     };
     else if (url.pathname.endsWith('/mtproxyl/engine/kind')) {
       const body=route.request().postDataJSON();
@@ -605,9 +605,21 @@ async function checkEngineSwitch(page, state, width) {
   await dialog.getByRole('button',{name:'Отмена',exact:true}).click();
   assert.deepEqual(state.engineSwitchPosts,[], 'cancel submitted a switch');
   await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).click();
+  const channel=dialog.getByLabel('Сборка mtdd');
+  await channel.waitFor();
+  assert.equal(await channel.inputValue(), 'main');
+  await channel.selectOption('version');
+  const version=dialog.getByLabel('Версия mtdd');
+  await version.fill('bad');
+  assert(await dialog.getByRole('button',{name:'Подтвердить переключение'}).isDisabled());
+  await version.fill('1.0.3');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), 'mtdd channel overflow');
+  if(width===360) await channel.selectOption('dev');
+  if(width===768) await channel.selectOption('main');
+  const target={kind:'mtdd',mtdd_channel:width===360?'dev':width===768?'main':'1.0.3',confirm:true};
   await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
   await card.getByRole('button',{name:'Сменить на telemt',exact:true}).waitFor();
-  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true}]);
+  assert.deepEqual(state.engineSwitchPosts,[target]);
   state.engineBlockers=['Включён режим супер эксперта'];
   await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
   await dialog.getByText(state.engineBlockers[0],{exact:true}).waitFor();
@@ -618,7 +630,7 @@ async function checkEngineSwitch(page, state, width) {
   await card.getByRole('button',{name:'Сменить на telemt',exact:true}).click();
   await dialog.getByRole('button',{name:'Подтвердить переключение',exact:true}).click();
   await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
-  assert.deepEqual(state.engineSwitchPosts,[{kind:'mtdd',confirm:true},{kind:'telemt',confirm:true}]);
+  assert.deepEqual(state.engineSwitchPosts,[target,{kind:'telemt',confirm:true}]);
   state.engineVersionsUnavailable=true;
   await page.reload();
   await card.getByRole('button',{name:'Сменить на mtdd',exact:true}).waitFor();
