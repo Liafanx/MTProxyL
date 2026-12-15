@@ -1,10 +1,8 @@
 #!/bin/bash
 # MTProxyL — сброс накопленной статистики.
 #
-# Показанное число — это база на диске плюс дельта от последнего снимка
-# метрик. Поэтому сброс всегда идёт в два шага: сначала слить дельту (чтобы
-# снимок стал текущим), потом обнулить базу. Обратный порядок вернул бы
-# накопленное первым же опросом.
+# Перед сбросом фиксируем текущие счётчики. Следующий опрос
+# прибавит только трафик после сброса.
 
 _stats_dir() { echo "${INSTALL_DIR}/relay_stats"; }
 
@@ -59,29 +57,19 @@ _stats_label_known() {
     [ -n "${_STATS_KNOWN[$1]+x}" ]
 }
 
-# Снимок сессии должен указывать на «сейчас», иначе следующий опрос вернёт
-# обнулённое обратно.
-_stats_sync_snapshot() {
-    if [ "${MTPROXYL_MODE:-manager}" = "reanimator" ]; then
+# scope: all | user | orphans
+stats_reset_traffic() {
+    if [ "${MTPROXYL_MODE:-manager}" = reanimator ]; then
+        mkdir -p "$(_stats_dir)" || return 1
         flush_target_traffic_to_disk 2>/dev/null || true
-        return 0
-    fi
-    if _fetch_metrics >/dev/null 2>&1; then
-        flush_traffic_to_disk 2>/dev/null || true
+        _stats_reset_traffic "$@"
     else
-        # Движок молчит: снимок всё равно протух, а после запуска метрики
-        # пойдут с нуля — обнуляем его вместе с базой.
-        : > "${INSTALL_DIR}/relay_stats/session_snapshot" 2>/dev/null || true
-        : > "${INSTALL_DIR}/relay_stats/user_session_snapshot" 2>/dev/null || true
+        _traffic_locked _stats_reset_traffic "$@"
     fi
 }
 
-# scope: all | user | orphans
-stats_reset_traffic() {
+_stats_reset_traffic() {
     local _scope="${1:-all}" _label="${2:-}"
-    mkdir -p "$(_stats_dir)" 2>/dev/null
-    _stats_sync_snapshot
-
     local _removed=0
     if [ "${MTPROXYL_MODE:-manager}" = "reanimator" ]; then
         declare -A _TDB_IN=() _TDB_OUT=() _TDB_TOTAL=()
@@ -99,9 +87,10 @@ stats_reset_traffic() {
         done
         _save_target_db
     else
+        _traffic_manager_snapshot true || return 1
         declare -A _DB_USER_IN=() _DB_USER_OUT=()
         local _DB_TOTAL_IN=0 _DB_TOTAL_OUT=0
-        _load_traffic_db
+        _load_traffic_db || return 1
         local _u _sub_in=0 _sub_out=0
         for _u in "${!_DB_USER_IN[@]}"; do
             case "$_scope" in
@@ -122,7 +111,7 @@ stats_reset_traffic() {
             _DB_TOTAL_IN=$(( _DB_TOTAL_IN > _sub_in ? _DB_TOTAL_IN - _sub_in : 0 ))
             _DB_TOTAL_OUT=$(( _DB_TOTAL_OUT > _sub_out ? _DB_TOTAL_OUT - _sub_out : 0 ))
         fi
-        _save_traffic_db
+        _save_traffic_db || return 1
     fi
     echo "$_removed"
 }
@@ -232,12 +221,12 @@ handle_stats_command() {
             case "$_what" in
                 all)
                     local _t _i
-                    _t=$(stats_reset_traffic all)
+                    _t=$(stats_reset_traffic all) || { log_error "Не удалось сбросить трафик"; return 1; }
                     _i=$(stats_reset_ips all)
                     log_success "Статистика сброшена: трафик ${_t} пользователей, история IP ${_i} записей"
                     ;;
                 traffic)
-                    local _t; _t=$(stats_reset_traffic all)
+                    local _t; _t=$(stats_reset_traffic all) || { log_error "Не удалось сбросить трафик"; return 1; }
                     log_success "Трафик сброшен: ${_t} пользователей" ;;
                 ips)
                     local _i; _i=$(stats_reset_ips all)
@@ -248,14 +237,14 @@ handle_stats_command() {
                         log_error "Список пользователей цели не прочитан — удалённых не отличить, ничего не убрано"
                         return 1
                     }
-                    _t=$(stats_reset_traffic orphans)
+                    _t=$(stats_reset_traffic orphans) || { log_error "Не удалось сбросить трафик"; return 1; }
                     _i=$(stats_reset_ips orphans)
                     log_success "Данные удалённых пользователей убраны: трафик ${_t}, история IP ${_i}" ;;
                 user)
                     local _label="${3:-}"
                     [ -n "$_label" ] || { log_error "Использование: mtproxyl stats reset user <метка>"; return 1; }
                     local _t _i
-                    _t=$(stats_reset_traffic user "$_label")
+                    _t=$(stats_reset_traffic user "$_label") || { log_error "Не удалось сбросить трафик"; return 1; }
                     _i=$(stats_reset_ips user "$_label")
                     log_success "Статистика ${_label} сброшена: трафик ${_t}, история IP ${_i}" ;;
                 *)

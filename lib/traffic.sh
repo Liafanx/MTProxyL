@@ -33,13 +33,13 @@ _fetch_metrics() {
     if engine_is_mtdd; then
         mtdd_mgr_active || return 1
         local _mj
-        _mj=$(_mtdd_py users-telemt --no-links --no-ips 2>/dev/null) || return 1
+        _mj=$(_mtdd_py users-telemt --no-links --no-ips --traffic 2>/dev/null) || return 1
         _MTDD_USERS_FAST_CACHE="$_mj"
         _MTDD_USERS_FAST_CACHE_AGE=$now
         _METRICS_CACHE=$(jq -r '
             .data[]? | (.username | gsub("[\\\"]"; "")) as $u
-            | "telemt_user_octets_from_client{user=\"\($u)\"} \(.octets_from_client // 0)",
-              "telemt_user_octets_to_client{user=\"\($u)\"} \(.octets_to_client // 0)",
+            | (select(.octets_from_client != null) | "telemt_user_octets_from_client{user=\"\($u)\"} \(.octets_from_client)"),
+              (select(.octets_to_client != null) | "telemt_user_octets_to_client{user=\"\($u)\"} \(.octets_to_client)"),
               "telemt_user_connections_current{user=\"\($u)\"} \(.current_connections // 0)"
         ' <<< "$_mj" 2>/dev/null | _normalize_metrics)
         _METRICS_CACHE_AGE=$now
@@ -109,121 +109,126 @@ _load_traffic_db() {
     done < "$_db"
 }
 
-# Сохранить трафик в базу
-_save_traffic_db() {
-    local _db="$_TRAFFIC_DB"
-    local _stats_dir="${INSTALL_DIR}/relay_stats"
-    mkdir -p "$_stats_dir" 2>/dev/null
-    local _tmp="${_db}.tmp.$$"
+# Панель, бот, таймер и ручной сброс должны читать и менять один и тот же снимок.
+_traffic_locked() {
+    local _dir="${INSTALL_DIR}/relay_stats"
+    mkdir -p "$_dir" || return 1
     {
-        echo "TOTAL|${_DB_TOTAL_IN:-0}|${_DB_TOTAL_OUT:-0}"
-        local _u
-        for _u in "${!_DB_USER_IN[@]}"; do
-            echo "USER|${_u}|${_DB_USER_IN[$_u]:-0}|${_DB_USER_OUT[$_u]:-0}"
-        done
-    } > "$_tmp" 2>/dev/null
-    mv "$_tmp" "$_db" 2>/dev/null
-    chmod 600 "$_db" 2>/dev/null
+        flock -w 15 9 || return 1
+        _traffic_finish_snapshot "$_dir" || return 1
+        "$@"
+    } 9>>"$_dir/.traffic.lock"
 }
 
-# Снимок текущих метрик Prometheus → сохранение дельты в базу
+# После прерванной записи завершаем перенос до расчёта следующей дельты.
+_traffic_finish_snapshot() {
+    local _path="$1/.traffic.pending" _name
+    [ -d "$_path" ] || return 0
+    for _name in user_session_snapshot session_snapshot traffic_db; do
+        [ -f "$_path/$_name" ] || continue
+        mv -f "$_path/$_name" "$1/$_name" || return 1
+    done
+    rmdir "$_path"
+}
+
+_traffic_write_db() {
+    local _u
+    printf 'TOTAL|%s|%s\n' "$_DB_TOTAL_IN" "$_DB_TOTAL_OUT" || return 1
+    for _u in "${!_DB_USER_IN[@]}"; do
+        printf 'USER|%s|%s|%s\n' "$_u" "${_DB_USER_IN[$_u]}" "${_DB_USER_OUT[$_u]}" || return 1
+    done
+}
+
+_traffic_write_users() {
+    local _u
+    for _u in "${!_prev_in[@]}"; do
+        printf '%s|%s|%s\n' "$_u" "${_prev_in[$_u]}" "${_prev_out[$_u]}" || return 1
+    done
+}
+
+# Формат трёх файлов сохраняем для отката на прежнюю версию.
+_traffic_prepare_snapshot() {
+    _traffic_write_db > "$1/traffic_db" || return 1
+    [ "${2:-}" = snapshot ] || return 0
+    _traffic_write_users > "$1/user_session_snapshot" || return 1
+    printf '%s|%s\n' "$_US_SESSION_IN" "$_US_SESSION_OUT" > "$1/session_snapshot"
+}
+
+_save_traffic_db() {
+    local _base="${INSTALL_DIR}/relay_stats" _tmp
+    _tmp=$(mktemp -d "$_base/.traffic.XXXXXXXX") || return 1
+    if (umask 077; _traffic_prepare_snapshot "$_tmp" "${1:-}") && mv -T "$_tmp" "$_base/.traffic.pending"; then
+        _traffic_finish_snapshot "$_base"
+    else
+        rm -f "$_tmp"/{traffic_db,session_snapshot,user_session_snapshot}
+        rmdir "$_tmp"
+        return 1
+    fi
+}
+
+declare -gA _US_TOT_IN=() _US_TOT_OUT=() _US_CUR_IN=() _US_CUR_OUT=() _US_CUR_CONNS=()
+
+# Вызывать под блокировкой. Итоги и строки пользователей берём из одного ответа.
+_traffic_manager_snapshot() {
+    local _running="$1" _changed=false _pi _po _table="" _u _i _o _c _di _do
+    local _users="${INSTALL_DIR}/relay_stats/user_session_snapshot"
+    local _DB_TOTAL_IN=0 _DB_TOTAL_OUT=0
+    declare -A _DB_USER_IN=() _DB_USER_OUT=() _prev_in=() _prev_out=()
+    _US_TOT_IN=(); _US_TOT_OUT=(); _US_CUR_IN=(); _US_CUR_OUT=(); _US_CUR_CONNS=()
+    _US_SESSION_IN=0; _US_SESSION_OUT=0; _US_CONNECTIONS=0
+    _load_traffic_db || return 1
+    if "$_running"; then
+        # Снимок из кэша до захвата блокировки может быть старше уже записанного.
+        local _METRICS_CACHE=""
+        # У mtdd тот же ответ нужен ниже для подсчёта уникальных IP.
+        if ! engine_is_mtdd || _fetch_metrics >/dev/null 2>&1; then
+            _table=$(_metrics_user_table manager 2>/dev/null) || _table=""
+        fi
+    fi
+    if [ -n "$_table" ] && [ -f "$_users" ]; then
+        while IFS='|' read -r _u _i _o; do
+            [ -n "$_u" ] || continue
+            [[ "$_i" =~ ^[0-9]+$ ]] || _i=0
+            [[ "$_o" =~ ^[0-9]+$ ]] || _o=0
+            _prev_in["$_u"]="$_i"; _prev_out["$_u"]="$_o"
+        done < "$_users" || return 1
+    fi
+    while IFS='|' read -r _u _i _o _c; do
+        [ -n "$_u" ] || continue
+        _US_CUR_CONNS["$_u"]="$_c"
+        _US_CONNECTIONS=$(( _US_CONNECTIONS + _c ))
+        [ -n "$_i$_o" ] || continue
+        _US_CUR_IN["$_u"]="${_i:-0}"; _US_CUR_OUT["$_u"]="${_o:-0}"
+        _US_SESSION_IN=$(( _US_SESSION_IN + ${_i:-0} ))
+        _US_SESSION_OUT=$(( _US_SESSION_OUT + ${_o:-0} ))
+
+        # Пропуск сохраняет базу отсчёта. Уменьшение счётчика начинает новую сессию.
+        _pi="${_prev_in[$_u]:-0}" _po="${_prev_out[$_u]:-0}"
+        _i="${_i:-$_pi}"; _o="${_o:-$_po}"
+        [ "$_i" != "$_pi" ] || [ "$_o" != "$_po" ] || continue
+        _changed=true
+        _prev_in["$_u"]="$_i"; _prev_out["$_u"]="$_o"
+        _di=$(( _i >= _pi ? _i - _pi : _i ))
+        _do=$(( _o >= _po ? _o - _po : _o ))
+        _DB_USER_IN["$_u"]=$(( ${_DB_USER_IN[$_u]:-0} + _di ))
+        _DB_USER_OUT["$_u"]=$(( ${_DB_USER_OUT[$_u]:-0} + _do ))
+        _DB_TOTAL_IN=$(( _DB_TOTAL_IN + _di ))
+        _DB_TOTAL_OUT=$(( _DB_TOTAL_OUT + _do ))
+    done <<< "$_table"
+
+    if "$_changed"; then
+        _save_traffic_db snapshot || return 1
+    fi
+    _US_TOTAL_IN=$_DB_TOTAL_IN; _US_TOTAL_OUT=$_DB_TOTAL_OUT
+    for _u in "${!_DB_USER_IN[@]}"; do
+        _US_TOT_IN["$_u"]="${_DB_USER_IN[$_u]}"; _US_TOT_OUT["$_u"]="${_DB_USER_OUT[$_u]}"
+    done
+}
+
 flush_traffic_to_disk() {
-    local _stats_dir="${INSTALL_DIR}/relay_stats"
-    mkdir -p "$_stats_dir" 2>/dev/null
-
-    local m
-    m=$(_fetch_metrics) || return 0
-
-    # Текущие значения из Prometheus (сессионные — сбрасываются при рестарте)
-    local _cur_in _cur_out
-    _cur_in=$(echo "$m" | awk '/^telemt_user_octets_from_client\{/{s+=$NF}END{printf "%.0f",s}')
-    _cur_out=$(echo "$m" | awk '/^telemt_user_octets_to_client\{/{s+=$NF}END{printf "%.0f",s}')
-
-    # Загружаем предыдущий снимок сессии (чтобы считать дельту)
-    local _snap_file="${_stats_dir}/session_snapshot"
-    local _prev_in=0 _prev_out=0
-    if [ -f "$_snap_file" ]; then
-        IFS='|' read -r _prev_in _prev_out < "$_snap_file" 2>/dev/null || true
-    fi
-    [[ "$_prev_in" =~ ^[0-9]+$ ]] || _prev_in=0
-    [[ "$_prev_out" =~ ^[0-9]+$ ]] || _prev_out=0
-
-    # Дельта (если текущие < предыдущих — был рестарт, дельта = текущие)
-    local _delta_in _delta_out
-    if [ "${_cur_in:-0}" -ge "$_prev_in" ] 2>/dev/null; then
-        _delta_in=$(( ${_cur_in:-0} - _prev_in ))
-    else
-        _delta_in="${_cur_in:-0}"
-    fi
-    if [ "${_cur_out:-0}" -ge "$_prev_out" ] 2>/dev/null; then
-        _delta_out=$(( ${_cur_out:-0} - _prev_out ))
-    else
-        _delta_out="${_cur_out:-0}"
-    fi
-
-    # Сохраняем текущий снимок сессии
-    echo "${_cur_in:-0}|${_cur_out:-0}" > "$_snap_file" 2>/dev/null || true
-
-    # Загружаем базу и прибавляем дельту
-    declare -A _DB_USER_IN _DB_USER_OUT
-    _DB_TOTAL_IN=0; _DB_TOTAL_OUT=0
-    _load_traffic_db
-
-    _DB_TOTAL_IN=$(( ${_DB_TOTAL_IN:-0} + _delta_in ))
-    _DB_TOTAL_OUT=$(( ${_DB_TOTAL_OUT:-0} + _delta_out ))
-
-    # Per-user дельты
-    local _parsed_users
-    _parsed_users=$(echo "$m" | awk '
-        function lbl(s, k,    p, q) {
-            p = index(s, k "=\""); if (!p) return ""
-            s = substr(s, p + length(k) + 2)
-            q = index(s, "\""); return q ? substr(s, 1, q-1) : ""
-        }
-        /^telemt_user_octets_from_client\{/ { u=lbl($0,"user"); if(u) rx[u]+=$NF }
-        /^telemt_user_octets_to_client\{/   { u=lbl($0,"user"); if(u) tx[u]+=$NF }
-        END { for (u in rx) printf "%s|%.0f|%.0f\n", u, rx[u]+0, tx[u]+0 }
-    ')
-
-    local _user_snap_file="${_stats_dir}/user_session_snapshot"
-    declare -A _prev_user_in _prev_user_out
-    if [ -f "$_user_snap_file" ]; then
-        while IFS='|' read -r _pu _pi _po; do
-            [ -z "$_pu" ] && continue
-            _prev_user_in["$_pu"]="${_pi:-0}"
-            _prev_user_out["$_pu"]="${_po:-0}"
-        done < "$_user_snap_file"
-    fi
-
-    # Сохраняем снимок пользователей
-    echo "$_parsed_users" > "$_user_snap_file" 2>/dev/null || true
-
-    while IFS='|' read -r _pu _pi _po; do
-        [ -z "$_pu" ] && continue
-        local _pui="${_prev_user_in[$_pu]:-0}" _puo="${_prev_user_out[$_pu]:-0}"
-        [[ "$_pui" =~ ^[0-9]+$ ]] || _pui=0
-        [[ "$_puo" =~ ^[0-9]+$ ]] || _puo=0
-
-        local _dui _duo
-        if [ "${_pi:-0}" -ge "$_pui" ] 2>/dev/null; then
-            _dui=$(( ${_pi:-0} - _pui ))
-        else
-            _dui="${_pi:-0}"
-        fi
-        if [ "${_po:-0}" -ge "$_puo" ] 2>/dev/null; then
-            _duo=$(( ${_po:-0} - _puo ))
-        else
-            _duo="${_po:-0}"
-        fi
-
-        _DB_USER_IN["$_pu"]=$(( ${_DB_USER_IN[$_pu]:-0} + _dui ))
-        _DB_USER_OUT["$_pu"]=$(( ${_DB_USER_OUT[$_pu]:-0} + _duo ))
-    done <<< "$_parsed_users"
-
-    _save_traffic_db
+    _traffic_locked _traffic_manager_snapshot true
 }
 
-# Получить накопленный трафик (база + текущая сессия)
 # ── История IP пользователей ────────────────────────────────────
 # API движка отдаёт только «сейчас» и «недавно» и пустеет при рестарте,
 # поэтому здесь накопительная база с отметками появления.
@@ -306,6 +311,8 @@ ip_history_snapshot() {
         _cfg="${DETECTED_CONFIG_PATH}"
         _db="${_TARGET_USER_IPS_DB}"
     else
+        # Таймер сохраняет трафик и без открытой панели.
+        flush_traffic_to_disk 2>/dev/null || true
         _cfg="$(_engine_config_path 2>/dev/null)"
         _db="${_USER_IPS_DB}"
     fi
@@ -389,136 +396,21 @@ _user_ip_history() {
     done < "$_db_file"
 }
 
-get_persistent_stats() {
-    declare -A _DB_USER_IN _DB_USER_OUT
-    _DB_TOTAL_IN=0; _DB_TOTAL_OUT=0
-    _load_traffic_db
-
-    local _cur_in=0 _cur_out=0 _cur_conns=0
-    if is_proxy_running 2>/dev/null; then
-        read -r _cur_in _cur_out _cur_conns <<< "$(get_proxy_stats)"
-    fi
-
-    local _snap_file="${INSTALL_DIR}/relay_stats/session_snapshot"
-    local _snap_in=0 _snap_out=0
-    if [ -f "$_snap_file" ]; then
-        IFS='|' read -r _snap_in _snap_out < "$_snap_file" 2>/dev/null || true
-    fi
-    [[ "$_snap_in" =~ ^[0-9]+$ ]] || _snap_in=0
-    [[ "$_snap_out" =~ ^[0-9]+$ ]] || _snap_out=0
-
-    # unsaved delta = текущие метрики - последний снимок (если не было рестарта)
-    local _unsaved_in=0 _unsaved_out=0
-    if [ "${_cur_in:-0}" -ge "$_snap_in" ] 2>/dev/null; then
-        _unsaved_in=$(( ${_cur_in:-0} - _snap_in ))
-    else
-        _unsaved_in="${_cur_in:-0}"
-    fi
-    if [ "${_cur_out:-0}" -ge "$_snap_out" ] 2>/dev/null; then
-        _unsaved_out=$(( ${_cur_out:-0} - _snap_out ))
-    else
-        _unsaved_out="${_cur_out:-0}"
-    fi
-
-    local _total_in=$(( ${_DB_TOTAL_IN:-0} + _unsaved_in ))
-    local _total_out=$(( ${_DB_TOTAL_OUT:-0} + _unsaved_out ))
-
-    echo "${_total_in} ${_total_out} ${_cur_conns:-0}"
+_user_stats_bulk() {
+    local _running=false
+    is_proxy_running 2>/dev/null && _running=true
+    _traffic_locked _traffic_manager_snapshot "$_running"
 }
 
-# Статистика всех пользователей за один проход: база + несохранённая дельта
-# метрик. Списки звали get_persistent_user_stats на каждого — docker inspect
-# и curl метрик на пользователя, на 300 пользователях больше минуты.
-# Заполняет _US_TOT_IN/_US_TOT_OUT (накоплено) и _US_CUR_IN/_US_CUR_OUT/
-# _US_CUR_CONNS (текущая сессия).
-declare -gA _US_TOT_IN=() _US_TOT_OUT=() _US_CUR_IN=() _US_CUR_OUT=() _US_CUR_CONNS=()
-_user_stats_bulk() {
-    _US_TOT_IN=(); _US_TOT_OUT=(); _US_CUR_IN=(); _US_CUR_OUT=(); _US_CUR_CONNS=()
-    declare -A _DB_USER_IN=() _DB_USER_OUT=()
-    local _DB_TOTAL_IN=0 _DB_TOTAL_OUT=0
-    _load_traffic_db
-
-    local _m _pu _pi _po _pc
-    if is_proxy_running 2>/dev/null && _fetch_metrics >/dev/null; then
-        _m="$_METRICS_CACHE"
-        while IFS='|' read -r _pu _pi _po _pc; do
-            [ -n "$_pu" ] || continue
-            _US_CUR_IN["$_pu"]="$_pi"; _US_CUR_OUT["$_pu"]="$_po"; _US_CUR_CONNS["$_pu"]="$_pc"
-        done < <(printf '%s\n' "$_m" | awk '
-            function lbl(s, k,    p, q) {
-                p = index(s, k "=\""); if (!p) return ""
-                s = substr(s, p + length(k) + 2)
-                q = index(s, "\""); return q ? substr(s, 1, q-1) : ""
-            }
-            /^telemt_user_octets_from_client\{/  { u=lbl($0,"user"); if(u) { rx[u]+=$NF; seen[u]=1 } }
-            /^telemt_user_octets_to_client\{/    { u=lbl($0,"user"); if(u) { tx[u]+=$NF; seen[u]=1 } }
-            /^telemt_user_connections_current\{/ { u=lbl($0,"user"); if(u) { cc[u]+=$NF; seen[u]=1 } }
-            END { for (u in seen) printf "%s|%.0f|%.0f|%.0f\n", u, rx[u]+0, tx[u]+0, cc[u]+0 }
-        ')
-    fi
-
-    declare -A _snap_in=() _snap_out=()
-    local _user_snap_file="${INSTALL_DIR}/relay_stats/user_session_snapshot"
-    if [ -f "$_user_snap_file" ]; then
-        while IFS='|' read -r _pu _pi _po; do
-            [ -n "$_pu" ] || continue
-            [[ "$_pi" =~ ^[0-9]+$ ]] || _pi=0
-            [[ "$_po" =~ ^[0-9]+$ ]] || _po=0
-            _snap_in["$_pu"]="$_pi"; _snap_out["$_pu"]="$_po"
-        done < "$_user_snap_file"
-    fi
-
-    local _u _ci _co _si _so
-    declare -A _all=()
-    for _u in "${!_DB_USER_IN[@]}" "${!_US_CUR_IN[@]}"; do _all["$_u"]=1; done
-    for _u in "${!_all[@]}"; do
-        _ci="${_US_CUR_IN[$_u]:-0}"; _co="${_US_CUR_OUT[$_u]:-0}"
-        _si="${_snap_in[$_u]:-0}"; _so="${_snap_out[$_u]:-0}"
-        # Дельта после перезапуска движка — сами текущие счётчики.
-        [ "$_ci" -ge "$_si" ] && _ci=$(( _ci - _si ))
-        [ "$_co" -ge "$_so" ] && _co=$(( _co - _so ))
-        _US_TOT_IN["$_u"]=$(( ${_DB_USER_IN[$_u]:-0} + _ci ))
-        _US_TOT_OUT["$_u"]=$(( ${_DB_USER_OUT[$_u]:-0} + _co ))
-    done
+get_persistent_stats() {
+    _user_stats_bulk || return 1
+    echo "$_US_TOTAL_IN $_US_TOTAL_OUT $_US_CONNECTIONS"
 }
 
 get_persistent_user_stats() {
     local user="$1"
-    declare -A _DB_USER_IN _DB_USER_OUT
-    _DB_TOTAL_IN=0; _DB_TOTAL_OUT=0
-    _load_traffic_db
-
-    local _cur_in=0 _cur_out=0 _cur_conns=0
-    if is_proxy_running 2>/dev/null; then
-        read -r _cur_in _cur_out _cur_conns <<< "$(get_user_stats "$user")"
-    fi
-
-    local _user_snap_file="${INSTALL_DIR}/relay_stats/user_session_snapshot"
-    local _snap_in=0 _snap_out=0
-    if [ -f "$_user_snap_file" ]; then
-        while IFS='|' read -r _pu _pi _po; do
-            [ "$_pu" = "$user" ] && { _snap_in="${_pi:-0}"; _snap_out="${_po:-0}"; break; }
-        done < "$_user_snap_file"
-    fi
-    [[ "$_snap_in" =~ ^[0-9]+$ ]] || _snap_in=0
-    [[ "$_snap_out" =~ ^[0-9]+$ ]] || _snap_out=0
-
-    local _unsaved_in=0 _unsaved_out=0
-    if [ "${_cur_in:-0}" -ge "$_snap_in" ] 2>/dev/null; then
-        _unsaved_in=$(( ${_cur_in:-0} - _snap_in ))
-    else
-        _unsaved_in="${_cur_in:-0}"
-    fi
-    if [ "${_cur_out:-0}" -ge "$_snap_out" ] 2>/dev/null; then
-        _unsaved_out=$(( ${_cur_out:-0} - _snap_out ))
-    else
-        _unsaved_out="${_cur_out:-0}"
-    fi
-
-    local _total_in=$(( ${_DB_USER_IN[$user]:-0} + _unsaved_in ))
-    local _total_out=$(( ${_DB_USER_OUT[$user]:-0} + _unsaved_out ))
-
-    echo "${_total_in} ${_total_out} ${_cur_conns:-0}"
+    _user_stats_bulk || return 1
+    echo "${_US_TOT_IN[$user]:-0} ${_US_TOT_OUT[$user]:-0} ${_US_CUR_CONNS[$user]:-0}"
 }
 
 # Reanimator: собственных счётчиков у нас нет — данные берём из API цели
@@ -595,15 +487,9 @@ show_traffic() {
     echo ""
     draw_header "ТРАФИК"
 
-    # Сохраняем текущую дельту в базу
-    flush_traffic_to_disk 2>/dev/null || true
-
-    local t_in t_out conns
-    read -r t_in t_out conns <<< "$(get_persistent_stats)"
-
-    local s_in s_out s_conns
-    read -r s_in s_out s_conns <<< "$(get_proxy_stats)"
-
+    _user_stats_bulk || return 1
+    local t_in=$_US_TOTAL_IN t_out=$_US_TOTAL_OUT conns=$_US_CONNECTIONS
+    local s_in=$_US_SESSION_IN s_out=$_US_SESSION_OUT
     echo ""
     echo -e "  ${BOLD}Всего (с учётом перезагрузок):${NC}"
     echo -e "    ${SYM_DOWN} $(format_bytes "$t_in")  ${SYM_UP} $(format_bytes "$t_out")"
@@ -625,7 +511,6 @@ show_traffic() {
             [ "${SECRETS_ENABLED[$i]}" = "true" ] && _labels+=("${SECRETS_LABELS[$i]}")
         done
     fi
-    _user_stats_bulk
     local _fi _rows=""
     for label in "${_labels[@]}"; do
         _fmt_bytes_v "${_US_TOT_IN[$label]:-0}"; _fi="$_FB_OUT"
@@ -636,16 +521,13 @@ show_traffic() {
 
     # Удалённые пользователи из списка выпадают, а их трафик остаётся в итоге:
     # без этой строки сумма по пользователям не сходится с «всего».
-    declare -A _DB_USER_IN=() _DB_USER_OUT=()
-    _DB_TOTAL_IN=0; _DB_TOTAL_OUT=0
-    _load_traffic_db
     local _gone_in=0 _gone_out=0 _du
-    for _du in "${!_DB_USER_IN[@]}"; do
+    for _du in "${!_US_TOT_IN[@]}"; do
         local _live="false" _l
         for _l in "${_labels[@]}"; do [ "$_l" = "$_du" ] && { _live="true"; break; }; done
         [ "$_live" = "true" ] && continue
-        _gone_in=$(( _gone_in + ${_DB_USER_IN[$_du]:-0} ))
-        _gone_out=$(( _gone_out + ${_DB_USER_OUT[$_du]:-0} ))
+        _gone_in=$(( _gone_in + ${_US_TOT_IN[$_du]:-0} ))
+        _gone_out=$(( _gone_out + ${_US_TOT_OUT[$_du]:-0} ))
     done
     if [ "$_gone_in" -gt 0 ] || [ "$_gone_out" -gt 0 ]; then
         echo -e "  ${DIM}${SYM_CROSS} удалённые пользователи: ${SYM_DOWN} $(format_bytes "$_gone_in")  ${SYM_UP} $(format_bytes "$_gone_out")${NC}"
@@ -833,24 +715,32 @@ get_persistent_target_user_stats() {
 _metrics_user_table() {
     local m
     m=$(_fetch_metrics 2>/dev/null) || return 1
-    printf '%s\n' "$m" | awk '
+    printf '%s\n' "$m" | awk -v mode="${1:-target}" '
         function lbl(s, k,    p, q) {
             p = index(s, k "=\""); if (!p) return ""
             s = substr(s, p + length(k) + 2)
             q = index(s, "\""); return q ? substr(s, 1, q-1) : ""
         }
-        /^telemt_user_octets_from_client\{/ { u=lbl($0,"user"); if(u){rx[u]+=$NF; seen[u]=1} }
-        /^telemt_user_octets_to_client\{/   { u=lbl($0,"user"); if(u){tx[u]+=$NF; seen[u]=1} }
-        /^telemt_user_connections_current\{/{ u=lbl($0,"user"); if(u){cn[u]+=$NF; seen[u]=1} }
-        END { for (u in seen) printf "%s|%.0f|%.0f|%.0f\n", u, rx[u]+0, tx[u]+0, cn[u]+0 }
+        $NF !~ /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/ { next }
+        /^telemt_user_octets_from_client\{/ { u=lbl($0,"user"); if(u!=""){rx[u]+=$NF; seen[u]=1} }
+        /^telemt_user_octets_to_client\{/   { u=lbl($0,"user"); if(u!=""){tx[u]+=$NF; seen[u]=1} }
+        /^telemt_user_connections_current\{/{ u=lbl($0,"user"); if(u!=""){cn[u]+=$NF; seen[u]=1} }
+        END {
+            for (u in seen) {
+                i = (mode=="manager" && !(u in rx)) ? "" : sprintf("%.0f",rx[u]+0)
+                o = (mode=="manager" && !(u in tx)) ? "" : sprintf("%.0f",tx[u]+0)
+                printf "%s|%s|%s|%.0f\n", u, i, o, cn[u]+0
+            }
+        }
     '
 }
 
 _traffic_json_manager() {
-    local t_in t_out conns s_in s_out s_conns
-    is_proxy_running 2>/dev/null && _fetch_metrics >/dev/null 2>&1
-    read -r t_in t_out conns <<< "$(get_persistent_stats)"
-    read -r s_in s_out s_conns <<< "$(get_proxy_stats)"
+    local _running=false
+    is_proxy_running 2>/dev/null && _running=true
+    _traffic_locked _traffic_manager_snapshot "$_running" || return 1
+    local t_in=$_US_TOTAL_IN t_out=$_US_TOTAL_OUT conns=$_US_CONNECTIONS
+    local s_in=$_US_SESSION_IN s_out=$_US_SESSION_OUT
 
     # Список пользователей — тот же, что показывает экран трафика: в режиме
     # супер эксперта он живёт в конфиге пользователя, иначе в наших секретах.
@@ -867,24 +757,6 @@ _traffic_json_manager() {
         done
     fi
 
-    # Всё общее — один раз на весь список: раньше на каждого пользователя шли
-    # docker inspect, запрос метрик и по три awk.
-    declare -A _DB_USER_IN=() _DB_USER_OUT=()
-    _DB_TOTAL_IN=0; _DB_TOTAL_OUT=0
-    _load_traffic_db
-
-    local _running=false
-    is_proxy_running 2>/dev/null && _running=true
-
-    declare -A _CUR_IN=() _CUR_OUT=() _CUR_CONNS=()
-    if $_running; then
-        local _mu _mi _mo _mc
-        while IFS='|' read -r _mu _mi _mo _mc; do
-            [ -n "$_mu" ] || continue
-            _CUR_IN["$_mu"]="${_mi:-0}"; _CUR_OUT["$_mu"]="${_mo:-0}"; _CUR_CONNS["$_mu"]="${_mc:-0}"
-        done < <(_metrics_user_table 2>/dev/null)
-    fi
-
     # Уникальные IP знает только API движка — в Prometheus такой метрики нет.
     declare -A _IPS=()
     if $_running; then
@@ -892,16 +764,6 @@ _traffic_json_manager() {
         while IFS='|' read -r _au _aen _ac _aips _aoct; do
             [ -n "$_au" ] && _IPS["$_au"]="${_aips:-0}"
         done < <(_engine_user_stats 2>/dev/null)
-    fi
-
-    declare -A _SNAP_IN=() _SNAP_OUT=()
-    local _user_snap_file="${INSTALL_DIR}/relay_stats/user_session_snapshot"
-    if [ -f "$_user_snap_file" ]; then
-        local _pu _pi _po
-        while IFS='|' read -r _pu _pi _po; do
-            [ -n "$_pu" ] || continue
-            _SNAP_IN["$_pu"]="${_pi:-0}"; _SNAP_OUT["$_pu"]="${_po:-0}"
-        done < "$_user_snap_file"
     fi
 
     # Метка → включён ли: поиск по массиву на каждого давал квадрат.
@@ -916,28 +778,13 @@ _traffic_json_manager() {
     fi
 
     local _rows="" _first=1 _tot_ips=0
-    local _si _so _ui _uo _unsaved_in _unsaved_out _en _label_esc _row
+    local _ui _uo _en _label_esc _row
     declare -A _KNOWN=()
     for label in "${_labels[@]}"; do
         _KNOWN["$label"]=1
 
-        _si="${_SNAP_IN[$label]:-0}"; [[ "$_si" =~ ^[0-9]+$ ]] || _si=0
-        _so="${_SNAP_OUT[$label]:-0}"; [[ "$_so" =~ ^[0-9]+$ ]] || _so=0
-        local _ci="${_CUR_IN[$label]:-0}" _co="${_CUR_OUT[$label]:-0}"
-
-        if [ "${_ci:-0}" -ge "$_si" ] 2>/dev/null; then
-            _unsaved_in=$(( ${_ci:-0} - _si ))
-        else
-            _unsaved_in="${_ci:-0}"
-        fi
-        if [ "${_co:-0}" -ge "$_so" ] 2>/dev/null; then
-            _unsaved_out=$(( ${_co:-0} - _so ))
-        else
-            _unsaved_out="${_co:-0}"
-        fi
-
-        _ui=$(( ${_DB_USER_IN[$label]:-0} + _unsaved_in ))
-        _uo=$(( ${_DB_USER_OUT[$label]:-0} + _unsaved_out ))
+        local _ci="${_US_CUR_IN[$label]:-0}" _co="${_US_CUR_OUT[$label]:-0}"
+        _ui="${_US_TOT_IN[$label]:-0}"; _uo="${_US_TOT_OUT[$label]:-0}"
 
         if $_se_active; then
             _en="true"
@@ -952,7 +799,7 @@ _traffic_json_manager() {
         _first=0
         printf -v _row '{"user":"%s","in":%s,"out":%s,"total":%s,"session_in":%s,"session_out":%s,"connections":%s,"unique_ips":%s,"enabled":%s,"deleted":false}' \
             "$_label_esc" "$_ui" "$_uo" "$(( _ui + _uo ))" \
-            "${_ci:-0}" "${_co:-0}" "${_CUR_CONNS[$label]:-0}" "${_IPS[$label]:-0}" "$_en"
+            "${_ci:-0}" "${_co:-0}" "${_US_CUR_CONNS[$label]:-0}" "${_IPS[$label]:-0}" "$_en"
         _rows+="$_row"
         _tot_ips=$(( _tot_ips + ${_IPS[$label]:-0} ))
     done
@@ -960,10 +807,10 @@ _traffic_json_manager() {
     # Трафик удалённых пользователей учтён в TOTAL: собираем остаток отдельной
     # помеченной строкой, иначе сумма не сходится с «всего».
     local _di=0 _do=0 _u
-    for _u in "${!_DB_USER_IN[@]}"; do
+    for _u in "${!_US_TOT_IN[@]}"; do
         [ -n "${_KNOWN[$_u]:-}" ] && continue
-        _di=$(( _di + ${_DB_USER_IN[$_u]:-0} ))
-        _do=$(( _do + ${_DB_USER_OUT[$_u]:-0} ))
+        _di=$(( _di + ${_US_TOT_IN[$_u]:-0} ))
+        _do=$(( _do + ${_US_TOT_OUT[$_u]:-0} ))
     done
     if [ "$_di" -gt 0 ] || [ "$_do" -gt 0 ]; then
         [ $_first -eq 1 ] || _rows+=","
@@ -1089,9 +936,6 @@ _traffic_json_reanimator() {
 }
 
 traffic_list_json() {
-    # Снимок в базу здесь намеренно не пишем: get_persistent_* и так
-    # прибавляют несохранённую дельту к накопленному, а панель опрашивает
-    # раздел часто — каждый опрос превращался бы в запись на диск.
     if [ "${MTPROXYL_MODE:-manager}" = "reanimator" ]; then
         _traffic_json_reanimator
     else
@@ -1178,7 +1022,6 @@ show_status() {
         status_str=$(draw_status running)
         local up_secs; up_secs=$(get_proxy_uptime)
         uptime_str=$(format_duration "$up_secs")
-        flush_traffic_to_disk 2>/dev/null || true
         read -r traffic_in traffic_out connections <<< "$(get_persistent_stats)"
     else
         status_str=$(draw_status stopped)

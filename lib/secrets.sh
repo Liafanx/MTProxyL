@@ -813,7 +813,7 @@ secret_list_json() {
     # Статистика — одним проходом (_user_stats_bulk), JSON — одним awk:
     # цикл bash с экранированием каждого поля и каждого IP стоил ~1 с на
     # 300 пользователей.
-    _user_stats_bulk
+    _user_stats_bulk || return 1
     # Лимит устройств — у mtdd Manager (devices.conf), иначе 0.
     declare -F mtdd_devices_load >/dev/null && mtdd_devices_load
     local _i _l _rows=""
@@ -872,7 +872,7 @@ secret_list() {
 
     # Строки собираем без подшеллов: статистика всех пользователей — одним
     # проходом, форматирование — в переменные.
-    _user_stats_bulk
+    _user_stats_bulk || return 1
     declare -F mtdd_devices_load >/dev/null && mtdd_devices_load
     local i label status_plain status_color created_fmt u_in u_out _num _lbl _fin _fout _out=""
     for i in "${!SECRETS_LABELS[@]}"; do
@@ -1020,7 +1020,7 @@ secret_rename() {
     fi
     shaping_rename_profile "$old" "$new" 2>/dev/null || true
     declare -F mtdd_devices_rename >/dev/null && { mtdd_devices_rename "$old" "$new" || log_warn "Лимит устройств перенести не удалось"; }
-    _rename_user_stats_files "$old" "$new" \
+    _traffic_locked _rename_user_stats_files "$old" "$new" \
         "${INSTALL_DIR}/relay_stats/traffic_db" \
         "${INSTALL_DIR}/relay_stats/user_ips_db" \
         "${INSTALL_DIR}/relay_stats/user_session_snapshot" \

@@ -1067,7 +1067,7 @@ engine_switch_kind() {
     fi
     remove_own_container || true
     # Счётчики сессии у нового движка начнутся с нуля.
-    rm -f "${INSTALL_DIR}/relay_stats/session_snapshot" "${INSTALL_DIR}/relay_stats/user_session_snapshot" 2>/dev/null
+    _traffic_locked rm -f "${INSTALL_DIR}/relay_stats/session_snapshot" "${INSTALL_DIR}/relay_stats/user_session_snapshot" 2>/dev/null
     _engine_kind_set "$_to"
     save_settings
     # Автозапуск — до запуска, как при установке: снятие mtproxyl.service

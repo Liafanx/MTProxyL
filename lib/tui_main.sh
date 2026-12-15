@@ -34,12 +34,8 @@ show_main_menu() {
             local up_secs; up_secs=$(get_proxy_uptime)
             uptime_str=$(format_duration "$up_secs")
             if [ "$_reanimator" != "true" ]; then
-                # Прогреваем кэш метрик и API mtdd без сабшелла — дальше
-                # flush_traffic_to_disk, get_persistent_stats и _engine_unique_ips
-                # переиспользуют один и тот же снимок без повторных запросов.
-                _fetch_metrics >/dev/null 2>&1 || true
-                flush_traffic_to_disk 2>/dev/null || true
-                read -r t_in t_out conns <<< "$(get_persistent_stats)"
+                _user_stats_bulk || return 1
+                t_in=$_US_TOTAL_IN; t_out=$_US_TOTAL_OUT; conns=$_US_CONNECTIONS
                 # Уникальные IP считает только API движка: в метриках их нет.
                 uips=$(_engine_unique_ips 2>/dev/null) || uips="—"
             fi

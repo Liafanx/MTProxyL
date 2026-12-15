@@ -139,12 +139,9 @@ tui_traffic_menu() {
             return
         fi
 
-        flush_traffic_to_disk 2>/dev/null || true
-
-        local t_in t_out conns
-        read -r t_in t_out conns <<< "$(get_persistent_stats)"
-        local s_in s_out s_conns
-        read -r s_in s_out s_conns <<< "$(get_proxy_stats)"
+        _user_stats_bulk || return 1
+        local t_in=$_US_TOTAL_IN t_out=$_US_TOTAL_OUT
+        local s_in=$_US_SESSION_IN s_out=$_US_SESSION_OUT s_conns=$_US_CONNECTIONS
         echo ""
         echo -e "  ${BOLD}Общий трафик (с учётом перезагрузок):${NC}"
         echo -e "  ${SYM_DOWN} Скачано:    $(format_bytes "$t_in")"
@@ -185,7 +182,6 @@ tui_traffic_menu() {
             done
         fi
         local label _a _b _rows=""
-        _user_stats_bulk
         for label in "${_labels[@]}"; do
             _fmt_bytes_v "${_US_TOT_IN[$label]:-0}"; _a="$_FB_OUT"
             _fmt_bytes_v "${_US_TOT_OUT[$label]:-0}"; _b="$_FB_OUT"

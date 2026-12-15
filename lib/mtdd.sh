@@ -539,7 +539,7 @@ def cmd_probe(cfg):
     for k in ("api", "full", "version", "ready", "uptime"):
         print("%s=%s" % (k, st.get(k, "")))
 
-def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None):
+def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None, traffic=False):
     # Пользователи в форме /v1/users telemt: их разбирают _target_user_stats,
     # _target_links_ipv4, _target_user_ip_lists и панель.
     if want_ips and full is None:
@@ -563,8 +563,9 @@ def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None):
             "recent_unique_ips": seen_ips(s),
             "qualified_unique_ips": num(s.get("unique_ips_active")) or 0,
             "total_octets": c2s + s2c,
-            "octets_from_client": c2s,
-            "octets_to_client": s2c,
+            # Для накопительного учёта пропуск отличается от сброса в ноль.
+            "octets_from_client": num(s.get("payload_bytes_c2s")) if traffic else c2s,
+            "octets_to_client": num(s.get("payload_bytes_s2c")) if traffic else s2c,
             "max_tcp_conns": num(u.get("max_connections")),
             "max_unique_ips": num(u.get("max_unique_ips")),
             "data_quota_bytes": num(u.get("data_quota_bytes")),
@@ -597,8 +598,8 @@ def users_telemt_rows(cfg, want_links=True, want_ips=True, full=None):
         rows.append(row)
     return rows
 
-def cmd_users_telemt(cfg, want_links=True, want_ips=True):
-    print(json.dumps({"ok": True, "data": users_telemt_rows(cfg, want_links, want_ips)}, ensure_ascii=False))
+def cmd_users_telemt(cfg, want_links=True, want_ips=True, traffic=False):
+    print(json.dumps({"ok": True, "data": users_telemt_rows(cfg, want_links, want_ips, traffic=traffic)}, ensure_ascii=False))
 
 def cmd_users_tsv(cfg, with_links=True):
     # Строка на пользователя для bash:
@@ -888,7 +889,7 @@ def main():
         elif c == "patch-noop":
             cmd_patch_noop(cfg, a[1], a[2])
         elif c == "users-telemt":
-            cmd_users_telemt(cfg, "--no-links" not in a, "--no-ips" not in a)
+            cmd_users_telemt(cfg, "--no-links" not in a, "--no-ips" not in a, "--traffic" in a)
         elif c == "users-tsv":
             cmd_users_tsv(cfg, "--no-links" not in a)
         elif c == "active-ips":

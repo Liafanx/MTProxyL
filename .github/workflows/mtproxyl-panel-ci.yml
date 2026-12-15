@@ -7,6 +7,9 @@ on:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/traffic_manager.sh'
+      - 'lib/traffic.sh'
+      - 'lib/stats.sh'
       - 'tests/zapret2_v4*'
       - 'tests/zapret2_v6*'
       - 'tests/zapret2_instances.sh'
@@ -17,6 +20,9 @@ on:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/traffic_manager.sh'
+      - 'lib/traffic.sh'
+      - 'lib/stats.sh'
       - 'tests/zapret2_v4*'
       - 'tests/zapret2_v6*'
       - 'tests/zapret2_instances.sh'
@@ -151,6 +157,9 @@ jobs:
             bash -n "$f" || exit 1
           done
           sh -n mtproxyl-panel/install.sh
+
+      - name: Manager traffic regression
+        run: bash tests/traffic_manager.sh
 
       - name: Availability target regression
         run: bash tests/availability_target.sh
