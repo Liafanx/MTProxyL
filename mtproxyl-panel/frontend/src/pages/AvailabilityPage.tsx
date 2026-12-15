@@ -37,6 +37,7 @@ export const AVAILABILITY_KEYS = [
   'AVAILABILITY_HOST',
   'AVAILABILITY_PORT',
   'AVAILABILITY_SNI',
+  'AVAILABILITY_SOCKS',
 ];
 
 /** Поля общей формы; остальное — переключатель и «Что проверять». */
@@ -171,6 +172,10 @@ export function AvailabilityPage() {
         )}
 
         {enabled && <ParamsForm budget={quota?.budget ?? 250} autoCheck={autoCheck} onSaved={load} />}
+
+        {enabled && schedule.socks !== undefined && (
+          <GlobalpingSocksForm address={schedule.socks} onSaved={load} />
+        )}
 
         {enabled && <TokenForm hasToken={quota?.has_token ?? false} onSaved={load} />}
 
@@ -465,6 +470,67 @@ function ParamsForm({
           <ErrorAlert message={error} />
         </div>
       )}
+    </CollapsibleSection>
+  );
+}
+
+function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: () => void }) {
+  const [value, setValue] = useState(address);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setValue(address), [address]);
+
+  const next = value.trim();
+  const match = /^(?:127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})$/.exec(next);
+  const valid = match !== null && Number(match[1]) <= 65535;
+  const save = async (endpoint: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await mtproxylSettingsApi.set('AVAILABILITY_SOCKS', endpoint);
+      setValue(endpoint);
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить адрес SOCKS5');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <CollapsibleSection
+      title="SOCKS5 для Globalping"
+      defaultOpen={false}
+      badge={<Badge variant={address ? 'success' : 'outline'}>{address ? 'включён' : 'выключен'}</Badge>}
+    >
+      <p className="text-sm text-text-secondary mb-3">
+        Через локальный SOCKS5 идут только запросы к API Globalping и разрешение его имени.
+        Если SOCKS5 недоступен, проверка завершится с ошибкой. Трафик клиентов не меняется.
+      </p>
+      <label htmlFor="globalping-socks" className="text-sm font-medium">Адрес SOCKS5 на сервере</label>
+      <div className="flex flex-wrap gap-2 mt-1">
+        <Input
+          id="globalping-socks"
+          className="flex-1 min-w-0 basis-48 font-mono"
+          value={value}
+          placeholder="127.0.0.1:1080"
+          autoComplete="off"
+          disabled={saving}
+          onChange={(e) => { setValue(e.target.value); setError(null); }}
+        />
+        <Button size="sm" onClick={() => save(next)} disabled={saving || !valid || next === address}>
+          {address ? 'Сохранить SOCKS5' : 'Включить SOCKS5'}
+        </Button>
+        {address && (
+          <Button size="sm" variant="outline" onClick={() => save('')} disabled={saving}>
+            Отключить SOCKS5
+          </Button>
+        )}
+      </div>
+      <p className={cn('text-xs mt-2', next && !valid ? 'text-warning' : 'text-text-secondary')}>
+        127.0.0.1:порт или [::1]:порт, от 1 до 65535. Нужен запущенный SOCKS5 без авторизации.
+      </p>
+      {error && <ErrorAlert message={error} />}
     </CollapsibleSection>
   );
 }

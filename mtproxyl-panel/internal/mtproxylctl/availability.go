@@ -40,6 +40,7 @@ func (t AvailabilityTarget) OverridePort() int {
 // travel as raw JSON: the panel only reshapes the envelope, and re-encoding the
 // probe list would mean keeping two copies of its schema in step.
 type AvailabilityState struct {
+	Socks        *string            `json:"socks,omitempty"`
 	Enabled      bool               `json:"enabled"`
 	AutoCheck    bool               `json:"auto_check"`
 	TimerActive  bool               `json:"timer_active"`

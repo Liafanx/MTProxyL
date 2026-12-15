@@ -219,6 +219,9 @@ func availabilityEnvelope(st *mtproxylctl.AvailabilityState, extra map[string]an
 		"next_run":      st.NextRun,
 		"message":       st.Message,
 	}
+	if st.Socks != nil {
+		out["socks"] = *st.Socks
+	}
 	for k, v := range extra {
 		out[k] = v
 	}

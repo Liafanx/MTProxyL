@@ -7,6 +7,8 @@ on:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/availability_*.sh'
+      - 'lib/availability.sh'
       - 'tests/traffic_manager.sh'
       - 'lib/traffic.sh'
       - 'lib/stats.sh'
@@ -20,6 +22,8 @@ on:
     paths:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
+      - 'tests/availability_*.sh'
+      - 'lib/availability.sh'
       - 'tests/traffic_manager.sh'
       - 'lib/traffic.sh'
       - 'lib/stats.sh'
@@ -162,7 +166,9 @@ jobs:
         run: bash tests/traffic_manager.sh
 
       - name: Availability target regression
-        run: bash tests/availability_target.sh
+        run: |
+          bash tests/availability_target.sh
+          bash tests/availability_socks.sh
 
       - name: Public IPv4 and HTTP-01 regression
         run: bash tests/listen_ip.sh

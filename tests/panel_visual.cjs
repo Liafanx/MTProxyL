@@ -53,7 +53,7 @@ async function mock(page) {
   webDirect: false, webFront: 'nginx', webActions: [],
   engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false, engineVersionPosts: [],
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
-    bindIp: '', bindPosts: [],
+    bindIp: '', bindPosts: [], globalpingSocks: '', socksPosts: [],
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
       mtu: 1280, installed: true, version: '0.16.1-mtproxyl.1', socks_active: false, redirect_active: false, iface_active: false, nft_applied: false,
@@ -314,7 +314,12 @@ async function mock(page) {
       data = { installed: true, listen: '0.0.0.0:8080', port: 8080, base_path: '', username: 'admin', selfmask_enabled: false };
     }
     else if (url.pathname.endsWith('/mtproxyl/settings')) {
-      if (process.argv.includes('--listen-ip')) {
+      if (process.argv.includes('--availability') && route.request().method() === 'POST') {
+        const body = route.request().postDataJSON();
+        state.socksPosts.push(body);
+        state.globalpingSocks = body.value;
+        data = { output: 'OK' };
+      } else if (process.argv.includes('--listen-ip')) {
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON();
           state.bindPosts.push(body); state.bindIp = body.value;
@@ -327,6 +332,7 @@ async function mock(page) {
     }
     else if (url.pathname.endsWith('/availability/status')) data = { supported: false };
     else if (url.pathname.endsWith('/availability/details')) data = {
+      socks: state.globalpingSocks,
       enabled: true, auto_check: true, interval: 15, probes: 5, threshold: 50, history_limit: 100,
       result: {
         percentage: 100, level: 'green', total_probes: 5, success_probes: 5,
@@ -660,7 +666,7 @@ async function checkWeb(page, state, width) {
   console.log(`panel WEB ${width}: ok`);
 }
 
-async function checkAvailability(page, width) {
+async function checkAvailability(page, width, state) {
   await page.goto(`${base}/availability`);
   await page.getByRole('heading', { name: 'История доступности', exact: true }).waitFor();
   await page.getByText('Хранить проверок', { exact: true }).waitFor();
@@ -672,6 +678,30 @@ async function checkAvailability(page, width) {
   assert.equal(await page.getByText('Хранить проверок', { exact: true }).count(), 0, 'collapsed state not persisted');
   await page.getByRole('button', { name: 'Развернуть историю доступности', exact: true }).click();
   await page.getByText('Хранить проверок', { exact: true }).waitFor();
+  const toggle = page.getByRole('button', { name: /SOCKS5 для Globalping/ });
+  await toggle.click();
+  const address = page.getByLabel('Адрес SOCKS5 на сервере');
+  const enable = page.getByRole('button', { name: 'Включить SOCKS5' });
+  await address.fill('192.0.2.1:1080');
+  assert(await enable.isDisabled(), 'remote SOCKS accepted');
+  await address.fill('127.0.0.1:65536');
+  assert(await enable.isDisabled(), 'invalid SOCKS port accepted');
+  await address.fill('127.0.0.1:1080');
+  await enable.click();
+  const disable = page.getByRole('button', { name: 'Отключить SOCKS5' });
+  await disable.waitFor();
+  await page.reload();
+  await toggle.click();
+  assert.equal(await address.inputValue(), '127.0.0.1:1080');
+  await address.fill('[::1]:9050');
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/availability/details') && r.request().method() === 'GET'),
+    page.getByRole('button', { name: 'Сохранить SOCKS5' }).click(),
+  ]);
+  await disable.click();
+  await enable.waitFor();
+  assert.deepEqual(state.socksPosts, ['127.0.0.1:1080', '[::1]:9050', ''].map(value => ({ key: 'AVAILABILITY_SOCKS', value })));
+  assert.equal(await address.inputValue(), '');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `availability overflow ${width}`);
   await page.screenshot({ path: path.join(output, `availability-${width}.png`), fullPage: true });
   console.log(`panel availability ${width}: ok`);
@@ -1251,7 +1281,7 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--mtdd')) { await checkMtdd(page, state, width); await checkVless(page, width); }
         else if (process.argv.includes('--warp-mtu')) await checkWarpMTU(page, state, width);
         else if (process.argv.includes('--web')) await checkWeb(page, state, width);
-        else if (process.argv.includes('--availability')) await checkAvailability(page, width);
+        else if (process.argv.includes('--availability')) await checkAvailability(page, width, state);
         else if (process.argv.includes('--enhancements')) await checkEnhancements(page, state, width);
         else if (process.argv.includes('--navigation')) await checkNavigation(page, state, width);
         else {

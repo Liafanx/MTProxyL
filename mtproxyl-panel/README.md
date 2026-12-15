@@ -474,13 +474,21 @@ use_sudo = true
 При `enabled = false` разделы MTProxyL скрываются, и панель работает как
 обычная панель для telemt.
 
-Проверка доступности настраивается в MTProxyL, а не здесь:
+В разделе **Доступность → SOCKS5 для Globalping** можно включить локальный
+SOCKS5 без авторизации, сменить его адрес или отключить. Укажите `127.0.0.1:1080`
+или `[::1]:1080` со своим портом. Адрес относится к серверу MTProxyL.
+Через SOCKS5 идут только запросы к Globalping и разрешение имени его API.
+Если SOCKS5 не ответит, проверка покажет ошибку. По умолчанию подключение
+прямое. Настройка доступна с MTProxyL 1.8.28 и панелью 1.4.21.
+
+Те же настройки доступны в терминале.
 
 ```bash
 mtproxyl settings set AVAILABILITY_INTERVAL 15   # период, минут
 mtproxyl settings set AVAILABILITY_PROBES 20     # зондов на проверку, максимум 50
 mtproxyl settings set AVAILABILITY_THRESHOLD 50  # порог уведомления в боте, %
 mtproxyl settings set AVAILABILITY_HISTORY_LIMIT 1000 # точек истории, 1..100000
+mtproxyl availability socks 1080                 # локальный SOCKS5, off для отключения
 mtproxyl availability token <токен>              # квота 250 → 500 кредитов в час
 ```
 

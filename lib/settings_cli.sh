@@ -39,6 +39,7 @@ _SETTINGS_SETTABLE=(
     "AVAILABILITY_HISTORY_LIMIT|range:1:100000|Сколько последних проверок хранить в истории"
     "AVAILABILITY_HOST|custom:_validate_settings_avail_host|Адрес для проверки (пусто — автоопределение)"
     "AVAILABILITY_PORT|custom:_validate_settings_avail_port|Порт для проверки (пусто — порт прокси)"
+    "AVAILABILITY_SOCKS|custom:_avail_validate_socks|Локальный SOCKS5 для Globalping (127.0.0.1:порт или [::1]:порт, пусто — напрямую)"
     "AVAILABILITY_SNI|custom:_validate_settings_mask_host|SNI для проверки (пусто — домен FakeTLS)"
 )
 
@@ -269,7 +270,7 @@ settings_set_param() {
             log_info "Порт применится после перезапуска: mtproxyl restart"
             ;;
         BACKUP_RETENTION_DAYS|IP_HISTORY_LIMIT|DC_THRESHOLD|DC_RESTART_THRESHOLD|DC_RESTART_COOLDOWN|\
-        AVAILABILITY_THRESHOLD|AVAILABILITY_HOST|AVAILABILITY_PORT|AVAILABILITY_SNI)
+        AVAILABILITY_THRESHOLD|AVAILABILITY_HOST|AVAILABILITY_PORT|AVAILABILITY_SNI|AVAILABILITY_SOCKS)
             # Настройки самого MTProxyL — в конфиг движка не попадают.
             ;;
         AVAILABILITY_PROBES)

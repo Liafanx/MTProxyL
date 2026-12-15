@@ -1507,6 +1507,7 @@ export interface AvailabilityQuota {
 
 /** Расписание проверок — то, что оператор задал в MTProxyL. */
 export interface AvailabilitySchedule {
+  socks?: string;
   /** Идут ли проверки по расписанию. Кнопка «Проверить сейчас» работает всегда. */
   auto_check?: boolean;
   /** Живёт ли systemd-таймер: автопроверка включена, а таймер мог не встать. */

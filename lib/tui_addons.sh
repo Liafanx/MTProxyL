@@ -184,6 +184,7 @@ tui_availability_menu() {
         echo -e "  ${CYAN}[7]${NC}  Что проверять              ${DIM}(адрес, порт, SNI)${NC}"
         echo -e "  ${CYAN}[8]${NC}  Токен Globalping           ${DIM}($([ -n "$(availability_token)" ] && echo "задан, 500/ч" || echo "нет, 250/ч"))${NC}"
         echo -e "  ${CYAN}[9]${NC}  Размер истории             ${DIM}($(availability_history_limit) проверок)${NC}"
+        echo -e "  ${CYAN}[10]${NC} SOCKS5 для Globalping      ${DIM}(${AVAILABILITY_SOCKS:-выключен})${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -232,6 +233,12 @@ tui_availability_menu() {
             9)
                 local _v; read_line _v "  ${BOLD}Хранить проверок (1-100000)${NC} ${DIM}(текущее $(availability_history_limit))${NC}: "
                 [ -n "$_v" ] && { settings_set_param AVAILABILITY_HISTORY_LIMIT "$_v"; press_any_key; }
+                ;;
+            10)
+                echo -e "  ${DIM}Только запросы к Globalping. DNS через SOCKS5, без авторизации.${NC}"
+                echo -e "  ${DIM}Порт или адрес 127.0.0.1:1080, [::1]:1080. off — отключить, Enter — оставить.${NC}"
+                local _v; read_line _v "  ${BOLD}Локальный SOCKS5${NC}: "
+                [ -n "$_v" ] && { handle_availability_command socks "$_v"; press_any_key; }
                 ;;
             0|"") return ;;
         esac

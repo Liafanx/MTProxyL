@@ -12,6 +12,9 @@ import (
 
 func TestValidateSetting(t *testing.T) {
 	ok := [][2]string{
+		{"AVAILABILITY_SOCKS", ""},
+		{"AVAILABILITY_SOCKS", "127.0.0.1:1080"},
+		{"AVAILABILITY_SOCKS", "[::1]:65535"},
 		{"PROXY_PORT", "8443"},
 		{"PROXY_DOMAIN", "example.com"},
 		{"AD_TAG", ""}, // очистка — законное значение
@@ -29,6 +32,10 @@ func TestValidateSetting(t *testing.T) {
 	}
 
 	bad := map[string][2]string{
+		"внешний SOCKS":          {"AVAILABILITY_SOCKS", "192.0.2.1:1080"},
+		"порт SOCKS":             {"AVAILABILITY_SOCKS", "127.0.0.1:65536"},
+		"ноль SOCKS":             {"AVAILABILITY_SOCKS", "127.0.0.1:0"},
+		"авторизация SOCKS":      {"AVAILABILITY_SOCKS", "user@127.0.0.1:1080"},
 		"ключ в нижнем регистре": {"proxy_port", "8443"},
 		"ключ с путём":           {"../etc", "1"},
 		"пустой ключ":            {"", "1"},

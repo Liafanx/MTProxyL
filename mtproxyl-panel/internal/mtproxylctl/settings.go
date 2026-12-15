@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 )
 
 // Setting is one entry of `mtproxyl settings list --json` — MTProxyL's own
@@ -29,6 +30,8 @@ var settingKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 // stay out; empty is allowed — that is how an ad tag or a pinned IP is cleared.
 var settingValueRe = regexp.MustCompile(`^[A-Za-z0-9_.:@%+,/-]*$`)
 
+var availabilitySocksRe = regexp.MustCompile(`^(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$`)
+
 // ValidateSetting checks a key/value pair before it reaches the CLI. MTProxyL
 // validates again against its own catalog; this is the near-side guard.
 func ValidateSetting(key, value string) error {
@@ -37,6 +40,15 @@ func ValidateSetting(key, value string) error {
 	}
 	if len(value) > 256 {
 		return fmt.Errorf("value too long")
+	}
+	if key == "AVAILABILITY_SOCKS" && value != "" {
+		m := availabilitySocksRe.FindStringSubmatch(value)
+		if m != nil {
+			if _, err := strconv.ParseUint(m[2], 10, 16); err == nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("нужен локальный SOCKS5 на 127.0.0.1 или ::1, порт 1–65535")
 	}
 	if !settingValueRe.MatchString(value) {
 		return fmt.Errorf("value contains unsupported characters")

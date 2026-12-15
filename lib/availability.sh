@@ -200,17 +200,38 @@ _avail_quota_state() {
 # IPv4-адрес, а у IPv6 — на всю /64, которую у многих VPS делят соседи.
 _AVAIL_IPFLAG=""
 
+_avail_validate_socks() {
+    [ -z "$1" ] && return 0
+    [[ "$1" =~ ^(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$ ]] && [ "${BASH_REMATCH[2]}" -le 65535 ] && return 0
+    echo "Укажите 127.0.0.1:порт или [::1]:порт (1–65535) без логина и пароля"
+    return 1
+}
+
+# Только API Globalping. DNS выполняет SOCKS5, даже при NO_PROXY=*.
+_avail_api_curl() {
+    local _socks="${AVAILABILITY_SOCKS:-}"
+    if [ -n "$_socks" ]; then
+        _avail_validate_socks "$_socks" >/dev/null || return 1
+        curl -q --noproxy "" --socks5-hostname "$_socks" "$@"
+    else
+        curl "$@"
+    fi
+}
+
 # Спросить у сервиса настоящий остаток. Запрос бесплатный.
 _avail_sync_limits() {
     local _body="" _auth=() _tok
     _tok=$(availability_token)
     [ -n "$_tok" ] && _auth=(-H "Authorization: Bearer ${_tok}")
-    if _body=$(curl -4 -sS --max-time 15 "${_auth[@]}" "${AVAILABILITY_API}/limits" 2>/dev/null) \
+    if [ -n "${AVAILABILITY_SOCKS:-}" ]; then
+        _AVAIL_IPFLAG=""
+        _body=$(_avail_api_curl -sS --max-time 15 "${_auth[@]}" "${AVAILABILITY_API}/limits" 2>/dev/null) || return 1
+    elif _body=$(_avail_api_curl -4 -sS --max-time 15 "${_auth[@]}" "${AVAILABILITY_API}/limits" 2>/dev/null) \
         && [ -n "$_body" ]; then
         _AVAIL_IPFLAG="-4"
     else
         _AVAIL_IPFLAG=""
-        _body=$(curl -sS --max-time 15 "${_auth[@]}" "${AVAILABILITY_API}/limits" 2>/dev/null) || return 1
+        _body=$(_avail_api_curl -sS --max-time 15 "${_auth[@]}" "${AVAILABILITY_API}/limits" 2>/dev/null) || return 1
     fi
     local _lim _rem _reset _cred
     read -r _lim _rem _reset _cred < <(jq -r '
@@ -581,6 +602,12 @@ availability_check() {
     local _label="${_host}:${_port}"
     [ -n "$_sni" ] && _label="${_label} (SNI: ${_sni})"
 
+    if ! _avail_validate_socks "${AVAILABILITY_SOCKS:-}" >/dev/null; then
+        local _msg="Неверный адрес SOCKS5 для Globalping. Проверьте mtproxyl availability socks"
+        _availability_write_error "$_msg" "$_label"
+        _avail_output "$_json" "$_msg" 1
+        return 1
+    fi
     _avail_sync_limits || true
     local _b _s _r _reset _blocked
     read -r _b _s _r _reset _blocked <<< "$(_avail_quota_state)"
@@ -619,7 +646,7 @@ availability_check() {
     _tok=$(availability_token)
     [ -n "$_tok" ] && _auth=(-H "Authorization: Bearer ${_tok}")
 
-    _code=$(curl ${_AVAIL_IPFLAG:+"$_AVAIL_IPFLAG"} -sS --max-time 30 -o "$_tmp_body" -D "$_tmp_head" -w '%{http_code}' \
+    _code=$(_avail_api_curl ${_AVAIL_IPFLAG:+"$_AVAIL_IPFLAG"} -sS --max-time 30 -o "$_tmp_body" -D "$_tmp_head" -w '%{http_code}' \
         -X POST "${AVAILABILITY_API}/measurements" \
         -H "Content-Type: application/json" "${_auth[@]}" \
         --data-binary "$_req" 2>/dev/null) || _code="000"
@@ -637,7 +664,10 @@ availability_check() {
     fi
     if [ "$_code" != "200" ] && [ "$_code" != "202" ]; then
         local _msg="сервис проверки ответил ${_code}"
-        [ "$_code" = "000" ] && _msg="сервис проверки не отвечает"
+        if [ "$_code" = "000" ]; then
+            _msg="Сервис проверки не отвечает"
+            [ -z "${AVAILABILITY_SOCKS:-}" ] || _msg="Не удалось подключиться к Globalping через SOCKS5 $AVAILABILITY_SOCKS"
+        fi
         _availability_write_error "$_msg" "$_label"
         _avail_output "$_json" "$_msg" 1
         return 1
@@ -666,12 +696,16 @@ availability_check() {
     local _deadline=$(( $(date +%s) + _AVAIL_MEASURE_WAIT )) _status=""
     while :; do
         sleep "$_AVAIL_POLL"
-        _code=$(curl ${_AVAIL_IPFLAG:+"$_AVAIL_IPFLAG"} -sS --max-time 30 -o "$_tmp_body" -w '%{http_code}' \
+        _code=$(_avail_api_curl ${_AVAIL_IPFLAG:+"$_AVAIL_IPFLAG"} -sS --max-time 30 -o "$_tmp_body" -w '%{http_code}' \
             "${AVAILABILITY_API}/measurements/${_id}" \
             -H "Accept: application/json" "${_auth[@]}" 2>/dev/null) || _code="000"
         if [ "$_code" != "200" ]; then
-            _availability_write_error "сервис проверки ответил ${_code} на запрос результата" "$_label"
-            _avail_output "$_json" "Сервис проверки ответил ${_code}" 1
+            local _msg="Сервис проверки ответил ${_code} на запрос результата"
+            if [ "$_code" = 000 ] && [ -n "${AVAILABILITY_SOCKS:-}" ]; then
+                _msg="Не удалось получить результат Globalping через SOCKS5 $AVAILABILITY_SOCKS"
+            fi
+            _availability_write_error "$_msg" "$_label"
+            _avail_output "$_json" "$_msg" 1
             return 1
         fi
         _status=$(jq -r '.status // empty' "$_tmp_body" 2>/dev/null)
@@ -792,6 +826,7 @@ availability_show_status() {
     fi
     echo -e "  ${BOLD}Результат:${NC}   $(availability_status_line)"
 
+    echo -e "  ${BOLD}Globalping:${NC}   ${AVAILABILITY_SOCKS:+SOCKS5 }${AVAILABILITY_SOCKS:-напрямую}"
     local _t _h _p _s
     _t=$(availability_target); IFS='|' read -r _h _p _s <<< "$_t"
     echo -e "  ${BOLD}Проверяем:${NC}   ${_h:-${DIM}не определён${NC}}:${_p}${_s:+ ${DIM}(SNI: ${_s})${NC}}"
@@ -860,13 +895,14 @@ availability_status_json() {
 
     # enabled — «проверка вообще есть», auto_check — «идёт по расписанию».
     # Выключенное расписание не отменяет ручную проверку.
-    printf '{"enabled":true,"auto_check":%s,"timer_active":%s,"interval":%s,"probes":%s,"threshold":%s,"history_limit":%s,"next_run":"%s","quota":%s,"target":%s,"result":%s,"message":"%s"}\n' \
+    printf '{"enabled":true,"auto_check":%s,"timer_active":%s,"interval":%s,"probes":%s,"threshold":%s,"history_limit":%s,"socks":"%s","next_run":"%s","quota":%s,"target":%s,"result":%s,"message":"%s"}\n' \
         "$(availability_enabled && echo true || echo false)" \
         "$_timer" \
         "$(availability_interval_minutes)" \
         "$(availability_probe_limit)" \
         "$(availability_threshold)" \
         "$(availability_history_limit)" \
+        "$(json_escape "${AVAILABILITY_SOCKS:-}")" \
         "$(json_escape "$(_avail_next_run)")" \
         "$(availability_quota_json)" \
         "$(availability_target_json)" \
@@ -1032,6 +1068,16 @@ handle_availability_command() {
             check_root; availability_history_json ;;
         target)
             check_root; availability_target_json; echo "" ;;
+        socks)
+            check_root
+            [ "$#" -le 1 ] || { log_error "Укажите только адрес SOCKS5 или off"; return 1; }
+            local _socks="${1:-}"
+            case "$_socks" in
+                "") echo "${AVAILABILITY_SOCKS:-off}"; return 0 ;;
+                off|--clear) _socks="" ;;
+                *) if [[ "$_socks" =~ ^[0-9]+$ ]]; then _socks="127.0.0.1:$_socks"; fi ;;
+            esac
+            settings_set_param AVAILABILITY_SOCKS "$_socks" ;;
         interval|period)
             check_root
             if [ -z "${1:-}" ]; then
@@ -1085,6 +1131,7 @@ handle_availability_command() {
             echo -e "    ${GREEN}availability target${NC}           Что именно проверяется (JSON)"
             echo -e "    ${GREEN}availability on|off${NC} [мин]     Автопроверка по таймеру"
             echo -e "    ${GREEN}availability interval${NC} [мин]   Период автопроверки, 1..1440"
+            echo -e "    ${GREEN}availability socks${NC} [порт|адрес:порт|off]  Локальный SOCKS5 для Globalping"
             echo -e "    ${GREEN}availability token${NC} <токен>    Токен Globalping (--clear чтобы убрать)"
             echo ""
             echo -e "  ${DIM}Зонды, порог и история: mtproxyl settings set AVAILABILITY_PROBES|AVAILABILITY_THRESHOLD|AVAILABILITY_HISTORY_LIMIT${NC}"
