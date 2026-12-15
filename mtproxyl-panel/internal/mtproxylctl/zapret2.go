@@ -69,7 +69,7 @@ func (z Zapret2Change) args() ([]string, error) {
 		args := []string{"zapret2-instance", z.Action[len("instance-"):], strconv.Itoa(z.Port)}
 		if z.Action == "instance-add" {
 			switch z.Profile {
-			case "v1", "v2", "v3", "v3.1", "v4", "v5":
+			case "v1", "v2", "v3", "v3.1", "v4", "v5", "v6":
 				args = append(args, z.Profile)
 			default:
 				return nil, fmt.Errorf("Выберите профиль Zapret2")
@@ -88,10 +88,12 @@ func (z Zapret2Change) args() ([]string, error) {
 			return []string{"zapret2-v3.1", "on"}, nil
 		case "v4":
 			return []string{"zapret2-v4", "on"}, nil
+		case "v6":
+			return []string{"zapret2-v6", "on"}, nil
 		case "v5":
 			return []string{"zapret2-v5", "on"}, nil
 		default:
-			return nil, fmt.Errorf("Выберите профиль Zapret2 v3.1, v5, v4, v3, v2 или v1")
+			return nil, fmt.Errorf("Выберите профиль Zapret2 v3.1, v6, v5, v4, v3, v2 или v1")
 		}
 	case "settings":
 		if z.Len < 1 || z.Win <= z.Len || z.Win > 1400 {

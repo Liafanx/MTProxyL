@@ -95,7 +95,7 @@ tui_nft_menu() {
 
         tui_section "Быстрые режимы"
         echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v5 только для WEB)${NC}"
+        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v6 по умолчанию / v3.1 / v5 только для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
@@ -1010,7 +1010,8 @@ tui_nft_legacy_menu() {
 
 _tui_zapret2_profile_label() {
     case "${1:-$ZAPRET2_PROFILE}" in
-        v3.1) echo "v3.1 (по умолчанию)" ;;
+        v3.1) echo "v3.1" ;;
+        v6)   echo "v6 (по умолчанию)" ;;
         v5)   echo "v5 (для WEB)" ;;
         v4)   echo "v4 (экспериментальный)" ;;
         v3)   echo "v3 (ios+all)" ;;
@@ -1026,40 +1027,43 @@ tui_zapret2_profile_menu() {
         echo ""
         echo -e "  Текущий профиль: ${BOLD}$(_tui_zapret2_profile_label)${NC}"
         echo ""
-        local _m1="" _m2="" _m3="" _m4="" _m5="" _m6=""
+        local _m1="" _m2="" _m3="" _m4="" _m5="" _m6="" _m7=""
         case "$ZAPRET2_PROFILE" in
-            v3.1) _m1=" ${GREEN}[активен]${NC}" ;;
-            v5)   _m2=" ${GREEN}[активен]${NC}" ;;
-            v4)   _m3=" ${GREEN}[активен]${NC}" ;;
-            v3)   _m4=" ${GREEN}[активен]${NC}" ;;
-            v2)   _m5=" ${GREEN}[активен]${NC}" ;;
-            v1)   _m6=" ${GREEN}[активен]${NC}" ;;
+            v3.1) _m2=" ${GREEN}[активен]${NC}" ;;
+            v6)   _m1=" ${GREEN}[активен]${NC}" ;;
+            v5)   _m3=" ${GREEN}[активен]${NC}" ;;
+            v4)   _m4=" ${GREEN}[активен]${NC}" ;;
+            v3)   _m5=" ${GREEN}[активен]${NC}" ;;
+            v2)   _m6=" ${GREEN}[активен]${NC}" ;;
+            v1)   _m7=" ${GREEN}[активен]${NC}" ;;
         esac
         local _fb_tag="выкл"
         [ "$ZAPRET2_V31_FB" = 1 ] && _fb_tag="вкл"
-        echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1 (по умолчанию)${NC}${_m1}"
+        echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v6 (по умолчанию)${NC}${_m1}"
+        echo -e "  ${CYAN}[2]${NC} Zapret2 v3.1${_m2}"
         echo -e "      ${DIM}Компактный PAWS + без-TS (${ZAPRET2_V31_NOTS}) + fallback (${_fb_tag}) (hold=${ZAPRET2_V31_HOLD}, total=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP})${NC}"
-        echo -e "  ${CYAN}[2]${NC} Zapret2 v5 (безопасный лимитер — нормально работает только с WEB)${_m2}"
+        echo -e "  ${CYAN}[3]${NC} Zapret2 v5 (безопасный лимитер — нормально работает только с WEB)${_m3}"
         echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
-        echo -e "  ${CYAN}[3]${NC} Zapret2 v4 (экспериментальный)${_m3}"
+        echo -e "  ${CYAN}[4]${NC} Zapret2 v4 (экспериментальный)${_m4}"
         echo -e "      ${DIM}Гибрид v1+v3: 5-частный disorder+badsum + PAWS + ServerHello chop (hold=${ZAPRET2_V4_WIN}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, sh=${ZAPRET2_V4_SPLIT})${NC}"
-        echo -e "  ${CYAN}[4]${NC} Zapret2 v3 (ios+all)${_m4}"
+        echo -e "  ${CYAN}[5]${NC} Zapret2 v3 (ios+all)${_m5}"
         echo -e "      ${DIM}PAWS + фрагментация ответа (окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, sh=${ZAPRET2_V3_CHOP})${NC}"
-        echo -e "  ${CYAN}[5]${NC} Zapret2 v2${_m5}"
+        echo -e "  ${CYAN}[6]${NC} Zapret2 v2${_m6}"
         echo -e "      ${DIM}Адаптивное окно + дробление ClientHello (win=${ZAPRET2_V2_WIN}, len=${ZAPRET2_V2_LEN})${NC}"
-        echo -e "  ${CYAN}[6]${NC} Zapret2 v1${_m6}"
+        echo -e "  ${CYAN}[7]${NC} Zapret2 v1${_m7}"
         echo -e "      ${DIM}Классический split + ручной win ACK (split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK})${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC} Назад"
         echo ""
         local _choice; _choice=$(read_choice "выбор" "0")
         case "$_choice" in
-            1) zapret2_v31_command on; load_nft_settings; press_any_key ;;
-            2) zapret2_v5_command on; load_nft_settings; press_any_key ;;
-            3) zapret2_v4_command on; load_nft_settings; press_any_key ;;
-            4) zapret2_v3_command on; load_nft_settings; press_any_key ;;
-            5) zapret2_v2_command on; load_nft_settings; press_any_key ;;
-            6) zapret2_v2_command off; load_nft_settings; press_any_key ;;
+            1) zapret2_v6_command on; load_nft_settings; press_any_key ;;
+            2) zapret2_v31_command on; load_nft_settings; press_any_key ;;
+            3) zapret2_v5_command on; load_nft_settings; press_any_key ;;
+            4) zapret2_v4_command on; load_nft_settings; press_any_key ;;
+            5) zapret2_v3_command on; load_nft_settings; press_any_key ;;
+            6) zapret2_v2_command on; load_nft_settings; press_any_key ;;
+            7) zapret2_v2_command off; load_nft_settings; press_any_key ;;
             0|"") return ;;
         esac
     done
@@ -1705,6 +1709,7 @@ _tui_zapret2_v1_params_menu() {
 tui_zapret2_profile_params() {
     case "$ZAPRET2_PROFILE" in
         v3.1) _tui_zapret2_v31_params_menu ;;
+        v6)   log_info "Профиль v6 работает без дополнительных параметров"; press_any_key ;;
         v5)   _tui_zapret2_v5_params_menu ;;
         v4)   _tui_zapret2_v4_params_menu ;;
         v3)   _tui_zapret2_v3_params_menu ;;
@@ -1782,6 +1787,7 @@ tui_zapret2_reset_defaults() {
     ZAPRET2_V5_SH_CHOP="$ZAPRET2_DEFAULT_V5_SH_CHOP" ZAPRET2_V5_SH_LIMIT="$ZAPRET2_DEFAULT_V5_SH_LIMIT"
     ZAPRET2_V5_OTHER_FRAGMENT="$ZAPRET2_DEFAULT_V5_OTHER_FRAGMENT"
     ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES" ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
+    ZAPRET2_V6_PREV_PROFILE=v3.1
     ZAPRET2_V5_PREV_PROFILE=v3.1
     ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
     ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE"
@@ -1813,8 +1819,8 @@ tui_zapret2_instances() {
         esac
         case "$_choice" in
             1)
-                read_line _profile "  Профиль v1/v2/v3/v3.1/v4/v5 [v3.1]: "
-                zapret2_instance_command add "$_port" "${_profile:-v3.1}" ;;
+                read_line _profile "  Профиль v6/v3.1/v5/v4/v3/v2/v1 [v6]: "
+                zapret2_instance_command add "$_port" "${_profile:-v6}" ;;
             2) zapret2_instance_command start "$_port" ;;
             3) zapret2_instance_command stop "$_port" ;;
             4)
@@ -1856,6 +1862,7 @@ tui_zapret2_menu() {
             v3.1)
                 local _fb_s="выкл"; [ "$ZAPRET2_V31_FB" = 1 ] && _fb_s="вкл (fails=${ZAPRET2_V31_FB_FAIL}, ttl=${ZAPRET2_V31_FB_TTL}с)"
                 _params_line="hold=${ZAPRET2_V31_HOLD}, PAWS=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP}/${ZAPRET2_V31_SH_LIMIT}, nots=${ZAPRET2_V31_NOTS}, fb=${_fb_s}, бюджет=${ZAPRET2_V31_IN_BYTES}/${ZAPRET2_V31_OUT_BYTES}" ;;
+            v6) _params_line="единый режим для всех устройств" ;;
             v5) _params_line="burst=${ZAPRET2_V5_BURST}, пауза=${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW}мс, сброс=${ZAPRET2_V5_IDLE_RESET_MID}/${ZAPRET2_V5_IDLE_RESET}мс (mid=${ZAPRET2_V5_BURST_MID}), sh=${ZAPRET2_V5_SH_CHOP}/${ZAPRET2_V5_SH_LIMIT} (ост.=${ZAPRET2_V5_OTHER_FRAGMENT}), бюджет=${ZAPRET2_V5_IN_BYTES}/${ZAPRET2_V5_OUT_BYTES}" ;;
             v4) _params_line="hold=${ZAPRET2_V4_WIN}, ACK=${ZAPRET2_V4_ACK_WIN}, sh=${ZAPRET2_V4_SPLIT}/${ZAPRET2_V4_RELEASE}, PAWS=${ZAPRET2_V4_TOTAL_MIN}-${ZAPRET2_V4_TOTAL_MAX}, бюджет=${ZAPRET2_V4_IN_BYTES}/${ZAPRET2_V4_OUT_BYTES}" ;;
             v3) _params_line="окно=${ZAPRET2_V3_HOLD}, поток=${ZAPRET2_V3_TOTAL}, фрагмент=${ZAPRET2_V3_CHOP}, бюджет=${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}" ;;
@@ -1863,7 +1870,11 @@ tui_zapret2_menu() {
             *)  _params_line="split=${ZAPRET2_SPLIT_LEN}, win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}, out=${ZAPRET2_OUT_RANGE}" ;;
         esac
         echo -e "  Параметры: ${DIM}${_params_line}${NC}"
-        echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v5 ] && echo " (MSS ${_current_mss})")${NC}"
+        if [ "$ZAPRET2_PROFILE" = v6 ]; then
+            echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=общий${NC}"
+        else
+            echo -e "  Сеть:      ${DIM}порт=$(zapret2_main_port) · NFQUEUE=$(zapret2_queue_spec) (×$(zapret2_instance_count)) · iOS=${_current_ios}$([ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v5 ] && echo " (MSS ${_current_mss})")${NC}"
+        fi
         if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
             echo -e "  Debug:     ${YELLOW}включён${NC} ${DIM}(${ZAPRET2_DEBUG_LOG})${NC}"
         fi
@@ -1874,11 +1885,16 @@ tui_zapret2_menu() {
 
         echo -e "  ${DIM}── Профиль и настройки ──────────────────────────${NC}"
         echo -e "  ${CYAN}[1]${NC}  Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
-        echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
-        if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
-            echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
+        if [ "$ZAPRET2_PROFILE" = v6 ]; then
+            echo -e "  ${DIM}[2]  Параметры профиля v6     (не требуются)${NC}"
+            echo -e "  ${DIM}[3]  Режим iOS                (общий для всех устройств)${NC}"
         else
-            echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
+            echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
+            if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
+                echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
+            else
+                echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
+            fi
         fi
         echo -e "  ${CYAN}[4]${NC}  IP-исключения"
         echo -e "  ${CYAN}[5]${NC}  Сетевые и общие настройки ${DIM}(NFQUEUE, порты, IP, интерфейсы, Debug, сброс)${NC}"
@@ -1912,6 +1928,11 @@ tui_zapret2_menu() {
             1) tui_zapret2_profile_menu ;;
             2) tui_zapret2_profile_params ;;
             3)
+                if [ "$ZAPRET2_PROFILE" = v6 ]; then
+                    log_info "В профиле v6 отдельный режим iOS не требуется"
+                    press_any_key
+                    continue
+                fi
                 local _ios _mss
                 if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
                     echo -e "  ${DIM}bypass/exclude — полный пропуск iOS; split — только нарезка ServerHello (92 B при sh=0); normal — PAWS без нарезки ServerHello (по умолчанию).${NC}"

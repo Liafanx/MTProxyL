@@ -15,6 +15,7 @@ log_success() { :; }; log_info() { :; }; log_warn() { :; }; log_error() { echo "
 check_root() { :; }
 
 NFT_CONF="$t/nft.conf"
+export ZAPRET2_NFT_TABLE="MTProtoL_test_$$"
 ZAPRET2_START_SCRIPT="$t/start.sh"
 ZAPRET2_CONF="$t/mtproto.conf"
 ZAPRET2_LUA_DIR="$t"
@@ -23,7 +24,8 @@ ZAPRET2_ETC_DIR="$t"
 ZAPRET2_SYSCTL_FILE="$t/99-mtproxyl-zapret2.conf"
 ZAPRET2_MODPROBE_CT_FILE="$t/mtproxyl-conntrack.conf"
 
-# 1. Дефолты v3.1 (профиль по умолчанию на чистой установке) и новые дефолты PAWS v3/v4 (2560 B).
+# 1. Дефолты v3.1 и новые дефолты PAWS v3/v4 (2560 B).
+echo "ZAPRET2_PROFILE='v3.1'" > "$NFT_CONF"
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v3.1 ]
 [ "$ZAPRET2_V31_HOLD" = 500 ]
@@ -168,7 +170,7 @@ load_nft_settings
 [ "$_ZAPRET2_V31_MIGRATED" = false ]
 [ "$ZAPRET2_V31_CHOP:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_OTHER_FRAGMENT:$ZAPRET2_V31_SH_LIMIT:$ZAPRET2_V31_IN_BYTES:$ZAPRET2_V31_OUT_BYTES:$ZAPRET2_V31_FB" = "92:datanoack:off:8192:12288:12288:1" ]
 
-rm -f "$NFT_CONF"
+echo "ZAPRET2_PROFILE='v3.1'" > "$NFT_CONF"
 load_nft_settings
 
 (
@@ -348,7 +350,7 @@ for hook in host forward; do
                 set -euo pipefail
                 rc=0; bash "$1" >/dev/null || rc=$?
                 [ "$rc" -eq 42 ]
-                rules=$(nft list table ip MTProtoL)
+                rules=$(nft list table ip "$ZAPRET2_NFT_TABLE")
                 grep -q "ct original bytes 0-20000 ct original packets 1-16" <<< "$rules"
                 grep -q "ct reply bytes 0-24000 ct reply packets 1-16" <<< "$rules"
                 grep -q "queue flags bypass to 200" <<< "$rules"
@@ -373,7 +375,7 @@ for hook in host forward; do
                 set -euo pipefail
                 rc=0; bash "$1" >/dev/null || rc=$?
                 [ "$rc" -eq 42 ]
-                rules=$(nft list table ip MTProtoL)
+                rules=$(nft list table ip "$ZAPRET2_NFT_TABLE")
                 grep -q "ct original bytes 0-4096 ct original packets 1-16" <<< "$rules"
                 grep -q "ct reply bytes 0-8192 ct reply packets 1-16" <<< "$rules"
                 grep -q "jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }" <<< "$rules"
@@ -491,7 +493,7 @@ EOF
     echo V31_RULES_REV=3 > "$extra/start.sh"
     cp "$NFT_CONF" "$t/before"
     ZAPRET2_PROFILE=v2
-    _zapret2_refresh_v3_instances
+    _zapret2_refresh_instances
     cmp "$NFT_CONF" "$t/before"
     grep -qx 'QNUM="320-321"' "$extra/start.sh"
     grep -qx 'V31_RULES_REV=5' "$extra/start.sh"
@@ -503,14 +505,14 @@ EOF
     cp "$extra/start.sh" "$t/start.before"
     ZAPRET2_PROFILE=v3 zapret2_write_lua "$t/v3.lua"
     systemctl() { return 1; }
-    _zapret2_refresh_v3_instances
+    _zapret2_refresh_instances
     grep -q 'nots_base_fails' "$extra/mtproto.lua"
     systemctl() {
         [ "$1" = is-active ] && return 0
         echo "$*" >> "$t/restarts"
     }
-    _zapret2_refresh_v3_instances
-    _zapret2_refresh_v3_instances
+    _zapret2_refresh_instances
+    _zapret2_refresh_instances
     cmp "$extra/mtproto.lua" "$t/v3.lua"
     cmp "$extra/start.sh" "$t/start.before"
     cmp "$NFT_CONF" "$t/before"

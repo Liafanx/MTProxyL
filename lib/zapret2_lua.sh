@@ -1,5 +1,5 @@
 #!/bin/bash
-# MTProxyL — генераторы Lua-скриптов для профилей Zapret2 (v1–v5, v3.1)
+# MTProxyL — генераторы Lua-скриптов для профилей Zapret2 (v1–v6, v3.1)
 [ -n "${_LIB_ZAPRET2_LUA_LOADED:-}" ] && return 0
 _LIB_ZAPRET2_LUA_LOADED=1
 
@@ -70,6 +70,10 @@ LUAEOF
 zapret2_write_lua() {
     local _dst="${1:-$ZAPRET2_LUA}"
     mkdir -p "$(dirname "$_dst")" || return 1
+    if [ "$ZAPRET2_PROFILE" = v6 ]; then
+        zapret2_write_v6_lua "$_dst"
+        return
+    fi
     if [ "$ZAPRET2_PROFILE" = v5 ]; then
         zapret2_write_v5_lua "$_dst"
         return
@@ -162,6 +166,60 @@ function lets_resend(ctx, desync)
 end
 LUAEOF
     if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт записан: ${ZAPRET2_LUA}"; fi
+}
+
+zapret2_write_v6_lua() {
+    local _dst="${1:-$ZAPRET2_LUA}"
+    cat > "$_dst" << 'LUAEOF' || return 1
+-- MTProxyL · Zapret2 v6 (seq0)
+
+local function keep_ts_only(tcp)
+	if not tcp.options then return false end
+	local i = find_tcp_option(tcp.options, TCP_KIND_TS)
+	if not i then
+		tcp.options = {}
+		return false
+	end
+	local d = tcp.options[i].data
+	if not d or #d < 8 then
+		tcp.options = {}
+		return false
+	end
+	tcp.options = { { kind = 1 }, { kind = 1 }, { kind = 8, data = d:sub(1, 8) } }
+	return true
+end
+
+function seq0(ctx, desync)
+	local dis = desync.dis
+	local tcp = dis and dis.tcp
+	if not tcp or not desync.outgoing then return VERDICT_PASS end
+	if bitand(tcp.th_flags, TH_FIN + TH_SYN + TH_RST + TH_ACK) ~= TH_SYN + TH_ACK then
+		return VERDICT_PASS
+	end
+
+	if not rawsend_dissect_segmented(desync, dis) then return VERDICT_PASS end
+
+	local fdis = deepcopy(dis)
+	fdis.tcp.th_flags = TH_ACK
+	fdis.payload = ""
+	keep_ts_only(fdis.tcp)
+	if fdis.ip and fdis.ip.ip_id then
+		fdis.ip.ip_id = (fdis.ip.ip_id + 23000) % 65536
+	end
+	local fake = {
+		dis = fdis,
+		arg = {},
+		ifout = desync.ifout,
+		fwmark = desync.fwmark,
+		tcp_mss = desync.tcp_mss or 1400,
+		outgoing = true,
+		track = desync.track,
+	}
+	rawsend_payload_segmented(fake, "\x00", 0)
+	return VERDICT_DROP
+end
+LUAEOF
+    if [ "$_dst" = "$ZAPRET2_LUA" ]; then log_success "Lua скрипт Zapret2 v6 записан: ${ZAPRET2_LUA}"; fi
 }
 
 zapret2_write_v5_lua() {

@@ -8,6 +8,9 @@ on:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
       - 'tests/zapret2_v4*'
+      - 'tests/zapret2_v6*'
+      - 'tests/zapret2_instances.sh'
+      - 'lib/zapret2*.sh'
       - 'tests/zapret2_multi_instance.sh'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   pull_request:
@@ -15,6 +18,9 @@ on:
       - 'mtproxyl-panel/**'
       - 'tests/listen_ip*'
       - 'tests/zapret2_v4*'
+      - 'tests/zapret2_v6*'
+      - 'tests/zapret2_instances.sh'
+      - 'lib/zapret2*.sh'
       - 'tests/zapret2_multi_instance.sh'
       - '.github/workflows/mtproxyl-panel-ci.yml'
   # Ручной запуск с любой ветки/тега (кнопка "Run workflow" в Actions —
@@ -160,5 +166,7 @@ jobs:
 
       - name: Zapret2 instances and limiter regression
         run: |
-          sudo apt-get install -y nftables jq
+          sudo apt-get install -y nftables jq luajit
+          bash tests/zapret2_instances.sh
+          sudo bash tests/zapret2_v6.sh
           sudo bash tests/zapret2_multi_instance.sh

@@ -193,9 +193,8 @@ export function NftPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Лимитер и защита</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Два основных способа: Zapret2 (v3.1 — основной / v5 — только с WEB) и Smart Limiter December 2026
-          (чистый nftables, нормально работает только с WEB Proxy). Они обрабатывают один и тот же трафик и
-          мешают друг другу, поэтому работает что-то одно — включение любого снимает второй.
+          Zapret2 и Smart Limiter можно использовать одновременно на разных портах.
+          Smart Limiter December 2026 и Zapret2 v5 рассчитаны на WEB Proxy.
         </p>
       </div>
 
@@ -237,7 +236,7 @@ export function NftPage() {
 
             <DefenseCard
               title="Zapret2"
-              subtitle="Серверная обработка TCP-рукопожатия и фрагментация ServerHello (по умолчанию профиль v3.1). Клиенту ставить ничего не нужно."
+              subtitle={status.zapret2.v6_supported ? "При новой установке по умолчанию выбран v6. При обновлении профиль сохраняется." : "Выберите профиль и порт Zapret2."}
               active={status.zapret2.service_active}
               activeLabel="Работает"
               installed={status.zapret2.applied}

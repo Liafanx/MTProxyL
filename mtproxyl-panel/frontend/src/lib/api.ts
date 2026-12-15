@@ -1053,7 +1053,7 @@ export interface NftStatus {
   zapret2: {
     applied: boolean;
     service_active: boolean;
-    profile?: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5';
+    profile?: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5' | 'v6';
     port?: number;
     instances?: { port: number; profile: string; service_active: boolean }[];
     v2_win?: string;
@@ -1101,6 +1101,7 @@ export interface NftStatus {
     v4_total_max?: string;
     v4_in_bytes?: string;
     v4_out_bytes?: string;
+    v6_supported?: boolean;
     v5_burst?: string;
     v5_burst_window?: string;
     v5_window?: string;
@@ -1167,7 +1168,7 @@ export type Zapret2Change =
     }
   | { action: 'v4'; win: number; ack_win: number; len: number; release_at: number; in_bytes: number; out_bytes: number; total_min: number; total_max: number }
   | { action: 'v5'; burst: number; burst_window: number; window: number; idle_reset_mid: number; burst_mid: number; idle_reset: number; sh_chop: number; sh_limit: number; other_fragment: 'on' | 'off'; in_bytes: number; out_bytes: number }
-  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5' }
+  | { action: 'profile'; profile: 'v1' | 'v2' | 'v3' | 'v3.1' | 'v4' | 'v5' | 'v6' }
   | { action: 'instance-add'; port: number; profile: NonNullable<NftStatus['zapret2']['profile']> }
   | { action: 'instance-start' | 'instance-stop' | 'instance-remove'; port: number }
   | { action: 'settings'; win: number; len: number; release_at: number }

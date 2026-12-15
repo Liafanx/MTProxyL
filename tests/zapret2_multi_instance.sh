@@ -4,7 +4,7 @@ set -uo pipefail
 
 cases=(legacy_ports limiter_after_zapret2 smart_after_zapret2 zapret2_after_limiter
     same_port_limiter same_port_smart same_port_zapret2 extra_port_conflicts explicit_limiter_port
-    instance_lifecycle instance_conflicts instance_and_limiter instance_failed_start instance_concurrent_add
+    instance_lifecycle instance_v6 instance_conflicts instance_and_limiter instance_failed_start instance_concurrent_add
     bridge_dnat_ports)
 
 if [ "$#" -eq 0 ]; then
@@ -268,6 +268,23 @@ instance_lifecycle() {
     expect_failure nft list table ip MTProtoL_9443
     instance status --json | jq -e 'all(.[]; .port != 9443)'
     systemctl is-active "$ZAPRET2_SERVICE"
+    [ "$(nft -nn list table ip "$ZAPRET2_NFT_TABLE")" = "$primary_rules" ]
+}
+
+instance_v6() {
+    ZAPRET2_PORT=443
+    zapret2_start_existing
+    local primary_rules dir
+    primary_rules=$(nft -nn list table ip "$ZAPRET2_NFT_TABLE")
+    dir="$(zapret2_instances_dir)/9443"
+    instance add 9443 v6
+    expect_failure instance add 9443 v3
+    instance start 9443
+    nft -nn list table ip MTProtoL_9443 | grep -q 'tcp sport 9443 .*queue'
+    grep -qxF -- '--lua-desync=seq0' "$dir/mtproto.conf"
+    instance stop 9443
+    expect_failure nft list table ip MTProtoL_9443
+    instance remove 9443
     [ "$(nft -nn list table ip "$ZAPRET2_NFT_TABLE")" = "$primary_rules" ]
 }
 

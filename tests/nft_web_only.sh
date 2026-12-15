@@ -51,6 +51,9 @@ ZAPRET2_PORT=''
 WEB_FRONTEND=haproxy
 [ "$(nft_default_port)" = 443 ]
 WEB_FRONTEND=nginx WEB_LAYOUT=split WEB_CARRIER=https
+[ "$ZAPRET2_PROFILE" = v6 ]
+if web_zapret2_hurts; then exit 1; fi
+ZAPRET2_PROFILE=v3.1
 web_zapret2_hurts
 PROXY_MODE=combined
 [ "$(nft_default_port)" = 9443 ]

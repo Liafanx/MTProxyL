@@ -59,7 +59,7 @@
   - [Tune (быстрый тюнинг)](#cli-tune)
   - [Reanimator (режим/детект)](#cli-reanimator)
 - [WEB Proxy — подробнее](#web-details)
-- [Zapret2 MTProto fix — подробнее](#zapret2-details)
+- [Zapret2 MTProto fix — профили и выбор v6](#zapret2-details)
 - [NFT SYN Limiter — подробнее](#nft-details)
 - [Smart Limiter December 2026 — подробнее](#nft-dec2026)
 - [NFT Smart By-MEKO (устаревший)](#nft-smart)
@@ -189,18 +189,19 @@ mtproxyl
 
 ### Сетевой фикс и оптимизация
 
-**С WEB Proxy и без него меню одинаковое. Enter выбирает Zapret2 v3.1.**
+**С WEB Proxy и без него меню одинаковое. Enter выбирает Zapret2 v6.**
 Если хотите сначала проверить соединение без сетевого профиля, нажмите **0**.
 
 | Выбор | Что включится | За что отвечает |
 |---|---|---|
-| **1** | **Zapret2 v3.1** | Основной профиль с адаптивным ограничением повторных подключений |
-| 2 | Zapret2 v5 | Ограничение новых соединений по IP без уменьшения TCP-окна |
-| 3 | Smart Limiter December 2026 | Ограничение новых соединений через nftables без NFQUEUE. Дополнительно выбирается реакция на превышение лимита |
-| 4 | Zapret2 v4 | Экспериментальный профиль, объединяющий v1 и v3 |
-| 5 | Zapret2 v3 | Предыдущий профиль для iOS и остальных клиентов |
-| 6 | Zapret2 v2 | Адаптивное TCP-окно и отдельная обработка iOS |
-| 7 | Zapret2 v1 | Классический профиль с ручной настройкой окна |
+| **1** | **Zapret2 v6** | Профиль без дополнительных настроек, общий для всех устройств |
+| 2 | Zapret2 v3.1 | Профиль с настраиваемым ограничением повторных подключений |
+| 3 | Zapret2 v5 | Ограничение новых соединений по IP без уменьшения TCP-окна |
+| 4 | Smart Limiter December 2026 | Ограничение новых соединений через nftables без NFQUEUE. Дополнительно выбирается реакция на превышение лимита |
+| 5 | Zapret2 v4 | Экспериментальный профиль, объединяющий v1 и v3 |
+| 6 | Zapret2 v3 | Предыдущий профиль для iOS и остальных клиентов |
+| 7 | Zapret2 v2 | Адаптивное TCP-окно и отдельная обработка iOS |
+| 8 | Zapret2 v1 | Классический профиль с ручной настройкой окна |
 | **0** | Никакой | Пропустить установку профиля и вернуться к выбору позже |
 
 **Базовая сетевая оптимизация** предлагается даже после выбора `0`.
@@ -523,7 +524,7 @@ mtproxyl install --help          # полный список аргументо�
 
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
-| `--zapret2` | `yes`, `no`, `v3.1`, `v5`, `v4`, `v3`, `v2`, `v1` | `yes` | Zapret2 MTProto fix — серверный обработчик на уровне TCP-пакетов (по умолчанию профиль `v3.1`; `v5` нормально работает только с WEB Proxy). На одном порту занимает место SYN-лимитера. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-chop`, `--zapret2-release`, `--zapret2-nots`, `--zapret2-fb`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
+| `--zapret2` | `yes`, `no`, `v6`, `v3.1`, `v5`, `v4`, `v3`, `v2`, `v1` | `yes` | Zapret2 MTProto fix — серверный обработчик на уровне TCP-пакетов. По умолчанию используется `v6`. Профиль `v5` рассчитан на WEB Proxy. На одном порту занимает место SYN-лимитера. Профиль также можно задать через `--zapret2-profile`, параметры — через `--zapret2-paws`, `--zapret2-win`, `--zapret2-ack-win`, `--zapret2-split`, `--zapret2-release`, `--zapret2-nots`, `--zapret2-fb`, `--zapret2-ios`, `--zapret2-ios-mss`, `--zapret2-queue-bytes`. |
 | `--syn-limiter` | `meko`, `classic`, `off` | `meko` | NFT SYN-лимитер. Учитывается, только если Zapret2 не ставится. |
 | `--limiter-action` | `icmp`, `reject`, `drop` | `icmp` | Что делать с не-iOS клиентами сверх лимита в режиме `meko`. |
 | `--meko` | `yes`, `no` | `yes` | Базовая сетевая оптимизация: TCP keepalive, BBR, очереди. |
@@ -1492,17 +1493,11 @@ mtproxyl block import list.txt append     # добавить к текущему
 
 ### Zapret2 MTProto fix *(новое в v1.2.0, рекомендуется)*
 
-Доступны профили v3.1 (по умолчанию), v5, v4, v3, v2 и v1. **Zapret2 v3.1** — основной профиль по умолчанию; все параметры настраиваются через CLI (`mtproxyl nft zapret2-v3.1 status|on|off|set`), TUI-меню и веб-панель. **Zapret2 v5** — безопасный per-IP SYN-лимитер без зажима TCP-окна (нормально работает только с WEB Proxy; на обычном MTProto работает медленнее); **Zapret2 v4** — экспериментальный гибрид v1 + v3; **Zapret2 v3** — профиль ios+all (в v3 и v4 объём служебного потока по умолчанию снижен до 2560 байт). Переключение профилей — `mtproxyl nft zapret2-v3.1 on`, `zapret2-v5 on`, `zapret2-v4 on`, `zapret2-v3 on`, откат — соответствующий `off`.
+При первой установке **Zapret2 v6** стоит первым в списке. Дополнительные параметры и отдельный режим iOS ему не нужны. Спасибо [Meko](https://github.com/Mekotofeuka/MTPROTO_FIX_By_MEKO) за новый профиль.
 
-Для актуальных настроек v4 нужны MTProxyL 1.8.16 и панель 1.4.9 или новее.
+**При обновлении сохраняется выбранный профиль.** Чтобы перейти на v6, откройте «Zapret2 → Выбрать профиль» в скрипте, «Лимитер и защита» в панели или выполните `mtproxyl nft zapret2-v6 on`. Команда `mtproxyl nft zapret2-v6 off` возвращает предыдущий профиль. Для остановки службы используйте `mtproxyl nft zapret2-stop`.
 
-Серверный обход через активное манипулирование TCP-пакетами:
-- disorder + badsum + TCP window control
-- iOS bypass по TCP fingerprint через `fwmark + ct mark` — с любой версией `nfqws2`; скрипт Lua от прошлой версии MTProxyL заменяется при обновлении
-- Автоподбор `win ACK` под конкретный сервер по формуле `wscale`
-- Заменяет SYN limiter при включении
-- Автозапуск через systemd, NFT таблица `ip MTProtoL`
-- Меню: `[7] → [2]` / CLI: `mtproxyl nft zapret2`
+Профили v3.1, v5, v4, v3, v2 и v1 по-прежнему доступны. Параметры зависят от профиля. Для разных портов можно [запустить отдельные службы](#zapret2-multi-port) или сочетать Zapret2 с SYN-лимитером.
 
 > Не подключается один клиент, а остальные работают? Скорее всего, на его
 > роутере свой обход на `nfqws` — [что с этим делать](#zapret2-nfqws-client).
@@ -1909,8 +1904,8 @@ mtproxyl nft smart-dec2026    # Включить Smart Limiter December 2026
 
 ### Zapret2 MTProto fix
 
-В меню Zapret2 настройки сгруппированы в три блока: профиль и параметры (выбор v3.1/v5/v4/v3/v2/v1, настройка активного профиля, режим iOS, исключения IPv4/CIDR, сброс умолчаний), управление службой и диагностика.
-Команды CLI: `mtproxyl nft zapret2-v3.1`, `mtproxyl nft zapret2-v5`, `mtproxyl nft zapret2-v4`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-ios`
+В меню Zapret2 настройки сгруппированы в три блока: профиль и параметры (выбор v6/v3.1/v5/v4/v3/v2/v1, настройка активного профиля, режим iOS, исключения IPv4/CIDR, сброс умолчаний), управление службой и диагностика.
+Команды CLI: `mtproxyl nft zapret2-v6`, `mtproxyl nft zapret2-v3.1`, `mtproxyl nft zapret2-v5`, `mtproxyl nft zapret2-v4`, `mtproxyl nft zapret2-v3`, `mtproxyl nft zapret2-v2`, `mtproxyl nft zapret2-ios`
 и `mtproxyl nft zapret2-exclude`.
 В панели настройки v1/v2 доступны с MTProxyL 1.8.8, режим iOS и v3 — с MTProxyL 1.8.9.
 
@@ -1949,13 +1944,16 @@ mtproxyl nft set ZAPRET2_V31_IN_BYTES 4096
 mtproxyl nft set ZAPRET2_V31_OUT_BYTES 8192
 ```
 
-Ноль снимает потолок соответствующего направления. На серверах с несколькими ядрами (Linux ≥ 5.10, nftables ≥ 0.9.8) профили v3.1, v3, v4 и v5 автоматически распределяют очереди по ядрам с привязкой к IP клиента (`ZAPRET2_INSTANCES=auto`), с откатом на 1 очередь на старых ядрах; в v1/v2 сохраняется настройка `ZAPRET2_QUEUE_LIMIT` в пакетах.
+Ноль снимает потолок соответствующего направления. При `ZAPRET2_INSTANCES=auto` профили v6, v5, v4, v3.1 и v3 используют несколько очередей на многоядерных серверах, если это поддерживают ядро и nftables. Если проверка правила не проходит, Zapret2 автоматически запускается с одной очередью. В v1 и v2 сохраняется настройка `ZAPRET2_QUEUE_LIMIT` в пакетах.
 
-Профиль **v3.1** предлагается по умолчанию при первой установке Zapret2 (`mtproxyl nft zapret2-v3.1 status|on|off|set`, по умолчанию `total=3584`, `nots=badack` и `sh=0`, все параметры редактируются в CLI, TUI и панели). Профиль **v3** (ios+all) сохранён отдельным вариантом; значения по умолчанию — окно 500, объём 2560 и фрагмент 92 байта (`mtproxyl nft zapret2-v3 set <окно> <поток> <фрагмент>`). На уже установленном Zapret2 профиль при обновлении не меняется: переключиться на v3.1 можно командой `mtproxyl nft zapret2-v3.1 on`, через TUI-меню или кнопкой в веб-панели.
+Для **v3.1** доступны `mtproxyl nft zapret2-v3.1 status|on|off|set` и настройки в меню и панели. В профиле **v3** значения по умолчанию — окно 500, объём 2560 и фрагмент 92 байта (`mtproxyl nft zapret2-v3 set <окно> <поток> <фрагмент>`).
 
 ```bash
 mtproxyl nft zapret2          # Установить / переустановить
 mtproxyl nft zapret2-refresh  # Обновить установленную сборку
+mtproxyl nft zapret2-v6 status  # Проверить выбор профиля v6
+mtproxyl nft zapret2-v6 on      # Выбрать v6
+mtproxyl nft zapret2-v6 off     # Вернуть предыдущий профиль
 mtproxyl nft zapret2-stop     # Остановить
 mtproxyl nft zapret2-rm       # Удалить
 mtproxyl nft zapret2-wscale   # Проверить wscale / win ACK
@@ -2450,7 +2448,7 @@ MTProto едет внутри обычного HTTPS или WebSocket. MTProxyL 
 заглушка по умолчанию выключена; при необходимости её включают явно.
 В режиме «Только WEB» отдельный адрес для обычных ссылок не спрашивается:
 достаточно WEB-домена. Мастер предлагает [то же меню сетевых профилей](#quickstart-network),
-что и для MTProto. По умолчанию выбран Zapret2 v3.1. Если вы выбрали `0`,
+что и для MTProto. При первой установке выбран Zapret2 v6. Если вы выбрали `0`,
 позже можно включить Zapret2 или SYN-лимитер в разделе NFT панели, меню терминала
 или через CLI.
 
@@ -4731,8 +4729,8 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── release.sh               # Обновление из архива релиза, выбор версии, откат
 │   ├── report.sh                # Сводка для issue без IP и ключей
 │   ├── nft.sh                   # NFT SYN limiter + iOS фиксы + сетевая оптимизация
-│   ├── zapret2.sh               # Zapret2 MTProto fix (v1–v5, v3.1): CLI, конфиги, NFT и службы
-│   ├── zapret2_lua.sh           # Генераторы Lua-скриптов профилей Zapret2
+│   ├── zapret2.sh               # Zapret2 MTProto fix (v1–v6, v3.1): CLI, конфиги, NFT и службы
+│   ├── zapret2_lua.sh           # Генераторы Lua-скриптов профилей Zapret2, включая v6
 │   ├── ipblock.sh               # Блокировка IP адресов и подсетей (nftables)
 │   ├── shaping.sh               # Ограничение скорости клиентов по IPv4 (tc)
 │   ├── selfmask.sh              # Selfmask (заглушка + Let's Encrypt / самоподписанный cert)

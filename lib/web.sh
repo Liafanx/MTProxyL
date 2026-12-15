@@ -339,12 +339,12 @@ web_zapret2_hurts() {
     web_carrier_survives_zapret2 && return 1
     local _port _file _profile _ports
     _port=$(web_public_port)
-    if [ "${ZAPRET2_PROFILE:-}" != v5 ] && zapret2_in_effect 2>/dev/null; then
+    if [ "${ZAPRET2_PROFILE:-}" != v5 ] && [ "${ZAPRET2_PROFILE:-}" != v6 ] && zapret2_in_effect 2>/dev/null; then
         _ports=$(zapret2_public_ports)
         if nft_overlapping_port "$_port" "$_ports" >/dev/null; then return 0; fi
     fi
     _file="$(zapret2_instances_dir)/$_port/profile"
-    [ -r "$_file" ] && read -r _profile < "$_file" && [ "$_profile" != v5 ] &&
+    [ -r "$_file" ] && read -r _profile < "$_file" && [ "$_profile" != v5 ] && [ "$_profile" != v6 ] &&
         zapret2_instance_active_or_enabled "$_port"
 }
 
@@ -352,7 +352,7 @@ web_warn_zapret2() {
     web_zapret2_hurts || return 0
     log_warn "Zapret2 активен и режет скорость WEB Proxy на carrier ${WEB_CARRIER}"
     log_info "Зажим TCP-окна ставится в SYN+ACK, когда SNI ещё неизвестен — по домену его не обойти"
-    log_info "Варианты: профиль Zapret2 v5 (для WEB, без зажима окна), carrier websocket,"
+    log_info "Для WEB можно выбрать Zapret2 v6 или v5, carrier websocket,"
     log_info "раскладка split либо SYN-лимитер вместо zapret2"
 }
 

@@ -154,7 +154,7 @@ ZAPRET2_DEFAULT_V2_RELEASE="1400"
 ZAPRET2_DEFAULT_IOS="exclude"
 ZAPRET2_DEFAULT_IOS_MSS="92"
 # Профиль для новой установки; остальные профили выбираются вручную.
-ZAPRET2_DEFAULT_PROFILE="v3.1"
+ZAPRET2_DEFAULT_PROFILE="v6"
 ZAPRET2_DEFAULT_V3_HOLD="500"
 ZAPRET2_DEFAULT_V3_TOTAL="2560"
 ZAPRET2_DEFAULT_V3_CHOP="92"
@@ -206,6 +206,8 @@ ZAPRET2_V5_PREV_PROFILE=v3.1
 ZAPRET2_V5_IOS=split
 ZAPRET2_V5_IOS_MSS=92
 ZAPRET2_V5_RULES_REV=2
+ZAPRET2_V6_RULES_REV=1
+ZAPRET2_V6_PREV_PROFILE=v3.1
 ZAPRET2_DEFAULT_V5_BURST="3"
 ZAPRET2_DEFAULT_V5_BURST_WINDOW="7100"
 ZAPRET2_DEFAULT_V5_WINDOW="6100"
@@ -449,6 +451,7 @@ ZAPRET2_V4_TOTAL_MIN='${ZAPRET2_V4_TOTAL_MIN}'
 ZAPRET2_V4_TOTAL_MAX='${ZAPRET2_V4_TOTAL_MAX}'
 ZAPRET2_V4_IN_BYTES='${ZAPRET2_V4_IN_BYTES}'
 ZAPRET2_V4_OUT_BYTES='${ZAPRET2_V4_OUT_BYTES}'
+ZAPRET2_V6_PREV_PROFILE='${ZAPRET2_V6_PREV_PROFILE}'
 ZAPRET2_V5_PREV_PROFILE='${ZAPRET2_V5_PREV_PROFILE}'
 ZAPRET2_V5_IOS='${ZAPRET2_V5_IOS}'
 ZAPRET2_V5_IOS_MSS='${ZAPRET2_V5_IOS_MSS}'
@@ -550,6 +553,7 @@ load_nft_settings() {
     ZAPRET2_V4_IN_BYTES="$ZAPRET2_DEFAULT_V4_IN_BYTES"
     ZAPRET2_V4_OUT_BYTES="$ZAPRET2_DEFAULT_V4_OUT_BYTES"
     ZAPRET2_V5_PREV_PROFILE=v3.1
+    ZAPRET2_V6_PREV_PROFILE=v3.1
     ZAPRET2_V5_IOS=split ZAPRET2_V5_IOS_MSS=92
     ZAPRET2_V5_BURST="$ZAPRET2_DEFAULT_V5_BURST"
     ZAPRET2_V5_BURST_WINDOW="$ZAPRET2_DEFAULT_V5_BURST_WINDOW"
@@ -600,7 +604,7 @@ load_nft_settings() {
                 ZAPRET2_WIN_SYNACK|ZAPRET2_WIN_ACK|ZAPRET2_EXTRA_PORTS|\
                 ZAPRET2_V2_WIN|ZAPRET2_V2_LEN|ZAPRET2_V2_RELEASE|ZAPRET2_IOS|ZAPRET2_IOS_MSS|\
                 ZAPRET2_V4_PREV_PROFILE|ZAPRET2_V4_IOS|ZAPRET2_V4_IOS_MSS|ZAPRET2_V4_WIN|ZAPRET2_V4_SPLIT|ZAPRET2_V4_RELEASE|ZAPRET2_V4_TOTAL_MIN|ZAPRET2_V4_TOTAL_MAX|ZAPRET2_V4_IN_BYTES|ZAPRET2_V4_OUT_BYTES|\
-                ZAPRET2_V5_PREV_PROFILE|ZAPRET2_V5_IOS|ZAPRET2_V5_IOS_MSS|ZAPRET2_V5_BURST|ZAPRET2_V5_BURST_WINDOW|ZAPRET2_V5_WINDOW|ZAPRET2_V5_IDLE_RESET_MID|ZAPRET2_V5_BURST_MID|ZAPRET2_V5_IDLE_RESET|ZAPRET2_V5_SH_CHOP|ZAPRET2_V5_SH_LIMIT|ZAPRET2_V5_OTHER_FRAGMENT|ZAPRET2_V5_IN_BYTES|ZAPRET2_V5_OUT_BYTES|\
+                ZAPRET2_V6_PREV_PROFILE|ZAPRET2_V5_PREV_PROFILE|ZAPRET2_V5_IOS|ZAPRET2_V5_IOS_MSS|ZAPRET2_V5_BURST|ZAPRET2_V5_BURST_WINDOW|ZAPRET2_V5_WINDOW|ZAPRET2_V5_IDLE_RESET_MID|ZAPRET2_V5_BURST_MID|ZAPRET2_V5_IDLE_RESET|ZAPRET2_V5_SH_CHOP|ZAPRET2_V5_SH_LIMIT|ZAPRET2_V5_OTHER_FRAGMENT|ZAPRET2_V5_IN_BYTES|ZAPRET2_V5_OUT_BYTES|\
                 ZAPRET2_V3_HOLD|ZAPRET2_V3_TOTAL|ZAPRET2_V3_CHOP|ZAPRET2_V3_OTHER_FRAGMENT|ZAPRET2_V3_IN_BYTES|ZAPRET2_V3_OUT_BYTES|ZAPRET2_PREV_PROFILE|\
                 ZAPRET2_V31_PREV_PROFILE|ZAPRET2_V31_IOS|ZAPRET2_V31_IOS_MSS|ZAPRET2_V31_HOLD|ZAPRET2_V31_TOTAL|ZAPRET2_V31_SEG|ZAPRET2_V31_CHOP|ZAPRET2_V31_SH_LIMIT|ZAPRET2_V31_OTHER_FRAGMENT|ZAPRET2_V31_NOTS|ZAPRET2_V31_SHORTCH|ZAPRET2_V31_IN_BYTES|ZAPRET2_V31_OUT_BYTES|\
                 ZAPRET2_V31_FB|ZAPRET2_V31_FB_FAIL|ZAPRET2_V31_FB_STALL|ZAPRET2_V31_FB_GRACE|ZAPRET2_V31_FB_FWIN|ZAPRET2_V31_FB_TTL|ZAPRET2_V31_FB_BURST|ZAPRET2_V31_FB_BWIN|ZAPRET2_V31_FB_WIN|ZAPRET2_V31_FB_MID|ZAPRET2_V31_FB_BMID|ZAPRET2_V31_FB_RESET|\
@@ -635,7 +639,7 @@ load_nft_settings() {
                     _legacy_v2_ios_mss="$_val"
                     ;;
                 ZAPRET2_PROFILE)
-                    if [[ "$_val" == v1 || "$_val" == v2 || "$_val" == v3 || "$_val" == v3.1 || "$_val" == v4 || "$_val" == v5 ]]; then
+                    if [[ "$_val" == v1 || "$_val" == v2 || "$_val" == v3 || "$_val" == v3.1 || "$_val" == v4 || "$_val" == v5 || "$_val" == v6 ]]; then
                         ZAPRET2_PROFILE="$_val"
                         _have_zapret2_profile=true
                     fi
@@ -824,11 +828,11 @@ load_nft_settings() {
         ZAPRET2_V31_FB_RESET="$ZAPRET2_DEFAULT_V31_FB_RESET"
     }
     case "$ZAPRET2_V31_PREV_PROFILE" in
-        v1|v2|v3|v4|v5) ;;
+        v1|v2|v3|v4|v5|v6) ;;
         *) ZAPRET2_V31_PREV_PROFILE=v3 ;;
     esac
     case "$ZAPRET2_V4_PREV_PROFILE" in
-        v1|v2|v3|v3.1|v5) ;;
+        v1|v2|v3|v3.1|v5|v6) ;;
         *) ZAPRET2_V4_PREV_PROFILE=v3.1 ;;
     esac
     zapret2_validate_ios "$ZAPRET2_V5_IOS" "$ZAPRET2_V5_IOS_MSS" || {
@@ -850,12 +854,16 @@ load_nft_settings() {
         ZAPRET2_V5_IN_BYTES="$ZAPRET2_DEFAULT_V5_IN_BYTES"
         ZAPRET2_V5_OUT_BYTES="$ZAPRET2_DEFAULT_V5_OUT_BYTES"
     }
+    case "$ZAPRET2_V6_PREV_PROFILE" in
+        v1|v2|v3|v3.1|v4|v5) ;;
+        *) ZAPRET2_V6_PREV_PROFILE=v3.1 ;;
+    esac
     case "$ZAPRET2_V5_PREV_PROFILE" in
-        v1|v2|v3|v3.1|v4) ;;
+        v1|v2|v3|v3.1|v4|v6) ;;
         *) ZAPRET2_V5_PREV_PROFILE=v3.1 ;;
     esac
     case "$ZAPRET2_PREV_PROFILE" in
-        v1|v2|v3.1|v4|v5) ;;
+        v1|v2|v3.1|v4|v5|v6) ;;
         *) ZAPRET2_PREV_PROFILE="$ZAPRET2_DEFAULT_PREV_PROFILE" ;;
     esac
 }
@@ -2701,7 +2709,7 @@ nft_status_json() {
     printf '"ios_fix_v1":{"enabled":%s},"ios_fix_v2":{"enabled":%s},' \
         "$([ "${IOS_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)" \
         "$([ "${IOS2_FIX_ENABLED:-false}" = "true" ] && echo true || echo false)"
-    printf '"zapret2":{"port":%s,"instances":%s,"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v31_hold":"%s","v31_total":"%s","v31_seg":"%s","v31_chop":"%s","v31_sh_limit":"%s","v31_other_fragment":"%s","v31_nots":"%s","v31_shortch":"%s","v31_in_bytes":"%s","v31_out_bytes":"%s","v31_fb":"%s","v31_fb_fail":"%s","v31_fb_stall":"%s","v31_fb_grace":"%s","v31_fb_fwin":"%s","v31_fb_ttl":"%s","v31_fb_burst":"%s","v31_fb_bwin":"%s","v31_fb_win":"%s","v31_fb_mid":"%s","v31_fb_bmid":"%s","v31_fb_reset":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s","v5_burst":"%s","v5_burst_window":"%s","v5_window":"%s","v5_idle_reset_mid":"%s","v5_burst_mid":"%s","v5_idle_reset":"%s","v5_sh_chop":"%s","v5_sh_limit":"%s","v5_other_fragment":"%s","v5_in_bytes":"%s","v5_out_bytes":"%s"},' \
+    printf '"zapret2":{"v6_supported":true,"port":%s,"instances":%s,"applied":%s,"service_active":%s,"profile":"%s","v2_win":"%s","v2_len":"%s","v2_release_at":"%s","ios":"%s","ios_mss":"%s","ios_bypass_supported":true,"v2_ios":%s,"v2_ios_mss":"%s","v3_hold":"%s","v3_total":"%s","v3_chop":"%s","v3_other_fragment":"%s","v31_hold":"%s","v31_total":"%s","v31_seg":"%s","v31_chop":"%s","v31_sh_limit":"%s","v31_other_fragment":"%s","v31_nots":"%s","v31_shortch":"%s","v31_in_bytes":"%s","v31_out_bytes":"%s","v31_fb":"%s","v31_fb_fail":"%s","v31_fb_stall":"%s","v31_fb_grace":"%s","v31_fb_fwin":"%s","v31_fb_ttl":"%s","v31_fb_burst":"%s","v31_fb_bwin":"%s","v31_fb_win":"%s","v31_fb_mid":"%s","v31_fb_bmid":"%s","v31_fb_reset":"%s","v4_win":"%s","v4_ack_win":"%s","v4_split":"%s","v4_release":"%s","v4_total_min":"%s","v4_total_max":"%s","v4_in_bytes":"%s","v4_out_bytes":"%s","v5_burst":"%s","v5_burst_window":"%s","v5_window":"%s","v5_idle_reset_mid":"%s","v5_burst_mid":"%s","v5_idle_reset":"%s","v5_sh_chop":"%s","v5_sh_limit":"%s","v5_other_fragment":"%s","v5_in_bytes":"%s","v5_out_bytes":"%s"},' \
         "$(zapret2_main_port)" "$(zapret2_instance_status --json)" \
         "$([ "${ZAPRET2_APPLIED:-false}" = "true" ] && echo true || echo false)" \
         "$_zapret_active" "$(json_escape "$ZAPRET2_PROFILE")" \

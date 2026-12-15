@@ -512,6 +512,7 @@ cli_main() {
                 zapret2-v2) load_nft_settings; zapret2_v2_command "${@:2}" ;;
                 zapret2-v4) load_nft_settings; zapret2_v4_command "${@:2}" ;;
                 zapret2-v3.1|zapret2-v31) load_nft_settings; zapret2_v31_command "${@:2}" ;;
+                zapret2-v6) load_nft_settings; zapret2_v6_command "${@:2}" ;;
                 zapret2-v5) load_nft_settings; zapret2_v5_command "${@:2}" ;;
                 zapret2-v3) load_nft_settings; zapret2_v3_command "${@:2}" ;;
                 zapret2-ios) load_nft_settings; zapret2_ios_command "${@:2}" ;;
@@ -554,7 +555,8 @@ cli_main() {
                     echo -e "    ${GREEN}nft zapret2-stop${NC} Остановить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-rm${NC}   Удалить Zapret2"
                     echo -e "    ${GREEN}nft zapret2-wscale${NC} Проверить wscale / win ACK"
-                    echo -e "    ${GREEN}nft zapret2-v3.1 status|on|off|set${NC} Профиль Zapret2 v3.1 (по умолчанию)"
+                    echo -e "    ${GREEN}nft zapret2-v6 status|on|off${NC}     Профиль Zapret2 v6 (по умолчанию)"
+                    echo -e "    ${GREEN}nft zapret2-v3.1 status|on|off|set${NC} Профиль Zapret2 v3.1"
                     echo -e "    ${GREEN}nft zapret2-v5 status|on|off|set${NC} Профиль Zapret2 v5 (безопасный лимитер)"
                     echo -e "    ${GREEN}nft zapret2-v4 status|on|off|set${NC} Профиль Zapret2 v4 (экспериментальный)"
                     echo -e "    ${GREEN}nft zapret2-v3 status|on|off${NC} Профиль Zapret2 v3 (ios+all)"

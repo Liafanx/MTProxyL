@@ -7,7 +7,7 @@ chmod 755 "$t"
 trap 'rm -rf "$t"' EXIT
 
 INSTALL_DIR="$t"
-for lib in colors utils detect nft expert_mode web; do
+for lib in colors utils detect nft expert_mode front web; do
     source "$repo/lib/$lib.sh" || true
 done
 _mktemp() { mktemp "${1:-$t}/test.XXXXXX"; }
@@ -15,6 +15,7 @@ log_success() { :; }; log_info() { :; }; log_warn() { :; }; log_error() { echo "
 check_root() { :; }
 
 NFT_CONF="$t/nft.conf"
+export ZAPRET2_NFT_TABLE="MTProtoL_test_$$"
 ZAPRET2_START_SCRIPT="$t/start.sh"
 ZAPRET2_CONF="$t/mtproto.conf"
 ZAPRET2_LUA_DIR="$t"
@@ -49,7 +50,7 @@ zapret2_validate_v5 2 7100 6100 0 2 30000 0 8192 on 0 0
 ZAPRET2_HOOK=host
 zapret2_v5_command on
 load_nft_settings
-[ "$ZAPRET2_PROFILE:$ZAPRET2_V5_PREV_PROFILE" = v5:v3.1 ]
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V5_PREV_PROFILE" = v5:v6 ]
 (
     nproc() { echo 2; }
     ZAPRET2_INSTANCES=auto
@@ -117,7 +118,7 @@ for hook in host forward; do
                 set -euo pipefail
                 rc=0; bash "$1" >/dev/null || rc=$?
                 [ "$rc" -eq 42 ]
-                rules=$(nft list table ip MTProtoL)
+                rules=$(nft list table ip "$ZAPRET2_NFT_TABLE")
                 grep -q "ct original bytes > 20000" <<< "$rules"
                 grep -q "ct reply bytes > 24000" <<< "$rules"
                 if [ "$3" -gt 1 ]; then
@@ -137,6 +138,6 @@ done
 # 8. Выключение v5 возвращает прошлый профиль.
 zapret2_v5_command off
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3.1 ]
+[ "$ZAPRET2_PROFILE" = v6 ]
 
 echo "zapret2 v5: ok"

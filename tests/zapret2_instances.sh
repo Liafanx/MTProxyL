@@ -25,12 +25,38 @@ ZAPRET2_INSTANCES=3
 zapret2_write_conf
 ok "конфиг на каждый экземпляр" '[ -f "$d/etc/mtproto.conf" ] && [ -f "$d/etc/mtproto-1.conf" ] && [ -f "$d/etc/mtproto-2.conf" ]'
 ok "свой номер очереди" 'grep -qx -- "--qnum 202" "$d/etc/mtproto-2.conf" && grep -qx -- "--qnum 200" "$d/etc/mtproto.conf"'
-ok "запуск всех в фоне" '[ "$(zapret2_start_exec_lines | grep -c "&$")" = 3 ] && zapret2_start_exec_lines | grep -qx "wait -n"'
+ok "запуск всех в фоне" '[ "$(zapret2_start_exec_lines | grep -c "&$")" = 3 ] && zapret2_start_exec_lines | grep -q "^wait -n "'
 ZAPRET2_INSTANCES=2
 zapret2_write_conf
 ok "лишние конфиги убраны" '[ ! -e "$d/etc/mtproto-2.conf" ] && [ -f "$d/etc/mtproto-1.conf" ]'
 
-for _p in v3 v3.1 v4 v5; do
+# В старых nft отдельный jhash проходит, но с counter правило не разбирается.
+(
+    unshare() { return 1; }
+    nft() { ! grep -q 'counter queue flags bypass to jhash'; }
+    uname() { echo 6.8; }
+    _ZAPRET2_JHASH_QUEUE_OK=""
+    ZAPRET2_PROFILE=v6
+    ZAPRET2_INSTANCES=2
+    [ "$(zapret2_queue_spec)" = 200 ]
+) || { echo "FAIL проверка полного правила очереди"; fail=1; }
+
+(
+    ZAPRET2_INSTANCES=2 ZAPRET2_PROFILE=v2 ZAPRET2_BIN="$d/worker"
+    printf '#!/bin/sh\nexec sleep 10\n' > "$ZAPRET2_BIN"
+    chmod +x "$ZAPRET2_BIN"
+    { echo 'set -eu'; zapret2_start_exec_lines; echo 'exit 1'; } > "$d/workers.sh"
+    bash "$d/workers.sh" &
+    pid=$!
+    for _ in {1..100}; do
+        [ "$(pgrep -P "$pid" -c)" = 2 ] && break
+        sleep 0.02
+    done
+    kill -TERM "$pid"
+    wait "$pid"
+) || { echo "FAIL штатная остановка нескольких очередей"; fail=1; }
+
+for _p in v3 v3.1 v4 v5 v6; do
     ZAPRET2_PROFILE="$_p"; ZAPRET2_INSTANCES=auto; nproc() { echo 2; }
     _ZAPRET2_JHASH_QUEUE_OK=1
     zapret2_write_conf

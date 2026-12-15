@@ -9,10 +9,11 @@ for lib in colors utils detect nft expert_mode; do source "$repo/lib/$lib.sh" ||
 _mktemp() { mktemp "${1:-$t}/test.XXXXXX"; }
 log_success() { :; }; log_info() { :; }; log_warn() { :; }; log_error() { echo "$*" >&2; }
 check_root() { :; }
-NFT_CONF="$t/nft.conf"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_CONF="$t/mtproto.conf"
+NFT_CONF="$t/nft.conf"
+export ZAPRET2_NFT_TABLE="MTProtoL_test_$$"; ZAPRET2_START_SCRIPT="$t/start.sh"; ZAPRET2_CONF="$t/mtproto.conf"
 ZAPRET2_LUA_DIR="$t"; ZAPRET2_LUA="$t/mtproto.lua"; ZAPRET2_ETC_DIR="$t"
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3.1 ]
+[ "$ZAPRET2_PROFILE" = v6 ]
 [ "$ZAPRET2_V4_WIN" = 500 ]
 [ "$ZAPRET2_V4_ACK_WIN" = 512 ]
 [ "$ZAPRET2_V4_SPLIT" = 92 ]
@@ -65,7 +66,7 @@ zapret2_validate_v4 500 512 0 8192 15360 15360 0 0
 ZAPRET2_HOOK=host
 zapret2_v4_command on
 load_nft_settings
-[ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v3.1 ]
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V4_PREV_PROFILE" = v4:v6 ]
 (
     nproc() { echo 2; }
     ZAPRET2_INSTANCES=auto
@@ -94,8 +95,8 @@ before=$(sha256sum "$NFT_CONF")
 [ "$(sha256sum "$NFT_CONF")" = "$before" ]
 zapret2_v4_command off
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v3.1 ]
-zapret2_v31_command off
+[ "$ZAPRET2_PROFILE" = v6 ]
+zapret2_v6_command off
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v4 ]
 zapret2_apply_sysctl() { :; }; zapret2_conntrack_acct() { :; }
@@ -133,7 +134,7 @@ for hook in host forward; do
                     set -euo pipefail
                     rc=0; bash -e "$1" >/dev/null || rc=$?
                     if [ "$2" = live ]; then [ "$rc" -eq 0 ]; else [ "$rc" -eq 42 ]; fi
-                    nft -j list table ip MTProtoL
+                    nft -j list table ip "$ZAPRET2_NFT_TABLE"
                 ' _ "$script" "$method" > "$t/$hook-$method.json"
             done
             python3 - "$t/$hook-live.json" "$t/$hook-start.json" <<'PY'

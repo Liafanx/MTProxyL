@@ -59,6 +59,7 @@ type Zapret2Status struct {
 	V4TotalMin string             `json:"v4_total_min,omitempty"`
 	V4TotalMax string             `json:"v4_total_max,omitempty"`
 
+	V6Supported     bool   `json:"v6_supported,omitempty"`
 	V5Burst         string `json:"v5_burst,omitempty"`
 	V5BurstWindow   string `json:"v5_burst_window,omitempty"`
 	V5Window        string `json:"v5_window,omitempty"`

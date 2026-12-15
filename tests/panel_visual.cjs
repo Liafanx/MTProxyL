@@ -977,7 +977,7 @@ async function checkZapret2(page, width) {
     key: `ZAPRET2_V3_${direction}_BYTES`, value: '12288', validator: 'range:0:1048576',
     description: `Бюджет v3 ${direction === 'IN' ? 'клиент → сервер' : 'сервер → клиент'}, байт (0 — без потолка)`,
   }));
-  let zapret2 = { applied: true, service_active: true, profile: 'v1', port: 9443, instances: [],
+  let zapret2 = { applied: true, service_active: true, profile: 'v1', v6_supported: true, port: 9443, instances: [],
     v2_win: '768', v2_len: '256', v2_release_at: '1400', ios: 'split', ios_mss: '92',
     ios_bypass_supported: true, v3_hold: '500', v3_total: '2560', v3_chop: '92', v3_other_fragment: 'on',
     v31_hold: '500', v31_total: '3584', v31_seg: '1280', v31_chop: '0', v31_sh_limit: '2048',
@@ -1101,10 +1101,10 @@ async function checkZapret2(page, width) {
     { action: 'v3', hold: 600, total: 2560, chop: 96, other_fragment: 'off' },
     { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
-  await page.getByRole('button', { name: 'Zapret2 v3.1 (по умолчанию)', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v3.1', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3.1' }).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3.1');
-  const v31 = page.getByRole('group', { name: 'Параметры Zapret2 v3.1 (по умолчанию)', exact: true });
+  const v31 = page.getByRole('group', { name: 'Параметры Zapret2 v3.1', exact: true });
   assert.equal(await v31.getByLabel('Адаптивный fallback SYN-лимитер (fb)').isChecked(), width === 390);
   await v31.getByLabel('Окно SYN+ACK (hold), байт', { exact: true }).fill('600');
   await v31.getByLabel('Метод без TCP Timestamps (nots)').selectOption('badseq');
@@ -1135,6 +1135,14 @@ async function checkZapret2(page, width) {
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v3.1 overflow ${width}`);
   await page.screenshot({ path: path.join(output, `zapret2-v31-${width}.png`), fullPage: true });
+  await page.getByRole('button', { name: 'Zapret2 v6 (по умолчанию)', exact: true }).click();
+  await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v6' }).waitFor();
+  await page.getByText('Профиль v6 работает одинаково', { exact: false }).waitFor();
+  assert.equal(await iosMode.count(), 0);
+  assert.equal(await v31.count(), 0);
+  assert.deepEqual(changes.at(-1), { action: 'profile', profile: 'v6' });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Zapret2 v6 overflow');
+  await page.screenshot({ path: path.join(output, 'zapret2-v6-' + width + '.png'), fullPage: true });
   await page.getByRole('button', { name: 'Zapret2 v4 (экспериментальный)', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v4' }).waitFor();
   const v4 = page.getByRole('group', { name: 'Параметры Zapret2 v4 (экспериментальный)', exact: true });
@@ -1154,9 +1162,11 @@ async function checkZapret2(page, width) {
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3' }).waitFor();
   zapret2.ios = 'exclude';
   delete zapret2.ios_bypass_supported;
+  delete zapret2.v6_supported;
   delete zapret2.v3_other_fragment;
   await page.reload();
   await iosMode.waitFor();
+  assert.equal(await page.getByRole('button', { name: /Zapret2 v6/ }).count(), 0);
   assert.equal(await iosMode.locator('option[value="bypass"]').count(), 0, 'unsupported bypass hidden');
   assert.equal(await page.getByLabel('Фрагментация ответа для остальных устройств').count(), 0, 'unsupported toggle hidden');
   old = true;

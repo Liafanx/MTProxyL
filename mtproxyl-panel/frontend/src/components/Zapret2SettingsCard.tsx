@@ -14,7 +14,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
   const v3Ready = Boolean(v3_hold && v3_total && v3_chop);
 
   const [instancePort, setInstancePort] = useState('');
-  const [instanceProfile, setInstanceProfile] = useState<NonNullable<Status['profile']>>('v3.1');
+  const [instanceProfile, setInstanceProfile] = useState<NonNullable<Status['profile']>>(status.v6_supported ? 'v6' : 'v3.1');
   const port = Number(instancePort);
   const validPort = /^[0-9]{1,5}$/.test(instancePort) && port > 0 && port <= 65535;
 
@@ -47,6 +47,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
               <label className="grid gap-1 text-sm">
                 Профиль
                 <Select aria-label="Профиль" value={instanceProfile} onChange={(event) => setInstanceProfile(event.target.value as NonNullable<Status['profile']>)}>
+                  {status.v6_supported && <option value="v6">v6</option>}
                   {(['v1', 'v2', 'v3', 'v3.1', 'v4', 'v5'] as const).map((value) => <option key={value}>{value}</option>)}
                 </Select>
               </label>
@@ -58,11 +59,18 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
           <>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
+                {status.v6_supported && (
+                  <Button variant={profile === 'v6' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v6'} disabled={busy || profile === 'v6'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v6' })}>
+                    Zapret2 v6 (по умолчанию)
+                  </Button>
+                )}
                 {status.v31_hold && (
                   <Button variant={profile === 'v3.1' ? 'default' : 'outline'}
                     aria-pressed={profile === 'v3.1'} disabled={busy || profile === 'v3.1'}
                     onClick={() => void onChange({ action: 'profile', profile: 'v3.1' })}>
-                    Zapret2 v3.1 (по умолчанию)
+                    Zapret2 v3.1{!status.v6_supported && ' (по умолчанию)'}
                   </Button>
                 )}
                 {status.v5_burst && (
@@ -98,34 +106,42 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
                 {status.service_active ? 'При смене профиля служба Zapret2 перезапускается.' : 'Профиль сохранится для следующего запуска Zapret2.'}
               </p>
             </div>
-            {status.v31_hold && <V31Options key={JSON.stringify([
-              status.v31_hold, status.v31_total, status.v31_seg, status.v31_chop, status.v31_sh_limit,
-              status.v31_other_fragment, status.v31_nots, status.v31_shortch, status.v31_in_bytes, status.v31_out_bytes,
-              status.v31_fb, status.v31_fb_fail, status.v31_fb_stall, status.v31_fb_grace, status.v31_fb_fwin,
-              status.v31_fb_ttl, status.v31_fb_burst, status.v31_fb_bwin, status.v31_fb_win, status.v31_fb_mid,
-              status.v31_fb_bmid, status.v31_fb_reset,
-            ])} status={status} busy={busy} onChange={onChange} />}
-            {status.v5_burst && <V5Options key={JSON.stringify([status.v5_burst, status.v5_burst_window, status.v5_window,
-              status.v5_idle_reset_mid, status.v5_burst_mid, status.v5_idle_reset, status.v5_sh_chop, status.v5_sh_limit,
-              status.v5_other_fragment, status.v5_in_bytes, status.v5_out_bytes])}
-              status={status} busy={busy} onChange={onChange} />}
-            {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
-              status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
-              status={status} busy={busy} onChange={onChange} />}
-            {v3Ready && (
-              <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop, status.v3_other_fragment])}
-                hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''}
-                otherFragment={status.v3_other_fragment} busy={busy} onChange={onChange} />
-            )}
-            <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
-              win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
-            {ios ? (
-              <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
-                mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} v31={profile === 'v3.1'} v5={profile === 'v5'}
-                bypassSupported={status.ios_bypass_supported === true} onChange={onChange} />
+            {profile === 'v6' ? (
+              <p className="text-sm text-text-secondary">
+                Профиль v6 работает одинаково на всех устройствах. Дополнительные параметры и отдельный режим iOS не требуются.
+              </p>
             ) : (
-              <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
-                ios={v2_ios ?? false} mss={v2_ios_mss ?? '92'} busy={busy} onChange={onChange} />
+              <>
+                {status.v31_hold && <V31Options key={JSON.stringify([
+                  status.v31_hold, status.v31_total, status.v31_seg, status.v31_chop, status.v31_sh_limit,
+                  status.v31_other_fragment, status.v31_nots, status.v31_shortch, status.v31_in_bytes, status.v31_out_bytes,
+                  status.v31_fb, status.v31_fb_fail, status.v31_fb_stall, status.v31_fb_grace, status.v31_fb_fwin,
+                  status.v31_fb_ttl, status.v31_fb_burst, status.v31_fb_bwin, status.v31_fb_win, status.v31_fb_mid,
+                  status.v31_fb_bmid, status.v31_fb_reset,
+                ])} status={status} busy={busy} onChange={onChange} />}
+                {status.v5_burst && <V5Options key={JSON.stringify([status.v5_burst, status.v5_burst_window, status.v5_window,
+                  status.v5_idle_reset_mid, status.v5_burst_mid, status.v5_idle_reset, status.v5_sh_chop, status.v5_sh_limit,
+                  status.v5_other_fragment, status.v5_in_bytes, status.v5_out_bytes])}
+                  status={status} busy={busy} onChange={onChange} />}
+                {status.v4_win && <V4Options key={JSON.stringify([status.v4_win, status.v4_ack_win, status.v4_split,
+                  status.v4_release, status.v4_in_bytes, status.v4_out_bytes, status.v4_total_min, status.v4_total_max])}
+                  status={status} busy={busy} onChange={onChange} />}
+                {v3Ready && (
+                  <V3Options key={JSON.stringify([v3_hold, v3_total, v3_chop, status.v3_other_fragment])}
+                    hold={v3_hold ?? ''} total={v3_total ?? ''} chop={v3_chop ?? ''}
+                    otherFragment={status.v3_other_fragment} busy={busy} onChange={onChange} />
+                )}
+                <V2Options key={JSON.stringify([v2_win, v2_len, v2_release_at])}
+                  win={v2_win} len={v2_len} releaseAt={v2_release_at} busy={busy} onChange={onChange} />
+                {ios ? (
+                  <IOSModes key={JSON.stringify([ios, ios_mss, profile])}
+                    mode={ios} mss={ios_mss ?? '92'} busy={busy} v3={profile === 'v3'} v31={profile === 'v3.1'} v5={profile === 'v5'}
+                    bypassSupported={status.ios_bypass_supported === true} onChange={onChange} />
+                ) : (
+                  <IOSOptions key={JSON.stringify([v2_ios, v2_ios_mss])}
+                    ios={v2_ios ?? false} mss={v2_ios_mss ?? '92'} busy={busy} onChange={onChange} />
+                )}
+              </>
             )}
             <Exclusions status={status} busy={busy} onChange={onChange} />
           </>
@@ -248,7 +264,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
       }
     }}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1 (по умолчанию)</legend>
+        <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1</legend>
         <p className="text-xs text-text-secondary">
           Для клиентов без TCP Timestamps режим меняется после fake_acked или трёх последовательных сбоев. Это работает и при выключенном SYN-лимитере (fb). По умолчанию fb и нарезка ServerHello выключены. При ненулевом бюджете очередь принимает до 16 пакетов в каждом направлении.
         </p>

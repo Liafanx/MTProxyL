@@ -1,5 +1,5 @@
 #!/bin/bash
-# MTProxyL — Zapret2 MTProto fix (профили v1–v5, v3.1): CLI, конфиги, NFT и службы
+# MTProxyL — Zapret2 MTProto fix (профили v1–v6, v3.1): CLI, конфиги, NFT и службы
 [ -n "${_LIB_ZAPRET2_LOADED:-}" ] && return 0
 _LIB_ZAPRET2_LOADED=1
 
@@ -46,13 +46,13 @@ zapret2_find_free_queue() {
     return 1
 }
 
-# Проверка поддержки IP-sticky jhash в queue to (Linux >= 5.10, nftables >= 0.9.8).
+# На nftables 1.0.2 без counter проверка проходит, а рабочее правило не разбирается.
 _ZAPRET2_JHASH_QUEUE_OK=""
 zapret2_jhash_queue_supported() {
     [ -n "$_ZAPRET2_JHASH_QUEUE_OK" ] && { [ "$_ZAPRET2_JHASH_QUEUE_OK" = 1 ]; return; }
     local _probe='add table ip _z2_jhash_probe
 add chain ip _z2_jhash_probe prerouting { type filter hook prerouting priority mangle; policy accept; }
-add rule ip _z2_jhash_probe prerouting tcp dport 443 queue flags bypass to jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }'
+add rule ip _z2_jhash_probe prerouting tcp dport 443 counter queue flags bypass to jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }'
     if unshare -n nft -f - <<< "$_probe" >/dev/null 2>&1; then
         _ZAPRET2_JHASH_QUEUE_OK=1
         return 0
@@ -82,7 +82,7 @@ zapret2_instance_count() {
         [[ "$_n" =~ ^[0-9]+$ ]] && [ "$_n" -ge 1 ] || _n=1
         [ "$_n" -le 8 ] || _n=8
     fi
-    if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
+    if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v4 ] || [ "$ZAPRET2_PROFILE" = v5 ] || [ "$ZAPRET2_PROFILE" = v6 ]; then
         if [ "$_n" -gt 1 ] && ! zapret2_jhash_queue_supported; then
             echo 1; return 0
         fi
@@ -92,7 +92,7 @@ zapret2_instance_count() {
 
 # Правило потолка пакетов перед очередью; пусто — потолок выключен.
 zapret2_limit_match() {
-    [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] || return 0
+    [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v4 ] && [ "$ZAPRET2_PROFILE" != v5 ] && [ "$ZAPRET2_PROFILE" != v6 ] || return 0
     local _l="${ZAPRET2_QUEUE_LIMIT:-64}"
     [[ "$_l" =~ ^[0-9]+$ ]] && [ "$_l" -gt 0 ] || return 0
     echo "tcp flags & (fin | syn | rst) == 0 ct packets > ${_l}"
@@ -267,6 +267,10 @@ zapret2_status() {
         [ "${ZAPRET2_HOOK:-auto}" = "auto" ] || _br="${_br} hook=${ZAPRET2_HOOK}"
         local _params="len=${ZAPRET2_SPLIT_LEN} win=${ZAPRET2_WIN_SYNACK}/${ZAPRET2_WIN_ACK}"
         [ "$ZAPRET2_PROFILE" != v2 ] || _params="len=${ZAPRET2_V2_LEN} win=${ZAPRET2_V2_WIN}"
+        if [ "$ZAPRET2_PROFILE" = v6 ]; then
+            echo -e "${GREEN}активен${NC} (v6 seq0${_extra}${_br})${_dbg}"
+            return
+        fi
         if [ "$ZAPRET2_PROFILE" = v5 ]; then
             echo -e "${GREEN}активен${NC} (v5 для WEB: burst=${ZAPRET2_V5_BURST}/${ZAPRET2_V5_BURST_WINDOW}ms win=${ZAPRET2_V5_WINDOW}ms sh=${ZAPRET2_V5_SH_CHOP} iOS=${ZAPRET2_V5_IOS}${_extra}${_br})${_dbg}"
             return
@@ -620,7 +624,7 @@ zapret2_write_instance_conf() {
     local _debug_line="" _log="$ZAPRET2_DEBUG_LOG"
     local _out="$ZAPRET2_OUT_RANGE" _in="$ZAPRET2_IN_RANGE"
     local _conf _live _source _excludes _exclude_file _managed
-    if [ "$_profile" = v2 ] || [ "$_profile" = v3 ] || [ "$_profile" = v3.1 ] || [ "$_profile" = v4 ] || [ "$_profile" = v5 ]; then _out=a; _in=a; fi
+    if [ "$_profile" = v2 ] || [ "$_profile" = v3 ] || [ "$_profile" = v3.1 ] || [ "$_profile" = v4 ] || [ "$_profile" = v5 ] || [ "$_profile" = v6 ]; then _out=a; _in=a; fi
     [ "$_i" -eq 0 ] || _log="${ZAPRET2_DEBUG_LOG%.log}-${_i}.log"
     [ "${ZAPRET2_DEBUG:-false}" = "true" ] && _debug_line="--debug=@${_log}"
 
@@ -726,7 +730,11 @@ ${_excludes}
 EOF
         return
     fi
-    local _desync=lets_resend
+    local _desync=lets_resend _antidpi="--lua-init=@${ZAPRET2_LUA_DIR}/zapret-antidpi.lua"
+    if [ "$_profile" = v6 ]; then
+        _desync=seq0
+        _antidpi=""
+    fi
     if [ "$_profile" = v4 ] && zapret2_is_bridge_target; then
         _desync=lets_resend:bridge=1
     fi
@@ -737,7 +745,7 @@ EOF
 --uid=${ZAPRET2_UID}:${ZAPRET2_GID}
 ${_debug_line}
 --lua-init=@${ZAPRET2_LUA_DIR}/zapret-lib.lua
---lua-init=@${ZAPRET2_LUA_DIR}/zapret-antidpi.lua
+${_antidpi}
 --lua-init=@${ZAPRET2_LUA}
 --filter-tcp=${_port}
 ${_excludes}
@@ -951,7 +959,7 @@ _zapret2_set_profile() (
     local _n_target _n_current _port _i _prev_profile
     local -a _changed=() _created=() _removed=()
     case "$_profile" in
-        v1|v2|v3|v3.1|v4|v5) ;;
+        v1|v2|v3|v3.1|v4|v5|v6) ;;
         *) log_error "Неизвестный профиль Zapret2: $_profile"; return 1 ;;
     esac
     zapret2_validate_v2_extra "$_release" "$_ios" "$_mss" ||
@@ -1000,6 +1008,7 @@ _zapret2_set_profile() (
         }
         _out=a _in=a _reload=true
     fi
+    if [ "$_profile" = v6 ]; then _out=a _in=a; fi
     if [ "$_profile" != "$ZAPRET2_PROFILE" ] ||
         [ "$_release:$_ios:$_mss" != "$ZAPRET2_V2_RELEASE:$ZAPRET2_IOS:$ZAPRET2_IOS_MSS" ] ||
         { [ "$_profile" = v2 ] && [ "$_win:$_len" != "$ZAPRET2_V2_WIN:$ZAPRET2_V2_LEN" ]; } ||
@@ -1009,7 +1018,7 @@ _zapret2_set_profile() (
     fi
     if [ "$ZAPRET2_APPLIED" = true ] &&
         { ! zapret2_nft_profile_current "$_profile" ||
-            { [ "$_profile" != v3 ] && [ "$_profile" != v3.1 ] && ! zapret2_nft_ios_current "$(case "$_profile" in v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$_ios" ;; esac)"; }; }; then
+            { [ "$_profile" != v3 ] && [ "$_profile" != v3.1 ] && [ "$_profile" != v6 ] && ! zapret2_nft_ios_current "$(case "$_profile" in v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$_ios" ;; esac)"; }; }; then
         _reload=true
         _update_nft=true
     fi
@@ -1028,6 +1037,9 @@ _zapret2_set_profile() (
     fi
     if [ "$_profile" = v4 ] && [ "$ZAPRET2_PROFILE" != v4 ]; then
         ZAPRET2_V4_PREV_PROFILE="$ZAPRET2_PROFILE"
+    fi
+    if [ "$_profile" = v6 ] && [ "$ZAPRET2_PROFILE" != v6 ]; then
+        ZAPRET2_V6_PREV_PROFILE="$ZAPRET2_PROFILE"
     fi
     if [ "$_profile" = v5 ] && [ "$ZAPRET2_PROFILE" != v5 ]; then
         ZAPRET2_V5_PREV_PROFILE="$ZAPRET2_PROFILE"
@@ -1130,6 +1142,8 @@ _zapret2_set_profile() (
         { [ "${ZAPRET2_ADDITIONAL:-false}" = true ] || save_nft_settings; }; then
         if [ "$_profile" = v3.1 ]; then
             log_success "$(zapret2_v31_command status)"
+        elif [ "$_profile" = v6 ]; then
+            log_success "$(zapret2_v6_command status)"
         elif [ "$_profile" = v5 ]; then
             log_success "$(zapret2_v5_command status)"
         elif [ "$_profile" = v4 ]; then
@@ -1214,6 +1228,10 @@ zapret2_v2_command() {
 }
 
 zapret2_ios_command() {
+    if [ "$ZAPRET2_PROFILE" = v6 ]; then
+        log_info "В профиле v6 отдельный режим iOS не требуется"
+        return 0
+    fi
     case "${1:-status}" in
         status)
             if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
@@ -1257,6 +1275,31 @@ zapret2_ios_command() {
     esac
 }
 
+zapret2_v6_command() {
+    local _next=v6
+    case "${1:-status}" in
+        status)
+            if [ "$ZAPRET2_PROFILE" = v6 ]; then
+                echo "Zapret2 v6 выбран, дополнительных параметров нет"
+            else
+                echo "Zapret2 v6 выключен, выбран $ZAPRET2_PROFILE"
+            fi
+            return ;;
+        on|off)
+            check_root
+            [ "$#" -eq 1 ] || { log_error "Профиль v6 не принимает параметры"; return 1; }
+            if [ "$1" = off ]; then
+                [ "$ZAPRET2_PROFILE" = v6 ] || { log_error "Профиль v6 не включён"; return 1; }
+                case "$ZAPRET2_V6_PREV_PROFILE" in
+                    v1|v2|v3|v3.1|v4|v5) _next="$ZAPRET2_V6_PREV_PROFILE" ;;
+                    *) _next=v3.1 ;;
+                esac
+            fi
+            zapret2_set_profile "$_next" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" ;;
+        *) log_error "Использование: mtproxyl nft zapret2-v6 status|on|off"; return 1 ;;
+    esac
+}
+
 zapret2_v5_command() {
     case "${1:-status}" in
         status)
@@ -1277,7 +1320,7 @@ zapret2_v5_command() {
             check_root
             [ "$#" -eq 1 ] && [ "$ZAPRET2_PROFILE" = v5 ] || { log_error "Профиль v5 не включён"; return 1; }
             local _back="$ZAPRET2_V5_PREV_PROFILE"
-            case "$_back" in v1|v2|v3|v3.1|v4) ;; *) _back=v3.1 ;; esac
+            case "$_back" in v1|v2|v3|v3.1|v4|v6) ;; *) _back=v3.1 ;; esac
             zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
             ;;
         set)
@@ -1366,7 +1409,7 @@ zapret2_v31_command() {
             check_root
             [ "$#" -eq 1 ] && [ "$ZAPRET2_PROFILE" = v3.1 ] || { log_error "Профиль v3.1 не включён"; return 1; }
             local _back="$ZAPRET2_V31_PREV_PROFILE"
-            case "$_back" in v1|v2|v3|v4|v5) ;; *) _back=v3 ;; esac
+            case "$_back" in v1|v2|v3|v4|v5|v6) ;; *) _back=v3 ;; esac
             zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN"
             ;;
         set)
@@ -1446,7 +1489,7 @@ zapret2_v3_command() {
             [ "$ZAPRET2_PROFILE" = v3 ] ||
                 { log_error "Профиль Zapret2 v3 не включён"; return 1; }
             local _back="$ZAPRET2_PREV_PROFILE"
-            case "$_back" in v1|v2|v3.1|v4|v5) ;; *) _back=v2 ;; esac
+            case "$_back" in v1|v2|v3.1|v4|v5|v6) ;; *) _back=v2 ;; esac
             zapret2_set_profile "$_back" "$ZAPRET2_V2_WIN" "$ZAPRET2_V2_LEN" \
                 "$ZAPRET2_V2_RELEASE" "$ZAPRET2_IOS" "$ZAPRET2_IOS_MSS" \
                 "$ZAPRET2_V3_HOLD" "$ZAPRET2_V3_TOTAL" "$ZAPRET2_V3_CHOP"
@@ -1488,16 +1531,25 @@ zapret2_start_exec_lines() {
     for ((_i = 0; _i < _n; _i++)); do
         echo "${ZAPRET2_BIN} @$(zapret2_instance_conf "$_i") &"
     done
-    echo 'trap '"'"'kill $(jobs -p) 2>/dev/null'"'"' TERM INT'
-    echo 'wait -n'
-    echo 'rc=$?'
-    echo 'kill $(jobs -p) 2>/dev/null'
-    echo 'wait'
-    echo 'exit $(( rc ? rc : 1 ))'
+    cat <<'WORKERS'
+stop_workers() {
+    kill $(jobs -p) 2>/dev/null || true
+    wait || true
+}
+trap 'stop_workers; exit 0' TERM INT
+rc=0
+wait -n || rc=$?
+stop_workers
+exit $(( rc ? rc : 1 ))
+WORKERS
 }
 
 zapret2_nft_profile_current() {
     [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
+    if [ "$1" = v6 ]; then
+        grep -qxF "V6_RULES_REV=$ZAPRET2_V6_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
+            grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
+    fi
     if [ "$1" = v5 ]; then
         grep -qxF "V5_RULES_REV=$ZAPRET2_V5_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
             grep -qxF "V4_IN_MATCH=\"$(zapret2_v5_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" &&
@@ -1622,6 +1674,59 @@ zapret2_v5_bytes_match() {
     printf 'ct %s bytes > %s' "$1" "$((10#$_limit))"
 }
 
+_zapret2_v6_rules() {
+    local _synack="tcp flags & (fin | syn | rst | ack) == 0x12"
+    local _q_out _cips="" _reply_addr="" _public=""
+    _q_out=$(_zapret2_jhash_queue_expr reply "$QNUM")
+
+    nft delete table ip "$TABLE" 2>/dev/null || true
+    nft add table ip "$TABLE" || return 1
+    nft "add chain ip $TABLE predefrag { type filter hook output priority -401; policy accept; }" || return 1
+    nft "add rule ip $TABLE predefrag meta mark and $FWMARK != 0x00000000 counter notrack" || return 1
+
+    nft "add chain ip $TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }" || return 1
+    if [ "$IS_BRIDGE" = true ]; then
+        _public="${DADDR/ip daddr/ct original ip daddr}"
+        if [ "$IS_PRECISE" = true ] && [ -n "$CONTAINER" ]; then
+            local _try _tries="${V6_WAIT_CONTAINER:-1}"
+            for ((_try = 0; _try < _tries; _try++)); do
+                _cips=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{"\n"}}{{end}}' "$CONTAINER" 2>/dev/null | awk 'NF' | paste -sd ',' -) || true
+                [ -z "$_cips" ] || break
+                [ "$((_try + 1))" -ge "$_tries" ] || sleep 1
+            done
+            [ -n "$_cips" ] || { echo "Zapret2 v6: адрес контейнера не определён" >&2; return 1; }
+            _reply_addr="ct reply ip saddr { $_cips } "
+        fi
+        iface_accept postrouting iifname || return 1
+        iface_accept postrouting oifname || return 1
+        nft "add rule ip $TABLE postrouting meta iif != 0 meta mark and $FWMARK == 0x00000000 meta l4proto tcp ${_reply_addr}${_public}ct direction reply ct reply proto-src $V6_WORKER_PORT ct original proto-dst $PORT ${_synack} counter ${_q_out}" || return 1
+    else
+        iface_accept postrouting oifname || return 1
+        nft "add rule ip $TABLE postrouting meta mark and $FWMARK == 0x00000000 ${SADDR}tcp sport $PORT ${_synack} counter ${_q_out}" || return 1
+    fi
+}
+
+zapret2_v6_worker_port() {
+    local _ports; _ports=$(zapret2_worker_ports)
+    case "$_ports" in
+        *,*) echo "{ ${_ports//,/, } }" ;;
+        *) echo "$_ports" ;;
+    esac
+}
+
+zapret2_v6_apply_nft() (
+    local TABLE="$ZAPRET2_NFT_TABLE" PORT QNUM FWMARK="$ZAPRET2_FWMARK"
+    local IS_BRIDGE=false IS_PRECISE=false CONTAINER="${DETECTED_CONTAINER:-}"
+    local SADDR DADDR V6_WORKER_PORT
+    PORT=$(zapret2_nft_port_spec); QNUM=$(zapret2_queue_spec)
+    V6_WORKER_PORT=$(zapret2_v6_worker_port)
+    SADDR=$(zapret2_ip_match saddr); DADDR=$(zapret2_ip_match daddr)
+    zapret2_is_bridge_target && IS_BRIDGE=true
+    [ "${DETECT_BRIDGE_STRATEGY:-simple}" != precise ] || IS_PRECISE=true
+    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2"; }
+    _zapret2_v6_rules
+)
+
 zapret2_v5_apply_nft() (
     local TABLE="$ZAPRET2_NFT_TABLE" PORT QNUM FWMARK="$ZAPRET2_FWMARK"
     local CT_MARK="0x00040000" COMBINED_MARK BYPASS_MATCH="$ZAPRET2_BYPASS_MATCH"
@@ -1665,7 +1770,7 @@ zapret2_write_nft_script() {
     local _pre_ios="" _post_ios="" _fwd_ios=""
     _ios_fp=$(zapret2_ios_fingerprint)
     # В v3 и v3.1 обработка общая для всех клиентов: отдельные правила iOS не нужны.
-    if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ]; then
+    if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v6 ]; then
         case "$ZAPRET2_IOS" in
             bypass|exclude)
                 _pre_ios=$(printf '%s\n' \
@@ -1710,6 +1815,8 @@ V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
 V31_RULES_REV=${ZAPRET2_V31_RULES_REV}
 V4_RULES_REV=${ZAPRET2_V4_RULES_REV}
 V5_RULES_REV=${ZAPRET2_V5_RULES_REV}
+V6_RULES_REV=${ZAPRET2_V6_RULES_REV}
+$([ "$ZAPRET2_PROFILE" != v6 ] || printf 'V6_WORKER_PORT="%s"' "$(zapret2_v6_worker_port)")
 V4_IN_MATCH="$(if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_bytes_match original; else zapret2_v4_bytes_match original; fi)"
 V4_OUT_MATCH="$(if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_bytes_match reply; else zapret2_v4_bytes_match reply; fi)"
 V3_IN_MATCH="$(if [ "$ZAPRET2_PROFILE" = v3.1 ]; then zapret2_v31_bytes_match original; else zapret2_v3_bytes_match original; fi)"
@@ -1718,7 +1825,7 @@ CT_MARK="${_ct_mark}"
 COMBINED_MARK="${_combined_mark}"
 # iOS: exclude — мимо очереди, split — только дробление ServerHello,
 # normal — общая обработка профиля; в v3/v3.1 обрабатываются все клиенты.
-IOS_MODE="$(case "$ZAPRET2_PROFILE" in v3|v3.1) echo all ;; v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$ZAPRET2_IOS" ;; esac)"
+IOS_MODE="$(case "$ZAPRET2_PROFILE" in v3|v3.1|v6) echo all ;; v4) echo "$ZAPRET2_V4_IOS" ;; v5) echo "$ZAPRET2_V5_IOS" ;; *) echo "$ZAPRET2_IOS" ;; esac)"
 IOS_MARK="${_ios_mark}"
 IOS_FP="${_ios_fp}"
 # Мимо очереди — только пакеты с данными: FIN/SYN/RST нужны самому nfqws2,
@@ -1729,7 +1836,7 @@ SYN_MATCH="tcp flags & (fin | syn | rst | ack) == syn"
 SYNACK_MATCH="tcp flags & (syn | ack) == syn,ack"
 # Потолок пакетов соединения в очереди (ZAPRET2_QUEUE_LIMIT); пусто — нет.
 LIMIT_MATCH="$(zapret2_limit_match)"
-if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; then LIMIT_MATCH=""; fi
+if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ] || [ "\$PROFILE" = v6 ]; then LIMIT_MATCH=""; fi
 IS_BRIDGE="${_is_bridge}"
 IS_PRECISE="${_is_precise}"
 CONTAINER="${DETECTED_CONTAINER:-}"
@@ -1769,6 +1876,14 @@ if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ] || [ "\$PROFILE" = v4 ] || [ "
     _zapret2_apply_conntrack_tuning || true
 fi
 
+$([ "$ZAPRET2_PROFILE" != v6 ] || declare -f _zapret2_v6_rules)
+if [ "\$PROFILE" = v6 ]; then
+    modprobe nfnetlink_queue 2>/dev/null || true
+    V6_WAIT_CONTAINER=30
+    _zapret2_v6_rules
+    $(zapret2_start_exec_lines)
+    exit \$?
+fi
 if [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
     V4_WAIT_CONTAINER=30
     _zapret2_v4_rules
@@ -2281,6 +2396,11 @@ _zapret2_apply_nft_now() {
         return 1
     fi
 
+    if [ "$ZAPRET2_PROFILE" = v6 ]; then
+        modprobe nfnetlink_queue 2>/dev/null || true
+        zapret2_v6_apply_nft
+        return
+    fi
     if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_apply_nft; return; fi
     if [ "$ZAPRET2_PROFILE" = v4 ]; then zapret2_v4_apply_nft; return; fi
     nft delete table ip "$_table" 2>/dev/null || true
@@ -2635,7 +2755,7 @@ _zapret2_refresh_if_needed() {
         if ! grep -q '^net[.]netfilter[.]nf_conntrack_max' "$ZAPRET2_SYSCTL_FILE" 2>/dev/null; then
             zapret2_apply_sysctl || return 1
         fi
-        _zapret2_refresh_v3_instances || return 1
+        _zapret2_refresh_instances || return 1
     fi
     if [ "${ZAPRET2_APPLIED:-false}" != "true" ]; then
         if [ "${_ZAPRET2_V31_MIGRATED:-false}" = "true" ] && [ -f "$NFT_CONF" ]; then
@@ -2720,6 +2840,8 @@ _zapret2_install() {
         echo -e "    PAWS:        ${ZAPRET2_V31_TOTAL} (сегмент ${ZAPRET2_V31_SEG})"
         echo -e "    фрагмент:    ${ZAPRET2_V31_CHOP} (предел ${ZAPRET2_V31_SH_LIMIT})"
         echo -e "    без TS:      ${ZAPRET2_V31_NOTS}, fallback=$([ "$ZAPRET2_V31_FB" = 1 ] && echo вкл || echo выкл)"
+    elif [ "$ZAPRET2_PROFILE" = v6 ]; then
+        echo "    Без дополнительных параметров"
     elif [ "$ZAPRET2_PROFILE" = v5 ]; then
         echo -e "    burst:       ${ZAPRET2_V5_BURST} (${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW} мс)"
         echo -e "    фрагмент:    ${ZAPRET2_V5_SH_CHOP} (предел ${ZAPRET2_V5_SH_LIMIT})"
@@ -2927,6 +3049,10 @@ zapret2_check_wscale() {
     echo ""
     echo -e "  Рассчитанный wscale:      ${_wscale}"
     echo -e "  2^wscale (гранулярность): ${_scale} байт"
+    if [ "$ZAPRET2_PROFILE" = v6 ]; then
+        echo "  Zapret2 v6: отдельная настройка окна не требуется"
+        return 0
+    fi
     if [ "$ZAPRET2_PROFILE" = v5 ]; then
         echo -e "  Zapret2 v5 (для WEB):     окно TCP не зажимается, wscale не влияет"
         echo -e "  Параметры лимитера:       burst=${ZAPRET2_V5_BURST}, пауза=${ZAPRET2_V5_BURST_WINDOW}/${ZAPRET2_V5_WINDOW} мс, sh=${ZAPRET2_V5_SH_CHOP}/${ZAPRET2_V5_SH_LIMIT}, iOS=${ZAPRET2_V5_IOS}"
@@ -3156,21 +3282,23 @@ zapret2_instance_start() (
     _zapret2_instance_run "$_port" "$_dir" "$_profile" "$_queue" start
 )
 
-_zapret2_refresh_v3_instances() {
+_zapret2_refresh_instances() {
     local _file _dir _port _queue _profile _unit
     for _file in "$(zapret2_instances_dir)"/*/profile; do
         [ -f "$_file" ] && read -r _profile < "$_file" || continue
-        [[ "$_profile" == v3 || "$_profile" == v3.1 ]] || continue
+        case "$_profile" in v3|v3.1|v4|v5|v6) ;; *) continue ;; esac
         _dir=${_file%/*}
         _port=${_dir##*/}
         [[ "$_port" =~ ^[0-9]+$ ]] && [ -f "$_dir/start.sh" ] || continue
-        if [ "$_profile" = v3 ]; then
+        # На старых nft пересобираем и дополнительные службы с несовместимым диапазоном.
+        if [ "$_profile" = v3.1 ] ||
+            { grep -Eq '^QNUM="[0-9]+-[0-9]+"' "$_dir/start.sh" && ! zapret2_jhash_queue_supported; }; then
+            read -r _queue < "$_dir/queue" && [[ "$_queue" =~ ^[0-9]+$ ]] || return 1
+            _zapret2_instance_run "$_port" "$_dir" "$_profile" "$_queue" refresh || return 1
+        elif [ "$_profile" = v3 ]; then
             _unit=$(zapret2_instance_unit "$_port")
             systemctl is-active "$_unit" &>/dev/null || continue
             ZAPRET2_PROFILE=v3 ZAPRET2_LUA="$_dir/mtproto.lua" ZAPRET2_SERVICE="$_unit" zapret2_refresh_lua || return 1
-        else
-            read -r _queue < "$_dir/queue" && [[ "$_queue" =~ ^[0-9]+$ ]] || return 1
-            _zapret2_instance_run "$_port" "$_dir" v3.1 "$_queue" refresh || return 1
         fi
     done
 }
@@ -3240,7 +3368,7 @@ _zapret2_instance_command() {
     _dir="$(zapret2_instances_dir)/$_port"
     if [ "$_action" = add ]; then
         [ "$#" -eq 3 ] || { log_error "Использование: nft zapret2-instance add PORT PROFILE"; return 1; }
-        case "$_profile" in v1|v2|v3|v3.1|v4|v5) ;; *) log_error "Недопустимый профиль Zapret2: $_profile"; return 1 ;; esac
+        case "$_profile" in v1|v2|v3|v3.1|v4|v5|v6) ;; *) log_error "Недопустимый профиль Zapret2: $_profile"; return 1 ;; esac
         [ ! -f "$_dir/profile" ] || { log_error "Экземпляр Zapret2 :$_port уже существует"; return 1; }
         zapret2_check_ports "$_port" "$_port" || return 1
         mkdir -p "$_dir" || return 1
