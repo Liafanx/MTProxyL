@@ -35,6 +35,7 @@ _catalog "general" "proxy_config_v4_url"      "string" "https://core.telegram.or
 _catalog "general" "proxy_config_v6_cache_path" "string" "cache/proxy-config-v6.txt" "✘" "nonempty"          "путь к файлу"                       "Путь к кэшу getProxyConfigV6 (IPv6)"
 _catalog "general" "proxy_config_v6_url"      "string" "https://core.telegram.org/getProxyConfigV6" "✘" "url" "https://..."                       "URL для загрузки getProxyConfigV6 (IPv6)"
 _catalog "general" "ad_tag"                   "string" ""       "✔" "custom:_validate_ad_tag"               "32 hex-символа"                     "Рекламная метка от @MTProxyBot (32 hex-символа)"
+_catalog "general" "middle_proxy_nat_ip"      "string" ""       "✘" "custom:_validate_middle_proxy_nat_ip"  "IPv4 или IPv6 без порта"            "Публичный IP выхода к Middle Proxy, например через WG. Сброс возвращает автоматически выбранный адрес"
 _catalog "general" "middle_proxy_nat_probe"   "bool"   "true"   "✘" "bool"                                    "true/false"                         "STUN-проверка NAT для обнаружения публичного IP"
 _catalog "general" "stun_nat_probe_concurrency" "usize" "8"     "✘" "range:1:64"                             "1..64"                              "Макс. параллельных STUN-тестов"
 _catalog "general" "middle_proxy_pool_size"   "usize"  "8"      "✘" "range:1:1024"                           "1..1024"                            "Размер пула ME writer"
@@ -410,6 +411,17 @@ _validate_ipv4() {
         return 0
     fi
     echo "Некорректный IPv4-адрес"; return 1
+}
+
+_validate_middle_proxy_nat_ip() {
+    if [[ "$1" == *:* ]]; then
+        command -v python3 >/dev/null || { echo "Для проверки IPv6 нужен python3"; return 1; }
+        python3 -I -c 'import socket, sys; socket.inet_pton(socket.AF_INET6, sys.argv[1])' "$1" 2>/dev/null && return 0
+    elif [[ ! "$1" =~ (^|\.)0[0-9] ]] && _validate_ipv4 "$1" >/dev/null; then
+        return 0
+    fi
+    echo "Укажите IPv4 или IPv6 без порта и маски сети"
+    return 1
 }
 
 _validate_ipport() {

@@ -1957,6 +1957,23 @@ mtproxyl superexpert on|off
 mtproxyl superexpert edit
 ```
 
+В режиме Manager с telemt можно задать публичный IP выхода к Middle Proxy,
+если автоматическое определение выбрало другой адрес, например при выходе
+через WireGuard. В меню и панели откройте «Экспертные параметры» → `general` →
+`middle_proxy_nat_ip`. Укажите IPv4 или IPv6 без порта и маски сети.
+Для проверки IPv6 нужен `python3`.
+
+```bash
+mtproxyl expert set general middle_proxy_nat_ip 203.0.113.42
+```
+
+Чтобы вернуть автоматический выбор, выполните
+`mtproxyl expert clear general middle_proxy_nat_ip`.
+
+После установки или сброса адреса примените изменения и перезапустите
+прокси (`mtproxyl restart`). Ручной адрес заменяет адрес из настроек AWG
+в сгенерированном конфиге. Параметр `middle_proxy_nat_probe` задаётся отдельно.
+
 <a id="cli-nft"></a>
 
 ### NFT SYN Limiter
