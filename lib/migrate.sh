@@ -406,6 +406,9 @@ _mig_build_args() {
     load_selfmask_settings 2>/dev/null || true
     if [ "${SELFMASK_ENABLED:-false}" = "true" ] && [ -n "${SELFMASK_DOMAIN:-}" ]; then
         _a+=(--selfmask "$SELFMASK_DOMAIN")
+        if [ "$_mtdd" = true ] && mtdd_own_tls_active; then
+            _a+=(--mtdd-own-tls yes)
+        fi
         _a+=(--selfmask-cert "${SELFMASK_CERT_MODE:-letsencrypt}")
         [ -n "${SELFMASK_CERT_EMAIL:-}" ] && _a+=(--selfmask-email "$SELFMASK_CERT_EMAIL")
         [ -n "${SELFMASK_SITE_SOURCE:-}" ] && _a+=(--selfmask-template "$SELFMASK_SITE_SOURCE")

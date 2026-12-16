@@ -2708,6 +2708,11 @@ selfmask_setup() {
     # Возвращаем всех, кого останавливали ради выпуска сертификата.
     # Раньше это делалось только на путях с ошибкой.
     _selfmask_restore_port80_holders
+    [ "${1:-}" = --defer-verify ] && return 0
+    _selfmask_setup_finish
+}
+
+_selfmask_setup_finish() {
     selfmask_verify || return 1
 
     echo ""

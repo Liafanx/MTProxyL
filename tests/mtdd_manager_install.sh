@@ -39,6 +39,42 @@ for bad in "--sni-policy drop" "--dc-restart 50" "--engine-url https://example.o
 done
 out=$(ia --mode manager --engine mtdd --ad-tag "$TAG" --web yes --web-domain w.example.org) || fail "--web отклонён: $out"
 out=$(ia --engine mtdd --web yes --web-domain w.example.org --mtdd-web-direct yes) || fail "прямой WEB отклонён: $out"
+own=(--engine mtdd --selfmask example.org --selfmask-cert selfsigned --mtdd-own-tls yes)
+out=$(ia "${own[@]}" --proxy-mode mtproto --sni example.org --mask on --front nginx) || fail "Selfmask own_tls: $out"
+out=$(ia "${own[@]}" --proxy-mode combined --web-domain w.example.org --mtdd-web-direct yes) || fail "own_tls с WEB: $out"
+out=$(ia --engine mtdd --mtdd-own-tls=no) || fail "отключение own_tls: $out"
+for invalid in '--mask off' '--sni other.example.org' '--proxy-mode web --mtdd-web-direct yes' '--proxy-mode combined' '--mtdd-own-tls maybe'; do
+    read -ra flags <<< "$invalid"
+    out=$(ia "${own[@]}" "${flags[@]}") && fail "own_tls: принято $invalid"
+done
+out=$(ia --engine mtdd --mtdd-own-tls yes) && fail "own_tls без Selfmask"
+out=$(ia --engine binary --selfmask example.org --mtdd-own-tls yes) && fail "own_tls с telemt"
+out=$(ia --mode reanimator --target mtdd --mtdd-own-tls no) && fail "own_tls в Reanimator"
+out=$(PANEL_SELFMASK_ENABLED=true ia "${own[@]}") && fail "own_tls с путём панели"
+
+(
+    selfmask_setup() { echo selfmask; [ "${1:-}" = --defer-verify ] || _selfmask_setup_finish; }
+    _selfmask_setup_finish() { echo verify; }
+    _install_args_web() { echo web; }
+    mtdd_own_tls_command() { echo "$1"; }
+    _IA_SELFMASK_DOMAIN=example.org; _IA_SELFMASK_CERT=selfsigned; _IA_WEB=yes; MTDD_OWN_TLS=true
+    draw_header() { :; }
+    load_selfmask_settings() { :; }
+    sites() { _IA_MTDD_OWN_TLS="$1" _install_args_sites | sed '/^$/d'; }
+    [[ "$(sites on)" == $'selfmask\nweb\non\nverify' ]] || fail "порядок включения own_tls"
+    [[ "$(sites off)" == $'off\nselfmask\nverify\nweb' ]] || fail "порядок отключения own_tls"
+    [[ "$(sites '')" == $'selfmask\nverify\nweb' ]] || fail "own_tls без аргумента"
+    _IA_MTDD_OWN_TLS=on
+    mtdd_own_tls_command() { return 1; }
+    if _install_args_sites >/dev/null; then fail "ошибка own_tls проигнорирована"; fi
+    mtdd_own_tls_command() { return 0; }
+    _selfmask_setup_finish() { return 1; }
+    if _install_args_sites >/dev/null; then fail "ошибка проверки Selfmask проигнорирована"; fi
+    selfmask_setup() { return 1; }
+    if _install_args_sites >/dev/null; then fail "ошибка Selfmask проигнорирована"; fi
+    _IA_MTDD_OWN_TLS=''
+    _install_args_sites >/dev/null || fail "изменена установка без own_tls"
+) || exit 1
 for front in nginx caddy haproxy; do
     out=$(ia --engine mtdd --front "$front" --web yes --web-domain w.example.org \
         --selfmask mask.example.org --selfmask-cert selfsigned --mtdd-web-direct yes) || fail "$front: $out"
@@ -127,6 +163,21 @@ m=$(_mig_build_args | tr '\n' ' ')
 [[ "$m" == *"--mtdd-net-opt no"* ]] || fail "migrate: выключенная оптимизация: $m"
 _argsgen_defaults >/dev/null 2>&1
 [[ "$(_argsgen_build)" != *"--mtdd-net-opt"* ]] || fail "argsgen: выключенная оптимизация включилась"
+
+(
+    load_selfmask_settings() { :; }
+    mtdd_supports() { [ "$1" = own_tls ]; }
+    SELFMASK_ENABLED=true; SELFMASK_DOMAIN=example.org; PROXY_DOMAIN=example.org
+    SELFMASK_CERT_MODE=selfsigned; MASKING_ENABLED=true; MTDD_OWN_TLS=true
+    _argsgen_defaults >/dev/null 2>&1
+    cmd=$(_argsgen_build)
+    [[ "$cmd" == *"--mtdd-own-tls yes"* ]] || fail "argsgen потерял own_tls"
+    eval "args=($cmd)"
+    out=$(ia "${args[@]}") || fail "argsgen own_tls: $out"
+    [[ "$(_mig_build_args | tr '\n' ' ')" == *"--mtdd-own-tls yes"* ]] || fail "переезд потерял own_tls"
+    _AG_ON[selfmask]=no
+    [[ "$(_argsgen_build)" != *"--mtdd-own-tls"* ]] || fail "экспорт own_tls без Selfmask"
+) || exit 1
 
 # telemt не задет: та же команда без mtdd.
 echo 1.0.1 > "$MTDD_CHANNEL_FILE"

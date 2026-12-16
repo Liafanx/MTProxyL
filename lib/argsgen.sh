@@ -363,6 +363,9 @@ _argsgen_build() {
 
     if [ "${_AG_ON[selfmask]}" = "yes" ] && [ -n "${SELFMASK_DOMAIN:-}" ]; then
         _a+=(--selfmask "$SELFMASK_DOMAIN")
+        if [ "${_AG_ON[engine]}" = yes ] && [[ "${_AG_VAL[engine]}" == mtdd:* ]] && mtdd_own_tls_active; then
+            _a+=(--mtdd-own-tls yes)
+        fi
         _a+=(--selfmask-cert "${SELFMASK_CERT_MODE:-letsencrypt}")
         [ -n "${SELFMASK_CERT_EMAIL:-}" ] && _a+=(--selfmask-email "$SELFMASK_CERT_EMAIL")
         [ -n "${SELFMASK_SITE_SOURCE:-}" ] && _a+=(--selfmask-template "$SELFMASK_SITE_SOURCE")

@@ -6,7 +6,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 INSTALL_DIR="$t/install"; VERSION=test
 mkdir -p "$INSTALL_DIR"
-for lib in colors utils settings detect selfmask mtdd mtdd_mgr; do source "$repo/lib/$lib.sh" || true; done
+for lib in colors utils settings detect selfmask mtdd mtdd_mgr mtdd_web; do source "$repo/lib/$lib.sh" || true; done
 MTDD_MGR_DIR="$INSTALL_DIR/mtdd"; MTDD_MGR_CONFIG="$MTDD_MGR_DIR/config.json"
 MTDD_MGR_TUNE="$MTDD_MGR_DIR/tune.json"; MTDD_CHANNEL_FILE="$INSTALL_DIR/mtdd.channel"
 mkdir -p "$MTDD_MGR_DIR"
@@ -93,6 +93,14 @@ if mtdd_mgr_ensure_installed --current dev > "$t/error" 2>&1; then exit 1; fi
 grep -q 'unknown field modes' "$t/error"
 cmp "$t/current" "$MTDD_MGR_BIN"
 [ "$(cat "$MTDD_CHANNEL_FILE")" = main ]
+ENGINE_KIND=mtdd
+if mtdd_mgr_fetch dev --own-tls > "$t/error" 2>&1; then exit 1; fi
+grep -q 'own_tls' "$t/error"
+cmp "$t/current" "$MTDD_MGR_BIN"
+[ "$(cat "$MTDD_CHANNEL_FILE")" = main ]
+fetch_source="$t/dev"
+mtdd_mgr_fetch dev --own-tls >/dev/null
+cmp "$t/dev" "$MTDD_MGR_BIN"
 if [ -n "${MTPROXYL_TEST_MTDD_BIN:-}" ]; then
     _mtdd_mgr_current_binary_ok "$MTPROXYL_TEST_MTDD_BIN"
 fi

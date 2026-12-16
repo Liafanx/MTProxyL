@@ -84,6 +84,12 @@ for FRONT_SERVER in nginx caddy haproxy; do
     done
 done
 SELFMASK_CERT_MODE=selfsigned
+# При установке own_tls вход прокси проверяется после настройки движка.
+SELFMASK_ENABLED=false; WEB_ENABLED=false; : > "$t/trace"
+selfmask_setup --defer-verify > "$t/out" 2>&1
+[ "$(tr '\n' ' ' < "$t/trace")" = 'deps applied ' ]
+_selfmask_setup_finish >> "$t/out" 2>&1
+[ "$(tr '\n' ' ' < "$t/trace")" = 'deps applied verify ' ]
 # Конфликт доменов shared отклоняется до установки пакетов и записи конфига.
 FRONT_SERVER=nginx; SELFMASK_ENABLED=false; WEB_ENABLED=true; SELFMASK_DOMAIN="$WEB_DOMAIN"
 for command in selfmask_apply selfmask_setup; do

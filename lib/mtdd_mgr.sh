@@ -479,6 +479,11 @@ mtdd_mgr_fetch() {
     _tmpd=$(mktemp -d "${MTDD_MGR_DIR}/.dl.XXXXXX") || return 1
     MTDD_FETCH_DATE=""
     if _mtdd_fetch_channel "$_ch" "$_tmpd"; then
+        if [ "$_current" = --own-tls ] && ! MTDD_MGR_CHECK_BIN="${_tmpd}/${MTDD_ASSET}" mtdd_supports own_tls; then
+            log_error "Сборка mtdd ($_ch) не поддерживает own_tls для Selfmask. Выберите другую версию через --mtdd-channel"
+            rm -rf "$_tmpd"
+            return 1
+        fi
         if [ "$_current" = --current ] && ! _mtdd_mgr_current_binary_ok "${_tmpd}/${MTDD_ASSET}"; then
             log_error "mtdd (${_ch}): $_MTDD_COMPAT_ERROR"
             rm -rf "$_tmpd"

@@ -518,6 +518,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | `--mtdd-channel` | `main`, `latest`, `dev`, `X.Y.Z` | `main` | Стабильная сборка (`main` или `latest`), тестовая или конкретный релиз. Допускаются префикс `v` и суффикс `-mtproxyl.N` у номера версии. |
 | `--mtdd-tune` | `ключ=значение` | настройки движка | Параметр из `mtproxyl expert list`. Можно повторять, например `--mtdd-tune web.long_poll_seconds=30`. |
 | `--mtdd-net-opt` | `yes`, `no` | `no` | Настройки ядра и NAPI для mtdd. |
+| `--mtdd-own-tls` | `yes`, `no` | `no` | Только Manager. mtdd сам обрабатывает TLS для [Selfmask](#mtdd-transports). Для включения нужны `--selfmask` и MTProto с маскировкой. |
 
 **Медиа в mtdd**
 
@@ -1231,6 +1232,25 @@ mtproxyl web enable
 с этим режимом. Проверка — `mtproxyl selfmask own-tls status`, возврат —
 `mtproxyl selfmask own-tls off`. Прежний frontend остаётся для ACME и возврата
 к обычному Selfmask.
+
+Чтобы включить «Свой TLS mtdd» сразу при установке, добавьте `--mtdd-own-tls yes`.
+В этом примере MTProto работает без WEB, а для самоподписанного сертификата не нужна A-запись домена.
+
+```bash
+mtproxyl install --mode manager --engine mtdd --proxy-mode mtproto \
+  --port 443 --sni example.org --mask on \
+  --selfmask example.org --selfmask-cert selfsigned --selfmask-template stub \
+  --front nginx --mtdd-own-tls yes
+```
+
+Если указан `--sni`, он должен совпадать с `--selfmask`. В режиме `combined`
+добавьте `--mtdd-web-direct yes` и укажите отдельный домен WEB с доверенным
+сертификатом. В режиме `web` без MTProto параметр `--mtdd-own-tls yes` недоступен.
+
+Установщик проверяет поддержку `own_tls` до замены бинарника. На новой установке
+свой TLS выключен. При переустановке с `--force` пропущенный аргумент сохраняет
+настройку, а `--mtdd-own-tls no` отключает её. При переносе Selfmask вместе с движком
+mtdd скрипт добавляет в команду `--mtdd-own-tls yes`, если режим включён.
 
 <a id="mtdd-web-direct"></a>
 

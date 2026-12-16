@@ -55,7 +55,7 @@ _IA_ZAPRET2_SPLIT=""; _IA_ZAPRET2_RELEASE=""; _IA_ZAPRET2_PAWS=""
 _IA_ZAPRET2_IOS=""; _IA_ZAPRET2_IOS_MSS=""; _IA_ZAPRET2_QUEUE_BYTES=""
 _IA_ZAPRET2_NOTS=""; _IA_ZAPRET2_FB=""
 _IA_MTDD_NET_OPT=""
-_IA_MTDD_WEB_DIRECT=""; _IA_MTDD_HTTP2=""; _IA_MTDD_RTC=""
+_IA_MTDD_OWN_TLS=""; _IA_MTDD_WEB_DIRECT=""; _IA_MTDD_HTTP2=""; _IA_MTDD_RTC=""
 _IA_MTDD_TUNE=(); _IA_MTDD_PAIRS=(); _IA_MTDD_RESTART=false
 _IA_SEEN=()
 
@@ -101,6 +101,10 @@ install_args_help() {
     --mtdd-tune ключ=значение  параметр каталога expert mtdd; можно повторять
                                числа, true/false, списки через запятую
     --mtdd-net-opt yes|no      оптимизация ядра и NAPI для mtdd (по умолчанию no)
+
+  mtdd с Selfmask в Manager (--engine mtdd --selfmask <домен>)
+    --mtdd-own-tls yes|no      TLS для Selfmask обрабатывает mtdd (по умолчанию no)
+                               нужен MTProto с маскировкой, с WEB — --mtdd-web-direct yes
 
   mtdd с WEB в Manager (--engine mtdd --web yes)
     --mtdd-web-direct yes|no   mtdd сам принимает WEB/TLS на 443, --front выбирает
@@ -412,6 +416,12 @@ _install_args_parse() {
             --mtdd-rtc)
                 _mtdd_valid_rtc "$_v" || return 1
                 _IA_MTDD_RTC="$_v" ;;
+            --mtdd-own-tls)
+                case "${_v,,}" in
+                    yes|true|on) _IA_MTDD_OWN_TLS=on ;;
+                    no|false|off) _IA_MTDD_OWN_TLS=off ;;
+                    *) log_error '--mtdd-own-tls: yes или no'; return 1 ;;
+                esac ;;
             --mtdd-web-direct)
                 case "${_v,,}" in
                     yes|true|on) _IA_MTDD_WEB_DIRECT=true ;;
@@ -1339,16 +1349,7 @@ run_installer_args() {
         save_settings >/dev/null 2>&1 || true
     fi
 
-    if [ -n "$_IA_SELFMASK_DOMAIN" ]; then
-        _install_args_selfmask || log_warn "Selfmask не настроен — остальное установлено"
-    fi
-
-    if [ "$_IA_WEB" = "yes" ]; then
-        _install_args_web || {
-            log_error "Установка остановлена: WEB Proxy не поднялся"
-            return 1
-        }
-    fi
+    _install_args_sites || return 1
 
     if [ "$_IA_GEOIP" = "yes" ]; then
         echo ""
@@ -1552,7 +1553,39 @@ _install_args_selfmask() {
             return 1
         fi
     fi
-    selfmask_setup
+    # При combined публичный вход появится только после запуска WEB и own_tls.
+    if [ "$_IA_MTDD_OWN_TLS" = on ]; then
+        selfmask_setup --defer-verify
+    else
+        selfmask_setup
+    fi
+}
+
+_install_args_sites() {
+    if [ "$_IA_MTDD_OWN_TLS" = off ] && [ "${MTDD_OWN_TLS:-false}" = true ]; then
+        mtdd_own_tls_command off || return 1
+    fi
+    if [ -n "$_IA_SELFMASK_DOMAIN" ]; then
+        if ! _install_args_selfmask; then
+            if [ "$_IA_MTDD_OWN_TLS" = on ]; then
+                log_error 'Не удалось настроить Selfmask для --mtdd-own-tls yes'
+                return 1
+            fi
+            log_warn "Selfmask не настроен — остальное установлено"
+        fi
+    fi
+
+    if [ "$_IA_WEB" = "yes" ]; then
+        _install_args_web || {
+            log_error "Установка остановлена: WEB Proxy не поднялся"
+            return 1
+        }
+    fi
+
+    if [ "$_IA_MTDD_OWN_TLS" = on ]; then
+        mtdd_own_tls_command on || { log_error 'Не удалось включить свой TLS mtdd для Selfmask'; return 1; }
+        _selfmask_setup_finish || return 1
+    fi
 }
 
 # WEB переиспользует Selfmask, если тот включён, либо поднимает сайт сам.
@@ -1619,11 +1652,33 @@ _ia_mtdd_version_validate() {
 }
 
 _install_args_validate_mgr_mtdd() {
+    if [ -n "$_IA_MTDD_OWN_TLS" ] && { [ "$_IA_MODE" != manager ] || [ "$_IA_ENGINE_KIND" != mtdd ]; }; then
+        log_error '--mtdd-own-tls доступен только в Manager с --engine mtdd'
+        return 1
+    fi
     if [ "$_IA_ENGINE_KIND" != "mtdd" ]; then
         [ -z "$_IA_MTDD_WEB_DIRECT" ] || { log_error '--mtdd-web-direct требует --engine mtdd'; return 1; }
         # Реаниматор ставит mtdd с каналом без --engine — это его ключ.
         [ "$_IA_MODE" = reanimator ] || [ -z "$_IA_MTDD_CHANNEL" ] || { log_error "--mtdd-channel без --engine mtdd"; return 1; }
         return 0
+    fi
+    if [ "$_IA_MTDD_OWN_TLS" = on ]; then
+        if [ -z "$_IA_SELFMASK_DOMAIN" ] || [ "$_IA_PROXY_MODE" = web ] || [[ "${_IA_MASK,,}" =~ ^(off|no|false)$ ]]; then
+            log_error '--mtdd-own-tls yes требует --selfmask <домен> и MTProto с включённой маскировкой'
+            return 1
+        fi
+        if [ -n "$_IA_SNI" ] && [ "${_IA_SNI,,}" != "${_IA_SELFMASK_DOMAIN,,}" ]; then
+            log_error '--mtdd-own-tls yes требует одинаковые домены --sni и --selfmask'
+            return 1
+        fi
+        if [ "$_IA_WEB" = yes ] && [ "${_IA_MTDD_WEB_DIRECT:-${MTDD_WEB_DIRECT:-false}}" != true ]; then
+            log_error 'Для --mtdd-own-tls yes вместе с WEB укажите --mtdd-web-direct yes'
+            return 1
+        fi
+        if [ "${PANEL_SELFMASK_ENABLED:-false}" = true ]; then
+            log_error 'Для --mtdd-own-tls yes сначала отключите путь панели через Selfmask'
+            return 1
+        fi
     fi
     if [ "$_IA_MTDD_WEB_DIRECT" = true ]; then
         if [ "$_IA_WEB" != yes ] ||
@@ -1683,9 +1738,11 @@ _install_args_engine_mtdd() {
         sed 's/^/    • /' <<< "$_b"
         return 1
     fi
-    mtdd_mgr_drop_old_service "$_old_svc"
     log_info "Движок: mtdd (${_ch}) из релизов ${MTDD_REPO}, служба ${MTDD_MGR_SERVICE}"
-    mtdd_mgr_fetch "$_ch"
+    local _check=""
+    [ "$_IA_MTDD_OWN_TLS" = on ] && _check=--own-tls
+    mtdd_mgr_fetch "$_ch" "$_check" || return 1
+    mtdd_mgr_drop_old_service "$_old_svc"
 }
 
 _IA_MTDD_DENY_RE='^--(engine|engine-url|engine-sha256|service-name|sni-policy|dc-restart|dc-restart-cooldown|api-port|metrics-port)$'
