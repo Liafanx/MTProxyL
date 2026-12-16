@@ -68,6 +68,11 @@ for number, tree in fixtures.items():
             shutil.copytree(source, root / name)
         else:
             shutil.copy2(source, root / name)
+    if tree in (new, future):
+        (root / 'mtproxyl-panel').mkdir()
+        (root / 'mtproxyl-panel/install.sh').write_text(
+            'test "$1" = grant || exit 1\necho "$0" >> "$TEST_ROOT/grants"\n'
+            'if [ -n "$FAIL_GRANT" ]; then echo "grant failed" >&2; exit 2; fi\n')
     sums = ''.join(hashlib.sha256(f.read_bytes()).hexdigest() + '  ' + str(f.relative_to(root)) + '\n'
                    for f in sorted(root.rglob('*')) if f.is_file())
     (root / 'SHA256SUMS').write_text(sums)
@@ -82,6 +87,10 @@ import os,sys,pathlib,urllib.parse
 a=sys.argv[1:]; url=next((v for v in a if v.startswith('https://')), '')
 out=a[a.index('-o')+1] if '-o' in a else None
 with open(os.environ['TEST_ROOT']+'/requests','a') as f:f.write(url+'\\n')
+if url.endswith('/mtproxyl-panel/install.sh'):
+ assert a[a.index('--connect-timeout')+1]=='5' and a[a.index('--max-time')+1]=='15'
+ print('curl: (28) Operation timed out',file=sys.stderr)
+ sys.exit(28)
 if os.environ.get('FAIL_PATH') and os.environ['FAIL_PATH'] in url:
  if out:pathlib.Path(out).write_bytes(b'partial')
  sys.exit(28)
@@ -227,6 +236,39 @@ if '--repair-only' in sys.argv:
     sys.exit(0)
 
 cli = '/opt/mtproxyl/mtproxyl.sh'
+
+def panel_cases():
+    previous = base / 'previous'
+    previous.mkdir()
+    (base / 'previous.tar').write_bytes(subprocess.check_output(
+        ['git', '-C', str(repo), 'archive', 'v1.8.28', 'mtproxyl.sh', 'version', 'lib']))
+    with tarfile.open(base / 'previous.tar') as f:
+        f.extractall(previous, filter='data')
+    panel = Path('/usr/local/bin/mtproxyl-panel')
+    panel.symlink_to('/bin/true')
+    reset(previous)
+    log = run([cli, 'update', '--version', version, '--no-restart'])
+    check(version, new)
+    assert 'Панель получила права' in log.read_text()
+    assert '/mtproxyl-panel/install.sh' not in (base / 'requests').read_text()
+    assert (base / 'grants').read_text().strip().endswith(f'/mtproxyl-{version}/mtproxyl-panel/install.sh')
+    log = run([cli, 'panel', 'grant'], success=False)
+    assert 'curl: (28)' in log.read_text()
+    log = run([cli, 'update', '--rollback', '--no-restart'])
+    assert 'curl: (28)' in log.read_text() and 'mtproxyl panel grant' in log.read_text()
+    check('1.8.28', previous)
+    reset()
+    log = run([cli, 'update', '--version', '9.0.1', '--no-restart'], FAIL_GRANT='1')
+    assert 'grant failed' in log.read_text() and 'mtproxyl panel grant' in log.read_text()
+    assert '/mtproxyl-panel/install.sh' not in (base / 'requests').read_text()
+    check('9.0.1', future)
+    panel.unlink()
+    print('PASS 1.8.28 archive grant offline, bounded manual grant and rollback, installer error', flush=True)
+
+panel_cases()
+if '--panel-only' in sys.argv:
+    sys.exit(0)
+
 reset(old)
 run([cli, 'update', '--no-restart'])
 check(version, new, legacy=True)

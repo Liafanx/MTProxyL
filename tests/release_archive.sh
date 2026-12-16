@@ -31,6 +31,10 @@ _release_unpack "$(_release_cached "$cur")" "$cur" || fail "распаковка
 root=$(_release_root)
 [ "$(_release_check "$root")" = "$cur" ] || fail "версия в архиве"
 
+cmp "$repo/mtproxyl-panel/install.sh" "$root/mtproxyl-panel/install.sh" || fail "установщик панели в архиве"
+grep -q '  mtproxyl-panel/install\.sh$' "$root/SHA256SUMS" || fail "нет суммы установщика панели"
+sh -n "$root/mtproxyl-panel/install.sh" || fail "синтаксис установщика панели"
+
 _release_snapshot || fail "снимок"
 [ -f "$(_release_local 9.0.0)" ] || fail "нет снимка"
 _release_apply "$root" || fail "подмена"

@@ -463,7 +463,8 @@ _release_after_install() {
     if panel_installed 2>/dev/null; then
         [ -r "${LIB_DIR}/panel.sh" ] && source "${LIB_DIR}/panel.sh"
         log_info "Обновляем права sudo у панели под команды v${_new_ver}..."
-        panel_grant >/dev/null 2>&1 \
+        # При откате на старую версию остаётся загруженная функция с таймаутами.
+        _panel_grant "$_root" \
             && log_success "Панель получила права на команды v${_new_ver}" \
             || log_warn "Права не обновились — выполните: mtproxyl panel grant"
     fi

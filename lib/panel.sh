@@ -300,15 +300,38 @@ panel_install() {
 # зовёт команды, которых в старом списке нет, поэтому список надо перевыпускать
 # при каждом обновлении — и MTProxyL, и самой панели.
 panel_grant() {
+    # Обновлятор до 1.8.28 включительно вызывает panel_grant без пути к архиву.
+    local _stage_root=""
+    if [ -n "${_RELEASE_STAGE:-}" ]; then
+        _stage_root=$(_release_root) || return 1
+    fi
+    _panel_grant "$_stage_root"
+}
+
+_panel_grant() {
     check_root || return 1
     panel_installed || { log_error "Панель не установлена"; return 1; }
 
-    local _tmp; _tmp=$(_mktemp) || return 1
-    if ! curl -fsSL "$PANEL_INSTALLER_URL" -o "$_tmp"; then
-        log_error "Не удалось скачать установщик панели"
+    local _installer _tmp="" _rc=0
+    if [ -n "${1:-}" ] && [ -f "$1/mtproxyl-panel/install.sh" ]; then
+        _installer="$1/mtproxyl-panel/install.sh"
+    else
+        log_info "Скачиваем установщик панели для обновления прав sudo (до 15 секунд)..."
+        _tmp=$(_mktemp) || return 1
+        curl -fsSL --connect-timeout 5 --max-time 15 "$PANEL_INSTALLER_URL" -o "$_tmp" || {
+            _rc=$?
+            rm -f "$_tmp"
+            log_error "Не удалось скачать установщик панели (curl $_rc): $PANEL_INSTALLER_URL"
+            return 1
+        }
+        _installer="$_tmp"
+    fi
+    sh "$_installer" grant || _rc=$?
+    [ -z "$_tmp" ] || rm -f "$_tmp"
+    if [ "$_rc" -ne 0 ]; then
+        log_error "Установщик панели не смог выдать права sudo (код $_rc)"
         return 1
     fi
-    sh "$_tmp" grant || { log_error "Права выдать не удалось (причина выше)"; return 1; }
     panel_grant_engine_journal
 }
 
