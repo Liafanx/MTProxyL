@@ -1143,7 +1143,7 @@ async function checkZapret2(page, width) {
     { action: 'v3', hold: 600, total: 2560, chop: 96, other_fragment: 'off' },
     { action: 'ios', ios: 'bypass', mss: 96 },
   ]);
-  await page.getByRole('button', { name: 'Zapret2 v3.1', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v3.1 (по умолчанию)', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v3.1' }).waitFor();
   assert.equal(await page.getByLabel('MSS для iOS, байт').count(), 0, 'iOS MSS hidden in v3.1');
   const v31 = page.getByRole('group', { name: 'Параметры Zapret2 v3.1', exact: true });
@@ -1161,6 +1161,7 @@ async function checkZapret2(page, width) {
   ]);
   const instances = page.getByRole('region', { name: 'Дополнительные экземпляры Zapret2' });
   await instances.getByLabel('Публичный TCP-порт').fill('10443');
+  assert.equal(await instances.getByLabel('Профиль', { exact: true }).inputValue(), 'v3.1');
   await instances.getByLabel('Профиль', { exact: true }).selectOption('v5');
   await instances.getByRole('button', { name: 'Добавить' }).click();
   await instances.getByRole('button', { name: 'Запустить' }).click();
@@ -1177,7 +1178,7 @@ async function checkZapret2(page, width) {
   ]);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Zapret2 v3.1 overflow ${width}`);
   await page.screenshot({ path: path.join(output, `zapret2-v31-${width}.png`), fullPage: true });
-  await page.getByRole('button', { name: 'Zapret2 v6 (по умолчанию)', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapret2 v6', exact: true }).click();
   await page.locator('button[aria-pressed=true]').filter({ hasText: 'Zapret2 v6' }).waitFor();
   await page.getByText('Профиль v6 работает одинаково', { exact: false }).waitFor();
   assert.equal(await iosMode.count(), 0);

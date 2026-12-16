@@ -287,8 +287,8 @@ _argsgen_build() {
 
     if [ "${_AG_ON[fixes]}" = "yes" ]; then
         if zapret2_in_effect; then
-            _a+=(--zapret2 "${ZAPRET2_PROFILE:-v6}")
-            case "${ZAPRET2_PROFILE:-v6}" in
+            _a+=(--zapret2 "${ZAPRET2_PROFILE:-v3.1}")
+            case "${ZAPRET2_PROFILE:-v3.1}" in
                 v6) ;;
                 v3.1)
                     [ "${ZAPRET2_V31_HOLD}" != "${ZAPRET2_DEFAULT_V31_HOLD}" ] && _a+=(--zapret2-win "$ZAPRET2_V31_HOLD")

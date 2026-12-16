@@ -116,6 +116,14 @@ zapret2_v3_bytes_match() {
     printf 'ct %s bytes 0-%s' "$_direction" "$_limit"
 }
 
+zapret2_v31_chop() {
+    local chop="${ZAPRET2_V31_CHOP:-0}"
+    if [ "${ZAPRET2_V31_IOS:-normal}" = split ] && [ "$chop" = 0 ]; then
+        chop="${ZAPRET2_V31_IOS_MSS:-92}"
+    fi
+    printf '%s' "$chop"
+}
+
 zapret2_v31_bytes_match() {
     local _direction="$1" _limit _def _pkts
     case "$_direction" in
@@ -127,6 +135,13 @@ zapret2_v31_bytes_match() {
     _limit=$((10#$_limit))
     [ "$_limit" -gt 0 ] || return 0
     _pkts="${ZAPRET2_DEFAULT_V31_MAX_PKTS:-16}"
+    # Явные бюджеты сохраняем. В iOS split размер берётся из MSS.
+    if [ "$_limit" = "$_def" ] && [ "$(zapret2_v31_chop)" = 0 ]; then
+        case "$_direction" in
+            original) _limit=2560; _pkts=8 ;;
+            reply)    _limit=512; _pkts=4 ;;
+        esac
+    fi
     printf 'ct %s bytes 0-%s ct %s packets 1-%s' "$_direction" "$_limit" "$_direction" "$_pkts"
 }
 
@@ -162,18 +177,20 @@ _zapret2_v3_queue_rules() {
 # В host-режиме prerouting уже существует (create_pre=false); в Docker bridge создаём prerouting отдельно (create_pre=true).
 _zapret2_v31_invalid_rules() {
     local _table="$1" _fwmark="$2" _daddr="$3" _port="$4" _queue="$5" _create_pre="${6:-false}"
-    local _qact
-    _qact=$(_zapret2_jhash_queue_expr original "$_queue")
-    if [ "$_create_pre" = "true" ]; then
-        nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
-        if declare -F iface_accept >/dev/null 2>&1; then
-            iface_accept prerouting iifname || return 1
-        else
-            _zapret2_iface_accept "$_table" prerouting iifname || return 1
+    if [ "${ZAPRET2_V31_FB:-0}" = 1 ]; then
+        local _qact
+        _qact=$(_zapret2_jhash_queue_expr original "$_queue")
+        if [ "$_create_pre" = "true" ]; then
+            nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+            if declare -F iface_accept >/dev/null 2>&1; then
+                iface_accept prerouting iifname || return 1
+            else
+                _zapret2_iface_accept "$_table" prerouting iifname || return 1
+            fi
         fi
+        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ip dscp 0x3f ct state != invalid ip dscp set 0" || return 1
+        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ct state invalid tcp flags & (fin | syn | rst | ack) == ack limit rate 200/second ip dscp set 0x3f counter ${_qact}" || return 1
     fi
-    nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ip dscp 0x3f ct state != invalid ip dscp set 0" || return 1
-    nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ct state invalid tcp flags & (fin | syn | rst | ack) == ack limit rate 200/second ip dscp set 0x3f counter ${_qact}" || return 1
     nft "add chain ip $_table prerouting_invalid { type filter hook prerouting priority mangle + 1; policy accept; }" || return 1
     if declare -F iface_accept >/dev/null 2>&1; then
         iface_accept prerouting_invalid iifname || return 1
@@ -643,7 +660,7 @@ zapret2_write_instance_conf() {
     fi
     if [ "$_profile" = v3.1 ]; then
         local _hold="$ZAPRET2_V31_HOLD" _total="$ZAPRET2_V31_TOTAL" _seg="$ZAPRET2_V31_SEG"
-        local _chop="$ZAPRET2_V31_CHOP" _shlim="$ZAPRET2_V31_SH_LIMIT" _nots="$ZAPRET2_V31_NOTS"
+        local _chop _shlim="$ZAPRET2_V31_SH_LIMIT" _nots="$ZAPRET2_V31_NOTS"
         local _shortch="$ZAPRET2_V31_SHORTCH" _fb="$ZAPRET2_V31_FB"
         local _ios="all" _bridge="" _other_fragment=""
         if zapret2_is_bridge_target; then _bridge=":bridge=1"; fi
@@ -653,9 +670,7 @@ zapret2_write_instance_conf() {
             split)          _ios="split" ;;
             *)              _ios="all" ;;
         esac
-        if [ "$_ios" = "split" ] && [ "$_chop" = "0" ]; then
-            _chop="${ZAPRET2_V31_IOS_MSS:-92}"
-        fi
+        _chop=$(zapret2_v31_chop)
         cat > "$_conf" << EOF
 --qnum $(( ZAPRET2_QNUM + _i ))
 --fwmark=${ZAPRET2_FWMARK}
@@ -1564,6 +1579,7 @@ zapret2_nft_profile_current() {
     fi
     if [ "$1" = v3.1 ]; then
         grep -qxF "V31_RULES_REV=$ZAPRET2_V31_RULES_REV" "$ZAPRET2_START_SCRIPT" \
+            && grep -qxF "ZAPRET2_V31_FB=$ZAPRET2_V31_FB" "$ZAPRET2_START_SCRIPT" \
             && grep -qxF "V3_IN_MATCH=\"$(zapret2_v31_bytes_match original)\"" "$ZAPRET2_START_SCRIPT" \
             && grep -qxF "V3_OUT_MATCH=\"$(zapret2_v31_bytes_match reply)\"" "$ZAPRET2_START_SCRIPT" \
             && grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
@@ -1813,6 +1829,7 @@ QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
 V31_RULES_REV=${ZAPRET2_V31_RULES_REV}
+ZAPRET2_V31_FB=${ZAPRET2_V31_FB}
 V4_RULES_REV=${ZAPRET2_V4_RULES_REV}
 V5_RULES_REV=${ZAPRET2_V5_RULES_REV}
 V6_RULES_REV=${ZAPRET2_V6_RULES_REV}

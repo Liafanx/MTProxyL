@@ -813,9 +813,8 @@ run_fix_arsenal_wizard() {
     echo ""
     echo -e "  ${BRIGHT_CYAN}${BOLD}Сетевой фикс / SYN-лимитер${NC}"
     echo ""
-    echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v6${NC} ${DIM}(по умолчанию, без дополнительных настроек)${NC}"
-    echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v3.1${NC}"
-    echo -e "        ${DIM}PAWS (3584 Б), поддержка без-TS клиентов, iOS и адаптивный fallback-лимитер.${NC}"
+    echo -e "    ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1${NC} ${DIM}(по умолчанию, fallback выключен)${NC}"
+    echo -e "    ${BRIGHT_CYAN}[2]${NC} ${BOLD}Zapret2 v6${NC} ${DIM}(без дополнительных настроек)${NC}"
     echo -e "    ${BRIGHT_CYAN}[3]${NC} ${BOLD}Zapret2 v5${NC} ${DIM}(безопасный, но медленный)${NC}"
     echo -e "        ${DIM}Per-IP SYN-лимитер без зажима TCP-окна + фрагментация ServerHello.${NC}"
     echo -e "    ${BRIGHT_CYAN}[4]${NC} ${BOLD}Smart Limiter December 2026${NC} ${DIM}(то же самое что и v5, чистый nftables)${NC}"
@@ -833,8 +832,8 @@ run_fix_arsenal_wizard() {
 
     local _fix_choice=""
     if [ "${_FIX_ANS_ZAPRET2_SET:-false}" = "true" ] && [[ ! "${_FIX_ANS_ZAPRET2:-}" =~ ^[nN] ]]; then
-        case "${_IA_ZAPRET2_PROFILE:-${ZAPRET2_PROFILE:-v6}}" in
-            v3.1) _fix_choice="2" ;;
+        case "${_IA_ZAPRET2_PROFILE:-${ZAPRET2_PROFILE:-v3.1}}" in
+            v6) _fix_choice="2" ;;
             v5) _fix_choice="3" ;;
             v4) _fix_choice="5" ;;
             v3) _fix_choice="6" ;;
@@ -859,7 +858,7 @@ run_fix_arsenal_wizard() {
     case "${_fix_choice:-1}" in
         2|3|5|6|7|8)
             case "$_fix_choice" in
-                2) ZAPRET2_PROFILE=v3.1 ;;
+                2) ZAPRET2_PROFILE=v6 ;;
                 3) ZAPRET2_PROFILE=v5 ;;
                 5) ZAPRET2_PROFILE=v4 ;;
                 6) ZAPRET2_PROFILE=v3 ;;

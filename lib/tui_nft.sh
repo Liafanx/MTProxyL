@@ -95,7 +95,7 @@ tui_nft_menu() {
 
         tui_section "Быстрые режимы"
         echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v6 по умолчанию / v3.1 / v5 только для WEB)${NC}"
+        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v6 / v5 только для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
@@ -1010,8 +1010,8 @@ tui_nft_legacy_menu() {
 
 _tui_zapret2_profile_label() {
     case "${1:-$ZAPRET2_PROFILE}" in
-        v3.1) echo "v3.1" ;;
-        v6)   echo "v6 (по умолчанию)" ;;
+        v3.1) echo "v3.1 (по умолчанию)" ;;
+        v6)   echo "v6" ;;
         v5)   echo "v5 (для WEB)" ;;
         v4)   echo "v4 (экспериментальный)" ;;
         v3)   echo "v3 (ios+all)" ;;
@@ -1029,8 +1029,8 @@ tui_zapret2_profile_menu() {
         echo ""
         local _m1="" _m2="" _m3="" _m4="" _m5="" _m6="" _m7=""
         case "$ZAPRET2_PROFILE" in
-            v3.1) _m2=" ${GREEN}[активен]${NC}" ;;
-            v6)   _m1=" ${GREEN}[активен]${NC}" ;;
+            v3.1) _m1=" ${GREEN}[активен]${NC}" ;;
+            v6)   _m2=" ${GREEN}[активен]${NC}" ;;
             v5)   _m3=" ${GREEN}[активен]${NC}" ;;
             v4)   _m4=" ${GREEN}[активен]${NC}" ;;
             v3)   _m5=" ${GREEN}[активен]${NC}" ;;
@@ -1039,9 +1039,9 @@ tui_zapret2_profile_menu() {
         esac
         local _fb_tag="выкл"
         [ "$ZAPRET2_V31_FB" = 1 ] && _fb_tag="вкл"
-        echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v6 (по умолчанию)${NC}${_m1}"
-        echo -e "  ${CYAN}[2]${NC} Zapret2 v3.1${_m2}"
+        echo -e "  ${BRIGHT_GREEN}[1]${NC} ${BOLD}★ Zapret2 v3.1 (по умолчанию)${NC}${_m1}"
         echo -e "      ${DIM}Компактный PAWS + без-TS (${ZAPRET2_V31_NOTS}) + fallback (${_fb_tag}) (hold=${ZAPRET2_V31_HOLD}, total=${ZAPRET2_V31_TOTAL}/${ZAPRET2_V31_SEG}, sh=${ZAPRET2_V31_CHOP})${NC}"
+        echo -e "  ${CYAN}[2]${NC} Zapret2 v6${_m2}"
         echo -e "  ${CYAN}[3]${NC} Zapret2 v5 (безопасный лимитер — нормально работает только с WEB)${_m3}"
         echo -e "      ${DIM}Без зажима окна: per-IP SYN-лимитер + нарезка ServerHello (burst=${ZAPRET2_V5_BURST}, win=${ZAPRET2_V5_WINDOW}мс, sh=${ZAPRET2_V5_SH_CHOP})${NC}"
         echo -e "  ${CYAN}[4]${NC} Zapret2 v4 (экспериментальный)${_m4}"
@@ -1057,8 +1057,8 @@ tui_zapret2_profile_menu() {
         echo ""
         local _choice; _choice=$(read_choice "выбор" "0")
         case "$_choice" in
-            1) zapret2_v6_command on; load_nft_settings; press_any_key ;;
-            2) zapret2_v31_command on; load_nft_settings; press_any_key ;;
+            1) zapret2_v31_command on; load_nft_settings; press_any_key ;;
+            2) zapret2_v6_command on; load_nft_settings; press_any_key ;;
             3) zapret2_v5_command on; load_nft_settings; press_any_key ;;
             4) zapret2_v4_command on; load_nft_settings; press_any_key ;;
             5) zapret2_v3_command on; load_nft_settings; press_any_key ;;
@@ -1152,6 +1152,7 @@ _tui_zapret2_v31_params_menu() {
         echo -e "  ${CYAN}[9]${NC}  Бюджет клиент → сервер        [${_in}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_in" "$ZAPRET2_V31_IN_BYTES")"
         echo -e "  ${CYAN}[10]${NC} Бюджет сервер → клиент        [${_out}]${DIM}  0–1048576 байт (0 — без потолка)${NC}$(_tui_z2_changed_mark "$_out" "$ZAPRET2_V31_OUT_BYTES")"
         echo ""
+        echo -e "  ${DIM}При стандартных бюджетах без нарезки — до 2560/512 байт (8/4 пакета).${NC}"
         tui_section "Адаптивный fallback SYN-лимитер"
         local _fb_lbl="выкл"; [ "$_fb" = 1 ] && _fb_lbl="вкл"
         echo -e "  ${CYAN}[11]${NC} Fallback-лимитер (fb)         [${_fb_lbl}]${DIM}  1 — вкл, 0 — выкл${NC}$(_tui_z2_changed_mark "$_fb" "$ZAPRET2_V31_FB")"
@@ -1819,8 +1820,8 @@ tui_zapret2_instances() {
         esac
         case "$_choice" in
             1)
-                read_line _profile "  Профиль v6/v3.1/v5/v4/v3/v2/v1 [v6]: "
-                zapret2_instance_command add "$_port" "${_profile:-v6}" ;;
+                read_line _profile "  Профиль v3.1/v6/v5/v4/v3/v2/v1 [v3.1]: "
+                zapret2_instance_command add "$_port" "${_profile:-v3.1}" ;;
             2) zapret2_instance_command start "$_port" ;;
             3) zapret2_instance_command stop "$_port" ;;
             4)

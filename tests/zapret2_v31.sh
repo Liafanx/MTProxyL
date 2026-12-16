@@ -182,7 +182,7 @@ ZAPRET2_V31_NOTS='badsum'
 ZAPRET2_V31_FB='1'
 EOF
         load_nft_settings
-        [ "$ZAPRET2_V31_SCHEMA_REV:$ZAPRET2_V31_RULES_REV" = 4:5 ]
+        [ "$ZAPRET2_V31_SCHEMA_REV:$ZAPRET2_V31_RULES_REV" = 4:6 ]
         case "$rev" in
             2) [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_FB" = 3584:badack:0 ] ;;
             3) [ "$ZAPRET2_V31_TOTAL:$ZAPRET2_V31_NOTS:$ZAPRET2_V31_FB" = 3584:badack:1 ] ;;
@@ -218,9 +218,13 @@ zapret2_validate_v4 500 512 92 8192 15360 15360 512 2560
 # 4. Конфиг, Lua, unit-тест Lua, nfqws2 --dry-run и многопоточность по ядрам.
 ZAPRET2_HOOK=host
 [ -z "$(zapret2_limit_match)" ]
-[ "$(zapret2_v31_bytes_match original)" = 'ct original bytes 0-4096 ct original packets 1-16' ]
-[ "$(zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-8192 ct reply packets 1-16' ]
+[ "$(zapret2_v31_bytes_match original)" = 'ct original bytes 0-2560 ct original packets 1-8' ]
+[ "$(zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-512 ct reply packets 1-4' ]
 
+[ "$(ZAPRET2_V31_CHOP=92 zapret2_v31_bytes_match original)" = 'ct original bytes 0-4096 ct original packets 1-16' ]
+[ "$(ZAPRET2_V31_CHOP=92 zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-8192 ct reply packets 1-16' ]
+[ "$(ZAPRET2_V31_IOS=split zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-8192 ct reply packets 1-16' ]
+[ "$(ZAPRET2_V31_OUT_BYTES=32768 zapret2_v31_bytes_match reply)" = 'ct reply bytes 0-32768 ct reply packets 1-16' ]
 [ -z "$(ZAPRET2_V31_IN_BYTES=0 zapret2_v31_bytes_match original)" ]
 [ -z "$(ZAPRET2_V31_OUT_BYTES=0 zapret2_v31_bytes_match reply)" ]
 
@@ -338,11 +342,11 @@ for hook in host forward; do
     ZAPRET2_HOOK="$hook"
     # 1 очередь (без jhash)
     (
-        _ZAPRET2_JHASH_QUEUE_OK=0
+        _ZAPRET2_JHASH_QUEUE_OK=0 ZAPRET2_V31_FB=1
         zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
         bash -n "$ZAPRET2_START_SCRIPT"
         zapret2_nft_profile_current v3.1
-        grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
+        grep -qx 'V31_RULES_REV=6' "$ZAPRET2_START_SCRIPT"
         grep -q 'nf_conntrack_tcp_be_liberal=0' "$ZAPRET2_START_SCRIPT"
         grep -q '_zapret2_apply_conntrack_tuning' "$ZAPRET2_START_SCRIPT"
         if unshare -n true 2>/dev/null; then
@@ -362,11 +366,30 @@ for hook in host forward; do
             ' _ "$ZAPRET2_START_SCRIPT"
         fi
     )
+    (
+        _ZAPRET2_JHASH_QUEUE_OK=0 ZAPRET2_V31_FB=0 ZAPRET2_V31_CHOP=0
+        ZAPRET2_V31_IN_BYTES=4096 ZAPRET2_V31_OUT_BYTES=8192
+        zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
+        zapret2_nft_profile_current v3.1
+        if ZAPRET2_V31_FB=1 zapret2_nft_profile_current v3.1; then exit 1; fi
+        if unshare -n true 2>/dev/null; then
+            unshare -n bash -c '
+                set -euo pipefail
+                rc=0; bash "$1" >/dev/null || rc=$?
+                [ "$rc" -eq 42 ]
+                rules=$(nft list table ip "$ZAPRET2_NFT_TABLE")
+                grep -q "ct original bytes 0-2560 ct original packets 1-8" <<< "$rules"
+                grep -q "ct reply bytes 0-512 ct reply packets 1-4" <<< "$rules"
+                if grep -q "dscp set" <<< "$rules"; then exit 1; fi
+                grep -q "ct state invalid counter packets 0 bytes 0 drop" <<< "$rules"
+            ' _ "$ZAPRET2_START_SCRIPT"
+        fi
+    )
     # 2 очереди (IP-sticky jhash с общим seed 0x5a7e1234)
     if unshare -n true 2>/dev/null && zapret2_jhash_queue_supported; then
         (
             nproc() { echo 2; }
-            ZAPRET2_INSTANCES=auto ZAPRET2_QNUM=200
+            ZAPRET2_INSTANCES=auto ZAPRET2_QNUM=200 ZAPRET2_V31_CHOP=0 ZAPRET2_V31_FB=1
             ZAPRET2_V31_IN_BYTES=4096 ZAPRET2_V31_OUT_BYTES=8192
             zapret2_write_nft_script "$ZAPRET2_START_SCRIPT"
             bash -n "$ZAPRET2_START_SCRIPT"
@@ -376,8 +399,8 @@ for hook in host forward; do
                 rc=0; bash "$1" >/dev/null || rc=$?
                 [ "$rc" -eq 42 ]
                 rules=$(nft list table ip "$ZAPRET2_NFT_TABLE")
-                grep -q "ct original bytes 0-4096 ct original packets 1-16" <<< "$rules"
-                grep -q "ct reply bytes 0-8192 ct reply packets 1-16" <<< "$rules"
+                grep -q "ct original bytes 0-2560 ct original packets 1-8" <<< "$rules"
+                grep -q "ct reply bytes 0-512 ct reply packets 1-4" <<< "$rules"
                 grep -q "jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }" <<< "$rules"
                 grep -q "jhash ip daddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }" <<< "$rules"
                 grep -q "ip dscp 0x3f ct state != invalid ip dscp set cs0" <<< "$rules"
@@ -432,10 +455,10 @@ EOF
     grep -qx "ZAPRET2_V31_SH_LIMIT='2048'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_IN_BYTES='4096'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_OUT_BYTES='8192'" "$NFT_CONF"
-    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=6' "$ZAPRET2_START_SCRIPT"
     grep -qx 'QNUM="200-201"' "$ZAPRET2_START_SCRIPT"
-    grep -qx 'V3_IN_MATCH="ct original bytes 0-4096 ct original packets 1-16"' "$ZAPRET2_START_SCRIPT"
-    grep -qx 'V3_OUT_MATCH="ct reply bytes 0-8192 ct reply packets 1-16"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_IN_MATCH="ct original bytes 0-2560 ct original packets 1-8"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_OUT_MATCH="ct reply bytes 0-512 ct reply packets 1-4"' "$ZAPRET2_START_SCRIPT"
     [ -f "$ZAPRET2_CONF" ] && [ -f "${ZAPRET2_CONF%.conf}-1.conf" ]
     grep -q ':sh=0:' "$ZAPRET2_CONF"
     grep -q 'nots=badack' "$ZAPRET2_CONF"
@@ -465,11 +488,11 @@ EOF
     grep -qx "ZAPRET2_V31_SCHEMA_REV='4'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_FB='0'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_CHOP='0'" "$NFT_CONF"
-    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=6' "$ZAPRET2_START_SCRIPT"
     grep -q ':sh=0:' "$ZAPRET2_CONF"
     grep -q ':sh=0:' "${ZAPRET2_CONF%.conf}-1.conf"
 
-    # Обновление с v1.8.22 (SCHEMA_REV=2, FB=1, V31_RULES_REV=3 -> SCHEMA_REV=4, FB=0, V31_RULES_REV=5, packets 1-16).
+    # Обновление с v1.8.22 (SCHEMA_REV=2, FB=1, V31_RULES_REV=3 -> SCHEMA_REV=4, FB=0, V31_RULES_REV=6).
     sed -i "s/^ZAPRET2_V31_SCHEMA_REV=.*/ZAPRET2_V31_SCHEMA_REV='2'/" "$NFT_CONF"
     sed -i "s/^ZAPRET2_V31_FB=.*/ZAPRET2_V31_FB='1'/" "$NFT_CONF"
     sed -i 's/^V31_RULES_REV=.*/V31_RULES_REV=3/' "$ZAPRET2_START_SCRIPT"
@@ -481,9 +504,9 @@ EOF
     grep -qx "ZAPRET2_V31_SCHEMA_REV='4'" "$NFT_CONF"
     grep -qx "ZAPRET2_V31_FB='0'" "$NFT_CONF"
     grep -q ':ios=all:fb=0:' "$ZAPRET2_CONF"
-    grep -qx 'V31_RULES_REV=5' "$ZAPRET2_START_SCRIPT"
-    grep -qx 'V3_IN_MATCH="ct original bytes 0-4096 ct original packets 1-16"' "$ZAPRET2_START_SCRIPT"
-    grep -qx 'V3_OUT_MATCH="ct reply bytes 0-8192 ct reply packets 1-16"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V31_RULES_REV=6' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_IN_MATCH="ct original bytes 0-2560 ct original packets 1-8"' "$ZAPRET2_START_SCRIPT"
+    grep -qx 'V3_OUT_MATCH="ct reply bytes 0-512 ct reply packets 1-4"' "$ZAPRET2_START_SCRIPT"
 
     # Отдельная служба сохраняет очередь и не перезаписывает настройки основной.
     extra="$t/instances/9443"
@@ -496,7 +519,7 @@ EOF
     _zapret2_refresh_instances
     cmp "$NFT_CONF" "$t/before"
     grep -qx 'QNUM="320-321"' "$extra/start.sh"
-    grep -qx 'V31_RULES_REV=5' "$extra/start.sh"
+    grep -qx 'V31_RULES_REV=6' "$extra/start.sh"
     grep -q ':ios=all:fb=0:' "$extra/mtproto.conf"
     grep -q 'nots_base_fails' "$extra/mtproto.lua"
 

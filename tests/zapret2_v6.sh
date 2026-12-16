@@ -24,10 +24,10 @@ ZAPRET2_SYSCTL_FILE="$t/99-mtproxyl-zapret2.conf"
 ZAPRET2_MODPROBE_CT_FILE="$t/mtproxyl-conntrack.conf"
 
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v6 ]
+[ "$ZAPRET2_PROFILE" = v3.1 ]
 PROXY_PORT=443
 if command -v jq >/dev/null; then
-    nft_status_json | jq -e '.zapret2 | .profile == "v6" and .v6_supported' >/dev/null
+    nft_status_json | jq -e '.zapret2 | .profile == "v3.1" and .v31_fb == "0" and .v6_supported' >/dev/null
 fi
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings
@@ -56,7 +56,7 @@ _wizard_install_zapret2() { echo "$ZAPRET2_PROFILE" > "$t/chosen"; }
 run_meko_optimization_wizard() { :; }
 _wizard_finalize_nft_limiter() { echo "$NFT_MODE" > "$t/chosen"; }
 read_line() { printf -v "$1" '%s' "$choice"; }
-for pair in :v6 1:v6 2:v3.1 3:v5 4:smart_dec2026 5:v4 6:v3 7:v2 8:v1 0:none; do
+for pair in :v3.1 1:v3.1 2:v6 3:v5 4:smart_dec2026 5:v4 6:v3 7:v2 8:v1 0:none; do
     choice=${pair%:*}
     rm -f "$NFT_CONF"
     echo none > "$t/chosen"
@@ -83,6 +83,11 @@ done
 rm -f "$NFT_CONF"
 _install_args_parse --zapret2 yes
 _install_args_validate_zapret2
+run_fix_arsenal_wizard >/dev/null
+load_nft_settings
+[ "$ZAPRET2_PROFILE:$ZAPRET2_V31_FB" = v3.1:0 ]
+ZAPRET2_PROFILE=v6
+save_nft_settings
 run_fix_arsenal_wizard >/dev/null
 load_nft_settings
 [ "$ZAPRET2_PROFILE" = v6 ]

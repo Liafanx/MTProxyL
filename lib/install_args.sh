@@ -100,7 +100,7 @@ install_args_help() {
                                0 — без лимита; до 3 знаков после точки/запятой
     --mtdd-tune ключ=значение  параметр каталога expert mtdd; можно повторять
                                числа, true/false, списки через запятую
-    --mtdd-net-opt yes|no      оптимизация ядра и NAPI для mtdd (по умолчанию no)
+    --mtdd-net-opt yes|no      настройки ядра, fq и NAPI для mtdd (по умолчанию no)
 
   mtdd с Selfmask в Manager (--engine mtdd --selfmask <домен>)
     --mtdd-own-tls yes|no      TLS для Selfmask обрабатывает mtdd (по умолчанию no)
@@ -136,10 +136,10 @@ install_args_help() {
     --dc-restart-cooldown N    охлаждение после перезапуска, минут (по умолчанию 5)
 
   Обход блокировок
-    --zapret2 yes|no|v6|v3.1|v5|v4|v3|v2|v1
-                               Zapret2 MTProto fix (по умолчанию yes, профиль v6)
-    --zapret2-profile v6|v3.1|v5|v4|v3|v2|v1
-                               профиль Zapret2 (v6 по умолчанию, v5 — безопасный лимитер, v4 — эксп.)
+    --zapret2 yes|no|v3.1|v6|v5|v4|v3|v2|v1
+                               Zapret2 MTProto fix (по умолчанию yes, профиль v3.1, fb=0)
+    --zapret2-profile v3.1|v6|v5|v4|v3|v2|v1
+                               профиль Zapret2 (v3.1 по умолчанию, v5 — безопасный лимитер, v4 — эксп.)
     --zapret2-paws N|N-M       объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 3584, 3.5K, 0)
     --zapret2-win N            окно SYN+ACK (v1/v2/v3/v3.1/v4)
     --zapret2-ack-win N        окно ACK (v1: raw, v4: байты)
@@ -352,7 +352,7 @@ _install_args_parse() {
                     yes|y|да|true|on)          _FIX_ANS_ZAPRET2="" ;;
                     no|n|нет|false|off)        _FIX_ANS_ZAPRET2="n" ;;
                     v1|v2|v3|v3.1|v4|v5|v6)       _FIX_ANS_ZAPRET2=""; _IA_ZAPRET2_PROFILE="${_v,,}" ;;
-                    *) log_error "--zapret2: yes, no или профиль v6|v3.1|v5|v4|v3|v2|v1"; return 1 ;;
+                    *) log_error "--zapret2: yes, no или профиль v3.1|v6|v5|v4|v3|v2|v1"; return 1 ;;
                 esac ;;
             --zapret2-profile)
                 case "${_v,,}" in
@@ -868,7 +868,7 @@ _install_args_validate_zapret2() {
         log_error "Параметры --zapret2-* несовместимы с --zapret2 no"
         return 1
     fi
-    local _prof="${_IA_ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v6}}"
+    local _prof="${_IA_ZAPRET2_PROFILE:-${ZAPRET2_DEFAULT_PROFILE:-v3.1}}"
     if [ "$_prof" = v6 ]; then
         [ "$_any" = v6 ] || { log_error "Профиль Zapret2 v6 не принимает дополнительные параметры"; return 1; }
         return 0

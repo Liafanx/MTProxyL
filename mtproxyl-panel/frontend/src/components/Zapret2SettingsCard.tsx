@@ -14,7 +14,7 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
   const v3Ready = Boolean(v3_hold && v3_total && v3_chop);
 
   const [instancePort, setInstancePort] = useState('');
-  const [instanceProfile, setInstanceProfile] = useState<NonNullable<Status['profile']>>(status.v6_supported ? 'v6' : 'v3.1');
+  const [instanceProfile, setInstanceProfile] = useState<NonNullable<Status['profile']>>('v3.1');
   const port = Number(instancePort);
   const validPort = /^[0-9]{1,5}$/.test(instancePort) && port > 0 && port <= 65535;
 
@@ -47,8 +47,9 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
               <label className="grid gap-1 text-sm">
                 Профиль
                 <Select aria-label="Профиль" value={instanceProfile} onChange={(event) => setInstanceProfile(event.target.value as NonNullable<Status['profile']>)}>
+                  <option value="v3.1">v3.1</option>
                   {status.v6_supported && <option value="v6">v6</option>}
-                  {(['v1', 'v2', 'v3', 'v3.1', 'v4', 'v5'] as const).map((value) => <option key={value}>{value}</option>)}
+                  {(['v5', 'v4', 'v3', 'v2', 'v1'] as const).map((value) => <option key={value}>{value}</option>)}
                 </Select>
               </label>
               <Button type="submit" disabled={busy || !validPort}>Добавить</Button>
@@ -59,18 +60,18 @@ export function Zapret2SettingsCard({ status, busy, onChange }: { status: Status
           <>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                {status.v6_supported && (
-                  <Button variant={profile === 'v6' ? 'default' : 'outline'}
-                    aria-pressed={profile === 'v6'} disabled={busy || profile === 'v6'}
-                    onClick={() => void onChange({ action: 'profile', profile: 'v6' })}>
-                    Zapret2 v6 (по умолчанию)
-                  </Button>
-                )}
                 {status.v31_hold && (
                   <Button variant={profile === 'v3.1' ? 'default' : 'outline'}
                     aria-pressed={profile === 'v3.1'} disabled={busy || profile === 'v3.1'}
                     onClick={() => void onChange({ action: 'profile', profile: 'v3.1' })}>
-                    Zapret2 v3.1{!status.v6_supported && ' (по умолчанию)'}
+                    Zapret2 v3.1 (по умолчанию)
+                  </Button>
+                )}
+                {status.v6_supported && (
+                  <Button variant={profile === 'v6' ? 'default' : 'outline'}
+                    aria-pressed={profile === 'v6'} disabled={busy || profile === 'v6'}
+                    onClick={() => void onChange({ action: 'profile', profile: 'v6' })}>
+                    Zapret2 v6
                   </Button>
                 )}
                 {status.v5_burst && (
@@ -266,7 +267,7 @@ function V31Options({ status, busy, onChange }: { status: Status; busy: boolean;
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <legend className="mb-1 text-sm font-medium">Параметры Zapret2 v3.1</legend>
         <p className="text-xs text-text-secondary">
-          Для клиентов без TCP Timestamps режим меняется после fake_acked или трёх последовательных сбоев. Это работает и при выключенном SYN-лимитере (fb). По умолчанию fb и нарезка ServerHello выключены. При ненулевом бюджете очередь принимает до 16 пакетов в каждом направлении.
+          По умолчанию fallback и нарезка ServerHello выключены. При стандартных бюджетах без нарезки в очередь попадают до 8 пакетов на вход (2560 байт) и до 4 на выход (512 байт). С нарезкой, включая iOS split, предел составляет 16 пакетов в каждом направлении. Нулевой бюджет снимает оба ограничения для выбранного направления.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           {coreFields.map(([key, label, min, max]) => <NumberField key={key} label={label} value={values[key]}

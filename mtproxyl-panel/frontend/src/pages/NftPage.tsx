@@ -236,7 +236,7 @@ export function NftPage() {
 
             <DefenseCard
               title="Zapret2"
-              subtitle={status.zapret2.v6_supported ? "При новой установке по умолчанию выбран v6. При обновлении профиль сохраняется." : "Выберите профиль и порт Zapret2."}
+              subtitle={status.zapret2.v6_supported ? "По умолчанию выбран v3.1 с выключенным fallback. При обновлении профиль сохраняется." : "Выберите профиль и порт Zapret2."}
               active={status.zapret2.service_active}
               activeLabel="Работает"
               installed={status.zapret2.applied}

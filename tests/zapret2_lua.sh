@@ -11,7 +11,7 @@ json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 NFT_CONF="$tmp/nft-rules.conf"
 ZAPRET2_ETC_DIR="$tmp/etc"
 load_nft_settings
-[ "$ZAPRET2_PROFILE" = v6 ]
+[ "$ZAPRET2_PROFILE" = v3.1 ]
 [ "$ZAPRET2_IOS" = exclude ] && [ "$ZAPRET2_IOS_MSS" = 92 ] || { echo "режим iOS по умолчанию"; exit 1; }
 [ "$ZAPRET2_V31_IOS" = normal ] || { echo "режим iOS v3.1 по умолчанию"; exit 1; }
 (
@@ -30,8 +30,8 @@ load_nft_settings
 )
 if command -v jq >/dev/null; then
     _fresh=$(nft_status_json)
-    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v6 ] || { echo "статус: профиль по умолчанию"; exit 1; }
-    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = exclude ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.profile)" = v3.1 ] || { echo "статус: профиль по умолчанию"; exit 1; }
+    [ "$(printf '%s' "$_fresh" | jq -r .zapret2.ios)" = normal ] || { echo "статус: режим iOS по умолчанию"; exit 1; }
 fi
 printf "ZAPRET2_APPLIED='true'\n" > "$NFT_CONF"
 load_nft_settings

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Опциональный тюнинг mtdd: sysctl и NAPI, с журналом исходных значений.
+# Опциональный тюнинг mtdd: sysctl, fq и NAPI, с журналом исходных значений.
 MTDD_NET_UNIT="${MTDD_NET_UNIT:-/etc/systemd/system/mtproxyl-mtdd-net.service}"
 MTDD_NET_CONF="${MTDD_NET_CONF:-/etc/sysctl.d/99-mtproxyl-mtdd-net.conf}"
 MTDD_NET_STATE="${MTDD_NET_STATE:-${INSTALL_DIR}/mtdd-net-opt}"
@@ -25,7 +25,8 @@ fcntl.flock(lock, fcntl.LOCK_EX)
 path = directory / 'state.json'
 try:
     state = json.loads(path.read_text()) if path.exists() else {'sysctl': {}, 'interfaces': {}}
-    if not isinstance(state, dict) or any(not isinstance(state.get(k), dict) for k in ('sysctl', 'interfaces')):
+    if isinstance(state, dict): state.setdefault('qdiscs', {})
+    if not isinstance(state, dict) or any(not isinstance(state.get(k), dict) for k in ('sysctl', 'interfaces', 'qdiscs')):
         raise ValueError('неверный формат журнала')
 except (OSError, ValueError) as error:
     sys.exit(f'Сетевая оптимизация mtdd: не удалось прочитать {path}: {error}')
@@ -47,7 +48,10 @@ def save():
     atomic(path, json.dumps(state, indent=2) + '\n', 0o600)
 
 def read(target):
-    try: return [int(x) for x in target.read_text().split()]
+    try:
+        values = target.read_text().split()
+        if target.name == 'default_qdisc': return values
+        return [int(x) for x in values]
     except FileNotFoundError: return None
 
 def write(target, values):
@@ -63,16 +67,70 @@ def setting(group, key, target, desired):
             del state[group][key]
             save()
             return
-    if current == desired: return
+    if current == desired and key != 'net.core.default_qdisc': return
     state[group][key] = {'old': record['old'] if record else current, 'new': desired}
     save()
-    write(target, desired)
+    if current != desired: write(target, desired)
 
 def interface_path(key):
     dev, knob = key.split('/', 1)
     if not re.fullmatch(r'[a-zA-Z0-9_.:@-]+', dev) or knob not in ('napi_defer_hard_irqs', 'gro_flush_timeout'):
         raise ValueError('Некорректный интерфейс в журнале')
     return sysfs / 'class/net' / dev / knob
+
+def qdiscs(dev):
+    rows = json.loads(subprocess.check_output(['tc', '-j', 'qdisc', 'show', 'dev', dev], text=True))
+    for row in rows: row.pop('refcnt', None)
+    root = next((r for r in rows if r.get('root') or r.get('parent') == 'root'), None)
+    if not root: return {}
+    if root['kind'] == 'mq':
+        major = root['handle'].rstrip(':') or '0'
+        return {r['parent']: r for r in rows if ':' in r.get('parent', '')
+                and (r['parent'].split(':')[0] or '0') == major}
+    return {'root': root}
+
+def replace(dev, parent, args):
+    where = ['root'] if parent == 'root' else ['parent', parent]
+    subprocess.run(['tc', 'qdisc', 'replace', 'dev', dev, *where, *args], check=True)
+
+def restore_args(row):
+    args = []
+    if row['handle'] != '0:': args += ['handle', row['handle']]
+    args.append(row['kind'])
+    if row['kind'] == 'fq_codel':
+        options = row.get('options', {})
+        for name, value in options.items():
+            if name in ('limit', 'flows', 'quantum', 'memory_limit', 'drop_batch'):
+                args += [name, str(value)]
+            elif name in ('target', 'interval', 'ce_threshold'):
+                # CoDel хранит время с шагом 1024 нс, tc выводит целые микросекунды.
+                args += [name, f'{value + int(value % 128 != 0)}us']
+            elif name == 'ecn':
+                args.append('ecn' if value else 'noecn')
+            else:
+                raise ValueError(f'неизвестный параметр fq_codel: {name}')
+        if 'ecn' not in options: args.append('noecn')
+    return args
+
+def apply_fq(dev):
+    for parent, row in qdiscs(dev).items():
+        key = f'{dev}/{parent}'
+        record = state['qdiscs'].get(key)
+        if record and row != record['old']: continue
+        if row['kind'] not in ('fq_codel', 'pfifo_fast'): continue
+        try:
+            args = restore_args(row)
+        except ValueError as error:
+            print(f'{dev}: {error}, очередь сохранена', file=sys.stderr)
+            continue
+        state['qdiscs'][key] = {'old': row, 'args': args}
+        save()
+        replace(dev, parent, ['fq'])
+        current = qdiscs(dev).get(parent)
+        if not current or current['kind'] != 'fq':
+            raise ValueError(f'{dev}: не удалось применить fq')
+        state['qdiscs'][key]['new'] = current
+        save()
 
 def stop():
     failed = False
@@ -86,6 +144,18 @@ def stop():
             except OSError as error:
                 failed = True
                 print(f'Не удалось восстановить {key}: {error}', file=sys.stderr)
+    for key, record in list(state['qdiscs'].items()):
+        dev, parent = key.split('/', 1)
+        try:
+            if (sysfs / 'class/net' / dev).exists():
+                current = qdiscs(dev).get(parent)
+                if current and current['kind'] == 'fq' and current == record.get('new', current):
+                    replace(dev, parent, record['args'])
+            del state['qdiscs'][key]
+            save()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            failed = True
+            print(f'Не удалось восстановить очередь {key}: {error}', file=sys.stderr)
     if not failed and config.exists():
         if hashlib.sha256(config.read_bytes()).hexdigest() in (state.get('conf_sha256'), state.get('conf_previous_sha256')):
             config.unlink()
@@ -104,6 +174,8 @@ def start():
     for line in (proc / 'meminfo').read_text().splitlines():
         if line.startswith('MemTotal:'): pages = int(line.split()[1]) * 1024 // os.sysconf('SC_PAGE_SIZE')
     wanted = {
+        'net.core.netdev_budget': ('max', [600]),
+        'net.core.default_qdisc': ('set', ['fq']),
         'net.core.somaxconn': ('max', [16384]),
         'net.ipv4.tcp_max_syn_backlog': ('max', [16384]),
         'net.core.netdev_max_backlog': ('max', [16384]),
@@ -118,6 +190,7 @@ def start():
         current = read(target)
         if current is None or len(current) != len(values): continue
         if mode == 'max': desired = [max(c, v) for c, v in zip(current, values)]
+        elif mode == 'set': desired = values
         elif mode == 'min': desired = [min(current[0], values[0])]
         elif mode == 'low': desired = values if current[0] == 0 or current[0] > values[0] else current
         else: desired = values if current[0] == 0 else current
@@ -134,6 +207,7 @@ def start():
             current = read(target)
             if current == [0] or key in state['interfaces']:
                 setting('interfaces', key, target, [value])
+        apply_fq(dev)
     data = '# Managed by MTProxyL mtdd network optimization\n'
     data += ''.join(f"{key} = {' '.join(map(str, record['new']))}\n" for key, record in sorted(state['sysctl'].items()))
     state['conf_previous_sha256'] = state.get('conf_sha256')
@@ -144,7 +218,7 @@ def start():
     save()
 
 def show_status():
-    if not state['sysctl'] and not state['interfaces']:
+    if not any(state[k] for k in ('sysctl', 'interfaces', 'qdiscs')):
         print('  Нет сохранённых изменений параметров.')
         return
     width = max(40, shutil.get_terminal_size((80, 24)).columns)
@@ -164,6 +238,8 @@ def show_status():
         print('  Ядро:')
         for key, record in sorted(state['sysctl'].items()):
             row(key, record)
+    for key, record in sorted(state['qdiscs'].items()):
+        print(f"    tc {key}: {record['old']['kind']} → fq")
     previous = None
     for key, record in sorted(state['interfaces'].items()):
         dev, knob = key.split('/', 1)
@@ -192,7 +268,7 @@ PY
 mtdd_net_enable() {
     engine_is_mtdd || { log_error 'Сетевая оптимизация доступна только для mtdd'; return 1; }
     check_root || return 1
-    command -v python3 >/dev/null && command -v ip >/dev/null && command -v systemctl >/dev/null || {
+    command -v python3 >/dev/null && command -v ip >/dev/null && command -v tc >/dev/null && command -v systemctl >/dev/null || {
         log_error 'Нужны python3, iproute2 и systemd'; return 1; }
     mkdir -p "${MTDD_NET_UNIT%/*}" || return 1
     cat > "$MTDD_NET_UNIT" <<EOF
@@ -266,7 +342,7 @@ mtdd_net_install_wizard() {
     [ "${_MTDD_NET_ASKED:-false}" != true ] || return 0
     _MTDD_NET_ASKED=true
     echo -e "  ${BOLD}Сетевая оптимизация mtdd${NC}"
-    echo -e "  ${DIM}Очереди TCP, лимиты ядра и NAPI (меньше сетевых прерываний).${NC}"
+    echo -e "  ${DIM}Очереди TCP, fq, лимиты ядра и NAPI.${NC}"
     echo -e "  ${DIM}Исходные значения сохраняются для отключения. Меню: Движок → Сетевая оптимизация.${NC}"
     echo -en "  ${BOLD}Применить сетевую оптимизацию mtdd? [y/N]:${NC} "
     _fix_read _answer n

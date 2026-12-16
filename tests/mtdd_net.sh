@@ -24,14 +24,34 @@ systemctl() {
         *) return 1 ;;
     esac
 }
+mkdir -p "$t/bin"
+export PATH="$t/bin:$PATH" NET_TEST_ROOT="$t"
+cat > "$t/bin/tc" <<'SH'
+#!/bin/bash
+set -eu
+case "$*" in
+    "-j qdisc show dev eth0"|"-j qdisc show dev eth1")
+        cat "$NET_TEST_ROOT/$5.json" ;;
+    "qdisc replace dev eth0 root fq")
+        [ ! -e "$NET_TEST_ROOT/fail-tc" ] || exit 1
+        echo '[{"kind":"fq","root":true,"handle":"8001:","options":{}}]' > "$NET_TEST_ROOT/eth0.json" ;;
+    "qdisc replace dev eth0 root fq_codel limit 9999 ecn")
+        cp "$NET_TEST_ROOT/orig.json" "$NET_TEST_ROOT/eth0.json" ;;
+    *) echo "unexpected tc: $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$t/bin/tc"
 fixture() {
+    echo '[{"kind":"fq_codel","handle":"0:","root":true,"options":{"limit":9999,"ecn":true}}]' > "$t/orig.json"
+    cp "$t/orig.json" "$t/eth0.json"
+    echo '[{"kind":"htb","handle":"a11:","root":true}]' > "$t/eth1.json"
     rm -rf "$MTDD_NET_STATE" "$t/proc" "$t/sys" "$t/etc" "$t/enabled"
     python3 - "$t" <<'PY'
 from pathlib import Path
 import json,sys
 p=Path(sys.argv[1]);(p/'proc').mkdir()
 (p/'proc/meminfo').write_text('MemTotal: 2097152 kB\n')
-base={'net.core.somaxconn':'4096','net.ipv4.tcp_max_syn_backlog':'4096',
+base={'net.core.default_qdisc':'fq_codel','net.core.netdev_budget':'300','net.core.somaxconn':'4096','net.ipv4.tcp_max_syn_backlog':'4096',
  'net.core.netdev_max_backlog':'1000','net.ipv4.tcp_max_orphans':'16384',
  'net.ipv4.tcp_orphan_retries':'0','net.ipv4.tcp_fin_timeout':'60',
  'net.ipv4.tcp_tw_reuse':'0','net.ipv4.tcp_mem':'100 200 300'}
@@ -50,6 +70,7 @@ assert_baseline() {
 from pathlib import Path
 import json,sys
 p=Path(sys.argv[1])
+assert (p/'eth0.json').read_text()==(p/'orig.json').read_text()
 for k,v in json.loads((p/'baseline.json').read_text()).items():assert (p/'proc/sys'/k.replace('.','/')).read_text().strip()==v,k
 assert (p/'sys/class/net/eth0/napi_defer_hard_irqs').read_text().strip()=='0'
 assert (p/'sys/class/net/eth0/gro_flush_timeout').read_text().strip()=='0'
@@ -73,7 +94,11 @@ python3 - "$t" <<'PY' || fail 'значения профиля'
 from pathlib import Path
 import json,sys
 p=Path(sys.argv[1]);s=json.loads((p/'state/state.json').read_text())
-assert len(s['sysctl'])==8 and len(s['interfaces'])==2
+assert s['sysctl']['net.core.default_qdisc']['new']==['fq']
+assert s['sysctl']['net.core.netdev_budget']['new']==[600]
+assert s['qdiscs']['eth0/root']['new']['kind']=='fq' and len(s['qdiscs'])==1
+assert 'net.core.default_qdisc = fq' in (p/'etc/sysctl.d/99-mtproxyl-mtdd-net.conf').read_text()
+assert len(s['sysctl'])==10 and len(s['interfaces'])==2
 for key,expected in [('net.core.somaxconn',[16384]),('net.ipv4.tcp_mem',[32768,65536,131072]),('net.ipv4.tcp_max_orphans',[262144]),('net.ipv4.tcp_fin_timeout',[15])]:assert s['sysctl'][key]['new']==expected
 assert s['sysctl']['net.ipv4.tcp_orphan_retries']['old']==[0]
 assert (p/'sys/class/net/eth0/gro_flush_timeout').read_text().strip()=='1000000'
@@ -122,6 +147,20 @@ _mtdd_net_worker stop || fail 'откат с ручными правками'
 [ "$(cat "$t/proc/sys/net/ipv4/tcp_max_syn_backlog")" = 77777 ] || fail 'ручная правка sysctl потеряна'
 [ "$(cat "$t/sys/class/net/eth0/napi_defer_hard_irqs")" = 9 ] || fail 'ручная правка NAPI потеряна'
 
+fixture
+printf '900\n' > "$t/proc/sys/net/core/netdev_budget"
+_mtdd_net_worker start || fail 'не применена очередь'
+[ "$(cat "$t/proc/sys/net/core/netdev_budget")" = 900 ] || fail 'снижен netdev_budget'
+cp "$t/eth1.json" "$t/eth0.json"
+printf 'cake\n' > "$t/proc/sys/net/core/default_qdisc"
+_mtdd_net_worker stop || fail 'откат после ручной замены очереди'
+cmp "$t/eth0.json" "$t/eth1.json" || fail 'снят чужой шейпер'
+[ "$(cat "$t/proc/sys/net/core/default_qdisc")" = cake ] || fail 'сброшена ручная настройка qdisc'
+fixture
+touch "$t/fail-tc"
+_mtdd_net_worker start > "$t/error.log" 2>&1 && fail 'ошибка tc скрыта'
+rm "$t/fail-tc"
+assert_baseline || fail 'откат после ошибки tc'
 fixture
 rm "$t/proc/sys/net/ipv4/tcp_mem"; mkdir "$t/proc/sys/net/ipv4/tcp_mem"
 _mtdd_net_worker start > "$t/error.log" 2>&1 && fail 'ошибка применения скрыта'
