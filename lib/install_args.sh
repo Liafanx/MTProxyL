@@ -176,7 +176,7 @@ install_args_help() {
     --selfmask <домен>         включить Selfmask на этом домене
     --selfmask-cert letsencrypt|selfsigned
     --selfmask-email <email>   почта для Let's Encrypt (необязательна)
-    --selfmask-template stub|filemanager|catrunner|mekorunner|<url>|</path>
+    --selfmask-template stub|filemanager|catrunner|mekorunner|mekodoom|<url>|</path>
     --selfmask-backend-port N  локальный порт заглушки (по умолчанию 8444)
     --front nginx|caddy|haproxy
                                чем держать заглушку и TLS Selfmask/WEB

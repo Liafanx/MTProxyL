@@ -614,6 +614,9 @@ web_csp_policy() {
         "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com"
         "font-src 'self' data: https://fonts.gstatic.com"
     )
+    if [ "${SELFMASK_SITE_SOURCE:-}" = mekodoom ] && [ "${WEB_DECOY_MODE:-}" = static_directory ]; then
+        _parts[2]="script-src 'self' 'wasm-unsafe-eval'"
+    fi
     if [ $(( _d[0] % 2 )) -eq 0 ]; then _parts+=( "img-src 'self' data:" ); else _parts+=( "img-src 'self'" ); fi
     if [ $(( _d[4] % 2 )) -eq 0 ]; then _parts+=( "frame-ancestors 'none'" ); else _parts+=( "frame-ancestors 'self'" ); fi
     [ $(( _d[5] % 2 )) -eq 0 ] && _parts+=( "base-uri 'self'" )

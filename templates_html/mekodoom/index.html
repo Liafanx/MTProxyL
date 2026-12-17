@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#090a21">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+  <title>MEKODOOM · Freedoom Phase 1</title>
+  <link rel="stylesheet" href="meko-v1/style.css">
+  <script defer src="meko-v1/face.js"></script>
+  <script defer src="meko-v1/play.js"></script>
+</head>
+<body>
+  <main id="poster">
+    <div class="launch">
+      <div class="series">★ &nbsp; FREEDOOM &nbsp; / &nbsp; PHASE 1 &nbsp; ★</div>
+      <h1 aria-label="MEKODOOM">
+        <svg viewBox="0 0 310 148" aria-hidden="true">
+          <defs>
+            <linearGradient id="ice" x2="0" y2="1">
+              <stop stop-color="#fff"/><stop offset=".46" stop-color="#bccfff"/><stop offset=".47" stop-color="#718ace"/><stop offset="1" stop-color="#effaff"/>
+            </linearGradient>
+            <linearGradient id="fire" x2="0" y2="1">
+              <stop stop-color="#fffba0"/><stop offset=".46" stop-color="#ffbf35"/><stop offset=".47" stop-color="#ff8b1c"/><stop offset="1" stop-color="#f33512"/>
+            </linearGradient>
+            <path id="m" d="M0 64V0H21L34 23 47 0H68V64H49V30L34 53 19 30V64Z"/>
+            <path id="o" fill-rule="evenodd" d="M0 10L10 0H55L65 10V54L55 64H10L0 54ZM20 16V48H45V16Z"/>
+            <g id="mark">
+              <g fill="url(#ice)">
+                <use href="#m"/><path transform="translate(74)" d="M0 0H61V15H20V24H56V39H20V49H61V64H0Z"/>
+                <path transform="translate(141)" d="M0 0H20V25H26L42 0H66L44 31 66 64H41L26 40H20V64H0Z"/>
+                <use href="#o" x="211"/>
+              </g>
+              <g transform="translate(0 69)" fill="url(#fire)">
+                <path fill-rule="evenodd" d="M0 0H51L62 11V53L51 64H0ZM20 16V48H42V16Z"/>
+                <use href="#o" x="68"/><use href="#o" x="139"/><use href="#m" x="210"/>
+              </g>
+            </g>
+          </defs>
+          <g transform="translate(25 4) skewX(-8)">
+            <use href="#mark" y="6" stroke="#090820" stroke-width="8"/>
+            <use href="#mark" y="4" stroke="#782735" stroke-width="3"/>
+            <use href="#mark" stroke="#100f2a" stroke-width="4" paint-order="stroke"/>
+          </g>
+        </svg>
+      </h1>
+      <button id="play">▶&nbsp; ИГРАТЬ</button>
+      <div id="status" role="status">≈ 11 МБ &nbsp; · &nbsp; загрузка по нажатию</div>
+    </div>
+    <footer><button id="help">Управление</button><button id="about">Об игре</button></footer>
+  </main>
+  <section id="screen" hidden>
+    <canvas id="canvas" tabindex="0" aria-label="Игра"></canvas>
+    <div id="tools">
+      <button id="pause" aria-label="Пауза">Ⅱ</button>
+      <button id="full" aria-label="Полный экран">⛶</button>
+    </div>
+    <div id="pad" hidden>
+      <div class="keys">
+        <button data-key="Escape">ESC</button><button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button><button data-key="Enter">OK</button><button data-key="KeyY">Y</button><button data-key="KeyN">N</button>
+      </div>
+      <div id="stick" aria-label="Движение"><i></i></div>
+      <div id="aim">◀ &nbsp; ОБЗОР &nbsp; ▶</div>
+      <div id="actions"><button data-key="Digit0">Смена</button><button data-key="Space">Действие</button><button data-key="ControlLeft">Огонь</button></div>
+    </div>
+  </section>
+  <dialog id="guide">
+    <h2>Управление</h2>
+    <p>Дойдите до выхода. Подбирайте оружие и ключи. Для дверей и переключателей нажмите «Действие».</p>
+    <p><b>Клавиатура</b> · WASD для движения, мышь или ← → для поворота. Щелчок по игре захватит курсор. Ctrl или левая кнопка мыши — огонь, пробел — действие, 1–7 — оружие.</p>
+    <p><b>Телефон</b> · Слева джойстик, справа ведите пальцем для поворота. Удобнее играть горизонтально. Нажмите «Действие», чтобы начать заново после гибели.</p>
+    <p>P — пауза. Esc открывает меню игры. Выбирайте стрелками и Enter (OK). Сохранения остаются в этом браузере.</p>
+    <form method="dialog"><button>Понятно</button></form>
+  </dialog>
+  <dialog id="credits">
+    <h2>MEKODOOM</h2>
+    <p>Первая кампания Freedoom с портретами МЕКО. Уровни, музыка и графика игры — <a href="meko-v1/FREEDOOM-CREDITS.txt">авторы Freedoom</a> · <a href="meko-v1/FREEDOOM-COPYING.txt">BSD</a>.</p>
+    <p>Движок Dwasm (PrBoom+/PrBoomX) · <a href="meko-v1/GPL.txt">GNU GPL v2</a>.</p>
+    <p><a href="meko-v1/dwasm.tar.gz" download>Исходники движка</a> · <a href="meko-v1/engine.patch" download>Патч сборки</a> · <a href="meko-v1/build.txt">Сборка</a></p>
+    <form method="dialog"><button>Закрыть</button></form>
+  </dialog>
+  <dialog id="break">
+    <h2>Пауза</h2>
+    <p>Перед выходом сохраните игру через меню Esc.</p>
+    <form method="dialog"><button>Продолжить</button> <button id="leave" type="button">На заставку</button></form>
+  </dialog>
+</body>
+</html>

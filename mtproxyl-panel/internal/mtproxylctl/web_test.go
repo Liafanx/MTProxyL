@@ -8,6 +8,7 @@ import (
 func TestValidateWebParamAllowsSiteSource(t *testing.T) {
 	for _, value := range []string{
 		"mekorunner",
+		"mekodoom",
 		"https://example.com/index.html",
 		"/var/www/example.com",
 	} {

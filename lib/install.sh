@@ -474,11 +474,13 @@ installer_pick_web_site() {
     echo -e "  ${DIM}[4]${NC} MEKO runner"
     echo -e "  ${CYAN}[5]${NC} URL файла index.html"
     echo -e "  ${CYAN}[6]${NC} Папка с сайтом на этом сервере"
+    echo -e "  ${DIM}[7]${NC} MEKODOOM (Freedoom, установка около 34 МБ)"
     local _choice; _choice=$(read_choice "выбор" "1")
     case "$_choice" in
         2) SELFMASK_SITE_SOURCE="filemanager" ;;
         3) SELFMASK_SITE_SOURCE="catrunner" ;;
         4) SELFMASK_SITE_SOURCE="mekorunner" ;;
+        7) SELFMASK_SITE_SOURCE="mekodoom" ;;
         5)
             local _url; read_line _url "  ${BOLD}URL файла index.html:${NC} "
             [[ "$_url" =~ ^https?:// ]] || { log_error "Нужен URL вида http(s)://..."; return 1; }

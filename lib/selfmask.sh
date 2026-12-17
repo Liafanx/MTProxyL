@@ -248,6 +248,7 @@ _selfmask_template_label() {
         stub)        echo "Простая заглушка" ;;
         filemanager) echo "Файловый менеджер" ;;
         catrunner)   echo "Cat Runner" ;;
+        mekodoom)    echo "MEKODOOM (Freedoom)" ;;
         mekorunner)  echo "MEKO Runner" ;;
         http*)       echo "$1" ;;
         /*)          echo "свой сайт: $1" ;;
@@ -628,6 +629,7 @@ _selfmask_collect_params() {
     echo -e "  ${DIM}[4]${NC} MEKO Runner ${DIM}(мини-игра с MEKO)${NC}"
     echo -e "  ${CYAN}[5]${NC} Указать свой URL ${DIM}(прямая ссылка на index.html)${NC}"
     echo -e "  ${CYAN}[6]${NC} Свой сайт с этого сервера ${DIM}(путь к папке с index.html)${NC}"
+    echo -e "  ${DIM}[7]${NC} MEKODOOM ${DIM}(Freedoom, игра в браузере, установка около 34 МБ)${NC}"
     echo ""
 
     local _tpl
@@ -674,6 +676,10 @@ _selfmask_collect_params() {
             SELFMASK_SITE_SOURCE="$_resolved"
             log_info "Свой сайт: ${_resolved}"
             log_info "Файлы копируются в ${SELFMASK_SITE_DIR} при применении"
+            ;;
+        7)
+            SELFMASK_SITE_SOURCE="mekodoom"
+            log_info "Выбран шаблон: MEKODOOM"
             ;;
         *)
             SELFMASK_SITE_SOURCE="stub"
@@ -1033,13 +1039,81 @@ _selfmask_restore_port80_holders() {
     fi
 }
 
+# Статические файлы и исходники выбранной сборки. Ничего из пакета не запускаем на сервере.
+_selfmask_fetch_mekodoom() (
+    set -o pipefail
+    local _work="$1" _base="$2" _url _name _hash _path
+    local _fw="https://raw.githubusercontent.com/hakyong-tae/freedoom-web/f43c98de3f6a912b38540dbc91fd98b1b024758e"
+    local _dw="ddf0347a4fc115b11ffb1c5710768b7c47c46698"
+    cd "$_work" || return 1
+    mkdir meko-v1 || return 1
+    while read -r _hash _name _url; do
+        case "$_name" in
+            index.html|*.wad|index.wasm|index.data) _path="$_name" ;;
+            *) _path="meko-v1/$_name" ;;
+        esac
+        curl -fsSL --connect-timeout 8 --max-time 60 --retry 1 --max-filesize 32000000 \
+            -o "$_path" "$_url" && printf '%s  %s\n' "$_hash" "$_path" | sha256sum -c --status - || {
+            log_error "MEKODOOM — не удалось загрузить или проверить $_name"
+            return 1
+        }
+    done <<EOF
+1c4319ba52256035e54190ca47e231531480f82197f72b9dfa28639a64207afe index.html $_base/index.html
+00602e6b19696596aabd6484e1894cbf978ce577809936363c4904e706903756 cover.webp $_base/cover.webp
+b9afa73d15ab2f631329ae8b34c6cd4860ae32edf45c4665e807eec1edd0d7ff play.js $_base/play.js
+db3a5dff69b2a3643aa77475da4a077c7cefd28c15ff15fa2ad74a89d5e9d817 face.js $_base/face.js
+c05dbbcafa1914a8cb7c05a10ac4f3f7ad8f7e6f2b0862905e499a37bc8095b8 style.css $_base/style.css
+2815783fb1729c1c74c0160ac616e1144964671444d2e1df136f77707e6e6004 engine.patch $_fw/engine-patches/0001-verse8-rewarded-revive.patch
+342324242e09f998bdac17db3801ade65d33d22bcadde67595494d51a6e7437e dwasm.tar.gz https://codeload.github.com/GMH-Code/Dwasm/tar.gz/$_dw
+7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d freedoom1.wad $_fw/public/freedoom1.wad
+7c62f2c520769c798774f416637eec4921e5f0aafdac1245ae7c8a8cf65fe102 FREEDOOM-COPYING.txt $_fw/public/FREEDOOM-COPYING.txt
+72364333d295c598d75ef9553d3b3661ad0b60e27271c87b7637c74b2f46918a FREEDOOM-CREDITS.txt $_fw/public/FREEDOOM-CREDITS.txt
+1cba07ce0f6d1366d84b7cc62b76966ba79075e5f379c1e230c3ff0635fa789f GPL.txt https://raw.githubusercontent.com/GMH-Code/Dwasm/$_dw/COPYING
+5643fb92207c8c10721293dddd29f7b50e7c531d6d3463f278419e830f137946 index.data $_fw/public/index.data
+1c3e98ba538066213d1abf214564ed2b7bdfffe000f2bb80b4454b7920612127 index.js $_fw/public/index.js
+66db2a1e0eacaa02d530bb27cb71c3b274af5a92701245f9d6556a9425b9c194 index.wasm $_fw/public/index.wasm
+4f83e13781236030ce176a42d7fd42a162527bb597864f773cec0de6d21cf0c7 build.txt $_fw/engine-patches/README.md
+EOF
+    cat freedoom1.wad index.wasm index.data | gzip -6n > phase1.bin || return 1
+    split -d -n 16 phase1.bin meko-v1/part || return 1
+    printf '%s\n' 'MTProxyL MEKODOOM v1' > meko-v1/owner.txt
+)
+
+_selfmask_mekodoom_managed() {
+    [ ! -L "$1" ] && [ -f "$1/owner.txt" ] && grep -qxF 'MTProxyL MEKODOOM v1' "$1/owner.txt"
+}
+
+_selfmask_deploy_mekodoom() (
+    local _site="$SELFMASK_SITE_DIR" _work _stage _old=false
+    if { [ -e "$_site/meko-v1" ] || [ -L "$_site/meko-v1" ]; } && ! _selfmask_mekodoom_managed "$_site/meko-v1"; then
+        log_error "Каталог meko-v1 занят пользовательскими файлами"
+        return 1
+    fi
+    log_info "MEKODOOM — скачивание и проверка игры (около 34 МБ)..."
+    _work=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$_work"' EXIT
+    _selfmask_fetch_mekodoom "$_work" "$1/mekodoom" || return 1
+    _stage=$(mktemp -d "$_site/.meko.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$_work" "$_stage"' EXIT
+    cp -R "$_work"/{index.html,meko-v1} "$_stage/" || return 1
+    chmod 755 "$_stage/meko-v1" && chmod 644 "$_stage"/{index.html,meko-v1/*} || return 1
+    if [ -d "$_site/meko-v1" ]; then
+        mv -T "$_site/meko-v1" "$_stage/previous" || return 1
+        _old=true
+    fi
+    if ! mv -T "$_stage/meko-v1" "$_site/meko-v1" ||
+       ! mv -T "$_stage/index.html" "$_site/index.html"; then
+        _selfmask_mekodoom_managed "$_site/meko-v1" && rm -rf -- "$_site/meko-v1"
+        [ "$_old" = false ] || mv -T "$_stage/previous" "$_site/meko-v1"
+        return 1
+    fi
+    log_success "MEKODOOM установлен"
+)
+
 _selfmask_deploy_site() {
     log_info "Развёртывание сайта-маски..."
 
     mkdir -p "$SELFMASK_SITE_DIR"
-    rm -f "${SELFMASK_SITE_DIR}/mtproxyl-decoy.css" "${SELFMASK_SITE_DIR}/mtproxyl-decoy.js" \
-          "${SELFMASK_SITE_DIR}/mtproxyl-web-inline.css" "${SELFMASK_SITE_DIR}/mtproxyl-web-inline.js"
-
     local _src="${SELFMASK_SITE_SOURCE:-stub}"
     local _templates_base="${GITHUB_RAW}/templates_html"
 
@@ -1053,6 +1127,9 @@ _selfmask_deploy_site() {
         catrunner)
             _selfmask_download_builtin_template "${_templates_base}/catrunner.html" || _selfmask_fallback_stub
             ;;
+        mekodoom)
+            _selfmask_deploy_mekodoom "$_templates_base" || return 1
+            ;;
         mekorunner)
             _selfmask_download_builtin_template "${_templates_base}/mekorunner.html" || _selfmask_fallback_stub
             ;;
@@ -1064,6 +1141,13 @@ _selfmask_deploy_site() {
             ;;
     esac
 
+    rm -f "${SELFMASK_SITE_DIR}/mtproxyl-decoy.css" "${SELFMASK_SITE_DIR}/mtproxyl-decoy.js" \
+          "${SELFMASK_SITE_DIR}/mtproxyl-web-inline.css" "${SELFMASK_SITE_DIR}/mtproxyl-web-inline.js"
+
+    if [ "$_src" != mekodoom ] && _selfmask_mekodoom_managed "$SELFMASK_SITE_DIR/meko-v1"; then
+        rm -f -- "$SELFMASK_SITE_DIR"/meko-v1/{part[01][0-9],owner.txt,cover.webp,index.js,play.js,face.js,style.css,build.txt,engine.patch,dwasm.tar.gz,GPL.txt,FREEDOOM-COPYING.txt,FREEDOOM-CREDITS.txt}
+        rmdir -- "$SELFMASK_SITE_DIR/meko-v1" 2>/dev/null || true
+    fi
     _selfmask_deploy_site_extras
 
     chown -R www-data:www-data "$SELFMASK_SITE_DIR" 2>/dev/null || true
@@ -1285,7 +1369,7 @@ _selfmask_externalize_inline_assets() {
 
     _script_tag="<script src=\"/${_script_base}.js\"></script>"
     case "${SELFMASK_SITE_SOURCE:-stub}" in
-        stub|filemanager|catrunner|mekorunner)
+        stub|filemanager|catrunner|mekorunner|mekodoom)
             _script_tag="<script src=\"/${_script_base}.js\" defer></script>" ;;
     esac
     _selfmask_externalize_tag \
@@ -1327,7 +1411,7 @@ selfmask_prepare_web_decoy() {
     [ -e "${SELFMASK_SITE_DIR}/404.html" ] \
         || install -m 0644 /dev/null "${SELFMASK_SITE_DIR}/404.html" || return 1
     case "${SELFMASK_SITE_SOURCE:-stub}" in
-        stub|filemanager|catrunner|mekorunner)
+        stub|filemanager|catrunner|mekorunner|mekodoom)
             _selfmask_migrate_asset_names mtproxyl-decoy style app
             _selfmask_externalize_inline_assets style app || return 1
             ;;
@@ -1337,7 +1421,7 @@ selfmask_prepare_web_decoy() {
             ;;
     esac
     case "${SELFMASK_SITE_SOURCE:-stub}" in
-        stub|filemanager|catrunner|mekorunner) return 0 ;;
+        stub|filemanager|catrunner|mekorunner|mekodoom) return 0 ;;
     esac
     if _selfmask_has_inline_assets "${SELFMASK_SITE_DIR}/index.html"; then
         log_warn "WEB: в пользовательской заглушке остался inline CSS или JavaScript"
@@ -3303,7 +3387,7 @@ _validate_selfmask_email() {
 # Либо имя встроенного шаблона, либо ссылка на свой index.html.
 _validate_selfmask_template() {
     case "$1" in
-        stub|filemanager|catrunner|mekorunner) return 0 ;;
+        stub|filemanager|catrunner|mekorunner|mekodoom) return 0 ;;
         http://*|https://*) return 0 ;;
         /*)
             # Путь проверяем сразу: иначе панель приняла бы несуществующий
@@ -3313,7 +3397,7 @@ _validate_selfmask_template() {
             return 1
             ;;
     esac
-    echo "Допустимо: stub, filemanager, catrunner, mekorunner, http(s)://... или путь к папке с index.html"
+    echo "Допустимо: stub, filemanager, catrunner, mekorunner, mekodoom, http(s)://... или путь к папке с index.html"
     return 1
 }
 

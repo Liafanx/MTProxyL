@@ -101,6 +101,7 @@ func TestValidateSelfmaskParam(t *testing.T) {
 		{"SELFMASK_CERT_MODE", "selfsigned"},
 		{"SELFMASK_CERT_EMAIL", "admin@example.com"},
 		{"SELFMASK_SITE_SOURCE", "mekorunner"},
+		{"SELFMASK_SITE_SOURCE", "mekodoom"},
 		{"SELFMASK_SITE_SOURCE", "https://example.com/index.html"},
 		{"SELFMASK_NGINX_BACKEND_PORT", "8444"},
 		{"SELFMASK_AUTO_RENEW", "true"},

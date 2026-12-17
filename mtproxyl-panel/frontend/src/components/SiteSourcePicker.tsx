@@ -3,6 +3,7 @@ const SITE_SOURCE_LABELS: Record<string, string> = {
   filemanager: 'Файловый менеджер',
   catrunner: 'Мини-игра Cat Runner',
   mekorunner: 'Мини-игра MEKO Runner',
+  mekodoom: 'MEKODOOM · Freedoom',
 };
 
 export function siteSourceLabel(value: string = ''): string {
@@ -47,6 +48,11 @@ export function SiteSourcePicker({
         <option value="url">Свой сайт по ссылке</option>
         <option value="path">Свой сайт из папки на сервере</option>
       </select>
+      {kind === 'mekodoom' && (
+        <p className="text-xs text-text-secondary">
+          При установке сервер скачает около 34 МБ. Игра загрузится в браузере после нажатия «Играть» (около 11 МБ).
+        </p>
+      )}
       {(isUrl || isPath) && (
         <>
           <input

@@ -1131,9 +1131,13 @@ async function checkSelfmask(page, width) {
   await page.goto(`${base}/selfmask`);
   await page.getByText('SELFMASK_DOMAIN', { exact: true }).locator('../..').locator('input').fill('mask.example.org');
   await page.getByText('SELFMASK_CERT_MODE', { exact: true }).locator('../..').locator('select').selectOption('selfsigned');
+  const template = page.getByText('SELFMASK_SITE_SOURCE', { exact: true }).locator('../..').locator('select');
+  await template.selectOption('mekodoom');
+  await page.getByText(/При установке сервер скачает/).waitFor();
+  assert.equal(await template.inputValue(), 'mekodoom');
   await page.getByRole('button', { name: 'Сохранить и применить', exact: true }).click();
   await page.getByText('Selfmask настроен', { exact: true }).waitFor();
-  assert.deepEqual(writes, ['SELFMASK_DOMAIN', 'SELFMASK_CERT_MODE', 'apply']);
+  assert.deepEqual(writes, ['SELFMASK_DOMAIN', 'SELFMASK_CERT_MODE', 'SELFMASK_SITE_SOURCE', 'apply']);
   failVerification = true;
   await page.getByRole('button', { name: 'Применить', exact: true }).click();
   await page.getByText('Selfmask не прошёл проверку', { exact: true }).waitFor();
