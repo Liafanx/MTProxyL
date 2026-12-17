@@ -107,8 +107,11 @@ if command -v haproxy >/dev/null && command -v openssl >/dev/null; then
         -keyout "$test_dir/key.pem" -out "$test_dir/cert.pem" >"$test_dir/openssl.log" 2>&1
     cat "$test_dir/cert.pem" "$test_dir/key.pem" > "$test_dir/frontend.pem"
     WEB_HAPROXY_CERT="$test_dir/frontend.pem"
-    web_haproxy_config > "$test_dir/haproxy.cfg"
-    haproxy -c -f "$test_dir/haproxy.cfg" >"$test_dir/haproxy.log" 2>&1 || { cat "$test_dir/haproxy.log"; exit 1; }
+    for ip in '' 192.0.2.10; do
+        PROXY_BIND_IP="$ip" web_haproxy_config > "$test_dir/haproxy.cfg"
+        grep -Fxq "    bind ${ip}:443" "$test_dir/haproxy.cfg"
+        haproxy -c -f "$test_dir/haproxy.cfg" >"$test_dir/haproxy.log" 2>&1 || { cat "$test_dir/haproxy.log"; exit 1; }
+    done
 fi
 save_expert_override web.limits memory_envelope_bytes 1342177280
 grep -q 'резервы WEB' <<< "$(web_limits_check)"

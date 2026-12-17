@@ -14,6 +14,7 @@
 #   path                      — непустая строка без ..
 #   nonempty                  — непустая строка
 #   any                       — любая строка
+#   typed:тип                 — проверка и запись в TOML через _expert_typed_toml
 #   custom:FUNCNAME           — вызвать функцию FUNCNAME "$value"
 
 declare -a _EXPERT_CATALOG=()
@@ -90,6 +91,86 @@ _catalog "general" "me_single_endpoint_outage_mode_enabled" "bool" "true" "✔" 
 _catalog "general" "me_single_endpoint_outage_disable_quarantine" "bool" "true" "✔" "bool"                     "true/false"                         "Игнорировать карантин endpoint в outage-режиме"
 _catalog "general" "me_single_endpoint_outage_backoff_min_ms" "u64" "250" "✔" "range:1:60000"                  "миллисекунды > 0"                   "Мин. задержка reconnect backoff в outage-режиме"
 _catalog "general" "me_single_endpoint_outage_backoff_max_ms" "u64" "3000" "✔" "range:1:300000"               "миллисекунды > min"                 "Макс. задержка reconnect backoff в outage-режиме"
+_catalog "general" "data_path" "string" "" "✘" "typed:path" "путь без .." "Каталог данных telemt"
+_catalog "general" "quota_state_path" "string" "telemt.limit.json" "✘" "typed:path" "путь без .." "Файл состояния квот. Собственный путь заменит путь MTProxyL"
+_catalog "general" "middle_proxy_nat_stun" "string" "" "✘" "typed:endpoint" "хост:порт" "Устаревший сервер STUN, вместо него используйте network.stun_servers"
+_catalog "general" "middle_proxy_nat_stun_servers" "string[]" "" "✘" "typed:endpoints" "хост:порт через запятую" "Устаревший список STUN, вместо него используйте network.stun_servers"
+_catalog "general" "me_writer_cmd_channel_capacity" "usize" "4096" "✘" "range:1:16384" "1..16384" "Размер очереди команд на одно соединение с Middle Proxy"
+_catalog "general" "me_writer_byte_budget_bytes" "usize" "33570816" "✘" "typed:writer" "кратно 16384, до 268435456" "Бюджет записи в Middle Proxy, зависит от max_client_frame"
+_catalog "general" "me_route_channel_capacity" "usize" "768" "✘" "range:1:8192" "1..8192" "Размер очереди сообщений одного маршрута"
+_catalog "general" "me_c2me_channel_capacity" "usize" "1024" "✘" "range:1:8192" "1..8192" "Размер очереди от клиента к Middle Proxy"
+_catalog "general" "me_c2me_send_timeout_ms" "u64" "4000" "✘" "range:0:60000" "0..60000" "Ожидание отправки в Middle Proxy, мс"
+_catalog "general" "me_reader_route_data_wait_ms" "u64" "2" "✔" "range:0:20" "0..20" "Ожидание свободного места в очереди маршрута, мс"
+_catalog "general" "me_d2c_flush_batch_max_frames" "usize" "32" "✔" "range:1:512" "1..512" "Максимум кадров за одну запись клиенту"
+_catalog "general" "me_d2c_flush_batch_max_bytes" "usize" "131072" "✔" "range:4096:2097152" "4096..2097152" "Максимальный размер пакета записи клиенту, байт"
+_catalog "general" "me_d2c_flush_batch_max_delay_us" "u64" "500" "✔" "range:0:5000" "0..5000" "Задержка накопления данных перед записью клиенту, мкс"
+_catalog "general" "me_d2c_ack_flush_immediate" "bool" "true" "✔" "bool" "true/false" "Отправлять подтверждения клиенту сразу"
+_catalog "general" "me_quota_soft_overshoot_bytes" "u64" "65536" "✔" "range:0:16777216" "0..16777216" "Допустимое превышение квоты при пакетной записи, байт"
+_catalog "general" "me_d2c_frame_buf_shrink_threshold_bytes" "usize" "262144" "✔" "range:4096:16777216" "4096..16777216" "Порог уменьшения буфера кадров, байт"
+_catalog "general" "direct_relay_copy_buf_c2s_bytes" "usize" "65536" "✔" "range:4096:1048576" "4096..1048576" "Буфер прямой передачи от клиента к серверу, байт"
+_catalog "general" "direct_relay_copy_buf_s2c_bytes" "usize" "262144" "✔" "range:8192:2097152" "8192..2097152" "Буфер прямой передачи от сервера к клиенту, байт"
+_catalog "general" "direct_relay_buffer_budget_max_bytes" "usize" "0" "✘" "typed:relay" "0 или 16777216..2147483648 с шагом 4096" "Общий бюджет буферов прямой передачи, байт"
+_catalog "general" "crypto_pending_buffer" "usize" "262144" "✘" "range:0:9223372036854775807" "целое от 0" "Байт в буфере данных, ожидающих шифрования"
+_catalog "general" "max_client_frame" "usize" "16777216" "✘" "range:4096:16777216" "4096..16777216" "Максимальный размер клиентского кадра, байт"
+_catalog "general" "desync_all_full" "bool" "false" "✔" "bool" "true/false" "Подробно записывать каждый случай рассинхронизации шифрования"
+_catalog "general" "beobachten" "bool" "true" "✘" "bool" "true/false" "Вести журнал наблюдений за подключениями"
+_catalog "general" "beobachten_minutes" "u64" "10" "✘" "range:1:9223372036854775807" "целое от 1" "Интервал наблюдения, минуты"
+_catalog "general" "beobachten_flush_secs" "u64" "15" "✘" "range:1:9223372036854775807" "целое от 1" "Интервал записи наблюдений на диск, секунды"
+_catalog "general" "beobachten_file" "string" "beobachten.txt" "✘" "typed:path" "путь без .." "Файл журнала наблюдений"
+_catalog "general" "me_warmup_stagger_enabled" "bool" "true" "✘" "bool" "true/false" "Запускать соединения с Middle Proxy поэтапно"
+_catalog "general" "me_warmup_step_delay_ms" "u64" "500" "✘" "range:0:9223372036854775807" "целое от 0" "Пауза между этапами подключения, мс"
+_catalog "general" "me_warmup_step_jitter_ms" "u64" "300" "✘" "range:0:9223372036854775807" "целое от 0" "Случайная добавка к паузе между этапами, мс"
+_catalog "general" "me_reconnect_max_concurrent_per_dc" "u32" "8" "✘" "range:0:4294967295" "0..4294967295" "Максимум одновременных переподключений к одному DC"
+_catalog "general" "me_reconnect_backoff_base_ms" "u64" "500" "✘" "range:0:9223372036854775807" "целое от 0" "Начальная задержка перед повторным подключением, мс"
+_catalog "general" "me_reconnect_backoff_cap_ms" "u64" "30000" "✘" "range:0:9223372036854775807" "целое от 0" "Верхняя граница задержки переподключения, мс"
+_catalog "general" "me_reconnect_fast_retry_count" "u32" "16" "✘" "range:0:4294967295" "0..4294967295" "Число быстрых повторных попыток"
+_catalog "general" "me_single_endpoint_shadow_rotate_every_secs" "u64" "900" "✔" "range:0:9223372036854775807" "целое от 0" "Период смены резервных соединений при одном адресе, секунды. 0 отключает смену"
+_catalog "general" "me_adaptive_floor_min_writers_single_endpoint" "u8" "1" "✔" "range:1:32" "1..32" "Минимум соединений записи для DC с одним адресом"
+_catalog "general" "me_adaptive_floor_min_writers_multi_endpoint" "u8" "1" "✔" "range:1:32" "1..32" "Минимум соединений записи для DC с несколькими адресами"
+_catalog "general" "me_adaptive_floor_recover_grace_secs" "u64" "180" "✔" "range:0:9223372036854775807" "целое от 0" "Время ожидания перед восстановлением размера пула, секунды"
+_catalog "general" "me_adaptive_floor_cpu_cores_override" "u16" "0" "✔" "range:0:65535" "0..65535" "Число ядер для расчёта пула. 0 определяет автоматически"
+_catalog "general" "me_adaptive_floor_max_extra_writers_single_per_core" "u16" "1" "✔" "range:0:65535" "0..65535" "Дополнительные соединения на ядро при одном адресе"
+_catalog "general" "me_adaptive_floor_max_extra_writers_multi_per_core" "u16" "2" "✔" "range:0:65535" "0..65535" "Дополнительные соединения на ядро при нескольких адресах"
+_catalog "general" "me_adaptive_floor_max_active_writers_per_core" "u16" "64" "✔" "range:1:65535" "1..65535" "Предел активных соединений записи на ядро"
+_catalog "general" "me_adaptive_floor_max_warm_writers_per_core" "u16" "64" "✔" "range:1:65535" "1..65535" "Предел готовых резервных соединений на ядро"
+_catalog "general" "stun_iface_mismatch_ignore" "bool" "false" "✘" "bool" "true/false" "Игнорировать несовпадение интерфейса при проверке STUN"
+_catalog "general" "unknown_dc_log_path" "string" "unknown-dc.txt" "✘" "typed:path" "путь без .." "Файл журнала неизвестных DC"
+_catalog "general" "unknown_dc_file_log_enabled" "bool" "false" "✘" "bool" "true/false" "Записывать неизвестные DC в файл"
+_catalog "general" "me_route_backpressure_base_timeout_ms" "u64" "25" "✔" "range:1:5000" "1..5000" "Ожидание при заполнении очереди маршрута, мс"
+_catalog "general" "me_route_backpressure_high_timeout_ms" "u64" "120" "✔" "range:1:5000" "1..5000" "Ожидание при высокой нагрузке, не меньше базового, мс"
+_catalog "general" "me_route_backpressure_high_watermark_pct" "u8" "80" "✔" "range:1:100" "1..100" "Порог высокой загрузки очереди, проценты"
+_catalog "general" "me_health_interval_ms_unhealthy" "u64" "1000" "✔" "range:1:9223372036854775807" "целое от 1" "Интервал проверки недоступных узлов, мс"
+_catalog "general" "me_health_interval_ms_healthy" "u64" "3000" "✔" "range:1:9223372036854775807" "целое от 1" "Интервал проверки доступных узлов, мс"
+_catalog "general" "me_admission_poll_ms" "u64" "1000" "✔" "range:1:9223372036854775807" "целое от 1" "Интервал проверки готовности пула к приёму подключений, мс"
+_catalog "general" "me_warn_rate_limit_ms" "u64" "5000" "✔" "range:1:9223372036854775807" "целое от 1" "Минимальная пауза между повторными предупреждениями, мс"
+_catalog "general" "me_route_no_writer_wait_ms" "u64" "250" "✘" "range:10:5000" "10..5000" "Ожидание свободного соединения записи, мс"
+_catalog "general" "me_route_hybrid_max_wait_ms" "u64" "3000" "✘" "range:50:60000" "50..60000" "Предельное ожидание маршрута в гибридном режиме, мс"
+_catalog "general" "me_route_blocking_send_timeout_ms" "u64" "250" "✘" "range:1:5000" "1..5000" "Таймаут блокирующей отправки в маршрут, мс"
+_catalog "general" "me_route_inline_recovery_attempts" "u32" "3" "✘" "range:1:4294967295" "1..4294967295" "Попытки восстановить маршрут при отправке"
+_catalog "general" "me_route_inline_recovery_wait_ms" "u64" "3000" "✘" "range:10:30000" "10..30000" "Ожидание восстановления маршрута при отправке, мс"
+_catalog "general" "fast_mode_min_tls_record" "usize" "0" "✘" "range:0:9223372036854775807" "целое от 0" "Минимальный размер TLS-записи для fast mode, байт. 0 снимает ограничение"
+_catalog "general" "me_hardswap_warmup_delay_min_ms" "u64" "1000" "✔" "range:0:9223372036854775807" "целое от 0" "Минимальная задержка подготовки нового пула, мс"
+_catalog "general" "me_hardswap_warmup_delay_max_ms" "u64" "2000" "✔" "range:1:9223372036854775807" "целое от 1" "Максимальная задержка подготовки нового пула, мс"
+_catalog "general" "me_hardswap_warmup_extra_passes" "u8" "3" "✔" "range:0:10" "0..10" "Дополнительные проходы подготовки нового пула"
+_catalog "general" "me_hardswap_warmup_pass_backoff_base_ms" "u64" "500" "✔" "range:1:9223372036854775807" "целое от 1" "Базовая пауза между проходами подготовки, мс"
+_catalog "general" "me_snapshot_require_http_2xx" "bool" "true" "✔" "bool" "true/false" "Принимать конфигурацию Middle Proxy только при успешном HTTP-ответе"
+_catalog "general" "me_snapshot_reject_empty_map" "bool" "true" "✔" "bool" "true/false" "Отклонять пустую карту серверов"
+_catalog "general" "me_snapshot_min_proxy_for_lines" "u32" "1" "✔" "range:1:4294967295" "1..4294967295" "Минимальное число строк proxy_for для принятия конфигурации"
+_catalog "general" "me_secret_atomic_snapshot" "bool" "true" "✔" "bool" "true/false" "Применять новый секрет Middle Proxy вместе с конфигурацией"
+_catalog "general" "me_pool_drain_soft_evict_enabled" "bool" "true" "✘" "bool" "true/false" "Постепенно освобождать соединения старого пула"
+_catalog "general" "me_pool_drain_soft_evict_grace_secs" "u64" "10" "✘" "range:0:3600" "0..3600" "Отсрочка освобождения старого пула, секунды"
+_catalog "general" "me_pool_drain_soft_evict_per_writer" "u8" "2" "✘" "range:1:16" "1..16" "Предел освобождений на одно соединение записи"
+_catalog "general" "me_pool_drain_soft_evict_budget_per_core" "u16" "16" "✘" "range:1:64" "1..64" "Предел освобождений на ядро"
+_catalog "general" "me_pool_drain_soft_evict_cooldown_ms" "u64" "1000" "✘" "range:1:9223372036854775807" "целое от 1" "Пауза между освобождениями соединений, мс"
+_catalog "general" "me_reinit_drain_timeout_secs" "u64" "90" "✔" "range:0:9223372036854775807" "целое от 0" "Время на завершение работы старого пула, секунды"
+_catalog "general" "proxy_secret_auto_reload_secs" "u64" "3600" "✔" "range:0:9223372036854775807" "целое от 0" "Устаревший интервал обновления секрета, секунды. Используйте update_every"
+_catalog "general" "proxy_config_auto_reload_secs" "u64" "3600" "✔" "range:0:9223372036854775807" "целое от 0" "Устаревший интервал обновления конфигурации, секунды. Используйте update_every"
+_catalog "general" "me_reinit_max_concurrency" "usize" "2" "✔" "range:1:8" "1..8" "Число параллельных операций пересоздания пула"
+_catalog "general" "me_reinit_trigger_channel" "usize" "64" "✘" "range:1:4096" "1..4096" "Размер очереди запросов пересоздания пула"
+_catalog "general" "ntp_check" "bool" "true" "✘" "bool" "true/false" "Сверять системное время с NTP"
+_catalog "general" "ntp_servers" "string[]" "pool.ntp.org" "✘" "typed:hosts" "имена или IP через запятую" "Адреса серверов точного времени"
+_catalog "general" "auto_degradation_enabled" "bool" "true" "✘" "bool" "true/false" "Автоматически переключаться на прямые подключения при недоступности Middle Proxy"
+_catalog "general" "degradation_min_unavailable_dc_groups" "u8" "2" "✘" "range:0:255" "0..255" "Порог недоступных групп DC для переключения"
 
 # ── general.modes ─────────────────────────────────────────────
 _catalog "general.modes" "classic"  "bool" "false" "✘" "bool" "true/false" "Классический режим MTProxy"
@@ -99,6 +180,7 @@ _catalog "general.modes" "tls"      "bool" "true"  "✘" "bool" "true/false" "Р
 # ── general.links ─────────────────────────────────────────────
 _catalog "general.links" "public_host" "string" ""    "✘" "any"           "домен или IP"  "Публичный хост для tg://-ссылок"
 _catalog "general.links" "public_port" "u16"    ""    "✘" "range:1:65535" "1..65535"      "Публичный порт для tg://-ссылок"
+_catalog "general.links" "show" "string" "*" "✘" "typed:links" "имена через запятую, @all или @none" "Чьи ссылки telemt выводит при запуске"
 
 # ── general.telemetry ─────────────────────────────────────────
 _catalog "general.telemetry" "core_enabled"  "bool"  "true"   "✔" "bool"                    "true/false"            "Включить метрики ядра"
@@ -113,6 +195,9 @@ _catalog "network" "multipath"         "bool"  "false" "✘" "bool"          "tr
 _catalog "network" "stun_use"          "bool"  "true"  "✘" "bool"          "true/false"            "Глобальный переключатель STUN"
 _catalog "network" "stun_tcp_fallback" "bool"  "true"  "✘" "bool"          "true/false"            "Резервный TCP для STUN если UDP недоступен"
 _catalog "network" "cache_public_ip_path" "string" "cache/public_ip.txt" "✘" "nonempty"  "путь"   "Путь к кэшу определённого публичного IP"
+_catalog "network" "stun_servers" "string[]" "" "✘" "typed:endpoints" "хост:порт через запятую" "STUN-серверы для определения внешнего адреса"
+_catalog "network" "http_ip_detect_urls" "string[]" "https://ifconfig.me/ip,https://api.ipify.org" "✘" "typed:urls" "HTTP(S) URL через запятую" "Сервисы для определения внешнего адреса"
+_catalog "network" "dns_overrides" "string[]" "" "✔" "typed:dns" "example.org:443:192.0.2.1" "Подмена адресов для запросов telemt. До 4096 записей через запятую"
 
 # ── server ────────────────────────────────────────────────────
 _catalog "server" "port"                         "u16"    "443"   "✘" "range:1:65535"                         "1..65535"                           "Порт прослушивания прокси"
@@ -132,6 +217,7 @@ _catalog "server" "metrics_whitelist"            "string[]" "127.0.0.1/32,::1/12
 _catalog "server" "max_connections"              "u32"    "10000" "✘" "range:0:10000000"                      "0 = без ограничений"                "Макс. одновременных клиентских соединений"
 _catalog "server" "accept_permit_timeout_ms"     "u64"    "250"   "✘" "range:0:60000"                         "0 = без ограничений"                "Таймаут ожидания разрешения на подключение"
 _catalog "server" "listen_backlog"               "u32"    "1024"  "✘" "range:0:65535"                         "0 = системный дефолт"               "Значение backlog для listen(2)"
+_catalog "server" "client_mss_prefix" "string" "" "✘" "typed:prefix" "full, server-hello или 1..65535" "Размер начальной части ответа при заданном client_mss_bulk. Нужна поддержка в сборке telemt"
 
 # ── web.limits ────────────────────────────────────────────────
 # Вся таблица process-owned: применяется только перезапуском движка.
@@ -181,6 +267,7 @@ _catalog "web.limits" "new_bootstraps_per_minute" "u32"   "1200"      "✘" "ran
 _catalog "web.limits" "new_bootstraps_burst"      "u32"   "256"       "✘" "range:1:1000000"        "1..1000000"         "Всплеск выдачи bootstrap"
 _catalog "web.limits" "new_sessions_burst"        "u32"   "128"       "✘" "range:1:1000000"        "1..1000000"         "Всплеск создания сессий"
 _catalog "web.limits" "new_streams_burst"         "u32"   "512"       "✘" "range:1:1000000"        "1..1000000"         "Всплеск создания logical streams"
+_catalog "web.limits" "max_http_overload_connections" "usize" "64" "✘" "range:1:1048576" "1..1048576" "Число HTTP-соединений, ожидающих обработки при перегрузке"
 
 # ── web.timeouts ──────────────────────────────────────────────
 # Всё в секундах, диапазон 1..3600. Самый долгий запрос должен быть меньше
@@ -215,7 +302,12 @@ _catalog "web" "carriers"                     "carrier_list" "false" "✔" "cust
 _catalog "web" "carrier_method"               "enum"  "post"     "✔" "enum:post,put"                     "post/put"          "HTTP-метод carrier в bridge-странице; put — переиспользование соединений в WebKitGTK (telemt 3.5.12+)"
 _catalog "web" "conveyor"                     "bool"  "true"     "✔" "bool"                              "true/false"        "Конвейер HTTP-запросов uplink для новых WEB-сессий (telemt 3.5.13+)"
 _catalog "web" "allow_wildcard_hosts"         "bool"  "false"    "✘" "bool"                              "true/false; нужен перезапуск" "Разрешить *.example.org и * в WEB_HOSTS (telemt 3.5.15+); TLS и frontend должны принимать эти имена"
+_catalog "web" "decoy_fasttrack_mode" "enum" "off" "✘" "enum:off,shadow,enforce" "off/shadow/enforce" "Ускоренная обработка запросов к корню сайта"
+_catalog "web" "http_connection_capacity_action" "enum" "drop" "✔" "enum:drop,wait,respond" "drop/wait/respond" "При перегрузке HTTP закрыть соединение, подождать или отправить ответ"
 _catalog "web.timeouts" "decoy_resolve_secs"   "u64"   "5"        "✔" "range:1:3600"                      "1..3600 секунд"    "DNS-таймаут одной пары имя/порт origin при resolve=startup (telemt 3.5.14+)"
+_catalog "web.timeouts" "bridge_recovery_secs" "u64" "15" "✔" "range:1:60" "1..60" "Время восстановления WEB-соединения, секунды"
+_catalog "web.timeouts" "carrier_negotiation_deadlines_secs" "u64[]" "3,5,8,12" "✔" "typed:deadlines" "четыре возрастающих числа через запятую" "Сроки попыток согласования транспорта от начала подключения, секунды"
+_catalog "web.timeouts" "http_overload_timeout_ms" "u64" "250" "✔" "range:1:60000" "1..60000" "Ожидание свободного места или записи ответа при перегрузке, мс"
 
 # telemt 3.5.15: лимиты wildcard принадлежат процессу.
 _catalog "web.limits.wildcard" "max_rules"                "usize" "32"      "✘" "range:1:65536"      "положительное число" "Максимум суффиксных селекторов и catch-all"
@@ -252,6 +344,7 @@ _catalog "server.conntrack_control" "profile"                  "enum"  "balanced
 _catalog "server.conntrack_control" "pressure_high_watermark_pct" "u8" "85"        "✘" "range:1:100"                  "1..100"                          "Порог входа в pressure mode (%)"
 _catalog "server.conntrack_control" "pressure_low_watermark_pct"  "u8" "70"        "✘" "range:1:99"                   "1..99 < high"                    "Порог выхода из pressure mode (%)"
 _catalog "server.conntrack_control" "delete_budget_per_sec"    "u64"   "4096"      "✘" "range:1:1000000"              "1..1000000"                      "Макс. удалений conntrack в секунду"
+_catalog "server.conntrack_control" "hybrid_listener_ips" "string[]" "" "✘" "typed:ips" "IPv4 или IPv6 через запятую" "Адреса слушателей для гибридного режима conntrack"
 
 # ── server.api ────────────────────────────────────────────────
 _catalog "server.api" "enabled"                   "bool"   "true"         "✘" "bool"                          "true/false"                         "Включить REST API"
@@ -312,6 +405,8 @@ _catalog "censorship" "mask_classifier_prefetch_timeout_ms" "u64" "5"          "
 _catalog "censorship" "mask_timing_normalization_enabled"   "bool" "false"      "✘" "bool"                                "true/false"                         "Нормализация таймингов маскировки"
 _catalog "censorship" "mask_timing_normalization_floor_ms"  "u64"  "0"         "✘" "range:0:60000"                       "миллисекунды"                       "Нижняя граница нормализации таймингов"
 _catalog "censorship" "mask_timing_normalization_ceiling_ms" "u64" "0"         "✘" "range:0:60000"                       "миллисекунды >= floor"              "Верхняя граница нормализации таймингов"
+_catalog "censorship" "mask_dynamic" "bool" "true" "✘" "bool" "true/false" "Выбор адреса маскировки по SNI, когда не задан явный адрес"
+_catalog "censorship" "exclusive_mask" "string" "" "✘" "typed:mask" "example.org@127.0.0.1:8443" "Отдельные адреса маскировки для доменов SNI через запятую"
 
 # ── censorship.tls_fetch ──────────────────────────────────────
 _catalog "censorship.tls_fetch" "strict_route"            "bool" "true"  "✘" "bool"           "true/false"         "Завершать TLS-запрос с ошибкой если upstream недоступен"
@@ -320,6 +415,7 @@ _catalog "censorship.tls_fetch" "total_budget_ms"         "u64"  "15000" "✘" "
 _catalog "censorship.tls_fetch" "grease_enabled"          "bool" "false" "✘" "bool"           "true/false"         "GREASE-значения в ClientHello"
 _catalog "censorship.tls_fetch" "deterministic"           "bool" "false" "✘" "bool"           "true/false"         "Детерминированная случайность ClientHello (для отладки)"
 _catalog "censorship.tls_fetch" "profile_cache_ttl_secs"  "u64"  "600"  "✘" "range:0:86400"  "0 = без кэша"       "TTL кэша победившего TLS-профиля"
+_catalog "censorship.tls_fetch" "profiles" "string[]" "modern_chrome_like,modern_firefox_like,compat_tls12,legacy_minimal" "✘" "typed:profiles" "имена профилей через запятую" "Порядок профилей ClientHello для получения данных TLS"
 
 # ── access ────────────────────────────────────────────────────
 _catalog "access" "user_max_tcp_conns_global_each"   "usize" "0"              "✔" "range:0:1000000"            "0 = отключено"              "Глобальный лимит TCP соединений на пользователя"
@@ -329,6 +425,8 @@ _catalog "access" "user_max_unique_ips_window_secs"  "u64"   "30"             "�
 _catalog "access" "replay_check_len"                 "usize" "65536"          "✘" "range:0:10000000"           "0 = отключено"              "Кол-во запоминаемых сообщений для защиты от replay"
 _catalog "access" "replay_window_secs"               "u64"   "120"            "✘" "range:0:86400"              "секунды"                    "Окно памяти replay-защиты"
 _catalog "access" "ignore_time_skew"                 "bool"  "false"          "✘" "bool"                       "true/false"                 "Отключить проверку временного смещения для replay"
+_catalog "access" "user_source_deny" "string" "" "✘" "typed:deny" "alice@192.0.2.0/24" "Запрещённые сети для пользователей. Для нескольких сетей повторите имя через запятую"
+_catalog "access" "cidr_rate_limits" "string" "" "✔" "typed:rates" "192.0.2.0/24@1000:2000" "Лимиты по сети через запятую, отправка и приём в байтах/с"
 
 # ── logging ───────────────────────────────────────────────────
 _catalog "logging" "destination"      "enum"   "stderr" "✘" "enum:stderr,syslog,file"      "stderr/syslog/file"         "Назначение runtime-логов"
@@ -342,15 +440,15 @@ _catalog "logging" "max_age_secs"     "u64"    "0"      "✘" "range:0:315360000
 _catalog "server.listeners" "ip"                          "string" ""      "✘" "any"                                  "IPv4/IPv6-адрес"                    "Адрес для listener'а (обязательный)"
 _catalog "server.listeners" "port"                        "u16"    ""      "✘" "range:1:65535"                        "1..65535 или пусто = server.port"   "TCP-порт для listener'а (если не задан — server.port)"
 _catalog "server.listeners" "client_mss"                  "string" ""      "✘" "custom:_validate_client_mss"          "extreme-low/tspu/2in8/88..4096"     "Per-listener MSS override (пусто = наследует [server].client_mss)"
-_catalog "server.listeners" "synlimit"                    "string" "false" "✔" "custom:_validate_synlimit"            "false/iptables/nftables"            "Per-listener SYN limiter через netfilter (false = выкл)"
-_catalog "server.listeners" "synlimit_seconds"            "u32"    "60"    "✔" "range:1:86400"                       "1..86400"                           "Generic SYN-fix token-bucket interval (секунды)"
-_catalog "server.listeners" "synlimit_hitcount"           "u32"    "48"    "✔" "range:1:1000000"                     "1..1000000"                         "Generic SYN-fix token-bucket rate amount"
-_catalog "server.listeners" "synlimit_burst"              "u32"    "1"     "✔" "range:1:100000"                      "1..100000"                          "Generic SYN-fix token-bucket burst size"
-_catalog "server.listeners" "synlimit_ios_seconds"        "u32"    "1"     "✔" "range:1:86400"                       "1..86400"                           "iOS-like SYN classifier token-bucket interval (секунды)"
-_catalog "server.listeners" "synlimit_ios_hitcount"       "u32"    "12"    "✔" "range:1:1000000"                     "1..1000000"                         "iOS-like SYN classifier token-bucket rate amount"
-_catalog "server.listeners" "synlimit_ios_burst"          "u32"    "24"    "✔" "range:1:100000"                      "1..100000"                          "iOS-like SYN classifier token-bucket burst size"
-_catalog "server.listeners" "synlimit_hashlimit_expire_ms" "u32"   "60000" "✔" "range:1:3600000"                     "1..3600000 мс"                      "Entry expiration для iptables hashlimit buckets (мс)"
-_catalog "server.listeners" "synlimit_hashlimit_size"     "u32"    "32768" "✔" "range:1:1048576"                     "1..1048576"                         "Hash table size для iptables hashlimit buckets"
+_catalog "server.listeners" "synlimit"                    "string" "false" "✘" "custom:_validate_synlimit"            "false/iptables/nftables"            "Per-listener SYN limiter через netfilter (false = выкл)"
+_catalog "server.listeners" "synlimit_seconds"            "u32"    "60"    "✘" "range:1:86400"                       "1..86400"                           "Generic SYN-fix token-bucket interval (секунды)"
+_catalog "server.listeners" "synlimit_hitcount"           "u32"    "48"    "✘" "range:1:1000000"                     "1..1000000"                         "Generic SYN-fix token-bucket rate amount"
+_catalog "server.listeners" "synlimit_burst"              "u32"    "24"    "✘" "range:1:100000"                      "1..100000"                          "Generic SYN-fix token-bucket burst size"
+_catalog "server.listeners" "synlimit_ios_seconds"        "u32"    "1"     "✘" "range:1:86400"                       "1..86400"                           "iOS-like SYN classifier token-bucket interval (секунды)"
+_catalog "server.listeners" "synlimit_ios_hitcount"       "u32"    "12"    "✘" "range:1:1000000"                     "1..1000000"                         "iOS-like SYN classifier token-bucket rate amount"
+_catalog "server.listeners" "synlimit_ios_burst"          "u32"    "24"    "✘" "range:1:100000"                      "1..100000"                          "iOS-like SYN classifier token-bucket burst size"
+_catalog "server.listeners" "synlimit_hashlimit_expire_ms" "u32"   "60000" "✘" "range:1:3600000"                     "1..3600000 мс"                      "Entry expiration для iptables hashlimit buckets (мс)"
+_catalog "server.listeners" "synlimit_hashlimit_size"     "u32"    "32768" "✘" "range:1:1048576"                     "1..1048576"                         "Hash table size для iptables hashlimit buckets"
 _catalog "server.listeners" "announce"                    "string" ""      "✘" "any"                                  "домен или IP"                       "Публичный адрес/домен для proxy-ссылок listener'а"
 _catalog "server.listeners" "announce_ip"                 "string" ""      "✘" "any"                                  "IP-адрес (устарел, см. announce)"   "Устаревший — используйте announce"
 _catalog "server.listeners" "proxy_protocol"              "bool"   ""      "✘" "bool"                                 "true/false или пусто = server.*"    "Override PROXY protocol для listener'а"
@@ -359,9 +457,19 @@ _catalog "server.listeners" "transport"                   "enum"   "mtproxy" "�
 _catalog "server.listeners" "web_client_ip_source"        "enum"   "x_forwarded_for" "✘" "enum:x_forwarded_for"             "x_forwarded_for"                    "Источник IP WEB-клиента; применяется к WEB-listener'у"
 _catalog "server.listeners" "web_trusted_proxy_cidrs"     "string[]" ""    "✘" "custom:_validate_web_trusted_proxy_cidrs" "127.0.0.1/32,10.0.0.5/32"       "Доверенные прямые nginx/HAProxy для WEB-listener'а; непусто, /0 запрещён"
 
-# ── upstreams ─────────────────────────────────────────────────
-# Upstreams — только через nano, это массив таблиц TOML
-# Для меню не предназначено
+# Дополнительные поля существующих маршрутов и профилей по имени.
+_catalog "upstreams" "ipv4" "string" "" "✘" "typed:family" "имя@true или имя@false" "Разрешить IPv4 для выбранных маршрутов"
+_catalog "upstreams" "ipv6" "string" "" "✘" "typed:family" "имя@true или имя@false" "Разрешить IPv6 для выбранных маршрутов"
+_catalog "upstreams" "prefer" "string" "" "✘" "typed:prefer" "имя@4 или имя@6" "Предпочтительное семейство адресов Telegram для маршрута"
+_catalog "upstreams" "bind_addresses" "string" "" "✘" "typed:bind_ips" "имя@192.0.2.1" "Локальные IP прямого маршрута. Для нескольких адресов повторите имя через запятую"
+_catalog "upstreams" "bindtodevice" "string" "" "✘" "typed:device" "имя@eth0" "Привязка прямого маршрута к интерфейсу в Linux"
+_catalog "web.vhosts.profiles" "max_sessions" "string" "" "✔" "typed:profile_limit" "alice@8,bob@12" "Предел сессий пользователя на каждом домене WEB"
+_catalog "web.vhosts.profiles" "max_streams" "string" "" "✔" "typed:profile_limit" "alice@32,bob@64" "Предел потоков пользователя на каждом домене WEB"
+_catalog "web.vhosts.profiles" "max_streams_per_session" "string" "" "✔" "typed:profile_limit" "alice@4,bob@8" "Предел потоков одной сессии пользователя WEB"
+
+# Ключи до первой таблицы TOML.
+_catalog "root" "default_dc" "u8" "" "✘" "range:1:5" "1..5" "Резервный DC для неизвестного номера"
+_catalog "root" "dc_overrides" "string" "" "✘" "typed:dc" "203@192.0.2.1:443" "Адреса DC через запятую. Для нескольких адресов повторите номер DC"
 
 # ── Список доступных секций для меню ─────────────────────────
 _EXPERT_SECTIONS=(
@@ -385,16 +493,204 @@ _EXPERT_SECTIONS=(
     "web.timeouts"
     "web.retry_jitter"
     "web.debug"
+    "root"
+    "upstreams"
+    "web.vhosts.profiles"
 )
 
 # ── Валидаторы ────────────────────────────────────────────────
+# Один разбор для проверки ввода и формирования TOML. Массивы и таблицы
+# собираются из проверенных значений, произвольный TOML не принимается.
+_expert_typed_toml() {
+    command -v python3 >/dev/null || { echo "Для проверки этого параметра нужен python3" >&2; return 1; }
+    python3 -I - "$1" "$2" <<'PY'
+import ipaddress as ip
+import json
+import re
+import sys
+from urllib.parse import urlsplit
+
+kind, value = sys.argv[1:]
+def check(ok, message):
+    if not ok:
+        sys.exit(message)
+
+def number(s, low, high):
+    check(re.fullmatch(r'[0-9]{1,19}', s) and low <= int(s) <= high, f'Нужно число от {low} до {high}')
+    return int(s)
+
+def address(s):
+    try:
+        return str(ip.ip_address(s))
+    except ValueError:
+        sys.exit('Ожидается IPv4 или IPv6')
+
+def host(s):
+    check(len(s) <= 253 and all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', p)
+                                 for p in s.rstrip('.').split('.')), 'Некорректное имя узла')
+    return s
+
+def unbracket(s):
+    if s.startswith('[') and s.endswith(']') and ':' in s:
+        return s[1:-1]
+    return s
+
+def endpoint(s, numeric=False):
+    name, _, port = s.rpartition(':')
+    number(port, 1, 65535)
+    if ':' in name:
+        name = '[' + address(unbracket(name)) + ']'
+    elif numeric:
+        name = address(name)
+    else:
+        host(name)
+    return name + ':' + port
+
+def network(s):
+    try:
+        return str(ip.ip_network(s, strict=False))
+    except ValueError:
+        sys.exit('Недопустимый IP или префикс сети')
+
+def label(s):
+    check(re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', s), 'Некорректное имя пользователя или маршрута')
+    return s
+
+def encode_map(items):
+    result = {}
+    templates = set()
+    for item in items:
+        key, sep, val = item.partition('@')
+        check(sep and key and val, 'Нужны пары имя@значение через запятую')
+        if kind == 'dc':
+            key = str(number(key, 1, 2147483647))
+            result.setdefault(key, []).append(endpoint(val, True))
+            continue
+        if kind == 'deny':
+            result.setdefault(label(key), []).append(network(val))
+            continue
+        if kind == 'mask':
+            key, val = host(key).lower(), endpoint(val)
+        elif kind == 'rates':
+            match = re.fullmatch(r'(?:\*|auto)([46]?)/([0-9]+)', key)
+            if match:
+                family, prefix = match.groups()
+                bits = number(prefix, 0, 128 if family == '6' else 32)
+                slots = {(family, bits)} if family else {('4', bits), ('6', bits*4)}
+                check(not templates.intersection(slots), 'Повтор шаблона сети')
+                templates.update(slots)
+                key = '*' + family + '/' + str(bits)
+            else:
+                key = network(key)
+            up, _, down = val.partition(':')
+            up, down = (number(v, 0, 100000000000) for v in (up, down))
+            check(up or down, 'Укажите хотя бы один ненулевой лимит')
+            val = dict(up_bps=up, down_bps=down)
+        else:
+            label(key)
+            if kind == 'bind_ips':
+                result.setdefault(key, []).append(address(val))
+                continue
+            if kind == 'device':
+                check(re.fullmatch(r'[a-zA-Z0-9_.-]{1,15}', val), 'Некорректный интерфейс')
+            elif kind == 'family':
+                check(val in ('true','false'), 'Укажите true или false')
+                val = val == 'true'
+            elif kind == 'prefer':
+                check(val in ('4','6'), 'Укажите 4 или 6')
+                val = int(val)
+            elif kind == 'profile_limit':
+                val = number(val, 1, 1048576)
+            else:
+                sys.exit('Неизвестный формат параметра')
+        check(key not in result, 'Повтор ключа в списке')
+        result[key] = val
+    return result
+
+def parse():
+    check(value and re.fullmatch(r'[-A-Za-z0-9_.,:/@+*?\[\]=&~ ]+', value), 'Недопустимые символы или пустое значение')
+    if kind == 'path':
+        check(value.strip() and '..' not in value.split('/'), 'Нужен путь без ..')
+        return value
+    if kind == 'prefix':
+        if value in ('full', 'server-hello'):
+            return value
+        return str(number(value, 1, 65535))
+    if kind == 'writer':
+        n = number(value, 16384, 268435456)
+        check(n % 16384 == 0, 'Бюджет записи должен быть кратен 16384')
+        return n
+    if kind == 'relay':
+        if value == '0':
+            return 0
+        n = number(value, 16777216, 2147483648)
+        check(n % 4096 == 0, 'Бюджет буферов должен быть кратен 4096')
+        return n
+    items = [v.strip() for v in value.split(',')]
+    check(all(items), 'Пустой элемент списка')
+    if kind == 'deadlines':
+        ns = [number(v, 1, 3600) for v in items]
+        check(len(ns) == 4 and ns == sorted(set(ns)), 'Нужны четыре строго возрастающих срока в секундах')
+        return ns
+    if kind == 'links':
+        if value in ('*', '@all'):
+            return '*'
+        if value in ('[]', '@none'):
+            return []
+        return [label(v) for v in items]
+    if kind == 'endpoint':
+        return endpoint(value)
+    if kind == 'endpoints':
+        return [endpoint(v) for v in items]
+    if kind == 'hosts':
+        return [address(v) if ':' in v else host(v) for v in items]
+    if kind == 'ips':
+        return [address(v) for v in items]
+    if kind == 'profiles':
+        profiles = {'modern_chrome_like', 'modern_firefox_like', 'compat_tls12', 'legacy_minimal'}
+        check(set(items) <= profiles, 'Неизвестный профиль TLS')
+        return items
+    if kind == 'urls':
+        for v in items:
+            try:
+                url = urlsplit(v)
+                check(url.scheme in ('http','https') and url.hostname and not url.username
+                      and ' ' not in v and url.port != 0, 'Нужен HTTP(S) URL без авторизации')
+            except ValueError:
+                sys.exit('Некорректный URL')
+        return items
+    if kind == 'dns':
+        check(len(items) <= 4096, 'Не более 4096 записей DNS')
+        for i, v in enumerate(items):
+            parts = v.split(':', 2)
+            check(len(parts) == 3, 'Нужен адрес в формате хост:порт:IP')
+            name, port, addr = parts
+            a = address(unbracket(addr))
+            items[i] = f'{host(name)}:{number(port, 0, 65535)}:' + (f'[{a}]' if ':' in a else a)
+        return items
+    return encode_map(items)
+
+def toml(v):
+    if isinstance(v, dict):
+        return '{ ' + ', '.join(json.dumps(k)+' = '+toml(x) for k,x in v.items()) + ' }'
+    return json.dumps(v, ensure_ascii=False)
+
+parsed = parse()
+if kind in ('family','prefer','device','bind_ips','profile_limit'):
+    for name, val in parsed.items():
+        print(name, toml(val), sep='\t')
+else:
+    print(toml(parsed))
+PY
+}
+
 _validate_bool() {
     [[ "$1" =~ ^(true|false)$ ]] || { echo "Допустимо: true или false"; return 1; }
 }
 
 _validate_range() {
     local val="$1" min="$2" max="$3"
-    [[ "$val" =~ ^[0-9]+$ ]] || { echo "Должно быть целым числом"; return 1; }
+    [[ "$val" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "Нужно целое число без ведущих нулей"; return 1; }
     [ "$val" -ge "$min" ] && [ "$val" -le "$max" ] || { echo "Диапазон: ${min}..${max}"; return 1; }
 }
 
@@ -565,6 +861,7 @@ _expert_validate() {
     [ -z "$validator" ] && return 0
 
     case "$validator" in
+        typed:*) _expert_typed_toml "${validator#typed:}" "$value" 2>&1 >/dev/null ;;
         bool)
             _validate_bool "$value" ;;
         range:*:*)

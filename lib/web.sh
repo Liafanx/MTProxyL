@@ -525,7 +525,7 @@ web_sections_toml() {
     # Профилей больше, чем движок разрешает по умолчанию, — поднимаем лимит
     # сами, иначе он откажется стартовать с «WEB profiles exceed».
     if web_is_reanimator; then
-        _web_target_tuning_toml
+        _web_target_tuning_toml || return 1
         return 0
     fi
     local _lim; _lim=$(web_profiles_limit)
@@ -798,7 +798,7 @@ _web_haproxy_nginx_config() {
 # Если frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а backend'ы добавьте целиком.
 frontend mtproxyl_public
-    bind $(proxy_listen_endpoint 443)
+    bind ${PROXY_BIND_IP:-}:443
     mode tcp
     no log
     timeout client 65s
@@ -828,7 +828,7 @@ HAP
     cat <<HAP
 # WEB приходит на публичный :443 и уходит в nginx MTProxyL как есть.
 frontend mtproxyl_web_public
-    bind $(proxy_listen_endpoint 443)
+    bind ${PROXY_BIND_IP:-}:443
     mode tcp
     no log
     timeout client 65s
@@ -847,7 +847,7 @@ HAP
 
 # MTProto в раскладке split ходит своим портом — движок ждёт его от HAProxy.
 frontend mtproxyl_mtproto_public
-    bind $(proxy_listen_endpoint "${PROXY_PORT:-443}")
+    bind ${PROXY_BIND_IP:-}:${PROXY_PORT:-443}
     mode tcp
     no log
     timeout client 65s
@@ -882,7 +882,7 @@ web_haproxy_config() {
 # Если TCP frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а backend и внутренний TLS frontend добавьте целиком.
 frontend mtproxyl_public
-    bind $(proxy_listen_endpoint 443)
+    bind ${PROXY_BIND_IP:-}:443
     mode tcp
     timeout client 65s
     tcp-request inspect-delay 5s
@@ -939,7 +939,7 @@ HAP
 # Если frontend :443 уже существует, перенесите в него ACL/use_backend,
 # а секцию backend добавьте целиком.
 frontend mtproxyl_web_public
-    bind $(proxy_listen_endpoint 443) ssl crt ${_cert} alpn h2,http/1.1
+    bind ${PROXY_BIND_IP:-}:443 ssl crt ${_cert} alpn h2,http/1.1
     mode http
     no log
     timeout client 65s
@@ -2930,7 +2930,7 @@ _web_target_tuning_lines() {
 
 # Таблицы, которых у цели нет, — внутрь нашего блока.
 _web_target_tuning_toml() {
-    local _s _src _k _v _hdr
+    local _s _src _k _v _hdr _value
     for _s in $WEB_TARGET_TUNING_SECTIONS; do
         _web_target_table_file "$_s" >/dev/null && continue
         _hdr=""
@@ -2938,7 +2938,8 @@ _web_target_tuning_toml() {
             [ -n "$_k" ] || continue
             _expert_supported "$_s" "$_k" || continue
             [ -n "$_hdr" ] || { _hdr=1; printf '\n[%s]\n' "$_s"; }
-            printf '%s = %s\n' "$_k" "$(_expert_toml_value "$_s" "$_k" "$_v")"
+            _value=$(_expert_toml_value "$_s" "$_k" "$_v") || return 1
+            printf '%s = %s\n' "$_k" "$_value"
         done < <(_web_target_tuning_lines "$_s")
     done
 }
@@ -2946,7 +2947,7 @@ _web_target_tuning_toml() {
 # Таблицу хозяина (в конфиге или include) не дублируем, а дописываем в неё.
 # Его max_profiles не понижаем: поднимаем, только если профилей больше.
 _web_target_merge_tuning() {
-    local _s _f _src _k _v _cur
+    local _s _f _src _k _v _cur _value
     for _s in $WEB_TARGET_TUNING_SECTIONS; do
         _f=$(_web_target_table_file "$_s") || continue
         while IFS='|' read -r _src _k _v; do
@@ -2956,7 +2957,8 @@ _web_target_merge_tuning() {
                 _cur=$(_toml_get_string_in_section "$_s" "$_k" "$_f" 2>/dev/null)
                 [[ "$_cur" =~ ^[0-9]+$ ]] && [ "$_cur" -ge "$_v" ] && continue
             fi
-            _toml_safe_set "$_k" "$(_expert_toml_value "$_s" "$_k" "$_v")" "$_s" "$_f" || {
+            _value=$(_expert_toml_value "$_s" "$_k" "$_v") || return 1
+            _toml_safe_set "$_k" "$_value" "$_s" "$_f" || {
                 log_error "Не удалось записать ${_k} в [${_s}] (${_f})"
                 return 1
             }

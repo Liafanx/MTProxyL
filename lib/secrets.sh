@@ -416,6 +416,9 @@ secret_remove() {
     SECRETS_RATE=("${nrt[@]}")
 
     save_secrets
+    if declare -F _expert_user_move >/dev/null; then
+        _expert_user_move "$label" || log_warn 'Не удалось убрать имя из экспертных параметров telemt'
+    fi
     declare -F mtdd_devices_drop >/dev/null && mtdd_devices_drop "$label"
     [ "$no_restart" != "true" ] && _secret_apply
     log_success "Секрет '${label}' удалён"
@@ -1015,6 +1018,9 @@ secret_rename() {
 
     SECRETS_LABELS[$idx]="$new"
     save_secrets || { SECRETS_LABELS[$idx]="$old"; log_error "Не удалось сохранить новое имя"; return 1; }
+    if declare -F _expert_user_move >/dev/null; then
+        _expert_user_move "$old" "$new" || log_warn 'Не удалось заменить имя в экспертных параметрах telemt'
+    fi
     if declare -F _expert_quota_period_move >/dev/null; then
         _expert_quota_period_move "$old" "$new" || log_warn 'Имя изменено, но период квоты перенести не удалось: проверьте access.user_quota_periods'
     fi

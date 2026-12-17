@@ -553,7 +553,7 @@ mtdd_web_tls_haproxy_config() {
     web_layout_is_split && ! web_is_only_mode && [ "${PROXY_PROTOCOL:-false}" != true ] && _pp=""
     cat <<EOF
 frontend mtproxyl_native_web
-    bind $(proxy_listen_endpoint 443)
+    bind ${PROXY_BIND_IP:-}:443
     mode tcp
     timeout client 300s
     default_backend mtproxyl_native_web

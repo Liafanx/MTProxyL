@@ -81,6 +81,10 @@ _expert_toml_value() {
     local _entry=""
     if _entry=$(_expert_find "$section" "$key" 2>/dev/null); then
         _expert_parse "$_entry"
+        if [[ "$EXPERT_P_VALIDATOR" == typed:* ]]; then
+            _expert_typed_toml "${EXPERT_P_VALIDATOR#typed:}" "$value"
+            return $?
+        fi
         case "$EXPERT_P_TYPE" in
             bool|u8|u16|u32|u64|usize|f32)
                 fv="$value"
@@ -136,12 +140,117 @@ _expert_toml_value() {
     printf '%s' "$fv"
 }
 
+# Сетевые запреты, видимость ссылок и лимиты WEB следуют за именем пользователя.
+_expert_user_move() {
+    local old="$1" new="${2:-}" tmp
+    [ -s "$EXPERT_OVERRIDES_FILE" ] || return 0
+    grep -Eq '^(access\|user_source_deny|general\.links\|show|web\.vhosts\.profiles\|max_[a-z_]+)\|' "$EXPERT_OVERRIDES_FILE" || return 0
+    tmp=$(_mktemp "$INSTALL_DIR") || return 1
+    awk -F'|' -v old="$old" -v new="$new" '
+        ($1=="access" && $2=="user_source_deny") || ($1=="general.links" && $2=="show") ||
+        ($1=="web.vhosts.profiles" && $2 ~ /^(max_sessions|max_streams|max_streams_per_session)$/) {
+            n=split($3, rows, ","); out=""
+            for (i=1;i<=n;++i) {
+                row=rows[i]; gsub(/^ +| +$/, "", row)
+                name=row; sub(/@.*/, "", name)
+                if (name==old) {
+                    if (new=="") continue
+                    row=new substr(row,length(old)+1)
+                }
+                out=out (out=="" ? "" : ",") row
+            }
+            if (out=="" && $1=="general.links") out="@none"
+            if (out!="") print $1 "|" $2 "|" out
+            next
+        }
+        { print }
+    ' "$EXPERT_OVERRIDES_FILE" > "$tmp" && mv "$tmp" "$EXPERT_OVERRIDES_FILE"
+}
+
+# Для массивов таблиц привязываем значение к имени, а не к позиции в конфиге.
+_expert_apply_named() {
+    local file="$1" section="$2" key="$3" values="$4" i names=""
+    if [ "$section" = upstreams ]; then
+        for i in "${!UPSTREAM_NAMES[@]}"; do
+            [ "${UPSTREAM_ENABLED[$i]}" = true ] && names+="${UPSTREAM_NAMES[$i]} "
+        done
+    fi
+    awk -v header="[[$section]]" -v key="$key" -v names="$names" -v values="$values" '
+        BEGIN {
+            split(names, routes, " ")
+            n = split(values, rows, "\n")
+            for (i=1; i<=n; ++i) {
+                split(rows[i], pair, "\t")
+                override[pair[1]] = pair[2]
+            }
+        }
+        /^\[/ {
+            active = ($0 == header)
+            if (active) ++idx
+            name = ""
+        }
+        active && $2 == "=" {
+            if (header == "[[upstreams]]" && $1 == "type") {
+                if ($3 == "\"direct\"" || (key != "bind_addresses" && key != "bindtodevice"))
+                    name = routes[idx]
+            } else if (header == "[[web.vhosts.profiles]]" && $1 == "user") {
+                name = $3
+                gsub(/"/, "", name)
+            } else if ($1 == key && (name in override)) next
+            else { print; next }
+            print
+            if (name in override) print key " = " override[name]
+            next
+        }
+        { print }
+    ' "$file" > "$file.new" && mv "$file.new" "$file"
+}
+
+# Зависимые пределы сверяем с полным набором перед заменой рабочего конфига.
+_expert_check_pairs() {
+    awk -F'|' '
+        /^[[:space:]]*#/ { next }
+        NF >= 3 { p[$1 "." $2] = $3 }
+        function get(k,d) { return (k in p) ? p[k]+0 : d }
+        function fail(msg) { print msg; bad=1 }
+        END {
+            if (get("general.me_route_backpressure_base_timeout_ms",25) > get("general.me_route_backpressure_high_timeout_ms",120))
+                fail("me_route_backpressure_high_timeout_ms меньше me_route_backpressure_base_timeout_ms")
+            if (get("general.me_hardswap_warmup_delay_min_ms",1000) > get("general.me_hardswap_warmup_delay_max_ms",2000))
+                fail("me_hardswap_warmup_delay_min_ms больше me_hardswap_warmup_delay_max_ms")
+            frame = get("general.max_client_frame",16777216)
+            if (get("general.me_writer_byte_budget_bytes",33570816) < 2*frame+256)
+                fail("me_writer_byte_budget_bytes слишком мал для max_client_frame")
+            if (p["server.conntrack_control.mode"] == "hybrid" && !p["server.conntrack_control.hybrid_listener_ips"])
+                fail("Для режима hybrid задайте server.conntrack_control.hybrid_listener_ips")
+            if ("web.timeouts.carrier_negotiation_deadlines_secs" in p) {
+                split(p["web.timeouts.carrier_negotiation_deadlines_secs"], d, ",")
+                if (d[4]+get("web.timeouts.carrier_health_secs",30)+1 >= get("web.timeouts.bootstrap_lifetime_secs",120))
+                    fail("Последний срок согласования + carrier_health_secs + 1 должен быть меньше bootstrap_lifetime_secs")
+            }
+            limits["max_sessions"]=get("web.limits.max_sessions_global",128)
+            limits["max_streams"]=get("web.limits.max_streams_global",4096)
+            limits["max_streams_per_session"]=get("web.limits.max_streams_per_session",128)
+            for (key in limits) {
+                n=split(p["web.vhosts.profiles." key], items, ",")
+                for (i=1;i<=n;++i) {
+                    split(items[i], pair, "@")
+                    if (pair[2]+0 > limits[key]) fail("web.vhosts.profiles." key " выше общего лимита " limits[key])
+                }
+            }
+            exit bad
+        }
+    ' "$EXPERT_OVERRIDES_FILE" >&2
+}
+
 # ── Применение expert overrides в config.toml ────────────────
 _apply_expert_overrides() {
     local config_file="$1"
     [ -f "$EXPERT_OVERRIDES_FILE" ] || return 0
     [ -f "$config_file" ] || return 0
 
+    _expert_check_pairs || return 1
+    local section key value
     local work_file="${config_file}.expert.$$"
     cp "$config_file" "$work_file" || return 1
 
@@ -157,6 +266,24 @@ _apply_expert_overrides() {
 
         local fv
         fv=$(_expert_toml_value "$section" "$key" "$value") || { rm -f "$work_file"; return 1; }
+
+        case "$section.$key" in
+            upstreams.ipv4|upstreams.ipv6|upstreams.prefer|upstreams.bind_addresses|upstreams.bindtodevice|\
+            web.vhosts.profiles.max_sessions|web.vhosts.profiles.max_streams|web.vhosts.profiles.max_streams_per_session)
+                _expert_apply_named "$work_file" "$section" "$key" "$fv" || {
+                    rm -f "$work_file" "$work_file.new"; return 1; }
+                continue ;;
+            root.default_dc|root.dc_overrides)
+                # Ключи верхнего уровня всегда идут перед первой секцией.
+                awk -v key="$key" -v val="$fv" '
+                    BEGIN { print key " = " val }
+                    /^\[/ { in_table=1 }
+                    !in_table && $1 == key && $2 == "=" { next }
+                    { print }
+                ' "$work_file" > "$work_file.new" && mv "$work_file.new" "$work_file" || {
+                    rm -f "$work_file" "$work_file.new"; return 1; }
+                continue ;;
+        esac
 
         # Ключ с точкой TOML читает как путь до вложенной таблицы: без
         # кавычек «a.b = x» превращается в [a] b = x, а не в ключ «a.b».
@@ -276,6 +403,23 @@ _apply_expert_overrides() {
         ' "$work_file" > "${work_file}.new" && mv "${work_file}.new" "$work_file"
     done < "$EXPERT_OVERRIDES_FILE"
 
+    # Список разрешённых strict-ключей telemt отстаёт от схемы парсера.
+    if grep -Eq '^config_strict[[:space:]]*=[[:space:]]*true' "$work_file"; then
+        if awk '/^\[/ { route=($0=="[[upstreams]]") }
+                route && $1=="prefer" { found=1 } END { exit !found }' "$work_file"; then
+            log_error "telemt в строгом режиме не принимает upstreams.prefer. Удалите этот параметр или задайте network.prefer"
+            rm -f "$work_file"; return 1
+        fi
+        if grep -q '^user_source_deny[[:space:]]*=' "$work_file" && ! web_engine_at_least 3.5.17; then
+            log_error "В строгом режиме для access.user_source_deny нужен telemt 3.5.17+"
+            rm -f "$work_file"; return 1
+        fi
+    fi
+    if grep -q '^client_mss_prefix[[:space:]]*=' "$work_file" &&
+        ! grep -q '^client_mss_bulk[[:space:]]*=' "$work_file"; then
+        log_error "server.client_mss_prefix требует server.client_mss_bulk"
+        rm -f "$work_file"; return 1
+    fi
     mv "$work_file" "$config_file"
 }
 
@@ -421,6 +565,18 @@ tui_expert_section_menu() {
     fi
 }
 
+# Меню и JSON-каталог читают файл один раз за показ, без awk на каждый ключ.
+_expert_index_overrides() {
+    local _s _k _v
+    if [ -f "$EXPERT_OVERRIDES_FILE" ]; then
+        while IFS='|' read -r _s _k _v; do
+            [ -n "$_s" ] && [ -n "$_k" ] || continue
+            [[ "$_s" =~ ^[[:space:]]*# ]] && continue
+            _overrides["${_s}|${_k}"]="$_v"
+        done < "$EXPERT_OVERRIDES_FILE"
+    fi
+}
+
 # ── Меню выбора параметра ─────────────────────────────────────
 tui_expert_key_menu() {
     local section="$1"
@@ -430,27 +586,24 @@ tui_expert_key_menu() {
         echo ""
 
         local -a _keys=()
-        while IFS= read -r _k; do
+        local -A _overrides=()
+        local _entry _k _cv _marker
+        _expert_index_overrides
+        for _entry in "${_EXPERT_CATALOG[@]}"; do
+            [ "${_entry%%|*}" = "$section" ] || continue
+            _expert_parse "$_entry"
+            _k="$EXPERT_P_KEY"
             _keys+=("$_k")
-        done < <(_expert_keys_of_section "$section")
-
+            _cv="${_overrides["${section}|${_k}"]:-}"
+            _marker=""
+            [ -n "$_cv" ] && _marker=" ${GREEN}= ${_cv}${NC}"
+            printf "  ${CYAN}[%2s]${NC}  %-40s %b %b\n" \
+                "${#_keys[@]}" "$_k" "${DIM}(${EXPERT_P_DEFAULT:-—})${NC}" "$_marker"
+        done
         if [ ${#_keys[@]} -eq 0 ]; then
             log_info "Нет параметров для раздела '$section'"
-            press_any_key; return; fi
-
-        local _idx=0
-        for _k in "${_keys[@]}"; do
-            _idx=$((_idx + 1))
-            local _cv; _cv=$(get_expert_override_value "$section" "$_k")
-            local _entry; _entry=$(_expert_find "$section" "$_k") || continue
-            _expert_parse "$_entry"
-
-            local _marker=""
-            [ -n "$_cv" ] && _marker=" ${GREEN}= ${_cv}${NC}"
-
-            printf "  ${CYAN}[%2s]${NC}  %-40s %b %b\n" \
-                "$_idx" "${_k}" "${DIM}(${EXPERT_P_DEFAULT:-—})${NC}" "$_marker"
-        done
+            press_any_key; return
+        fi
 
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
@@ -556,22 +709,13 @@ tui_expert_menu() {
 # Каталог параметров движка с текущими override-значениями. Валидатор и
 # подсказку отдаём вместе с записью — панель строит по ним поле ввода.
 expert_catalog_json() {
-    local _entry _first=1 _ovr _s _k _v
+    local _entry _first=1 _ovr
     local _section_esc _key_esc _type_esc _default_esc
     local _validator_esc _hint_esc _desc_esc _ovr_esc
     local _hot _has_override
     local -A _overrides=()
 
-    # Read overrides once. Calling awk for every catalog entry makes this
-    # endpoint painfully slow on small VPSes (and can outlive the panel's HTTP
-    # request timeout).
-    if [ -f "$EXPERT_OVERRIDES_FILE" ]; then
-        while IFS='|' read -r _s _k _v; do
-            [ -n "$_s" ] && [ -n "$_k" ] || continue
-            [[ "$_s" =~ ^[[:space:]]*# ]] && continue
-            _overrides["${_s}|${_k}"]="$_v"
-        done < "$EXPERT_OVERRIDES_FILE"
-    fi
+    _expert_index_overrides
 
     printf '['
     for _entry in "${_EXPERT_CATALOG[@]}"; do

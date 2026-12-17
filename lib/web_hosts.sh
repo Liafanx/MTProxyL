@@ -100,6 +100,7 @@ web_engine_at_least() {
 
 _expert_min_engine() {
     case "$1.$2" in
+        server.client_mss_prefix) echo 3.5.18 ;;
         web.retry_jitter.*) echo 3.5.16 ;;
         web.allow_wildcard_hosts|web.limits.wildcard.*|access.user_quota_periods) echo 3.5.15 ;;
         web.timeouts.decoy_resolve_secs) echo 3.5.14 ;;
@@ -107,6 +108,11 @@ _expert_min_engine() {
 }
 
 _expert_supported() {
+    # В сборках main ключ появился после тега 3.5.17 без смены номера.
+    if [ "$1.$2" = server.client_mss_prefix ] && [ -x "${ENGINE_BIN_PATH:-}" ] &&
+        declare -F engine_is_binary >/dev/null && engine_is_binary && LC_ALL=C grep -aFq client_mss_prefix "$ENGINE_BIN_PATH"; then
+        return 0
+    fi
     local _min; _min=$(_expert_min_engine "$1" "$2")
     [ -z "$_min" ] || web_engine_at_least "$_min"
 }
@@ -131,7 +137,12 @@ _expert_quota_period_move() {
 
 web_new_settings_problems() {
     declare -F get_expert_override_value >/dev/null || return 0
-    if web_is_reanimator; then local EXPERT_OVERRIDES_FILE="$EXPERT_TARGET_OVERRIDES_FILE"; fi
+    if web_is_reanimator; then
+        local EXPERT_OVERRIDES_FILE="$EXPERT_TARGET_OVERRIDES_FILE"
+        if [ -f "$EXPERT_OVERRIDES_FILE" ] && declare -F _expert_check_pairs >/dev/null; then
+            _expert_check_pairs 2>&1 || return 0
+        fi
+    fi
     local _min _max _peak _dist _burst _profiles _enabled
     _min=$(get_expert_override_value web.retry_jitter min_ms); _min=${_min:-0}
     _max=$(get_expert_override_value web.retry_jitter max_ms); _max=${_max:-250}
