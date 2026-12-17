@@ -75,8 +75,11 @@ _upstream_warn_no_default_route() {
 # UPSTREAM_DEFER_RESTART и перезапускает движок один раз в конце.
 _upstream_restart_if_needed() {
     [ "${UPSTREAM_DEFER_RESTART:-false}" = "true" ] && return 0
-    is_proxy_running && restart_proxy_container
-    return 0
+    is_proxy_running || return 0
+    restart_proxy_container || {
+        log_error "Маршруты сохранены, но движок не перезапустился. Проверьте его журнал"
+        return 1
+    }
 }
 
 save_upstreams() {
@@ -206,7 +209,7 @@ upstream_add() {
     UPSTREAM_SCOPES+=("$scopes")
 
     save_upstreams || return 1
-    _upstream_restart_if_needed
+    _upstream_restart_if_needed || return 1
     log_success "Upstream '${name}' добавлен (${type})"
     [ -n "$scopes" ] && _upstream_warn_no_default_route
     return 0
@@ -240,7 +243,7 @@ upstream_remove() {
     UPSTREAM_SCOPES=("${ns[@]}")
 
     save_upstreams || return 1
-    _upstream_restart_if_needed
+    _upstream_restart_if_needed || return 1
     log_success "Upstream '${name}' удалён"
 }
 
@@ -311,7 +314,7 @@ upstream_toggle() {
     esac
 
     save_upstreams || return 1
-    _upstream_restart_if_needed
+    _upstream_restart_if_needed || return 1
     log_success "Upstream '${name}': ${UPSTREAM_ENABLED[$idx]}"
     _upstream_warn_no_default_route
     return 0

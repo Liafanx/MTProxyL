@@ -1091,18 +1091,19 @@ vless_off() {
 _vless_links_json() {
     local _f; _f=$(_vless_links)
     [ -s "$_f" ] || { echo '[]'; return 0; }
-    local _id _name _src _uri _meta
+    local _id _name _src _uri
+    # Один jq для всего списка. В поток попадают только поля для отображения.
     while IFS='|' read -r _id _name _src _uri; do
         [ -n "$_id" ] || continue
-        _meta=$(_vless_parse check "$_uri" 2>/dev/null) || _meta='{}'
-        jq -nc --arg id "$_id" --arg name "$_name" --arg source "${_src:-manual}" \
-            --argjson meta "$_meta" --arg active "${VLESS_ACTIVE:-}" '
-            {id:$id, name:$name, source:$source,
-             host:($meta.host // ""), port:($meta.port // 0),
-             security:($meta.security // ""), transport:($meta.transport // ""),
-             encryption:($meta.encryption // "none"),
-             active:($id == $active)}'
-    done < "$_f" | jq -s -c '.'
+        if ! _vless_parse_uri "$_uri" list 2>/dev/null; then
+            V_HOST="" V_PORT=0 V_SEC="" V_NET="" V_ENC_META=none
+        fi
+        printf '%s\0' "$_id" "$_name" "${_src:-manual}" "$V_HOST" "$V_PORT" "$V_SEC" "$V_NET" "$V_ENC_META"
+    done < "$_f" | jq -Rsc --arg active "${VLESS_ACTIVE:-}" '
+        split("\u0000") | . as $fields |
+        [range(0; length - 1; 8) as $i |
+          $fields[$i:$i+8] | {id:.[0],name:.[1],source:.[2],host:.[3],port:(.[4]|tonumber),
+            security:.[5],transport:.[6],encryption:.[7],active:(.[0]==$active)}]'
 }
 
 vless_status_json() {
@@ -1118,7 +1119,7 @@ vless_status_json() {
     fi
     [ "${VLESS_ENABLED:-false}" = true ] && _enabled=true
     _service=$(systemctl is-active "$VLESS_UNIT" 2>/dev/null | head -1)
-    _links=$(_vless_links_json)
+    _links=$(_vless_links_json) || return 1
     [ -s "$(_vless_subs)" ] && _subscription=true
     [ "${VLESS_WATCHDOG_ENABLED:-true}" = true ] && _watchdog=true
     [ "${VLESS_HWID_ENABLED:-true}" = true ] || _hwid_enabled=false
@@ -1126,18 +1127,18 @@ vless_status_json() {
     _ua="${VLESS_SUB_UA:-}"
     _notice=$(cat "$(_vless_sub_notice_file)" 2>/dev/null | head -1)
     _me=$(_vless_me_state)
-    jq -nc \
+    jq -c \
         --argjson enabled "$_enabled" --arg service "$_service" \
         --arg core_version "$_ver" --argjson socks_port "${_port:-0}" --argjson dante_port "${VLESS_DANTE_PORT:-0}" \
-        --argjson active "$_active" --argjson links "$_links" \
+        --argjson active "$_active" \
         --argjson subscription "$_subscription" --argjson watchdog "$_watchdog" \
         --arg hwid "$_hwid" --argjson hwid_enabled "$_hwid_enabled" \
         --arg sub_ua "$_ua" --arg sub_notice "$_notice" --arg me_state "$_me" \
-        '{enabled:$enabled, service:$service, core_version:$core_version,
+        '. as $links | {enabled:$enabled, service:$service, core_version:$core_version,
           socks_port:$socks_port, dante_port:$dante_port, active:$active, links:$links,
           links_count:($links | length), subscription:$subscription,
           watchdog:$watchdog, hwid:$hwid, hwid_enabled:$hwid_enabled,
-          sub_ua:$sub_ua, sub_notice:$sub_notice, me_state:$me_state}'
+          sub_ua:$sub_ua, sub_notice:$sub_notice, me_state:$me_state}' <<< "$_links"
 }
 
 vless_status() {

@@ -342,6 +342,20 @@ func TestUpstreamOnlyPassesFieldsForSelectedType(t *testing.T) {
 	}
 }
 
+func TestUpstreamErrorOmitsCredentials(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 'restart failed' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/mtproxyl/upstreams",
+		`{"name":"wan","type":"socks5","address":"example.org:1080","user":"login","password":"private-value"}`))
+	if rec.Code < 400 || strings.Contains(rec.Body.String(), "private-value") || !strings.Contains(rec.Body.String(), "restart failed") {
+		t.Fatalf("unexpected error: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestUpstreamRejectsBadSpec(t *testing.T) {
 	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, InstallDir: t.TempDir()})
 	for _, body := range []string{
@@ -432,9 +446,16 @@ func TestVlessDantePort(t *testing.T) {
 	}
 }
 
-func TestVlessActionsAcknowledgeBeforeApplying(t *testing.T) {
-	for _, name := range []string{"on", "off", "recover"} {
-		t.Run(name, func(t *testing.T) {
+func TestActionsAcknowledgeBeforeApplying(t *testing.T) {
+	for _, tc := range []struct{ method, path, body, operation, command string }{
+		{"POST", "vless/on", "", "vless:on", "on"},
+		{"POST", "vless/off", "", "vless:off", "off"},
+		{"POST", "vless/recover", "", "vless:recover", "recover"},
+		{"POST", "upstreams?async=1", `{"name":"wan","type":"direct"}`, "upstream:add", "add"},
+		{"DELETE", "upstreams/wan?async=1", "", "upstream:remove", "remove"},
+		{"POST", "upstreams/wan/toggle?async=1", `{"enabled":true}`, "upstream:toggle", "enable"},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
 			dir := t.TempDir()
 			script := filepath.Join(dir, "mtproxyl")
 			gate := filepath.Join(dir, "continue")
@@ -448,24 +469,24 @@ func TestVlessActionsAcknowledgeBeforeApplying(t *testing.T) {
 			t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0600) })
 			mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/mtproxyl/vless/"+name, ""))
+			mux.ServeHTTP(rec, authedRequest(t, tc.method, "/api/mtproxyl/"+tc.path, tc.body))
 			var result struct {
 				Data struct{ Name, Phase string }
 			}
 			if rec.Code != http.StatusAccepted || !rec.Flushed ||
 				json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
-				result.Data.Name != "vless:"+name || result.Data.Phase != "running" {
+				result.Data.Name != tc.operation || result.Data.Phase != "running" {
 				t.Fatalf("response before apply: %d %s", rec.Code, rec.Body.String())
 			}
 			if err := os.WriteFile(gate, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
 			for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-				if data, _ := os.ReadFile(done); string(data) == name {
+				if data, _ := os.ReadFile(done); string(data) == tc.command {
 					return
 				}
 			}
-			t.Fatal("VLESS operation did not continue after the response")
+			t.Fatal("operation did not continue after the response")
 		})
 	}
 }

@@ -157,7 +157,14 @@ async function mock(page) {
         state.vlessEnabled = state.vlessOperation.name === 'vless:on';
         state.vlessOperation = { ...state.vlessOperation, phase: 'done', output: 'Выход переключён' };
       }
-      data.operation = state.engineOperation ?? state.vlessOperation ?? { phase: 'idle' };
+      if (state.routeOperation?.phase === 'running') {
+        if (!state.routeInterrupted) {
+          state.routeInterrupted = true;
+          return route.abort('connectionreset');
+        }
+        state.routeOperation.phase = 'done';
+      }
+      data.operation = state.routeOperation ?? state.engineOperation ?? state.vlessOperation ?? { phase: 'idle' };
     }
     else if (url.pathname.endsWith('/mtproxyl/engine/kind/plan')) data = {
       from:state.engineKind, to:url.searchParams.get('kind'), blockers:state.engineBlockers,
@@ -215,6 +222,10 @@ async function mock(page) {
       data = { output: 'OK' };
     }
     else if (url.pathname.endsWith('/mtproxyl/vless')) {
+      if (state.failVlessOnce) {
+        state.failVlessOnce = false;
+        return route.abort('connectionreset');
+      }
       const links = state.vlessLinks.map((link) => ({ ...link, active: link.id === state.vlessActive }));
       data = {
         enabled: state.vlessEnabled, service: state.vlessEnabled ? 'active' : 'inactive',
@@ -261,9 +272,20 @@ async function mock(page) {
       download: { user_kbps: 20000, total_kbps: 500000, burst_kib: 512, dcs: [-2, -4] },
       upload: { user_kbps: 10000, total_kbps: 250000, burst_kib: 256, dcs: [] },
     };
-    else if (url.pathname.endsWith('/mtproxyl/upstreams')) {
-      if (route.request().method() === 'POST') state.newRoute = route.request().postDataJSON();
-      else data = [];
+    else if (url.pathname.endsWith('/mtproxyl/upstreams') && route.request().method() === 'GET') {
+      data = state.routes ?? [];
+    }
+    else if (url.pathname.includes('/mtproxyl/upstreams') && route.request().method() !== 'GET') {
+      assert.equal(url.searchParams.get('async'), '1');
+      const action = route.request().method() === 'DELETE' ? 'remove' : url.pathname.endsWith('/toggle') ? 'toggle' : 'add';
+      state.routeWrites = (state.routeWrites ?? 0) + 1;
+      if (action === 'add') {
+        state.newRoute = route.request().postDataJSON();
+        state.routes = [{ ...state.newRoute, enabled: true }];
+      } else if (action === 'toggle') state.routes[0].enabled = route.request().postDataJSON().enabled;
+      else state.routes = [];
+      state.routeInterrupted = false;
+      data = state.routeOperation = { name: `upstream:${action}`, phase: 'running' };
     }
     else if (url.pathname.endsWith('/mtproxyl/upstreams/overlay')) data = [];
     else if (url.pathname.endsWith('/branding')) {
@@ -417,6 +439,15 @@ async function checkDirectRoute(page, state, width) {
     name: 'wan', type: 'direct', address: '', user: '', password: '',
     weight: 10, iface: 'eth1', scopes: 'me,fetch',
   });
+  const row = page.locator('tr').filter({ hasText: 'wan' });
+  await row.getByRole('button', { name: 'Выключить' }).click();
+  await row.getByRole('button', { name: 'Включить' }).waitFor();
+  await row.getByRole('button', { name: 'Удалить' }).click();
+  await page.getByRole('button', { name: 'Удалить', exact: true }).last().click();
+  await row.waitFor({ state: 'detached' });
+  await page.getByRole('button', {name:'Добавить маршрут'}).waitFor();
+  assert.equal(state.routeWrites, 3);
+  assert.equal(await page.getByText('Failed to fetch', {exact:false}).count(), 0);
   console.log(`direct route ${width}: ok`);
 }
 
@@ -853,7 +884,10 @@ async function checkLayout(page, width) {
 
 async function checkDante(page, state, width) {
   state.vlessEnabled = false;
+  state.failVlessOnce = true;
   await page.goto(`${base}/vless`);
+  await page.getByText(/Редактировать конфиг Xray ·/).click();
+  await page.getByText('mtproxyl vless config edit', {exact:true}).waitFor();
   await page.getByLabel('Порт Dante').fill('65536');
   const bridge = page.getByRole('button', { name: 'Выбрать мост' });
   assert(await bridge.isDisabled());

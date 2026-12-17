@@ -280,6 +280,10 @@ func (c *Client) UpstreamAdd(ctx context.Context, s UpstreamSpec) (string, error
 	// name type address [user] [pass] [weight] [iface] [scopes]
 	out, err := c.run(ctx, "upstream", "add", s.Name, s.Type, s.Address,
 		s.User, s.Password, strconv.Itoa(s.Weight), s.Iface, s.Scopes)
+	// Статус операции виден после перезагрузки. В аргументах могут быть пароль или ss://.
+	if cmdErr, ok := err.(*CommandError); ok {
+		cmdErr.Args = []string{"upstream", "add", s.Name, s.Type}
+	}
 	return stripANSI(out), err
 }
 

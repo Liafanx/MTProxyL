@@ -111,6 +111,18 @@ ID2=$(_vless_uri_id "$URI2")
 mask=$(_vless_mask_uri "$(_vless_link_uri "$ID1")")
 [[ "$mask" != *11111111* && "$mask" != *AAAAAAAA* ]] || fail "маска светит секрет: $mask"
 
+# Список для панели не должен содержать UUID, ключи или исходную ссылку.
+(
+    VLESS_ACTIVE=$ID2
+    printf '%s\n' '12345678|bad|manual|invalid' >> "$(_vless_links)"
+    _vless_links_json | jq -e --arg id "$ID2" '
+        length==3 and .[0].security=="reality" and .[0].host=="example.org" and
+        .[1].id==$id and .[1].active and .[1].transport=="ws" and .[1].port==8443 and
+        .[2].host=="" and .[2].port==0 and (tostring|test("vless://|11111111-|AAAAAA")|not)
+    ' >/dev/null || fail "метаданные VLESS"
+    sed -i '$d' "$(_vless_links)"
+) || exit 1
+
 # Выбор ссылки при выключенном VLESS — успешная операция, а не exit 1.
 VLESS_ENABLED=false
 vless_link_use "$ID1" >/dev/null || fail "link use при выключенном VLESS"

@@ -577,7 +577,21 @@ export const vlessApi = {
     method: 'POST',
     body: JSON.stringify({ port }),
   }),
-  status: () => request<VlessStatus>(MTPROXYL_BASE, '/vless'),
+  status: async () => {
+    const read = () => request<VlessStatus>(MTPROXYL_BASE, '/vless');
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      try {
+        return await read();
+      } catch (retryError) {
+        if (!(retryError instanceof TypeError)) throw retryError;
+        throw new Error('Нет связи с панелью при загрузке VLESS. Повторим запрос автоматически.');
+      }
+    }
+  },
   on: (force = false, allowDisableME = false) =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/vless/on', {
       method: 'POST',
@@ -1339,16 +1353,16 @@ export const mtproxylNetApi = {
   upstreams: () => request<Upstream[]>(MTPROXYL_BASE, '/upstreams'),
   upstreamOverlay: () => request<UpstreamOverlay[]>(MTPROXYL_BASE, '/upstreams/overlay'),
   upstreamAdd: (spec: UpstreamSpec) =>
-    request<{ output: string }>(MTPROXYL_BASE, '/upstreams', {
+    request<MtproxylOperation>(MTPROXYL_BASE, '/upstreams?async=1', {
       method: 'POST',
       body: JSON.stringify(spec),
     }),
   upstreamRemove: (name: string) =>
-    request<{ output: string }>(MTPROXYL_BASE, `/upstreams/${encodeURIComponent(name)}`, {
+    request<MtproxylOperation>(MTPROXYL_BASE, `/upstreams/${encodeURIComponent(name)}?async=1`, {
       method: 'DELETE',
     }),
   upstreamToggle: (name: string, enabled: boolean) =>
-    request<{ output: string }>(MTPROXYL_BASE, `/upstreams/${encodeURIComponent(name)}/toggle`, {
+    request<MtproxylOperation>(MTPROXYL_BASE, `/upstreams/${encodeURIComponent(name)}/toggle?async=1`, {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     }),

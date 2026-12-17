@@ -932,9 +932,9 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		}
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: doc})
 	}))
-	startVless := func(w http.ResponseWriter, name string, action func(context.Context) (string, error)) {
+	startAndFlush := func(w http.ResponseWriter, name string, action func(context.Context) (string, error)) {
 		accepted := make(chan struct{})
-		if !runner.Start("vless:"+name, func(ctx context.Context) (string, error) {
+		if !runner.Start(name, func(ctx context.Context) (string, error) {
 			<-accepted
 			defer invalidateUsersCache()
 			return action(ctx)
@@ -984,7 +984,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
 			return
 		}
-		startVless(w, "on", func(ctx context.Context) (string, error) {
+		startAndFlush(w, "vless:on", func(ctx context.Context) (string, error) {
 			return client.VlessOn(ctx, req.Force, req.AllowME)
 		})
 	}))
@@ -992,7 +992,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) {
 			return
 		}
-		startVless(w, "off", client.VlessOff)
+		startAndFlush(w, "vless:off", client.VlessOff)
 	}))
 	mux.Handle("GET /api/mtproxyl/vless/test", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
@@ -1138,7 +1138,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) {
 			return
 		}
-		startVless(w, "recover", client.VlessRecover)
+		startAndFlush(w, "vless:recover", client.VlessRecover)
 	}))
 
 	// ── Уникальные IP mtdd (seen/active, HyperLogLog) ───────────────────────
@@ -2131,6 +2131,20 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: list})
 	}))
 
+	// Старые клиенты ждут вывод команды, панель получает подтверждение до перезапуска.
+	applyUpstream := func(w http.ResponseWriter, r *http.Request, action string, run func(context.Context) (string, error)) {
+		if r.URL.Query().Get("async") == "1" {
+			startAndFlush(w, "upstream:"+action, run)
+			return
+		}
+		out, err := run(r.Context())
+		if err != nil {
+			writeCLIError(w, "mtproxyl_error", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+	}
+
 	mux.Handle("POST /api/mtproxyl/upstreams", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) || busy(w) {
 			return
@@ -2145,12 +2159,9 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_upstream", err.Error())
 			return
 		}
-		out, err := client.UpstreamAdd(r.Context(), spec)
-		if err != nil {
-			writeCLIError(w, "mtproxyl_error", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+		applyUpstream(w, r, "add", func(ctx context.Context) (string, error) {
+			return client.UpstreamAdd(ctx, spec)
+		})
 	}))
 
 	mux.Handle("DELETE /api/mtproxyl/upstreams/{name}", protected(func(w http.ResponseWriter, r *http.Request) {
@@ -2162,12 +2173,9 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_upstream", "Недопустимое имя маршрута")
 			return
 		}
-		out, err := client.UpstreamRemove(r.Context(), name)
-		if err != nil {
-			writeCLIError(w, "mtproxyl_error", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+		applyUpstream(w, r, "remove", func(ctx context.Context) (string, error) {
+			return client.UpstreamRemove(ctx, name)
+		})
 	}))
 
 	mux.Handle("POST /api/mtproxyl/upstreams/{name}/toggle", protected(func(w http.ResponseWriter, r *http.Request) {
@@ -2186,12 +2194,9 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
 			return
 		}
-		out, err := client.UpstreamToggle(r.Context(), name, req.Enabled)
-		if err != nil {
-			writeCLIError(w, "mtproxyl_error", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+		applyUpstream(w, r, "toggle", func(ctx context.Context) (string, error) {
+			return client.UpstreamToggle(ctx, name, req.Enabled)
+		})
 	}))
 
 	mux.Handle("POST /api/mtproxyl/upstreams/{name}/test", protected(func(w http.ResponseWriter, r *http.Request) {

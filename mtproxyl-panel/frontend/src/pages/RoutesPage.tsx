@@ -8,8 +8,9 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ManagerOnlyNotice } from '@/components/ManagerOnlyNotice';
-import { useManagerOnly } from '@/hooks/useMtproxyl';
-import { mtproxylNetApi, type Upstream, type UpstreamOverlay, type UpstreamSpec } from '@/lib/api';
+import { OperationProgress } from '@/components/OperationProgress';
+import { useManagerOnly, useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { mtproxylNetApi, type MtproxylOperation, type Upstream, type UpstreamOverlay, type UpstreamSpec } from '@/lib/api';
 
 const EMPTY_SPEC: UpstreamSpec = {
   name: '',
@@ -64,7 +65,6 @@ export function RoutesPage() {
   const [spec, setSpec] = useState<UpstreamSpec>(EMPTY_SPEC);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Upstream | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [testOutput, setTestOutput] = useState<{ name: string; output: string } | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
 
@@ -121,43 +121,25 @@ export function RoutesPage() {
     });
   };
 
-  const submit = async () => {
+  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['upstream:']);
+  const busy = saving || running;
+
+  const change = async (send: () => Promise<MtproxylOperation>) => {
     setSaving(true);
+    setError(null);
     try {
-      await mtproxylNetApi.upstreamAdd(spec);
+      const op = await send();
       closeAdd();
-      setError(null);
-      await load();
+      setDeleteTarget(null);
+      if (op.phase === 'running') start(op);
+      else await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось добавить маршрут');
+      setDeleteTarget(null);
+      setError(e instanceof TypeError
+        ? 'Связь с панелью прервалась. Проверьте список маршрутов перед повтором.'
+        : e instanceof Error ? e.message : 'Не удалось изменить маршрут');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      await mtproxylNetApi.upstreamRemove(deleteTarget.name);
-      setDeleteTarget(null);
-      setError(null);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось удалить маршрут');
-      setDeleteTarget(null);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const toggle = async (r: Upstream) => {
-    try {
-      await mtproxylNetApi.upstreamToggle(r.name, !r.enabled);
-      setError(null);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось переключить маршрут');
     }
   };
 
@@ -187,13 +169,14 @@ export function RoutesPage() {
             «Апстримы и DC» — там показаны дата-центры самого движка.
           </p>
         </div>
-        {allowed && <Button onClick={() => setAddOpen(true)}>Добавить маршрут</Button>}
+        {allowed && <Button disabled={busy} onClick={() => setAddOpen(true)}>Добавить маршрут</Button>}
       </div>
 
       {!modeLoading && !allowed && <ManagerOnlyNotice feature="Исходящие маршруты" />}
 
       {allowed && (
         <>
+      {operation && <OperationProgress operation={operation} onDismiss={dismiss} />}
       {error && <ErrorAlert message={error} onRetry={load} />}
 
       {overlay.some((o) => o.enabled) && (
@@ -274,10 +257,10 @@ export function RoutesPage() {
                           >
                             {testing === r.name ? 'Проверка…' : 'Проверить'}
                           </Button>
-                          <Button size="sm" variant="outline" onClick={() => toggle(r)}>
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void change(() => mtproxylNetApi.upstreamToggle(r.name, !r.enabled))}>
                             {r.enabled ? 'Выключить' : 'Включить'}
                           </Button>
-                          <Button size="sm" variant="danger" onClick={() => setDeleteTarget(r)}>
+                          <Button size="sm" variant="danger" disabled={busy} onClick={() => setDeleteTarget(r)}>
                             Удалить
                           </Button>
                         </div>
@@ -440,7 +423,7 @@ export function RoutesPage() {
             <Button variant="outline" onClick={closeAdd} disabled={saving}>
               Отмена
             </Button>
-            <Button onClick={submit} disabled={saving || !spec.name}>
+            <Button onClick={() => void change(() => mtproxylNetApi.upstreamAdd(spec))} disabled={busy || !spec.name}>
               {saving ? 'Добавление…' : 'Добавить'}
             </Button>
           </DialogFooter>
@@ -450,10 +433,10 @@ export function RoutesPage() {
       <ConfirmDialog
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={remove}
+        onConfirm={() => deleteTarget && void change(() => mtproxylNetApi.upstreamRemove(deleteTarget.name))}
         title="Удаление маршрута"
         message={`Удалить маршрут «${deleteTarget?.name}»? Трафик перераспределится между остальными включёнными маршрутами.`}
-        loading={deleting}
+        loading={busy}
       />
     </div>
   );

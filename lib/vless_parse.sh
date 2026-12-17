@@ -29,22 +29,12 @@ _vless_query_parse() {
     for part in "${parts[@]}"; do
         k=${part%%=*}
         v=${part#*=}
-        k=$(_vless_query_decode "$k")
-        v=$(_vless_query_decode "$v")
+        [[ "$k" == *[%+]* ]] && k=$(_vless_query_decode "$k")
+        [[ "$v" == *[%+]* ]] && v=$(_vless_query_decode "$v")
         [ -n "$k" ] || continue
         [ -n "$v" ] || continue
         [ -n "${V_Q[$k]+x}" ] && continue
         V_Q["$k"]="$v"
-    done
-}
-
-_vless_q() {
-    local n
-    for n in "$@"; do
-        if [ -n "${V_Q[$n]:-}" ]; then
-            printf '%s' "${V_Q[$n]}"
-            return 0
-        fi
     done
 }
 
@@ -89,6 +79,8 @@ _vless_check_id() {
 
 _vless_check_b64key() {
     local pbk="$1" s pad n
+    # 32 байта в base64url занимают 43 знака и необязательный знак заполнения.
+    [[ "$pbk" =~ ^[A-Za-z0-9_-]{43}=?$ ]] && return 0
     [[ "$pbk" =~ ^[A-Za-z0-9_-]+=*$ ]] \
         || { _vless_parse_fail "pbk (публичный ключ Reality): неверный формат"; return 1; }
     s=${pbk%=}
@@ -147,19 +139,19 @@ _vless_parse_uri() {
     [[ "$rest" == *@* ]] || { _vless_parse_fail "адрес: нет id@host:port"; return 1; }
     uid=${rest%%@*}
     hp=${rest#*@}
-    uid=$(_vless_url_decode "$uid")
+    [[ "$uid" == *%* ]] && uid=$(_vless_url_decode "$uid")
     _vless_check_id "$uid" || return 1
     _vless_split_host_port "$hp" || return 1
     _vless_query_parse "$query"
 
     V_UID=$uid
     V_NAME=""
-    if [ -n "$frag" ]; then
+    if [ -n "$frag" ] && [ "${2:-}" != list ]; then
         V_NAME=$(_vless_url_decode "$frag")
     fi
     [ -n "$V_NAME" ] || V_NAME=$V_HOST
 
-    enc=$(_vless_q encryption)
+    enc=${V_Q[encryption]:-}
     enc=${enc:-none}
     if [ "$enc" != none ]; then
         [[ "$enc" =~ ^[A-Za-z0-9._-]+$ && "$enc" == mlkem768x25519plus* ]] \
@@ -170,14 +162,14 @@ _vless_parse_uri() {
     fi
     V_ENC=$enc
 
-    flow=$(_vless_q flow)
+    flow=${V_Q[flow]:-}
     case "$flow" in
         ""|xtls-rprx-vision|xtls-rprx-vision-udp443) ;;
         *) _vless_parse_fail "flow: допустимы xtls-rprx-vision и xtls-rprx-vision-udp443"; return 1 ;;
     esac
     V_FLOW=$flow
 
-    sec=$(_vless_q security)
+    sec=${V_Q[security]:-}
     sec=${sec,,}
     sec=${sec:-none}
     case "$sec" in
@@ -186,10 +178,10 @@ _vless_parse_uri() {
     esac
     V_SEC=$sec
 
-    net=$(_vless_q type)
+    net=${V_Q[type]:-}
     net=${net,,}
     net=${net:-tcp}
-    header=$(_vless_q headerType)
+    header=${V_Q[headerType]:-}
     header=${header,,}
     header=${header:-none}
     if [ "$net" = raw ]; then
@@ -216,11 +208,11 @@ _vless_parse_uri() {
     fi
 
     if [ "$sec" = tls ] || [ "$sec" = reality ]; then
-        sni=$(_vless_q sni host)
+        sni=${V_Q[sni]:-${V_Q[host]:-}}
     else
-        sni=$(_vless_q sni)
+        sni=${V_Q[sni]:-}
     fi
-    fp=$(_vless_q fp)
+    fp=${V_Q[fp]:-}
     fp=${fp,,}
     if [ -n "$fp" ]; then
         case "$fp" in
@@ -230,9 +222,9 @@ _vless_parse_uri() {
     fi
     V_SNI=$sni
     V_FP=$fp
-    V_ALPN=$(_vless_q alpn)
+    V_ALPN=${V_Q[alpn]:-}
     V_INSECURE=0
-    if _vless_truthy "$(_vless_q allowInsecure insecure)"; then
+    if _vless_truthy "${V_Q[allowInsecure]:-${V_Q[insecure]:-}}"; then
         V_INSECURE=1
     fi
     V_PBK=""
@@ -242,19 +234,19 @@ _vless_parse_uri() {
 
     if [ "$sec" = reality ]; then
         [ -n "$sni" ] || { _vless_parse_fail "Reality: в ссылке нужен sni"; return 1; }
-        pbk=$(_vless_q pbk)
+        pbk=${V_Q[pbk]:-}
         [ -n "$pbk" ] || { _vless_parse_fail "Reality: нет pbk (публичный ключ)"; return 1; }
         _vless_check_b64key "$pbk" || return 1
-        sid=$(_vless_q sid)
+        sid=${V_Q[sid]:-}
         if [ -n "$sid" ] && { [[ ! "$sid" =~ ^[0-9a-fA-F]*$ ]] || [ ${#sid} -gt 16 ]; }; then
             _vless_parse_fail "Reality: sid — hex не длиннее 16 символов"
             return 1
         fi
         V_PBK=$pbk
         V_SID=$sid
-        V_SPX=$(_vless_q spx)
+        V_SPX=${V_Q[spx]:-}
         [ -n "$V_SPX" ] || V_SPX=/
-        V_PQV=$(_vless_q pqv mldsa65Verify)
+        V_PQV=${V_Q[pqv]:-${V_Q[mldsa65Verify]:-}}
     fi
 
     V_PATH=""
@@ -269,9 +261,9 @@ _vless_parse_uri() {
     case "$net" in
         tcp)
             if [ "$header" = http ]; then
-                path=$(_vless_q path)
+                path=${V_Q[path]:-}
                 path=${path:-/}
-                hosthdr=$(_vless_q host)
+                hosthdr=${V_Q[host]:-}
                 V_PATH=$path
                 V_HOSTHDR=$hosthdr
                 V_HEADER=http
@@ -281,7 +273,7 @@ _vless_parse_uri() {
             fi
             ;;
         ws)
-            path=$(_vless_q path)
+            path=${V_Q[path]:-}
             path=${path:-/}
             if [[ "$path" =~ [\?\&]ed=([0-9]+) ]]; then
                 V_WS_MAX=${BASH_REMATCH[1]}
@@ -289,22 +281,22 @@ _vless_parse_uri() {
                 [ -n "$path" ] || path=/
             fi
             V_PATH=$path
-            V_HOSTHDR=$(_vless_q host)
+            V_HOSTHDR=${V_Q[host]:-}
             ;;
         grpc)
-            V_SERVICE=$(_vless_q serviceName)
-            V_AUTHORITY=$(_vless_q authority)
+            V_SERVICE=${V_Q[serviceName]:-}
+            V_AUTHORITY=${V_Q[authority]:-}
             ;;
         httpupgrade)
-            path=$(_vless_q path)
+            path=${V_Q[path]:-}
             V_PATH=${path:-/}
-            V_HOSTHDR=$(_vless_q host)
+            V_HOSTHDR=${V_Q[host]:-}
             ;;
         xhttp)
-            path=$(_vless_q path)
+            path=${V_Q[path]:-}
             V_PATH=${path:-/}
-            V_HOSTHDR=$(_vless_q host)
-            mode=$(_vless_q mode)
+            V_HOSTHDR=${V_Q[host]:-}
+            mode=${V_Q[mode]:-}
             if [ -n "$mode" ]; then
                 case "$mode" in
                     auto|packet-up|stream-up|stream-one) ;;
@@ -312,7 +304,7 @@ _vless_parse_uri() {
                 esac
                 V_MODE=$mode
             fi
-            extra=$(_vless_q extra)
+            extra=${V_Q[extra]:-}
             if [ -n "$extra" ]; then
                 jq -e . >/dev/null 2>&1 <<< "$extra" \
                     || { _vless_parse_fail "xhttp: extra — не JSON"; return 1; }
@@ -325,7 +317,7 @@ _vless_parse_uri() {
             else
                 V_HEADER=none
             fi
-            V_SEED=$(_vless_q seed)
+            V_SEED=${V_Q[seed]:-}
             ;;
     esac
 }
