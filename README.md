@@ -68,7 +68,7 @@
 - [Доступность из России](#availability)
 - [Перезапуск движка при падении DC](#dc-restart)
 - [Telegram через WARP](#warp)
-- [Telegram через VLESS](#vless)
+- [Telegram через VLESS](#vless) и [мост к Dante](#vless-dante)
 - [Туннель AWG до сервера-донора](#donor)
 - [Telegram через свой AWG](#awg)
 - [Телеграм-бот](#tgbot)
@@ -4153,6 +4153,8 @@ mtproxyl vless link remove <id> [id…]     # удалить одну или н�
 mtproxyl vless sub set https://…           # подписка: base64, список vless:// или JSON
 mtproxyl vless sub refresh                 # обновить подписку
 mtproxyl vless sub off                     # отключить и удалить ссылки подписки
+mtproxyl vless dante 1080                  # выбрать мост к Dante на сервере VLESS
+mtproxyl vless dante off                   # выбрать локальный SOCKS5 Xray
 mtproxyl vless on                          # весь трафик движка через VLESS
 mtproxyl vless status [--json]             # состояние, активная ссылка, ядро
 mtproxyl vless test [--json]               # выходной IP, api.telegram.org, DC
@@ -4169,14 +4171,40 @@ mtproxyl vless config reset                # убрать ручные прав�
 уже включён; в панели есть отдельная кнопка согласия. Выключенные upstream-маршруты
 без области запоминаются и возвращаются при `vless off`.
 
-**Middle proxy с VLESS не работает.** Проверено на mtdd: с выходом через
-локальный SOCKS5 не поднимается ни один DC, без него — все десять. Причина та же,
-что у WARP: ключи ME выводятся из адреса **и порта**, с которых движок пришёл к
-Telegram, а socks5 отдаёт клиенту собственный адрес, а не адрес выхода. Поэтому
-`vless on` требует явного согласия: telemt выключает `use_middle_proxy`, mtdd
-идёт к DC маршрутом Direct через VLESS. Рекламный тег при этом не действует.
-После `vless off` ME нужно вернуть: `mtproxyl expert clear general use_middle_proxy`
-(MTProxyL напомнит).
+**Локальный SOCKS5 Xray** выбран по умолчанию. В этом режиме MTProxyL запрашивает
+согласие на переход с ME на Direct. У telemt выключается `use_middle_proxy`,
+у mtdd все DC временно переводятся на Direct. Рекламный тег при этом не действует.
+Если ME у telemt был выключен этим способом, после `vless off` верните штатное
+значение командой `mtproxyl expert clear general use_middle_proxy`.
+
+<a id="vless-dante"></a>
+**Мост к Dante через VLESS** сохраняет настройки Middle proxy у telemt и mtdd.
+Движок обращается к `127.0.0.1:41100` на сервере MTProxyL, а SOCKS5 отвечает
+на стороне выхода. Для ME важны фактические адрес и порт исходящего соединения.
+Если их меняет NAT, ME может остаться недоступным. Выключенный вручную ME
+мост сам не включает.
+
+1. На каждом используемом сервере VLESS настройте Dante для SOCKS5 без пароля
+   только на `127.0.0.1:1080`. Не открывайте порт в интернет. Ограничьте доступ
+   к нему доверенными клиентами VLESS. MTProxyL не устанавливает Dante удалённо.
+2. Убедитесь, что серверный Xray может подключиться к этому адресу. Если в журнале
+   есть `target blocked by a finalrule`, проверьте `finalRules` выхода `freedom`.
+   Разрешение требуется только для TCP к `127.0.0.1` на порту Dante.
+3. Выберите ссылку VLESS. Если VLESS уже работает, сначала выполните `mtproxyl vless off`.
+   В меню VLESS выберите **[11] Мост к Dante** или в панели **Telegram через VLESS → Выбрать мост**.
+   Укажите порт Dante на удалённом сервере. Настройка общая для всех ссылок.
+4. Проверьте выход и включите VLESS. Те же действия из командной строки выполняются так.
+
+```bash
+mtproxyl vless dante 1080
+mtproxyl vless test
+mtproxyl vless on
+mtproxyl dc
+```
+
+`vless test` проверяет выход и доступность Telegram. Состояние ME смотрите
+отдельно через `mtproxyl dc`. Для возврата к обычному режиму выполните
+`mtproxyl vless off`, затем `mtproxyl vless dante off` и `mtproxyl vless on`.
 
 **HWID и User-Agent подписки.** Провайдеры Happ и INCY считают устройства по
 заголовку `x-hwid` и могут отдавать вместо ссылок подсказку «выберите приложение,
@@ -4200,7 +4228,7 @@ HWID можно показать, пересоздать или отключит
 
 Редактор открывает копию `/opt/mtproxyl/vless/config.json`. Перед заменой MTProxyL проверяет JSON и запускает `xray run -test`. Если VLESS включён, перезапускается только Xray. При ошибке запуска MTProxyL возвращает прежний файл. Если VLESS выключен, изменения сохраняются до включения.
 
-Правки общие для всех ссылок. При пересборке сохраняются `sendThrough`, `mux`, `streamSettings.sockopt`, DNS и маршрутизация. Вход `socks-in`, данные сервера и пользователя в `settings.vnext`, тип транспорта, его параметры и блоки TLS/Reality задаёт MTProxyL. Для возврата к настройкам активной ссылки выберите пункт **[10]** или выполните `mtproxyl vless config reset`. Команда удаляет все ручные правки без запроса подтверждения. Конфиг входит в резервную копию и перенос на другой сервер.
+Правки общие для всех ссылок. При пересборке сохраняются `sendThrough`, `mux`, `streamSettings.sockopt`, DNS и маршрутизация. Вход `socks-in` или `dante-in`, правило моста, данные сервера и пользователя в `settings.vnext`, тип транспорта, его параметры и блоки TLS/Reality задаёт MTProxyL. Для возврата к настройкам активной ссылки выберите пункт **[10]** или выполните `mtproxyl vless config reset`. Команда удаляет все ручные правки без запроса подтверждения. Конфиг входит в резервную копию и перенос на другой сервер.
 
 Ссылки и подписка хранятся в `/opt/mtproxyl/vless/` с правами 0600: в них UUID
 и ключи Reality. В списках, панели и `report` секреты не показываются, в бэкап
@@ -4908,7 +4936,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── warp.sh                  # Маршрут до Telegram через Cloudflare WARP (warpscout)
 │   ├── donor.sh                 # Туннель AWG до сервера-донора
 │   ├── awg.sh                   # Выход к Telegram через свой сервер AmneziaWG
-│   ├── vless.sh                 # Маршрут VLESS и редактирование конфига Xray
+│   ├── vless.sh                 # Маршрут VLESS, мост к Dante и конфиг Xray
 │   ├── vless_parse.sh           # Разбор ссылок и подписок VLESS (shell + jq)
 │   ├── egress.sh                # Единое состояние выхода к Telegram
 │   ├── geoblock.sh              # Гео-блокировка по странам
@@ -4954,7 +4982,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── tui_warp.sh              # Подменю: Telegram через WARP
 │   ├── tui_donor.sh             # Подменю: туннель AWG до донора
 │   ├── tui_awg.sh               # Подменю: Telegram через свой AWG
-│   ├── tui_vless.sh             # Telegram через VLESS и настройки Xray
+│   ├── tui_vless.sh             # Telegram через VLESS, режим Dante и настройки Xray
 │   └── tui_detect.sh            # Подменю: цель / режим (Reanimator)
 ├── engine/                      # Движок telemt-бинарник: <имя службы> и .prev
 ├── mtdd/                        # Движок mtdd в Manager: бинарник, config.json, tune.json, state/

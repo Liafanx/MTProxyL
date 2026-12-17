@@ -954,6 +954,24 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		_, _ = w.Write(response)
 		_ = http.NewResponseController(w).Flush()
 	}
+	mux.Handle("POST /api/mtproxyl/vless/dante", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) || busy(w) {
+			return
+		}
+		var req struct {
+			Port *int `json:"port"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Port == nil || *req.Port < 0 || *req.Port > 65535 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "Укажите порт Dante 1–65535 или 0 для отключения")
+			return
+		}
+		out, err := client.VlessDante(r.Context(), *req.Port)
+		if err != nil {
+			writeCLIError(w, "vless_dante_failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
+	}))
 	mux.Handle("POST /api/mtproxyl/vless/on", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return

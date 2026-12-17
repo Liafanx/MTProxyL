@@ -410,6 +410,28 @@ func TestMtddSuspectsAndDevicesRejectBadInput(t *testing.T) {
 	}
 }
 
+func TestVlessDantePort(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	for body, arg := range map[string]string{
+		`{"port":1080}`: "1080", `{"port":0}`: "off", `{"port":65535}`: "65535",
+		`{}`: "", `{"port":null}`: "", `{"port":65536}`: "", `{"port":-1}`: "", `{"port":"off"}`: "",
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/mtproxyl/vless/dante", body))
+		if arg == "" {
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("accepted %s: %d", body, rec.Code)
+			}
+		} else if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "vless dante "+arg) {
+			t.Errorf("%s: %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestVlessActionsAcknowledgeBeforeApplying(t *testing.T) {
 	for _, name := range []string{"on", "off", "recover"} {
 		t.Run(name, func(t *testing.T) {

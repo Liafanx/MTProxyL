@@ -215,7 +215,40 @@ vless_on --yes >/dev/null 2>&1 || fail "vless on --yes"
 grep -q warp-off "$t/conf.log" || fail "WARP не выключен"
 vless_off >/dev/null || fail "vless_off после WARP"
 
-# ME с VLESS несовместим: mtdd требует явного согласия.
+# Мост оставляет настройки ME обоих движков без изменений.
+(
+    for port in "" 0 65536 -1 08 "123 x"; do
+        handle_vless_command dante "$port" >/dev/null 2>&1 && fail "неверный порт Dante принят"
+    done
+    handle_vless_command dante 1080 || fail "выбор Dante"
+    vless_status_json | jq -e '.dante_port == 1080' >/dev/null || fail "статус Dante"
+    _vless_me_enabled() { return 0; }
+    _vless_me_disable() { return 1; }
+    for engine in telemt mtdd; do
+        mtdd_mgr_active() { [ "$engine" = mtdd ]; }
+        vless_on >/dev/null || fail "$engine: включение с Dante"
+        [ "$(_vless_me_state)" = enabled ] || fail "$engine: ME отключён"
+        handle_vless_command dante off >/dev/null 2>&1 && fail "смена режима на ходу"
+        vless_off >/dev/null || fail "$engine: выключение с Dante"
+    done
+    handle_vless_command dante 1081 || fail "смена порта"
+    handle_vless_command config reset || fail "сброс с Dante"
+    vless_config_write || fail "пересборка с Dante"
+    jq -e '.inbounds == [{tag:"dante-in",listen:"127.0.0.1",port:41100,protocol:"dokodemo-door",
+          settings:{address:"127.0.0.1",port:1081,network:"tcp"}}]
+          and .routing.rules[0].inboundTag == ["dante-in"] and .routing.rules[0].outboundTag == "vless-out"
+          and (.routing.rules|length)==2' "$cfg" >/dev/null || fail "маршрут до Dante"
+    jq '.outbounds[0].sendThrough="192.0.2.41"' "$cfg" > "$t/custom" && cp "$t/custom" "$cfg"
+    _vless_config_build "$URI2" 41555 "$t/probe.json" || fail "проверка Dante"
+    jq -e '.inbounds[0].port==41555 and .inbounds[0].settings.port==1081 and
+        .outbounds[0].sendThrough=="192.0.2.41"' "$t/probe.json" >/dev/null || fail "потеря ручных настроек"
+    handle_vless_command dante off && vless_config_write || fail "возврат SOCKS"
+    jq -e '.inbounds[0].protocol=="socks" and .inbounds[0].settings.port==null and
+        (.routing.rules|length)==1 and .routing.rules[0].outboundTag=="direct" and
+        .outbounds[0].sendThrough=="192.0.2.41"' "$cfg" >/dev/null || fail "остались правила Dante"
+) || exit 1
+
+# Локальный SOCKS5 Xray требует согласия на переход к Direct.
 mtdd_mgr_active() { return 0; }
 vless_on >/dev/null 2>&1 && fail "mtdd без согласия на Direct"
 vless_on --yes --allow-disable-me >/dev/null 2>&1 || fail "mtdd с согласием"

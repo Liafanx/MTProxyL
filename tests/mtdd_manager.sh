@@ -145,6 +145,9 @@ eval "$_cfgget_orig"
 WARP_ENABLED=false
 VLESS_ENABLED=true; generate_mtdd_config || fail "конфиг с VLESS"
 jq -e '.direct_fallback_enabled == true and (.direct_fallback_dcs | length) == 10' "$MTDD_MGR_CONFIG" >/dev/null || fail "VLESS: не все DC на Direct"
+VLESS_DANTE_PORT=1080
+generate_mtdd_config && jq -e '.direct_fallback_dcs == [2]' "$MTDD_MGR_CONFIG" >/dev/null || fail "Dante изменил Direct"
+VLESS_DANTE_PORT=0
 VLESS_ENABLED=false; cp "$t/tune.bak" "$MTDD_MGR_TUNE"
 _route_orig=$(declare -f _mtdd_mgr_route_state)
 _mtdd_mgr_route_state() { echo "0|198.51.100.20"; }

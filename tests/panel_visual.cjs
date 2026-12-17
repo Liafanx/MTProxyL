@@ -66,7 +66,7 @@ async function mock(page) {
       { id: '37b35564', name: 'WS', source: 'sub', host: 'example.net', port: 8443,
         security: 'tls', transport: 'ws', encryption: 'none' },
     ],
-    vlessSubscription: true,
+    vlessSubscription: true, dantePort: 0,
     suspectActions: [],
     suspectStatus: {
       available: true, error: '', enabled: true, fingerprint: true, ban_score: 0, watch_score: 60,
@@ -210,11 +210,15 @@ async function mock(page) {
                  source: '127.0.0.1', fields: ['enabled'] }],
       next_after: 2, oldest_id: 1, capacity: 256,
     };
+    else if (url.pathname.endsWith('/mtproxyl/vless/dante')) {
+      state.dantePort = route.request().postDataJSON().port;
+      data = { output: 'OK' };
+    }
     else if (url.pathname.endsWith('/mtproxyl/vless')) {
       const links = state.vlessLinks.map((link) => ({ ...link, active: link.id === state.vlessActive }));
       data = {
         enabled: state.vlessEnabled, service: state.vlessEnabled ? 'active' : 'inactive',
-        core_version: '26.11.9', socks_port: 41100,
+        core_version: '26.11.9', socks_port: 41100, dante_port: state.dantePort,
         active: links.find((link) => link.active) ?? links[0],
         links, links_count: links.length, subscription: state.vlessSubscription, watchdog: true,
         hwid: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', hwid_enabled: true,
@@ -847,6 +851,25 @@ async function checkLayout(page, width) {
   console.log(`panel visual ${width}: ok`);
 }
 
+async function checkDante(page, state, width) {
+  state.vlessEnabled = false;
+  await page.goto(`${base}/vless`);
+  await page.getByLabel('Порт Dante').fill('65536');
+  const bridge = page.getByRole('button', { name: 'Выбрать мост' });
+  assert(await bridge.isDisabled());
+  await page.getByLabel('Порт Dante').fill('1081');
+  await bridge.click();
+  await page.getByText('127.0.0.1:1081', { exact: false }).waitFor();
+  assert.equal(state.dantePort, 1081);
+  assert.equal(await page.getByText(/Разрешить переход с ME/).count(), 0);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await page.screenshot({path: path.join(output, `dante-${width}.png`)});
+  await page.getByRole('button', { name: 'Вернуть локальный SOCKS5' }).click();
+  await page.getByText(/Разрешить переход с ME/).waitFor();
+  assert.equal(state.dantePort, 0);
+  console.log(`Dante ${width}: ok`);
+}
+
 async function checkVless(page, width) {
   await page.goto(`${base}/vless`);
   await page.getByRole('heading', { name: 'Telegram через VLESS', exact: true }).waitFor();
@@ -1310,6 +1333,7 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--web')) await checkWeb(page, state, width);
         else if (process.argv.includes('--availability')) await checkAvailability(page, width, state);
         else if (process.argv.includes('--enhancements')) await checkEnhancements(page, state, width);
+        else if (process.argv.includes('--dante')) await checkDante(page, state, width);
         else if (process.argv.includes('--routes')) await checkDirectRoute(page, state, width);
         else if (process.argv.includes('--navigation')) await checkNavigation(page, state, width);
         else {

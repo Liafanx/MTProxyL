@@ -545,6 +545,7 @@ export interface VlessLink {
 }
 
 export interface VlessStatus {
+  dante_port?: number;
   enabled: boolean;
   service: string;
   core_version: string;
@@ -572,6 +573,10 @@ export interface VlessTest {
 
 /** VLESS (Xray-core): ссылки, подписка, проверка и обновление ядра. */
 export const vlessApi = {
+  dante: (port: number) => request<{ output: string }>(MTPROXYL_BASE, '/vless/dante', {
+    method: 'POST',
+    body: JSON.stringify({ port }),
+  }),
   status: () => request<VlessStatus>(MTPROXYL_BASE, '/vless'),
   on: (force = false, allowDisableME = false) =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/vless/on', {

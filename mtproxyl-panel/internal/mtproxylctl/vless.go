@@ -42,9 +42,22 @@ func (c *Client) GetVlessStatus(ctx context.Context) (json.RawMessage, error) {
 	return json.RawMessage(line), nil
 }
 
+// VlessDante selects a remote loopback SOCKS port or the local Xray SOCKS server.
+func (c *Client) VlessDante(ctx context.Context, port int) (string, error) {
+	if port < 0 || port > 65535 {
+		return "", fmt.Errorf("некорректный порт Dante")
+	}
+	arg := "off"
+	if port > 0 {
+		arg = fmt.Sprint(port)
+	}
+	out, err := c.run(ctx, "vless", "dante", arg)
+	return stripANSI(out), err
+}
+
 // VlessOn routes all engine traffic through VLESS. force confirms disabling a
 // conflicting exit (WARP, donor, own AWG); allowME confirms turning off the
-// middle proxy, which cannot work through a SOCKS5 exit.
+// middle proxy when using the local Xray SOCKS server.
 func (c *Client) VlessOn(ctx context.Context, force, allowME bool) (string, error) {
 	args := []string{"vless", "on"}
 	if force {

@@ -37,6 +37,7 @@ tui_vless_menu() {
         echo -e "  ${CYAN}[8]${NC}  Перезапустить и переприменить"
         echo -e "  ${CYAN}[9]${NC}  Редактировать конфиг Xray    ${DIM}(sendThrough и другие настройки)${NC}"
         echo -e "  ${RED}[10]${NC} Сбросить ручные правки Xray"
+        echo -e "  ${CYAN}[11]${NC} Мост к Dante через VLESS    ${DIM}(сохранить настройки ME)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -55,6 +56,12 @@ tui_vless_menu() {
                 local confirm
                 read_line confirm "  Вернуть конфиг активной ссылки без ручных правок? [y/N]: "
                 [[ "$confirm" =~ ^[Yy]$ ]] && handle_vless_command config reset ;;
+            11)
+                local dante
+                log_info "Dante должен принимать SOCKS5 без пароля на 127.0.0.1 удалённого сервера VLESS."
+                read_line dante "  Порт Dante (обычно 1080), off — локальный SOCKS5, Enter — назад: "
+                [ -n "$dante" ] || continue
+                handle_vless_command dante "$dante" ;;
             0|"") return ;;
         esac
         press_any_key

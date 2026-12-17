@@ -1,8 +1,7 @@
 #!/bin/bash
 # MTProxyL — исходящий маршрут через VLESS (Xray-core).
 #
-# Локальный Xray слушает SOCKS5 на 127.0.0.1, движок ходит в него обычным
-# upstream socks5 — как вариант C у WARP. Хост и другие службы не затрагиваются.
+# На 127.0.0.1 Xray принимает SOCKS5 сам или передаёт поток удалённому Dante.
 # Ссылки (vless://) и подписка хранятся отдельно; вторая копия секретов —
 # только в бэкапе.
 
@@ -42,6 +41,28 @@ _vless_port() {
     [[ "$_p" =~ ^[0-9]+$ ]] && [ "$_p" -ge 1 ] && [ "$_p" -le 65535 ] || _p=41100
     echo "$_p"
 }
+vless_dante_set() {
+    check_root || return 1
+    local _port="${1:-}" _prev="${VLESS_DANTE_PORT:-0}"
+    if [ "${VLESS_ENABLED:-false}" = true ]; then
+        log_error "Сначала выключите VLESS для смены режима входа"
+        return 1
+    fi
+    if [ "$_port" = off ]; then
+        _port=0
+    elif ! [[ "$_port" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$_port" -gt 65535 ]; then
+        log_error "Укажите порт Dante 1–65535 или off"
+        return 1
+    fi
+    VLESS_DANTE_PORT=$_port
+    save_settings || { VLESS_DANTE_PORT=$_prev; return 1; }
+    if [ "$_port" = 0 ]; then
+        log_success "Выбран локальный SOCKS5 Xray"
+    else
+        log_success "Мост к Dante через VLESS: 127.0.0.1:${_port} на удалённом сервере. Настройки ME сохраняются"
+    fi
+}
+
 _vless_unit_dir() { echo /etc/systemd/system; }
 
 _vless_arch() {
@@ -415,17 +436,29 @@ _vless_config_build() (
     trap 'rm -f -- "$_base"' EXIT
     _vless_parse build "$_uri" "$_port" "$_base" || return 1
     if [ ! -f "$_src" ]; then
-        mv -f "$_base" "$_dst"
-        return
+        if [ "${VLESS_DANTE_PORT:-0}" = 0 ]; then
+            mv -f "$_base" "$_dst"
+            return
+        fi
+        _src=$_base
     fi
-    jq -es '
+    # Для Dante правило входа должно идти до локального выхода по 127.0.0.0/8.
+    jq -es --argjson dante "${VLESS_DANTE_PORT:-0}" '
       if length != 2 then error("Ожидается один JSON-объект") else . end
       | .[0] as $base | .[1]
-      | if type != "object" or (.inbounds | length) != 1 or .inbounds[0].tag != "socks-in"
+      | if type != "object" or (.inbounds | length) != 1 or (.inbounds[0].tag != "socks-in" and .inbounds[0].tag != "dante-in")
            or .outbounds[0].tag != "vless-out"
            or ([.outbounds[] | select(.tag == "vless-out")] | length) != 1
         then error("Нужны вход socks-in и первый выход vless-out") else . end
-      | .inbounds[0] *= $base.inbounds[0]
+      | {type:"field",inboundTag:["dante-in"],outboundTag:"vless-out"} as $bridge
+      | if $dante != 0 then
+          .inbounds[0] = {tag:"dante-in",listen:"127.0.0.1",port:$base.inbounds[0].port,
+            protocol:"dokodemo-door",settings:{address:"127.0.0.1",port:$dante,network:"tcp"}}
+          | .routing.rules = ([$bridge] + ((.routing.rules // []) - [$bridge]))
+        elif .inbounds[0].tag == "dante-in" then
+          .inbounds[0] = $base.inbounds[0]
+          | .routing.rules = ((.routing.rules // []) - [$bridge])
+        else .inbounds[0] *= $base.inbounds[0] end
       | .outbounds[0] |= (
           del(.settings.vnext, .streamSettings.tlsSettings, .streamSettings.realitySettings,
               .streamSettings.tcpSettings, .streamSettings.wsSettings, .streamSettings.grpcSettings,
@@ -433,7 +466,7 @@ _vless_config_build() (
           * $base.outbounds[0]
         )
     ' "$_base" "$_src" > "$_dst" 2>/dev/null || {
-        log_error "Неверный JSON конфигурации Xray. Проверьте вход socks-in и первый выход vless-out. Для сброса: mtproxyl vless config reset" >&2
+        log_error "Неверный JSON конфигурации Xray. Проверьте вход socks-in или dante-in и первый выход vless-out. Для сброса: mtproxyl vless config reset" >&2
         return 1
     }
 )
@@ -515,7 +548,7 @@ vless_config_change() (
             return 1
         }
     else
-        _vless_parse build "$_uri" "$_port" "$_dir/next.json" || return 1
+        _vless_config_build "$_uri" "$_port" "$_dir/next.json" "$_dir/reset.json" || return 1
     fi
     _vless_config_check "$_dir/next.json" || return 1
     if { [ "$_old" = true ] && ! cmp -s "$_conf" "$_dir/previous.json"; } ||
@@ -784,6 +817,9 @@ vless_test_json() {
         fi
     fi
 
+    if [ -n "$_err" ] && [ "${VLESS_DANTE_PORT:-0}" != 0 ]; then
+        _dbg="Проверьте доступ Xray к 127.0.0.1:${VLESS_DANTE_PORT} на сервере VLESS и SOCKS5 без пароля.${_dbg:+ $_dbg}"
+    fi
     jq -nc --arg exit_ip "$_exit" --arg telegram "$_tg" --arg dc "$_dc" \
         --arg error "$_err" --arg debug "$_dbg" \
         '{exit_ip:$exit_ip, telegram:$telegram, dc:$dc,
@@ -819,9 +855,7 @@ _vless_exit_conflicts() {
     echo "$_out"
 }
 
-# ME и VLESS несовместимы: ключи рукопожатия выводятся из адреса и порта,
-# с которых движок пришёл к Telegram, а локальный SOCKS5 отдаёт свой адрес.
-# Проверено на mtdd: с VLESS через socks ни один DC не поднимается.
+# Локальный SOCKS Xray не передаёт адрес выхода для ME. Через мост отвечает сам Dante.
 _vless_me_enabled() {
     if declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active; then return 0; fi
     local _cfg; _cfg=$(_engine_config_path 2>/dev/null)
@@ -830,16 +864,16 @@ _vless_me_enabled() {
     return 0
 }
 
-# Что происходит с middle proxy на самом деле: у mtdd при VLESS он не
-# выключается, а весь DC-трафик идёт маршрутом Direct через SOCKS5.
+# С локальным SOCKS5 у mtdd весь DC-трафик идёт маршрутом Direct.
 _vless_me_state() {
-    if [ "${VLESS_ENABLED:-false}" = true ] && declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active; then
+    if [ "${VLESS_DANTE_PORT:-0}" = 0 ] && [ "${VLESS_ENABLED:-false}" = true ] && declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active; then
         echo direct; return 0
     fi
     if _vless_me_enabled; then echo enabled; else echo disabled; fi
 }
 
 _vless_me_needs_consent() {
+    [ "${VLESS_DANTE_PORT:-0}" = 0 ] || return 1
     _vless_me_enabled && return 0
     # При отключении собственного AWG может восстановиться ME.
     awg_is_enabled 2>/dev/null && (awg_load; [ -n "${AWG_ME_DISABLED:-}" ])
@@ -849,7 +883,7 @@ _vless_me_gate() {
     local _assume="${1:-false}" _consent="${2:-false}"
     _vless_me_needs_consent || return 0
     if declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active; then
-        log_warn "Middle proxy несовместим с VLESS: ключи ME зависят от адреса и порта, а socks5 их не сохраняет"
+        log_warn "Локальный SOCKS5 Xray не сохраняет адрес и порт для ME. Если на сервере есть Dante, выберите мост"
         log_info "mtdd пойдёт к дата-центрам маршрутом Direct через VLESS; рекламный тег действовать не будет"
         [ "$_consent" = true ] && return 0
         if [ "$_assume" != true ]; then
@@ -861,7 +895,7 @@ _vless_me_gate() {
         fi
         return 0
     fi
-    log_warn "Middle proxy несовместим с VLESS: выход не сохраняет адрес:порт, писатели ME не поднимутся"
+    log_warn "Локальный SOCKS5 Xray не сохраняет адрес и порт для ME. Если на сервере есть Dante, выберите мост"
     log_info "Движок пойдёт к DC напрямую через VLESS; рекламный тег действовать не будет"
     [ "$_consent" = true ] && return 0
     if [ "$_assume" != true ]; then
@@ -1011,9 +1045,8 @@ _vless_on() {
         return 1
     fi
 
-    # mtdd собирает маршрут по VLESS_ENABLED: Direct вместо ME.
     VLESS_ENABLED="true"
-    if { mtdd_mgr_active || ! _vless_me_enabled || _vless_me_disable; } &&
+    if { [ "${VLESS_DANTE_PORT:-0}" != 0 ] || mtdd_mgr_active || ! _vless_me_enabled || _vless_me_disable; } &&
         _vless_route_engine "$_engine_running" && save_settings; then
         rm -rf -- "$_backup"
         vless_watchdog_install
@@ -1095,13 +1128,13 @@ vless_status_json() {
     _me=$(_vless_me_state)
     jq -nc \
         --argjson enabled "$_enabled" --arg service "$_service" \
-        --arg core_version "$_ver" --argjson socks_port "${_port:-0}" \
+        --arg core_version "$_ver" --argjson socks_port "${_port:-0}" --argjson dante_port "${VLESS_DANTE_PORT:-0}" \
         --argjson active "$_active" --argjson links "$_links" \
         --argjson subscription "$_subscription" --argjson watchdog "$_watchdog" \
         --arg hwid "$_hwid" --argjson hwid_enabled "$_hwid_enabled" \
         --arg sub_ua "$_ua" --arg sub_notice "$_notice" --arg me_state "$_me" \
         '{enabled:$enabled, service:$service, core_version:$core_version,
-          socks_port:$socks_port, active:$active, links:$links,
+          socks_port:$socks_port, dante_port:$dante_port, active:$active, links:$links,
           links_count:($links | length), subscription:$subscription,
           watchdog:$watchdog, hwid:$hwid, hwid_enabled:$hwid_enabled,
           sub_ua:$sub_ua, sub_notice:$sub_notice, me_state:$me_state}'
@@ -1118,6 +1151,7 @@ vless_status() {
          "  Активная ссылка не выбрана"
        end),
       "  SOCKS5: 127.0.0.1:\(.socks_port) · ссылок: \(.links_count) · подписка: \(if .subscription then "да" else "нет" end)",
+      (if .dante_port > 0 then "  Мост VLESS → Dante: 127.0.0.1:\(.dante_port) на удалённом сервере" else empty end),
       "  Middle proxy: \(if .me_state == "direct" then "mtdd: весь DC-трафик через Direct" elif .me_state == "disabled" then "выключен" elif .me_state == "enabled" then "включён" else .me_state end)",
       (if .hwid != "" then
          "  HWID: \(.hwid)\(if .hwid_enabled then "" else " (не отправляется)" end) · клиент подписки: \(if .sub_ua != "" then .sub_ua else "MTProxyL" end)"
@@ -1200,6 +1234,8 @@ vless_sub_set_ua() {
 handle_vless_command() {
     local _sub="${1:-status}" _arg
     case "$_sub" in
+        dante) [ "$#" = 2 ] || { log_error "vless dante <порт|off>"; return 1; }
+            vless_dante_set "$2" ;;
         on|enable)   shift; vless_on "$@" ;;
         off|disable) shift; vless_off "$@" ;;
         status|"")
@@ -1257,6 +1293,7 @@ handle_vless_command() {
         watch)    vless_watch ;;
         help|*)
             echo -e "  ${BOLD}VLESS (Xray-core):${NC}"
+            echo -e "    ${GREEN}vless dante${NC} <порт|off>  Мост к Dante на удалённом сервере VLESS"
             echo -e "    ${GREEN}vless on${NC} [--yes] [--allow-disable-me]  Включить: весь трафик движка через VLESS"
             echo -e "    ${GREEN}vless off${NC}              Выключить, вернуть прежние маршруты"
             echo -e "    ${GREEN}vless status${NC} [--json]  Состояние, активная ссылка, ядро"

@@ -15,8 +15,7 @@ const typeLabel = (l: VlessLink) =>
 
 /**
  * VLESS: локальный Xray поднимает SOCKS5, и весь трафик движка идёт через
- * выбранную ссылку (или подписку). Middle proxy с VLESS не работает: socks5
- * не сохраняет адрес и порт, поэтому ME выключается с согласия администратора.
+ * выбранную ссылку (или подписку). Мост к Dante сохраняет настройки ME.
  */
 export function VlessPage() {
   const { data, error, loading, refresh } = usePolling(() => vlessApi.status(), 10000);
@@ -34,6 +33,8 @@ export function VlessPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmSubOff, setConfirmSubOff] = useState(false);
   const [test, setTest] = useState<VlessTest | null>(null);
+  const [dantePort, setDantePort] = useState('1080');
+  const bridge = !!data?.dante_port;
   const [allowME, setAllowME] = useState(false);
   const [ua, setUA] = useState('');
 
@@ -133,7 +134,12 @@ export function VlessPage() {
   // локации старый IP вводит в заблуждение, пока не нажата «Проверить».
   useEffect(() => {
     setTest(null);
-  }, [active?.id, data?.enabled]);
+  }, [active?.id, data?.enabled, data?.dante_port]);
+
+  useEffect(() => {
+    if (data?.dante_port) setDantePort(String(data.dante_port));
+    setAllowME(false);
+  }, [data?.dante_port]);
 
   const meLabel = data?.me_state === 'direct'
     ? 'mtdd: весь DC-трафик через Direct (рекламный тег не действует)'
@@ -148,9 +154,8 @@ export function VlessPage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Telegram через VLESS</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Локальный Xray принимает SOCKS5 от движка и отправляет трафик на ваш сервер
-          VLESS (Reality, TLS, VLESS Encryption, XHTTP). Хост и другие службы не затрагиваются,
-          Middle proxy с таким выходом не работает: MTProxyL выключит его с вашего согласия.
+          Xray отправляет трафик движка через ваш сервер VLESS. Хост и другие службы не затрагиваются.
+          Обычный режим использует локальный SOCKS5. Мост к Dante сохраняет настройки Middle proxy.
         </p>
       </div>
 
@@ -196,7 +201,33 @@ export function VlessPage() {
                   Middle proxy: <b className={data.me_state === 'enabled' ? 'text-success' : 'text-warning'}>{meLabel}</b>
                 </div>
               </div>
-              {!data.enabled && (
+              {data.dante_port !== undefined && (
+                <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+                  <div className="font-medium">Мост к Dante через VLESS · {bridge ? `127.0.0.1:${data.dante_port}` : 'выключен'}</div>
+                  <p className="text-text-secondary">
+                    На удалённом сервере VLESS нужен Dante на 127.0.0.1 без пароля.
+                    Доступность ME зависит от адреса и порта выхода. {data.enabled && 'Для смены режима выключите VLESS.'}
+                  </p>
+                  {!data.enabled && (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="space-y-1">
+                        <Label htmlFor="dante-port">Порт Dante</Label>
+                        <Input id="dante-port" type="number" min={1} max={65535} value={dantePort}
+                          onChange={(e) => setDantePort(e.target.value)} className="w-28" />
+                      </div>
+                      <Button variant="outline" disabled={busy || !/^[1-9][0-9]{0,4}$/.test(dantePort) ||
+                        Number(dantePort) > 65535 || Number(dantePort) === data.dante_port}
+                        onClick={() => void run(() => vlessApi.dante(Number(dantePort)))}>
+                        {bridge ? 'Изменить порт' : 'Выбрать мост'}
+                      </Button>
+                      {bridge && <Button variant="outline" disabled={busy} onClick={() => void run(() => vlessApi.dante(0))}>
+                        Вернуть локальный SOCKS5
+                      </Button>}
+                    </div>
+                  )}
+                </div>
+              )}
+              {!data.enabled && !bridge && (
                 <label className="flex items-center gap-2 text-sm text-text-secondary cursor-pointer">
                   <input
                     type="checkbox"
@@ -204,7 +235,7 @@ export function VlessPage() {
                     onChange={(e) => setAllowME(e.target.checked)}
                     className="accent-[var(--color-accent,#3b82f6)]"
                   />
-                  Выключить middle proxy (иначе VLESS не поднимется; рекламный тег перестанет действовать)
+                  Разрешить переход с ME на Direct для локального SOCKS5 (рекламный тег перестанет действовать)
                 </label>
               )}
               <div className="flex flex-wrap gap-2">
