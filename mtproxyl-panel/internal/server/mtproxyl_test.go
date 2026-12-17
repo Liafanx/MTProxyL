@@ -321,6 +321,27 @@ func TestGeoblockRejectsBadCountry(t *testing.T) {
 	}
 }
 
+func TestUpstreamOnlyPassesFieldsForSelectedType(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s|' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	for _, tc := range []struct{ body, want string }{
+		{`{"type":"direct","name":"wan","address":"example.org:1080","user":"old","password":"old!","weight":10,"iface":"eth1","scopes":"me,fetch"}`, "wan|direct||||10|eth1|me,fetch|"},
+		{`{"type":"direct","name":"wan","user":"old","password":"valid"}`, "wan|direct||||0|||"},
+		{`{"type":"socks4","name":"s4","address":"example.org:1080","user":"id","password":"old!"}`, "s4|socks4|example.org:1080|id||0|||"},
+		{`{"type":"shadowsocks","name":"ss","address":"ss://method:key@example.org:8388","user":"old","password":"old!"}`, "ss|shadowsocks|ss://method:key@example.org:8388|||0|||"},
+		{`{"type":"socks5","name":"s5","address":"example.org:1080","user":"login","password":"valid"}`, "s5|socks5|example.org:1080|login|valid|0|||"},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/mtproxyl/upstreams", tc.body))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "upstream|add|"+tc.want) {
+			t.Errorf("want %s, got %d: %s", tc.want, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestUpstreamRejectsBadSpec(t *testing.T) {
 	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, InstallDir: t.TempDir()})
 	for _, body := range []string{
@@ -328,6 +349,8 @@ func TestUpstreamRejectsBadSpec(t *testing.T) {
 		`{"name":"x","type":"http"}`,
 		`{"name":"x","type":"socks5","address":"1.2.3.4:1080; id"}`,
 		`{"name":"x","type":"socks5"}`,
+		`{"name":"x","type":"socks5","address":"example.org:1080","password":"bad!"}`,
+		`{"name":"x","type":"direct","iface":"bad!"}`,
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, authedRequest(t, http.MethodPost, "/api/mtproxyl/upstreams", body))

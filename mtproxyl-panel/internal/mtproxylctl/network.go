@@ -139,6 +139,19 @@ type UpstreamSpec struct {
 	Scopes string `json:"scopes"`
 }
 
+// WithoutUnusedFields discards stale form values before validation and CLI execution.
+func (s UpstreamSpec) WithoutUnusedFields() UpstreamSpec {
+	switch s.Type {
+	case "direct":
+		s.Address, s.User, s.Password = "", "", ""
+	case "socks4":
+		s.Password = ""
+	case "shadowsocks":
+		s.User, s.Password = "", ""
+	}
+	return s
+}
+
 // NormalizeScopes turns "me, fetch" into "me,fetch". The engine trims spaces
 // when matching, but the stored value should not depend on how it was typed.
 func NormalizeScopes(raw string) string {
@@ -258,6 +271,7 @@ func (c *Client) UpstreamOverlayList(ctx context.Context) ([]UpstreamOverlay, er
 
 // UpstreamAdd creates a route.
 func (c *Client) UpstreamAdd(ctx context.Context, s UpstreamSpec) (string, error) {
+	s = s.WithoutUnusedFields()
 	s.Scopes = NormalizeScopes(s.Scopes)
 	if err := s.Validate(); err != nil {
 		return "", err

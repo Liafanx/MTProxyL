@@ -2122,6 +2122,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
 			return
 		}
+		spec = spec.WithoutUnusedFields()
 		if err := spec.Validate(); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_upstream", err.Error())
 			return

@@ -107,6 +107,7 @@ func TestUpstreamAddArguments(t *testing.T) {
 	c := newStubClient(t)
 	out, err := c.UpstreamAdd(t.Context(), UpstreamSpec{
 		Name: "sc", Type: "direct", Weight: 10, Scopes: "me, fetch",
+		Address: "example.org:1080", User: "old", Password: "old!",
 	})
 	if err != nil {
 		t.Fatalf("UpstreamAdd with spaced scopes failed: %v", err)

@@ -148,7 +148,7 @@ async function mock(page) {
       data = { output: 'Конфиг сохранён' };
     }
     else if (url.pathname.endsWith('/mtproxyl/status')) {
-      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : (mtdd || listenIp) ? { enabled: true, mode: 'manager', engine_kind: mtdd ? 'mtdd' : 'telemt' } : { enabled: false };
+      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : (mtdd || listenIp || process.argv.includes('--routes')) ? { enabled: true, mode: 'manager', engine_kind: mtdd ? 'mtdd' : 'telemt' } : { enabled: false };
       if (state.vlessOperation?.phase === 'running') {
         if (!state.vlessStatusInterrupted) {
           state.vlessStatusInterrupted = true;
@@ -257,6 +257,10 @@ async function mock(page) {
       download: { user_kbps: 20000, total_kbps: 500000, burst_kib: 512, dcs: [-2, -4] },
       upload: { user_kbps: 10000, total_kbps: 250000, burst_kib: 256, dcs: [] },
     };
+    else if (url.pathname.endsWith('/mtproxyl/upstreams')) {
+      if (route.request().method() === 'POST') state.newRoute = route.request().postDataJSON();
+      else data = [];
+    }
     else if (url.pathname.endsWith('/mtproxyl/upstreams/overlay')) data = [];
     else if (url.pathname.endsWith('/branding')) {
       if (state.brandingWait) await state.brandingWait;
@@ -388,6 +392,28 @@ async function navigate(page, label) {
     link = target();
   }
   await link.click();
+}
+
+async function checkDirectRoute(page, state, width) {
+  await page.goto(`${base}/routes`);
+  await page.getByRole('button', { name: 'Добавить маршрут' }).click();
+  await page.fill('#r-name', 'wan');
+  await page.fill('#r-addr', 'example.org:1080');
+  await page.fill('#r-user', 'old');
+  await page.fill('#r-pass', 'old!');
+  await page.fill('#r-iface', 'eth1');
+  await page.fill('#r-scopes', 'me,fetch');
+  await page.selectOption('#r-type', 'direct');
+  assert.equal(await page.locator('#r-addr, #r-user, #r-pass').count(), 0);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await page.screenshot({path: path.join(output, `direct-${width}.png`)});
+  await page.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await page.locator('#r-name').waitFor({ state: 'hidden' });
+  assert.deepEqual(state.newRoute, {
+    name: 'wan', type: 'direct', address: '', user: '', password: '',
+    weight: 10, iface: 'eth1', scopes: 'me,fetch',
+  });
+  console.log(`direct route ${width}: ok`);
 }
 
 async function checkNavigation(page, state, width) {
@@ -1284,6 +1310,7 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--web')) await checkWeb(page, state, width);
         else if (process.argv.includes('--availability')) await checkAvailability(page, width, state);
         else if (process.argv.includes('--enhancements')) await checkEnhancements(page, state, width);
+        else if (process.argv.includes('--routes')) await checkDirectRoute(page, state, width);
         else if (process.argv.includes('--navigation')) await checkNavigation(page, state, width);
         else {
           await checkLayout(page, width);

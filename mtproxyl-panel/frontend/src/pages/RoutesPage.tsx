@@ -103,12 +103,29 @@ export function RoutesPage() {
     void load();
   }, [load]);
 
+  const closeAdd = () => {
+    setAddOpen(false);
+    setSpec(EMPTY_SPEC);
+  };
+
+  const changeType = (type: string) => {
+    setSpec((prev) => {
+      const bothSocks = prev.type.startsWith('socks') && type.startsWith('socks');
+      return {
+        ...prev,
+        type,
+        address: bothSocks ? prev.address : '',
+        user: bothSocks ? prev.user : '',
+        password: '',
+      };
+    });
+  };
+
   const submit = async () => {
     setSaving(true);
     try {
       await mtproxylNetApi.upstreamAdd(spec);
-      setAddOpen(false);
-      setSpec(EMPTY_SPEC);
+      closeAdd();
       setError(null);
       await load();
     } catch (e) {
@@ -287,7 +304,7 @@ export function RoutesPage() {
         </>
       )}
 
-      <Dialog open={addOpen} onClose={() => setAddOpen(false)}>
+      <Dialog open={addOpen} onClose={closeAdd}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Новый маршрут</DialogTitle>
@@ -308,7 +325,7 @@ export function RoutesPage() {
               <select
                 id="r-type"
                 value={spec.type}
-                onChange={(e) => setSpec({ ...spec, type: e.target.value })}
+                onChange={(e) => changeType(e.target.value)}
                 className="w-full rounded border border-border bg-surface px-2 py-2 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50"
               >
                 {TYPE_ORDER.map((t) => (
@@ -352,6 +369,7 @@ export function RoutesPage() {
                   <Input
                     id="r-pass"
                     type="password"
+                    autoComplete="new-password"
                     value={spec.password}
                     onChange={(e) => setSpec({ ...spec, password: e.target.value })}
                   />
@@ -419,7 +437,7 @@ export function RoutesPage() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddOpen(false)} disabled={saving}>
+            <Button variant="outline" onClick={closeAdd} disabled={saving}>
               Отмена
             </Button>
             <Button onClick={submit} disabled={saving || !spec.name}>
