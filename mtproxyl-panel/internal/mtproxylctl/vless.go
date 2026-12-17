@@ -42,6 +42,31 @@ func (c *Client) GetVlessStatus(ctx context.Context) (json.RawMessage, error) {
 	return json.RawMessage(line), nil
 }
 
+// VlessConfig uses stdin for edits. The CLI returns only the editable JSON projection.
+func (c *Client) VlessConfig(ctx context.Context, action string, body []byte) (json.RawMessage, error) {
+	switch action {
+	case "show":
+		if len(body) != 0 {
+			return nil, fmt.Errorf("лишние данные конфигурации")
+		}
+	case "check", "write":
+		if len(body) > 1<<20 || !json.Valid(body) {
+			return nil, fmt.Errorf("некорректный JSON или размер больше 1 МиБ")
+		}
+	default:
+		return nil, fmt.Errorf("неизвестное действие конфигурации Xray")
+	}
+	out, err := c.runWithStdin(ctx, string(body), "vless", "config", action)
+	if err != nil {
+		return nil, err
+	}
+	line := firstJSONLine(out)
+	if !json.Valid([]byte(line)) {
+		return nil, fmt.Errorf("не удалось получить параметры Xray, обновите MTProxyL")
+	}
+	return json.RawMessage(line), nil
+}
+
 // VlessDante selects a remote loopback SOCKS port or the local Xray SOCKS server.
 func (c *Client) VlessDante(ctx context.Context, port int) (string, error) {
 	if port < 0 || port > 65535 {

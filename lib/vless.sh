@@ -516,6 +516,62 @@ vless_config_write() (
         _vless_config_check "$_tmp" && _vless_config_install "$_tmp"
 )
 
+# В браузер передаются только ручные параметры. Вход, ключи и транспорт остаются на сервере.
+_vless_panel_view() {
+    local _revision
+    _revision=$({ printf '%s\n' "$VLESS_ACTIVE" "${VLESS_ENABLED:-false}"; jq -cS . "$1"; } | sha256sum) || return 1
+    jq -ce --arg revision "${_revision%% *}" --argjson enabled "${VLESS_ENABLED:-false}" '
+      def pick($keys): with_entries(select(.key as $k | $keys | index($k)));
+      . as $full | .outbounds[0] as $out |
+      {revision:$revision, enabled:$enabled, config:(
+        ($full | pick(["dns","routing","policy"])) +
+        {outbounds:[(($out | pick(["tag","sendThrough","mux","proxySettings"])) +
+          (if $out.streamSettings | has("sockopt") then {streamSettings:{sockopt:$out.streamSettings.sockopt}} else {} end))]}
+      )}' "$1"
+}
+
+_vless_panel_prepare() {
+    local _dir="$1"
+    _vless_panel_view "$_dir/base.json" > "$_dir/view.json" || return 1
+    head -c 1048577 > "$_dir/request.json" || return 1
+    [ "$(wc -c < "$_dir/request.json")" -le 1048576 ] || { log_error "Конфиг больше 1 МиБ"; return 1; }
+    jq -es 'length == 1 and (.[0].config | type == "object") and (.[0].revision | type == "string")' \
+        "$_dir/request.json" >/dev/null 2>&1 || { log_error "Нужны JSON-объект config и revision"; return 1; }
+    jq -es '.[0].revision == .[1].revision' "$_dir/view.json" "$_dir/request.json" >/dev/null || {
+        log_error "Конфиг или активная ссылка изменились. Загрузите актуальную версию"
+        return 3
+    }
+    jq -es '
+      .[1].config as $edit | $edit.outbounds[0] as $out | .[0] |
+      del(.dns,.routing,.policy) +
+      ($edit | {dns,routing,policy} | with_entries(select(.value != null))) |
+      .outbounds[0] |= (
+        del(.sendThrough,.mux,.proxySettings,.streamSettings.sockopt) +
+        ($out | {sendThrough,mux,proxySettings} | with_entries(select(.value != null))) |
+        if $out.streamSettings.sockopt != null then .streamSettings.sockopt=$out.streamSettings.sockopt else . end
+      )' "$_dir/base.json" "$_dir/request.json" > "$_dir/config.json" 2>/dev/null || {
+        log_error "Проверьте структуру JSON и выход vless-out"
+        return 1
+    }
+    _vless_panel_view "$_dir/config.json" > "$_dir/preview.json" &&
+        jq -es '.[0].config == .[1].config' "$_dir/request.json" "$_dir/preview.json" >/dev/null || {
+        log_error "Недопустимые поля. Можно менять dns, routing, policy и параметры vless-out: sendThrough, mux, proxySettings, streamSettings.sockopt"
+        return 1
+    }
+}
+
+_vless_panel_check() {
+    _vless_ensure_user && command -v setpriv >/dev/null || {
+        log_error "Для проверки Xray нужны служебный пользователь и setpriv"
+        return 1
+    }
+    timeout 15 setpriv --reuid "$VLESS_USER" --regid "$VLESS_USER" --clear-groups --no-new-privs \
+        "$(_vless_bin)" run -test -format json -c stdin: < "$1" >/dev/null 2>&1 || {
+        log_error "Xray не принял конфигурацию. Изменения не сохранены"
+        return 1
+    }
+}
+
 vless_config_change() (
     check_root || return 1
     local _action="$1" _conf _dir _uri _port _editor _old=false
@@ -530,7 +586,14 @@ vless_config_change() (
         cp "$_conf" "$_dir/previous.json" || return 1
         _old=true
     fi
-    if [ "$_action" = edit ]; then
+    if [ "$_action" = show ] || [ "$_action" = check ] || [ "$_action" = write ]; then
+        _vless_config_build "$_uri" "$_port" "$_dir/base.json" "$_dir/previous.json" || return 1
+        if [ "$_action" = show ]; then
+            _vless_panel_view "$_dir/base.json"
+            return
+        fi
+        _vless_panel_prepare "$_dir" || return $?
+    elif [ "$_action" = edit ]; then
         _editor="${VISUAL:-${EDITOR:-nano}}"
         command -v "$_editor" >/dev/null || _editor="vi"
         _vless_config_build "$_uri" "$_port" "$_dir/config.json" || return 1
@@ -542,6 +605,8 @@ vless_config_change() (
             return 0
         fi
         [ -f "$_dir/config.json" ] || { log_error "Редактор не сохранил файл"; return 1; }
+    fi
+    if [ "$_action" != reset ]; then
         _vless_config_build "$_uri" "$_port" "$_dir/next.json" "$_dir/config.json" || return 1
         jq -es 'length == 2 and .[0] == .[1]' "$_dir/config.json" "$_dir/next.json" >/dev/null || {
             log_error "Параметры ссылки и локального SOCKS задаёт MTProxyL. Изменения не применены"
@@ -550,11 +615,23 @@ vless_config_change() (
     else
         _vless_config_build "$_uri" "$_port" "$_dir/next.json" "$_dir/reset.json" || return 1
     fi
-    _vless_config_check "$_dir/next.json" || return 1
+    if [ "$_action" = check ] || [ "$_action" = write ]; then
+        _vless_panel_check "$_dir/next.json" || return 1
+        if [ "$_action" = check ]; then
+            echo '{"checked":true}'
+            return 0
+        fi
+    else
+        _vless_config_check "$_dir/next.json" || return 1
+    fi
     if { [ "$_old" = true ] && ! cmp -s "$_conf" "$_dir/previous.json"; } ||
        { [ "$_old" = false ] && [ -f "$_conf" ]; }; then
         log_error "Конфиг изменился во время редактирования. Повторите операцию"
-        return 1
+        return 3
+    fi
+    if [ "$_action" = write ] && jq -es '.[0] == .[1]' "$_dir/base.json" "$_dir/next.json" >/dev/null; then
+        cat "$_dir/view.json"
+        return
     fi
     _vless_config_install "$_dir/next.json" || return 1
     if [ "${VLESS_ENABLED:-false}" = true ]; then
@@ -568,6 +645,10 @@ vless_config_change() (
             log_error "Xray не запустился с новым конфигом. Изменения отменены"
             return 1
         fi
+    fi
+    if [ "$_action" = write ]; then
+        cat "$_dir/preview.json"
+    elif [ "${VLESS_ENABLED:-false}" = true ]; then
         log_success "Конфиг сохранён, Xray перезапущен"
     else
         log_success "Конфиг сохранён. Изменения применятся при включении VLESS"
@@ -1288,8 +1369,8 @@ handle_vless_command() {
             _vless_engine_apply ;;
         config)
             case "${2:-}" in
-                edit|reset) vless_config_change "$2" ;;
-                *) log_error "Использование: mtproxyl vless config edit|reset"; return 1 ;;
+                edit|reset|show|check|write) vless_config_change "$2" ;;
+                *) log_error "Использование: mtproxyl vless config edit|reset|show|check|write"; return 1 ;;
             esac ;;
         watch)    vless_watch ;;
         help|*)
@@ -1308,6 +1389,7 @@ handle_vless_command() {
             echo -e "    ${GREEN}vless update${NC}            Обновить Xray-core"
             echo -e "    ${GREEN}vless rollback${NC}          Предыдущая сборка Xray"
             echo -e "    ${GREEN}vless config edit|reset${NC}  Изменить конфиг Xray или сбросить правки"
+            echo -e "    ${GREEN}vless config show|check|write${NC}  JSON панели (check и write читают stdin)"
             echo -e "    ${GREEN}vless recover${NC}           Перезапустить и переприменить"
             ;;
     esac

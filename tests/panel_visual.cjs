@@ -217,6 +217,21 @@ async function mock(page) {
                  source: '127.0.0.1', fields: ['enabled'] }],
       next_after: 2, oldest_id: 1, capacity: 256,
     };
+    else if (url.pathname.endsWith('/mtproxyl/vless/config/check')) {
+      state.checked = route.request().postDataJSON();
+      data = { checked: true };
+    }
+    else if (url.pathname.endsWith('/mtproxyl/vless/config')) {
+      state.editor ??= { revision:'one', enabled:false, config:{outbounds:[{tag:'vless-out'}],routing:{rules:[]}} };
+      if (route.request().method() === 'PUT') {
+        if (state.stale) {
+          return route.fulfill({ status:409, contentType:'application/json',
+            body:JSON.stringify({ok:false, error:{code:'config_changed',message:'Конфиг или активная ссылка изменились'}}) });
+        }
+        state.editor = { ...route.request().postDataJSON(), revision:'two', enabled:false };
+      }
+      data = state.editor;
+    }
     else if (url.pathname.endsWith('/mtproxyl/vless/dante')) {
       state.dantePort = route.request().postDataJSON().port;
       data = { output: 'OK' };
@@ -886,8 +901,38 @@ async function checkDante(page, state, width) {
   state.vlessEnabled = false;
   state.failVlessOnce = true;
   await page.goto(`${base}/vless`);
-  await page.getByText(/Редактировать конфиг Xray ·/).click();
-  await page.getByText('mtproxyl vless config edit', {exact:true}).waitFor();
+  const editor = page.getByRole('button', { name:/Редактировать конфиг Xray/ });
+  await editor.click();
+  const field = page.getByLabel('Исходящий IP · sendThrough');
+  const json = page.getByLabel('Ручные параметры JSON');
+  await field.fill('192.0.2.15');
+  const text = await json.inputValue();
+  assert.equal(JSON.parse(text).outbounds[0].sendThrough,'192.0.2.15');
+  await json.fill('{');
+  const save = page.getByRole('button', {name:'Сохранить конфиг'});
+  assert(await save.isDisabled());
+  await json.fill(text);
+  await page.getByRole('button', {name:'Проверить в Xray'}).click();
+  await page.getByText(/Xray принял конфигурацию/).waitFor();
+  assert.equal(state.checked.revision,'one');
+  assert.equal(state.editor.config.outbounds[0].sendThrough,undefined);
+  await save.click();
+  await page.getByText(/Сохранено. Настройки применятся/).waitFor();
+  assert.equal(state.editor.config.outbounds[0].sendThrough,'192.0.2.15');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await page.screenshot({path:path.join(output, `xray-editor-${width}.png`),fullPage:true});
+  state.stale = true;
+  await field.fill('198.51.100.18');
+  await save.click();
+  await page.getByText(/Конфиг или активная ссылка изменились/).waitFor();
+  assert.equal(await field.inputValue(),'198.51.100.18');
+  await editor.click();
+  await editor.click();
+  assert.equal(await field.inputValue(),'198.51.100.18');
+  await page.getByRole('button', {name:'Загрузить заново'}).click();
+  await page.getByRole('button', {name:'Загрузить',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('#vless-bind')?.value === '192.0.2.15');
+  await editor.click();
   await page.getByLabel('Порт Dante').fill('65536');
   const bridge = page.getByRole('button', { name: 'Выбрать мост' });
   assert(await bridge.isDisabled());

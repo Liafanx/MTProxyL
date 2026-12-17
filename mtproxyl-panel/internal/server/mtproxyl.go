@@ -954,6 +954,48 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		_, _ = w.Write(response)
 		_ = http.NewResponseController(w).Flush()
 	}
+	for pattern, action := range map[string]string{
+		"GET /api/mtproxyl/vless/config":        "show",
+		"POST /api/mtproxyl/vless/config/check": "check",
+		"PUT /api/mtproxyl/vless/config":        "write",
+	} {
+		mux.Handle(pattern, protected(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if !guard(w) || busy(w) {
+				return
+			}
+			var body []byte
+			if action != "show" {
+				var err error
+				body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+				if err != nil {
+					writeError(w, http.StatusRequestEntityTooLarge, "invalid_request", "Размер запроса ограничен 1 МиБ")
+					return
+				}
+				if !json.Valid(body) {
+					writeError(w, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+					return
+				}
+			}
+			doc, err := client.VlessConfig(r.Context(), action, body)
+			if err != nil {
+				var cmdErr *mtproxylctl.CommandError
+				if errors.As(err, &cmdErr) && cmdErr.Output != "" {
+					if exit, ok := cmdErr.Err.(interface{ ExitCode() int }); ok && exit.ExitCode() == 3 {
+						writeError(w, http.StatusConflict, "config_changed", cmdErr.Output)
+						return
+					}
+					if !strings.Contains(cmdErr.Output, "sudo:") {
+						writeError(w, http.StatusUnprocessableEntity, "vless_config_failed", cmdErr.Output)
+						return
+					}
+				}
+				writeCLIError(w, "vless_config_failed", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: doc})
+		}))
+	}
 	mux.Handle("POST /api/mtproxyl/vless/dante", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) || busy(w) {
 			return

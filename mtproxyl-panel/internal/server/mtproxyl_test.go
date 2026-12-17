@@ -424,6 +424,49 @@ func TestMtddSuspectsAndDevicesRejectBadInput(t *testing.T) {
 	}
 }
 
+func TestVlessConfig(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
+	code := `#!/bin/sh
+[ "$1 $2" = "vless config" ] && [ "$#" = 3 ] || exit 1
+case "$3" in
+show) echo '{"revision":"one","config":{"outbounds":[]}}' ;;
+check) grep -q sendThrough || exit 1; echo '{"checked":true}' ;;
+write) read -r data || true
+       if [ "$data" = '{}' ]; then echo stale >&2; exit 3; fi
+       echo "$data" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(code), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	const path = "/api/mtproxyl/vless/config"
+	const payload = `{"revision":"one","config":{"outbounds":[{"tag":"vless-out","sendThrough":"192.0.2.1"}]}}`
+	for _, tc := range []struct {
+		method, suffix, body, want string
+		status                     int
+	}{
+		{"GET", "", "", "revision", 200},
+		{"POST", "/check", payload, "checked", 200},
+		{"PUT", "", payload, "192.0.2.1", 200},
+		{"PUT", "", "{}", "config_changed", 409},
+		{"PUT", "", "{", "invalid_request", 400},
+		{"PUT", "", strings.Repeat("x", 1<<20+1), "invalid_request", 413},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, tc.method, path+tc.suffix, tc.body))
+		if rec.Code != tc.status || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s%s: %d %s", tc.method, tc.suffix, rec.Code, rec.Body.String())
+		}
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, path+tc.suffix, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("missing auth: %d", rec.Code)
+		}
+	}
+}
+
 func TestVlessDantePort(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\"\n"), 0o755); err != nil {

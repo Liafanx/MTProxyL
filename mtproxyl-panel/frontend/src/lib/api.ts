@@ -562,6 +562,12 @@ export interface VlessStatus {
   me_state: 'enabled' | 'disabled' | 'direct' | string;
 }
 
+export interface VlessConfig {
+  revision: string;
+  enabled: boolean;
+  config: Record<string, unknown>;
+}
+
 export interface VlessTest {
   exit_ip: string;
   telegram: string;
@@ -573,6 +579,15 @@ export interface VlessTest {
 
 /** VLESS (Xray-core): ссылки, подписка, проверка и обновление ядра. */
 export const vlessApi = {
+  config: () => request<VlessConfig>(MTPROXYL_BASE, '/vless/config'),
+  checkConfig: (revision: string, config: VlessConfig['config']) =>
+    request<{checked: boolean}>(MTPROXYL_BASE, '/vless/config/check', {
+      method: 'POST', body: JSON.stringify({ revision, config }),
+    }),
+  writeConfig: (revision: string, config: VlessConfig['config']) =>
+    request<VlessConfig>(MTPROXYL_BASE, '/vless/config', {
+      method: 'PUT', body: JSON.stringify({ revision, config }),
+    }),
   dante: (port: number) => request<{ output: string }>(MTPROXYL_BASE, '/vless/dante', {
     method: 'POST',
     body: JSON.stringify({ port }),

@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { CopyButton } from '@/components/CopyButton';
+import { VlessConfigEditor } from './VlessConfigEditor';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { usePolling } from '@/hooks/usePolling';
@@ -160,17 +160,7 @@ export function VlessPage() {
         </p>
       </div>
 
-      <details className="rounded-lg border border-border p-3 text-sm">
-        <summary className="cursor-pointer font-medium">Редактировать конфиг Xray · sendThrough и другие настройки</summary>
-        <div className="mt-3 space-y-2 text-text-secondary">
-          <p>Выберите активную ссылку и установите Xray-core. На сервере откройте меню VLESS → [9] Редактировать конфиг Xray или выполните от root</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="select-all text-text-primary">mtproxyl vless config edit</code>
-            <CopyButton text="mtproxyl vless config edit" label="Копировать" />
-          </div>
-          <p>Для исходящего IP добавьте <code>sendThrough</code> в выход <code>vless-out</code>. При сохранении MTProxyL проверит конфиг. Ключи и полный конфиг остаются на сервере.</p>
-        </div>
-      </details>
+      <VlessConfigEditor busy={busy} onSaved={refresh} />
 
       {operation && <OperationProgress operation={operation} onDismiss={dismiss} />}
       {(actionError || (error && !running)) && (

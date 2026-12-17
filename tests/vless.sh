@@ -185,6 +185,40 @@ EDIT
     cp "$t/saved" "$cfg"
 ) || exit 1
 
+# Редактор панели: срез без ключей, проверка, конфликт, сохранение и откат.
+(
+    _vless_panel_check() { _vless_config_check "$1"; }
+    handle_vless_command config show > "$t/view" || fail "чтение в панели"
+    jq -e '.config.outbounds[0].sendThrough=="198.51.100.27" and
+      .config.outbounds[0].streamSettings.sockopt.tcpKeepAliveIdle==60 and
+      .config.inbounds==null and .config.outbounds[0].settings==null and
+      (tostring|test("11111111-|AAAAAA|realitySettings|vnext")|not)' "$t/view" >/dev/null || fail "срез панели"
+    cp "$cfg" "$t/before-panel"
+    for filter in '.config.inbounds=[]' '.config.outbounds[0].settings={}' '.config.log={access:"x"}' \
+                  '.config.outbounds[0].streamSettings.security="none"' '.config.routing=false | .revision=""'; do
+        jq "$filter" "$t/view" | handle_vless_command config write >/dev/null 2>&1 && fail "поле принято: $filter"
+    done
+    jq '.config.outbounds[0].sendThrough="192.0.2.42"' "$t/view" > "$t/draft"
+    handle_vless_command config check < "$t/draft" | jq -e '.checked' >/dev/null || fail "проверка панели"
+    XRAY_REJECT=1 handle_vless_command config write < "$t/draft" >/dev/null 2>&1 && fail "отказ Xray проигнорирован"
+    VLESS_ACTIVE=$ID2 handle_vless_command config write < "$t/draft" >/dev/null 2>&1 && fail "смена ссылки проигнорирована"
+    cmp -s "$cfg" "$t/before-panel" || fail "проверка или отказ меняет конфиг"
+    VLESS_ENABLED=true
+    handle_vless_command config show | jq '.config.outbounds[0].sendThrough="192.0.2.42"' > "$t/enabled"
+    sleep() { :; }
+    systemctl() { ! grep -q '192.0.2.42' "$cfg"; }
+    handle_vless_command config write < "$t/enabled" >/dev/null 2>&1 && fail "не замечен отказ запуска"
+    cmp -s "$cfg" "$t/before-panel" || fail "не восстановлен конфиг"
+    VLESS_ENABLED=false
+    handle_vless_command config write < "$t/draft" > "$t/response" || fail "сохранение панели"
+    handle_vless_command config write < "$t/draft" >/dev/null 2>&1 && fail "перезаписана новая версия"
+    jq -es '.[0].outbounds[0].settings == .[1].outbounds[0].settings and
+        .[1].outbounds[0].sendThrough=="192.0.2.42"' "$t/before-panel" "$cfg" >/dev/null || fail "потеря параметров"
+    handle_vless_command config show > "$t/reload"
+    jq -es '.[0]==.[1]' "$t/response" "$t/reload" >/dev/null || fail "неверная ревизия"
+    cp "$t/before-panel" "$cfg"
+) || exit 1
+
 # Смена ссылки при включённом VLESS перезапускает только Xray, не движок:
 # иначе панель на 443 движка пропадает вместе с ответом на запрос.
 VLESS_ENABLED=true

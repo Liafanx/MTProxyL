@@ -58,6 +58,9 @@ fi
 # Не трогаем stdin, если он нужен команде: `superexpert write` читает конфиг
 # из пайпа, и переоткрытие /dev/tty потеряло бы его.
 _stdin_is_payload="false"
+if [ "${1:-}" = vless ] && [ "${2:-}" = config ] && [[ "${3:-}" = check || "${3:-}" = write ]]; then
+    _stdin_is_payload="true"
+fi
 [ "${MTPROXYL_ASSUME_YES:-}" = "1" ] && _stdin_is_payload="true"
 [ "${1:-}" = "superexpert" ] && [ "${2:-}" = "write" ] && _stdin_is_payload="true"
 [ "${1:-}" = "selfmask" ] && [ "${2:-}" = "nginx-config" ] && [ "${3:-}" = "write" ] && _stdin_is_payload="true"
