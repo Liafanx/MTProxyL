@@ -1058,11 +1058,11 @@ _selfmask_fetch_mekodoom() (
             return 1
         }
     done <<EOF
-1c4319ba52256035e54190ca47e231531480f82197f72b9dfa28639a64207afe index.html $_base/index.html
+3ec1902e6fb67b3598fb0cd886e1fb01d3af27b6e02428f37387e19959c57a0c index.html $_base/index.html
 00602e6b19696596aabd6484e1894cbf978ce577809936363c4904e706903756 cover.webp $_base/cover.webp
-b9afa73d15ab2f631329ae8b34c6cd4860ae32edf45c4665e807eec1edd0d7ff play.js $_base/play.js
+4088cc426bd025f424975ea7185b71dea6e57dfc167beeb7bc6ee1e8be613920 play.js $_base/play.js
 db3a5dff69b2a3643aa77475da4a077c7cefd28c15ff15fa2ad74a89d5e9d817 face.js $_base/face.js
-c05dbbcafa1914a8cb7c05a10ac4f3f7ad8f7e6f2b0862905e499a37bc8095b8 style.css $_base/style.css
+8b62338abebf52845383d9fbe8fbe37b7be84363cfa9acd4eb3931f3a91afd40 style.css $_base/style.css
 2815783fb1729c1c74c0160ac616e1144964671444d2e1df136f77707e6e6004 engine.patch $_fw/engine-patches/0001-verse8-rewarded-revive.patch
 342324242e09f998bdac17db3801ade65d33d22bcadde67595494d51a6e7437e dwasm.tar.gz https://codeload.github.com/GMH-Code/Dwasm/tar.gz/$_dw
 7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d freedoom1.wad $_fw/public/freedoom1.wad
@@ -1675,7 +1675,7 @@ _selfmask_obtain_cert() {
         server_names_hash_bucket_size 128;
 
         server {
-            listen $(proxy_listen_endpoint 80);
+            $(web_nginx_public_listen 80)
             server_name ${SELFMASK_DOMAIN};
             root ${SELFMASK_SITE_DIR};
 
@@ -1954,7 +1954,7 @@ _selfmask_configure_nginx() {
     if front_needs_http80; then
         _http80=$(cat << EOF
     server {
-        listen $(proxy_listen_endpoint 80) default_server;
+        $(web_nginx_public_listen 80 default_server)
         server_name _;
 
         # HTTP-01 для любого домена, смотрящего на этот сервер: порт 80 занят
@@ -1970,7 +1970,7 @@ _selfmask_configure_nginx() {
     }
 
     server {
-        listen $(proxy_listen_endpoint 80);
+        $(web_nginx_public_listen 80)
         server_name ${_frontend_domain};
         root ${SELFMASK_SITE_DIR};
 

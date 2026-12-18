@@ -150,6 +150,8 @@
       el('status').textContent = 'Обновите браузер для поддержки WebAssembly и gzip';
       return;
     }
+    const level = document.querySelector('input[name=level]:checked').value === '2' ? '2' : '1';
+    el('levels').disabled = true;
     el('play').disabled = true;
     el('play').textContent = '0 %';
     el('status').textContent = 'Загрузка первой кампании…';
@@ -162,7 +164,7 @@
       // The three offsets follow the SHA-256 pinned WAD, WASM and Emscripten data files.
       window.Module = {
         canvas,
-        arguments:['-iwad','freedoom1.wad','-file','meko.wad','-warp','1','1','-skill','2','-width','960','-height','540'],
+        arguments:['-iwad','freedoom1.wad','-file','meko.wad','-warp','1',level,'-skill','2','-width','960','-height','540'],
         wasmBinary:data.subarray(28795076,30754358),
         getPreloadedPackage:() => data.buffer.slice(30754358),
         onRuntimeInitialized() {

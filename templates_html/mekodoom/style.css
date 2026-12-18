@@ -11,7 +11,14 @@ button:focus-visible {outline:3px solid white; outline-offset:4px}
 .series,#status {font:bold clamp(11px,1.05vw,17px) monospace; color:#ffe388; text-shadow:0 2px 3px #090212; letter-spacing:.14em}
 h1 {margin:2.5% 0 5%; filter:drop-shadow(0 5px 14px #0007)}
 svg {display:block; width:100%}
-#play {position:relative; font:900 clamp(18px,2.1vw,38px) system-ui,sans-serif; letter-spacing:.09em; color:#25101a; min-width:58%; padding:2% 5%; border:3px solid #15091c; outline:2px solid #ffbc45; background:linear-gradient(#fff48c,#ffb632 54%,#ff9021); box-shadow:inset 0 3px #ffffb0,0 6px #a9310d,0 10px 26px #050214cc; transform:skewX(-7deg); transition:filter .15s,translate .15s}
+#levels {display:inline-flex; border:1px solid #ffbc45; border-radius:5px; background:#0b0b23ed; padding:3px; margin:0 auto 4%; gap:4px; width:max(58%,214px); max-width:100%}
+#levels label {flex:1; position:relative; cursor:pointer}
+#levels input {position:absolute; opacity:0; inset:0; margin:0; width:100%; height:100%; cursor:inherit}
+#levels span {display:block; padding:7px 0; font:bold clamp(14px,1.1vw,18px) system-ui,sans-serif; border-radius:2px; color:#d5dcff}
+#levels input:checked + span {background:#ffc54e; color:#201126}
+#levels input:focus-visible + span {outline:2px solid white; outline-offset:1px}
+#levels:disabled {opacity:.65}
+#play {display:block; margin:auto; position:relative; font:900 clamp(18px,2.1vw,38px) system-ui,sans-serif; letter-spacing:.09em; color:#25101a; min-width:58%; padding:2% 5%; border:3px solid #15091c; outline:2px solid #ffbc45; background:linear-gradient(#fff48c,#ffb632 54%,#ff9021); box-shadow:inset 0 3px #ffffb0,0 6px #a9310d,0 10px 26px #050214cc; transform:skewX(-7deg); transition:filter .15s,translate .15s}
 #play:enabled:hover,#play:focus-visible {filter:brightness(1.2); translate:0 -3px}
 #play:disabled {cursor:wait; letter-spacing:0}
 #status {margin:18px auto 0; width:fit-content; letter-spacing:0; color:white; background:#09091ccb; padding:5px 10px; border-radius:4px}
@@ -41,7 +48,7 @@ form button {background:#ffbf4a; color:#100f26!important}
 #screen button:active {background:#bc6808}
 @media (max-aspect-ratio:6/5) {
   #poster {background:linear-gradient(0deg,#040313 1%,#080521a1 31%,transparent 60%),url(cover.webp) 100% 0/auto 84% no-repeat,#080516}
-  .launch {width:min(86vw,63dvh); top:auto; bottom:max(10%,calc(64px + env(safe-area-inset-bottom))); left:50%; transform:translateX(-50%)}
+  .launch {width:min(86vw,53dvh); top:auto; bottom:max(10%,calc(64px + env(safe-area-inset-bottom))); left:50%; transform:translateX(-50%)}
   .series {font-size:11px}
   #play {font-size:21px}
 }
@@ -55,7 +62,10 @@ form button {background:#ffbf4a; color:#100f26!important}
 }
 @media (max-height:480px) and (orientation:landscape) {
   footer button {font-size:12px; padding:5px}
-  .launch {width:74dvh; top:7%}
+  .launch {width:min(67dvh,42vw); top:4%}
+  h1 {margin:1% 0 2%}
+  #levels {margin-bottom:3%}
+  #levels span {padding:5px 0}
   #status {margin-top:12px}
   #play {padding:1% 4%}
 }

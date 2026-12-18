@@ -95,7 +95,22 @@ web_domain() {
     echo "web.${_base,,}"
 }
 
-web_decoy_dir()  { echo "${WEB_DECOY_DIR:-${SELFMASK_SITE_DIR:-/var/www/mtproxyl-selfmask}}"; }
+web_mekodoom_dir() {
+    if web_is_reanimator; then echo /var/lib/mtproxyl-web/mekodoom
+    else echo "$INSTALL_DIR/web-mekodoom"; fi
+}
+web_decoy_dir() {
+    if [ "${WEB_DECOY_MODE:-}" = mekodoom ]; then web_mekodoom_dir
+    else echo "${WEB_DECOY_DIR:-${SELFMASK_SITE_DIR:-/var/www/mtproxyl-selfmask}}"; fi
+}
+web_decoy_source() {
+    if [ "${WEB_DECOY_MODE:-}" = mekodoom ]; then echo mekodoom
+    else echo "${SELFMASK_SITE_SOURCE:-stub}"; fi
+}
+web_decoy_static() {
+    case "${WEB_DECOY_MODE:-}" in static_directory|mekodoom) return 0 ;; *) return 1 ;; esac
+}
+
 # Цель может работать не от root, а каталог MTProxyL закрыт: пустую заглушку
 # для неё держим в общедоступном месте.
 web_empty_decoy_dir() {
@@ -539,7 +554,16 @@ web_sections_toml() {
 # WEB, а всё остальное — движку. proxy_protocol нужен обеим веткам, иначе
 # бэкенды увидят вместо клиента loopback.
 web_nginx_ipv6_available() {
-    [ -s /proc/net/if_inet6 ]
+    # procfs сообщает размер 0 даже при наличии адресов.
+    [ -r /proc/net/if_inet6 ] && grep -q '[[:xdigit:]]' /proc/net/if_inet6
+}
+
+web_nginx_public_listen() {
+    local _port="$1" _suffix="${2:+ $2}"
+    printf 'listen %s%s;\n' "$(proxy_listen_endpoint "$_port")" "$_suffix"
+    if [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available; then
+        printf '        listen [::]:%s%s;\n' "$_port" "$_suffix"
+    fi
 }
 
 web_nginx_stream_block() {
@@ -548,7 +572,7 @@ web_nginx_stream_block() {
     web_frontend_is_direct && return 0
     # За HAProxy по SNI разводит он сам — nginx получает уже свою ветку.
     web_frontend_is_haproxy_nginx && return 0
-    local _domain _port _listen6="" _connect
+    local _domain _port _connect
     _domain=$(web_domain) || return 1
     _port="${PROXY_PORT:-443}"
     if web_is_mtdd && web_mtdd_native_tls; then _port=$(web_public_port); fi
@@ -561,7 +585,6 @@ web_nginx_stream_block() {
     local _web_tls_port="${WEB_TLS_PORT:-15444}" _tls_host=127.0.0.1
     if web_is_mtdd && web_mtdd_native_tls; then _tls_host=$(mtdd_web_tls_host); _connect="$_tls_host"; fi
     web_is_mtdd && web_mtdd_native_tls && _web_tls_port="$(mtdd_web_tls_port)"
-    [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available && _listen6="        listen [::]:${_port};"
     cat << NGX
 stream {
     map_hash_bucket_size 128;
@@ -574,8 +597,7 @@ $(web_hostnames | sed 's/$/ mtproxyl_web;/')
     upstream mtproxyl_faketls { server ${_connect}:${_mtproto_port}; }
 
     server {
-        listen $(proxy_listen_endpoint "$_port");
-${_listen6}
+        $(web_nginx_public_listen "$_port")
         ssl_preread on;
         proxy_pass \$mtproxyl_upstream;
         proxy_protocol ${_pp};
@@ -614,7 +636,7 @@ web_csp_policy() {
         "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com"
         "font-src 'self' data: https://fonts.gstatic.com"
     )
-    if [ "${SELFMASK_SITE_SOURCE:-}" = mekodoom ] && [ "${WEB_DECOY_MODE:-}" = static_directory ]; then
+    if web_decoy_static && [ "$(web_decoy_source)" = mekodoom ]; then
         _parts[2]="script-src 'self' 'wasm-unsafe-eval'"
     fi
     if [ $(( _d[0] % 2 )) -eq 0 ]; then _parts+=( "img-src 'self' data:" ); else _parts+=( "img-src 'self'" ); fi
@@ -672,11 +694,7 @@ web_nginx_http_server() {
     [ -n "$_cert_dir" ] || _cert_dir="$1"
     if web_frontend_is_direct; then
         # Клиент приходит прямо в nginx, адрес виден и без PROXY-заголовка.
-        _listen="listen $(proxy_listen_endpoint "${WEB_PUBLIC_PORT:-443}") ssl;"
-        if [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available; then
-            _listen="${_listen}
-        listen [::]:${WEB_PUBLIC_PORT:-443} ssl;"
-        fi
+        _listen=$(web_nginx_public_listen "${WEB_PUBLIC_PORT:-443}" ssl)
     else
         _listen="listen 127.0.0.1:${WEB_TLS_PORT:-15444} ssl proxy_protocol;"
         _realip="set_real_ip_from 127.0.0.1;
@@ -1155,6 +1173,7 @@ _web_static_probe_paths() {
     _dir=$(web_decoy_dir)
     printf '/\n'
     [ -d "$_dir" ] || return 0
+    if [ "$(web_decoy_source)" = mekodoom ]; then printf '/meko-v1/part00\n/meko-v1/part15\n'; fi
     _files=$(find "$_dir" -type f \( -iname '*.css' -o -iname '*.js' \) 2>/dev/null \
         | sort | sed -n '1,64p')
     while IFS= read -r _file; do
@@ -1166,7 +1185,7 @@ _web_static_probe_paths() {
 }
 
 _web_static_snapshot_ready() {
-    [ "${WEB_DECOY_MODE:-empty}" = "static_directory" ] || return 0
+    web_decoy_static || return 0
     web_is_reanimator && return 0
     local _domain _path _code _paths
     _domain=$(web_domain 2>/dev/null) || return 1
@@ -1231,7 +1250,7 @@ _web_wait_static_snapshot() {
 
 _web_ensure_static_snapshot() {
     web_is_mtdd && return 0
-    [ "${WEB_DECOY_MODE:-empty}" = "static_directory" ] || return 0
+    web_decoy_static || return 0
     web_is_reanimator && return 0
     local _rc
     _web_wait_static_snapshot; _rc=$?
@@ -1253,6 +1272,27 @@ _web_ensure_static_snapshot() {
 
 # ── Включение и выключение ────────────────────────────────────
 
+_web_prepare_mekodoom() {
+    local SELFMASK_SITE_DIR SELFMASK_SITE_SOURCE=mekodoom _stamp _key
+    SELFMASK_SITE_DIR=$(web_mekodoom_dir) || return 1
+    if [ -L "$SELFMASK_SITE_DIR" ] || { [ -e "$SELFMASK_SITE_DIR/index.html" ] &&
+        ! _selfmask_mekodoom_managed "$SELFMASK_SITE_DIR/meko-v1"; }; then
+        log_error "Каталог MEKODOOM для WEB занят"
+        return 1
+    fi
+    # При повторном применении WEB сохраняем проверенный пакет до смены сборки.
+    _stamp="$INSTALL_DIR/.web-mekodoom.sha256"
+    _key=$(declare -f _selfmask_fetch_mekodoom | sha256sum) || return 1
+    if ! { [ -f "$_stamp" ] && head -1 "$_stamp" | grep -qxF "# $_key" &&
+           (cd "$SELFMASK_SITE_DIR" && sha256sum --status -c "$_stamp"); } 2>/dev/null; then
+        mkdir -p -m 755 "$SELFMASK_SITE_DIR" || return 1
+        _selfmask_deploy_mekodoom "${GITHUB_RAW}/templates_html" || return 1
+        (cd "$SELFMASK_SITE_DIR" && echo "# $_key" && sha256sum index.html meko-v1/*) > "$_stamp" || return 1
+    fi
+    _selfmask_deploy_site_extras "$SELFMASK_SITE_DIR"
+    _web_ensure_404
+}
+
 _web_prepare_frontend() {
     local _domain
     _domain=$(web_domain 2>/dev/null) || return 1
@@ -1262,7 +1302,7 @@ _web_prepare_frontend() {
         SELFMASK_CERT_MODE="letsencrypt"
     fi
     WEB_DECOY_DIR="${WEB_DECOY_DIR:-${SELFMASK_SITE_DIR}}"
-    if [ "${SELFMASK_ENABLED:-false}" != "true" ]; then
+    if [ "${SELFMASK_ENABLED:-false}" != "true" ] && [ "${WEB_DECOY_MODE:-}" != mekodoom ]; then
         SELFMASK_SITE_DIR="$WEB_DECOY_DIR"
     fi
 
@@ -1287,6 +1327,7 @@ _web_prepare_frontend() {
     fi
     case "${WEB_DECOY_MODE:-empty}" in
         empty) _web_prepare_empty_decoy || return 1 ;;
+        mekodoom) _web_prepare_mekodoom || return 1 ;;
         static_directory)
             if [ ! -f "$(web_decoy_dir)/index.html" ] || [ -f "$WEB_SITE_REDEPLOY_MARKER" ]; then
                 _selfmask_deploy_site || return 1
@@ -1716,7 +1757,7 @@ web_status_json() {
         "$(json_escape "$_carriers")" "$(web_engine_supports_carriers && echo true || echo false)" \
         "$(json_escape "${WEB_SECRET_MODE:-}")" "$(json_escape "$_addr")" \
         "${WEB_LISTEN_PORT:-15080}" "${WEB_TLS_PORT:-15444}" "${WEB_MTPROXY_PORT:-15443}" \
-        "$(json_escape "${WEB_DECOY_MODE:-empty}")" "$(json_escape "${SELFMASK_SITE_SOURCE:-stub}")" \
+        "$(json_escape "${WEB_DECOY_MODE:-empty}")" "$(json_escape "$(web_decoy_source)")" \
         "$(json_escape "$(web_effective_decoy_dir)")" \
         "$([ "${WEB_DEBUG:-false}" = "true" ] && echo true || echo false)" \
         "$(web_sideband_enabled && echo true || echo false)" \
@@ -1807,7 +1848,7 @@ web_preflight_problems() {
             if [ "${WEB_DECOY_RESOLVE:-never}" != startup ] && [[ "${WEB_DECOY_UPSTREAM:-}" =~ ^http://[a-zA-Z] ]]; then
                 _p+="DNS origin требует WEB_DECOY_RESOLVE=startup; все ответы DNS должны быть частными"$'\n'
             fi ;;
-        static_directory)
+        static_directory|mekodoom)
             [ -d "$(web_decoy_dir)" ] || _p+="каталог сайта-заглушки не найден: $(web_decoy_dir)"$'\n' ;;
     esac
     # С 3.5.8 движок открывает корень заглушки и её файлы без перехода по
@@ -2220,7 +2261,7 @@ _WEB_SETTABLE=(
     "WEB_TLS_PORT|range:1:65535|Приватный TLS frontend для shared"
     "WEB_MTPROXY_PORT|range:1:65535|Порт приватного FakeTLS-listener'а движка"
     "WEB_HAPROXY_CERT|custom:_validate_web_haproxy_cert|PEM сертификат + ключ для фрагмента HAProxy"
-    "WEB_DECOY_MODE|enum:empty,static_directory,http_upstream|Тип сайта-заглушки"
+    "WEB_DECOY_MODE|enum:empty,static_directory,mekodoom,http_upstream|Тип сайта-заглушки"
     "WEB_DECOY_SOURCE|custom:_validate_web_site_source|Шаблон, URL на index.html или папка с сайтом"
     "WEB_DECOY_DIR|custom:_validate_web_decoy_dir|Каталог сайта-заглушки"
     "WEB_DECOY_UPSTREAM|custom:_validate_web_upstream|HTTP-origin заглушки"

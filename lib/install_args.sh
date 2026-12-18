@@ -198,8 +198,8 @@ install_args_help() {
     --web-dns-check yes|no     сверять A-запись WEB-домена (no — CDN, балансировщик)
     --web-secret-mode plain|dd
     --web-path <путь>          WEB под путём, например app/sync (telemt 3.5.8+)
-    --web-decoy empty|site|upstream
-                               пустой ответ, каталог сайта либо HTTP-origin
+    --web-decoy empty|site|mekodoom|upstream
+                               пустой ответ, каталог сайта, MEKODOOM или HTTP-origin
     --web-decoy-upstream URL   приватный HTTP-origin для режима upstream
 
   Дополнения
@@ -799,8 +799,8 @@ _install_args_validate() {
     fi
     if [ -n "$_IA_WEB_DECOY" ]; then
         case "$_IA_WEB_DECOY" in
-            empty|site|upstream) ;;
-            *) log_error "--web-decoy: empty, site или upstream"; _ok=false ;;
+            empty|site|mekodoom|upstream) ;;
+            *) log_error "--web-decoy: empty, site, mekodoom или upstream"; _ok=false ;;
         esac
     fi
     if [ -n "$_IA_WEB_DECOY_UPSTREAM" ] \
@@ -1603,6 +1603,7 @@ _install_args_web() {
     WEB_HAPROXY_CERT="${_IA_WEB_HAPROXY_CERT:-}"
     case "${_IA_WEB_DECOY:-}" in
         site) WEB_DECOY_MODE="static_directory" ;;
+        mekodoom) WEB_DECOY_MODE="mekodoom" ;;
         upstream) WEB_DECOY_MODE="http_upstream" ;;
         empty) WEB_DECOY_MODE="empty" ;;
         *) [ -n "$_IA_SELFMASK_TEMPLATE" ] && WEB_DECOY_MODE="static_directory" || WEB_DECOY_MODE="empty" ;;

@@ -98,7 +98,7 @@ for front, binary in binaries.items():
         print('OK live temporary HTTP-01 / '+front,flush=True)
 # Отказ на занятом адресе не останавливает чужую службу.
 for address,mode,expected in [('203.0.113.12','letsencrypt',0),('203.0.113.11','letsencrypt',1),('203.0.113.11','selfsigned',0)]:
-    script='source "$1/lib/utils.sh"; source "$1/lib/selfmask.sh"; PROXY_BIND_IP="$2"; SELFMASK_CERT_MODE="$3"; _selfmask_stop_own_nginx() { :; }; systemctl() { echo forbidden-foreign-stop; return 1; }; _selfmask_free_ports'
+    script='source "$1/lib/utils.sh"; source "$1/lib/selfmask.sh"; source "$1/lib/front.sh"; PROXY_BIND_IP="$2"; SELFMASK_CERT_MODE="$3"; _selfmask_stop_own_nginx() { :; }; systemctl() { echo forbidden-foreign-stop; return 1; }; _selfmask_free_ports'
     result=subprocess.run(['bash','-c',script,'test',str(repo),address,mode],capture_output=True,text=True)
     assert result.returncode==expected and 'forbidden-foreign-stop' not in result.stdout, result
 # Проверяем сгенерированный NFT-скрипт настоящим ядром, затем снимаем лимит.

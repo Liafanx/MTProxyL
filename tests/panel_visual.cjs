@@ -352,6 +352,8 @@ async function mock(page) {
       { key: 'WEB_FRONTEND', validator: 'enum:nginx,haproxy, haproxy-nginx', desc: 'Frontend WEB', value: 'nginx' },
       { key: 'WEB_DOMAIN', validator: 'custom:_validate_web_domain', desc: 'Публичный домен WEB', value: 'web.example.com' },
       { key: 'WEB_HOSTS', validator: 'custom:_validate_web_hosts', desc: 'Дополнительные WEB-домены через запятую', value: 'alt.example.com' },
+      { key: 'WEB_DECOY_MODE', validator: 'enum:empty,static_directory,mekodoom,http_upstream', desc: 'Тип сайта-заглушки', value: 'empty' },
+      { key: 'WEB_DECOY_SOURCE', validator: 'custom:template', desc: 'Шаблон сайта', value: 'stub' },
       { key: 'WEB_DECOY_RESOLVE', validator: 'enum:never,startup', desc: 'DNS для HTTP-origin', value: 'never' },
     ];
     else if (url.pathname.endsWith('/mtproxyl/mode')) data = { mode: 'manager' };
@@ -729,6 +731,12 @@ async function checkEngineSwitch(page, state, width) {
 async function checkWeb(page, state, width) {
   await page.goto(`${base}/web`);
   await page.getByText('web.example.com, alt.example.com', { exact: true }).waitFor();
+  const decoy = page.getByLabel('Тип сайта-заглушки WEB');
+  await decoy.selectOption('static_directory');
+  await page.getByText('WEB_DECOY_SOURCE', { exact: true }).waitFor();
+  await decoy.selectOption('mekodoom');
+  await page.getByText(/Сайт Selfmask сохранится/).waitFor();
+  assert.equal(await page.getByText('WEB_DECOY_SOURCE', { exact: true }).count(), 0);
   const field = page.getByText('WEB_HOSTS', { exact: true }).locator('../..').locator('input');
   assert.equal(await field.inputValue(), 'alt.example.com');
   await field.fill('alt.example.com,other.example.com');

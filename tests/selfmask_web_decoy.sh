@@ -36,3 +36,25 @@ decoy=$(_web_decoy_toml)
 [[ "$decoy" == *'directory = "/var/www/my-mask-site"'* ]]
 
 echo 'Selfmask and WEB decoy routing: OK'
+
+source "$repo/lib/utils.sh"
+PROXY_BIND_IP=
+if grep -q '[[:xdigit:]]' /proc/net/if_inet6 2>/dev/null; then
+    web_nginx_ipv6_available
+fi
+web_nginx_ipv6_available() { return 0; }
+[[ "$(web_nginx_public_listen 80 default_server)" == *'listen [::]:80 default_server;'* ]]
+stream=$(web_nginx_stream_block)
+[[ "$stream" == *'listen 443;'* && "$stream" == *'listen [::]:443;'* ]]
+server=$(web_nginx_http_server /tmp/test-cert)
+[[ "$server" != *'[::]'* ]]
+WEB_LAYOUT=split
+server=$(web_nginx_http_server /tmp/test-cert)
+[[ "$server" == *'listen [::]:443 ssl;'* && "$server" == *'listen [::]:443 ssl default_server;'* ]]
+PROXY_BIND_IP=192.0.2.1
+[[ "$(web_nginx_public_listen 80)" == 'listen 192.0.2.1:80;' ]]
+[[ "$(web_nginx_http_server /tmp/test-cert)" != *'[::]'* ]]
+PROXY_BIND_IP=
+web_nginx_ipv6_available() { return 1; }
+[[ "$(web_nginx_public_listen 443 ssl)" == 'listen 443 ssl;' ]]
+echo 'nginx IPv4 and IPv6 listeners: OK'

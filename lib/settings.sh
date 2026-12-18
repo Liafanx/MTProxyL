@@ -176,7 +176,7 @@ WEB_TRUSTED_PROXY_CIDRS="127.0.0.1/32" # кто может передавать 
 WEB_TLS_PORT="15444"        # приватный TLS frontend shared
 WEB_MTPROXY_PORT="15443"    # куда nginx отдаёт FakeTLS после разбора SNI
 WEB_HAPROXY_CERT=""          # PEM с сертификатом и ключом для готового фрагмента
-WEB_DECOY_MODE="empty"              # empty|static_directory|http_upstream
+WEB_DECOY_MODE="empty"              # empty|static_directory|mekodoom|http_upstream
 WEB_DECOY_DIR=""
 WEB_DECOY_UPSTREAM=""
 WEB_DECOY_RESOLVE="never"  # never|startup: DNS origin только при подготовке конфига
@@ -758,7 +758,7 @@ load_settings() {
         *) WEB_SECRET_MODE="dd" ;;
     esac
     case "$WEB_DECOY_MODE" in
-        empty|static_directory|http_upstream) ;;
+        empty|static_directory|mekodoom|http_upstream) ;;
         *) WEB_DECOY_MODE="empty" ;;
     esac
     _validate_web_listen_addr "$WEB_LISTEN_ADDR" >/dev/null 2>&1 || WEB_LISTEN_ADDR="127.0.0.1"

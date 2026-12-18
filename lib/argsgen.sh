@@ -397,6 +397,7 @@ _argsgen_build() {
         [ -n "${WEB_BASE_PATH:-}" ] && _a+=(--web-path "$WEB_BASE_PATH")
         case "${WEB_DECOY_MODE:-empty}" in
             static_directory) _a+=(--web-decoy site) ;;
+            mekodoom) _a+=(--web-decoy mekodoom) ;;
             http_upstream)
                 _a+=(--web-decoy upstream)
                 [ -n "${WEB_DECOY_UPSTREAM:-}" ] \

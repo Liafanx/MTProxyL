@@ -16,6 +16,13 @@ import { CarrierOrderPicker } from '@/components/CarrierOrderPicker';
 import { mtproxylApi, mtproxylFrontApi, type SelfmaskStatus, type WebFrontendChoice, type WebParam, type WebStatus } from '@/lib/api';
 import { useManagerOnly, useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
 
+const DECOY_LABELS: Record<string, string> = {
+  empty: 'Пустой ответ',
+  static_directory: 'Сайт или шаблон',
+  mekodoom: 'MEKODOOM для WEB',
+  http_upstream: 'HTTP-origin',
+};
+
 const LAYOUT_LABELS: Record<string, string> = {
   web: 'WEB-only — без обычного MTProto',
   shared: 'shared — один порт с обычным прокси, разбор по SNI',
@@ -94,16 +101,18 @@ export function WebPage() {
   }, [load]);
 
   const valueOf = (key: string) => edits[key] ?? params.find((p) => p.key === key)?.value ?? '';
-  const dirty = Object.keys(edits).filter(
-    (k) => edits[k] !== params.find((p) => p.key === k)?.value,
-  );
+  const decoyMode = valueOf('WEB_DECOY_MODE') || 'static_directory';
+  const dirty = Object.keys(edits).filter((k) => {
+    if (decoyMode !== 'static_directory' && ['WEB_DECOY_SOURCE', 'WEB_DECOY_DIR'].includes(k)) return false;
+    if (decoyMode !== 'http_upstream' && k === 'WEB_DECOY_UPSTREAM') return false;
+    return edits[k] !== params.find((p) => p.key === k)?.value;
+  });
 
   // В shared публичный порт задаёт сам прокси, поэтому поле не показываем.
   const layout = status?.reanimator ? status.layout : valueOf('WEB_LAYOUT') || 'shared';
   // Держатель заглушки: nginx, Caddy или HAProxy (MTProxyL 1.7.0+).
   const fr = status?.front_title || 'nginx';
   const frontend = valueOf('WEB_FRONTEND') || 'nginx';
-  const decoyMode = valueOf('WEB_DECOY_MODE') || 'static_directory';
   const frontendChoice: WebFrontendChoice = frontend === 'haproxy'
     ? 'external'
     : frontend === 'haproxy-nginx'
@@ -137,7 +146,7 @@ export function WebPage() {
     if (frontend.startsWith('haproxy') && p.key === 'WEB_PUBLIC_PORT') return false;
     if (frontend !== 'haproxy' && p.key === 'WEB_HAPROXY_CERT') return false;
     if (p.key === 'WEB_DEBUG_SIDEBAND' && status?.path_supported === false) return false;
-    if (decoyMode === 'empty') {
+    if (decoyMode === 'empty' || decoyMode === 'mekodoom') {
       if (['WEB_DECOY_SOURCE', 'WEB_DECOY_DIR', 'WEB_DECOY_UPSTREAM'].includes(p.key)) return false;
     } else if (decoyMode === 'http_upstream') {
       if (['WEB_DECOY_SOURCE', 'WEB_DECOY_DIR'].includes(p.key)) return false;
@@ -313,7 +322,7 @@ export function WebPage() {
                     )}
                     {status.decoy_mode === 'empty' ? (
                       <Row label="Сайт-заглушка" value="Выключен — пустой ответ" />
-                    ) : status.decoy_mode === 'static_directory' ? (
+                    ) : status.decoy_mode === 'static_directory' || status.decoy_mode === 'mekodoom' ? (
                       <>
                         <Row label="Шаблон заглушки" value={siteSourceLabel(status.decoy_source || 'stub')} />
                         <Row label="Сайт-заглушка" value={status.decoy_dir} mono />
@@ -443,7 +452,7 @@ export function WebPage() {
                     в экспертном разделе web.retry_jitter (telemt 3.5.16+).
                   </p>}
                   {visibleParams.map((p) => (
-                    <div key={p.key} className="flex items-start justify-between gap-4">
+                    <div key={p.key} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                       <div className="min-w-0">
                         <div className="text-sm text-text-primary">
                           {p.key === 'WEB_FRONTEND' && status.mtdd_direct_enabled ? 'Сервер заглушки' : p.desc}
@@ -474,6 +483,28 @@ export function WebPage() {
                             <option key={c.id} value={c.id}>{c.title}</option>
                           ))}
                         </select>
+                      ) : p.key === 'WEB_DECOY_MODE' ? (
+                        <div className="min-w-0 max-w-[260px] space-y-2">
+                          <select
+                            aria-label="Тип сайта-заглушки WEB"
+                            value={decoyMode}
+                            disabled={saving || running}
+                            onChange={(event) => {
+                              const mode = event.target.value;
+                              setEdits((prev) => ({ ...prev, WEB_DECOY_MODE: mode }));
+                            }}
+                            className="w-full rounded border border-border bg-surface px-2 py-1.5 text-sm text-text-primary"
+                          >
+                            {p.validator.slice(5).split(',').map((mode) => (
+                              <option key={mode} value={mode}>{DECOY_LABELS[mode] ?? mode}</option>
+                            ))}
+                          </select>
+                          {decoyMode === 'mekodoom' && (
+                            <p className="text-xs text-text-secondary">
+                              Отдельная игра на домене WEB. Сайт Selfmask сохранится. При первом запуске браузер загрузит около 11 МБ.
+                            </p>
+                          )}
+                        </div>
                       ) : p.key === 'WEB_DECOY_SOURCE' ? (
                         <SiteSourcePicker
                           value={valueOf(p.key)}

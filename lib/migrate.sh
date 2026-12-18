@@ -425,6 +425,7 @@ _mig_build_args() {
         [ -n "${WEB_CARRIERS:-}" ] && _a+=(--web-carriers "$WEB_CARRIERS")
         _a+=(--web-secret-mode "${WEB_SECRET_MODE:-dd}")
         [ -n "${WEB_DOMAIN:-}" ] && _a+=(--web-domain "$WEB_DOMAIN")
+        [ "${WEB_DECOY_MODE:-}" = mekodoom ] && _a+=(--web-decoy mekodoom)
         [ -n "${WEB_BASE_PATH:-}" ] && _a+=(--web-path "$WEB_BASE_PATH")
         { web_is_only_mode || [ "${WEB_LAYOUT:-shared}" = "split" ]; } \
             && _a+=(--web-port "${WEB_PUBLIC_PORT:-443}")

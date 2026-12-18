@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 INSTALL_DIR="$tmp"; CONFIG_DIR="$tmp/config"; SETTINGS_FILE="$tmp/settings.conf"; VERSION=test
-for lib in colors utils settings install selfmask web; do
+for lib in colors utils settings install selfmask web install_args; do
     # shellcheck source=/dev/null
     source "$repo/lib/$lib.sh" || true
 done
@@ -21,6 +21,20 @@ WEB_DECOY_MODE=static_directory
 [[ $(web_csp_policy) == *"script-src 'self' 'wasm-unsafe-eval'"* ]]
 [[ $(SELFMASK_SITE_SOURCE=stub web_csp_policy) != *wasm-unsafe-eval* ]]
 [[ $(WEB_DECOY_MODE=empty web_csp_policy) != *wasm-unsafe-eval* ]]
+
+_install_args_parse --mode manager --web yes --web-domain web.example.org --web-decoy mekodoom
+_install_args_validate
+draw_header() { :; }
+web_enable() { [[ "$WEB_DECOY_MODE" == mekodoom ]]; }
+SELFMASK_ENABLED=true
+SELFMASK_SITE_SOURCE=mekorunner
+_install_args_web >/dev/null
+[[ $(web_decoy_source) == mekodoom && $(web_effective_decoy_dir) == "$tmp/web-mekodoom" ]]
+[[ $(web_csp_policy) == *"script-src 'self' 'wasm-unsafe-eval'"* ]]
+[[ $(_web_decoy_toml) == *"directory = \"$tmp/web-mekodoom\""* ]]
+[[ $SELFMASK_SITE_SOURCE == mekorunner ]]
+WEB_DECOY_MODE=static_directory
+SELFMASK_SITE_SOURCE=mekodoom
 
 for asset in "$repo"/templates_html/mekodoom/*; do
     hash=$(sha256sum "$asset" | cut -d' ' -f1)
@@ -54,5 +68,11 @@ if [[ ${MEKODOOM_LIVE:-0} == 1 ]]; then
     _selfmask_deploy_site
     [[ ! -e $SELFMASK_SITE_DIR/meko-v1 ]]
     ! grep -q 'meko-v1' "$SELFMASK_SITE_DIR/index.html"
+    WEB_DECOY_MODE=mekodoom
+    cp "$SELFMASK_SITE_DIR/index.html" "$tmp/original.html"
+    _web_prepare_mekodoom
+    [[ -s $(web_decoy_dir)/meko-v1/part15 && $SELFMASK_SITE_SOURCE == stub ]]
+    GITHUB_RAW="file://$tmp/invalid" _web_prepare_mekodoom
+    cmp "$tmp/original.html" "$SELFMASK_SITE_DIR/index.html"
 fi
 echo 'OK mekodoom'

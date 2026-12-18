@@ -167,11 +167,13 @@ _tui_web_decoy_menu() {
     echo -e "  ${CYAN}[1]${NC}  Выключить ${DIM}— пустой ответ, по умолчанию${NC}"
     echo -e "  ${CYAN}[2]${NC}  Статический сайт или шаблон"
     echo -e "  ${CYAN}[3]${NC}  Приватный HTTP-origin"
+    echo -e "  ${CYAN}[4]${NC}  MEKODOOM ${DIM}— отдельная игра для WEB, без замены Selfmask${NC}"
     echo ""
     echo -e "  ${DIM}[0]${NC}  Отмена"
     local _c; _c=$(read_choice "выбор" "0")
     case "$_c" in
         1) web_set_param WEB_DECOY_MODE empty ;;
+        4) web_set_param WEB_DECOY_MODE mekodoom ;;
         2)
             web_set_param WEB_DECOY_MODE static_directory || return 0
             installer_pick_web_site || return 0
@@ -261,7 +263,7 @@ tui_web_menu() {
         tui_section "Заглушка, конфиг и диагностика"
         local _decoy_label="выключена"
         case "${WEB_DECOY_MODE:-empty}" in
-            static_directory) _decoy_label=$(_selfmask_template_label "${SELFMASK_SITE_SOURCE:-stub}") ;;
+            static_directory|mekodoom) _decoy_label=$(_selfmask_template_label "$(web_decoy_source)") ;;
             http_upstream) _decoy_label="HTTP-origin" ;;
         esac
         _tui_web_item decoy "${CYAN}" "Заглушка                   ${DIM}(${_decoy_label})${NC}"

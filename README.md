@@ -65,7 +65,7 @@
 - [Smart Limiter December 2026 — подробнее](#nft-dec2026)
 - [NFT Smart By-MEKO (устаревший)](#nft-smart)
 - [Selfmask — подробнее](#selfmask-details)
-  - [Шаблоны сайтов и MEKODOOM](#шаблоны-сайтов)
+  - [Шаблоны сайтов и MEKODOOM для Selfmask и WEB](#шаблоны-сайтов)
 - [Доступность из России](#availability)
 - [Перезапуск движка при падении DC](#dc-restart)
 - [Telegram через WARP](#warp)
@@ -613,7 +613,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | `--web-port` | 1–65535 | `443` | Публичный порт встроенного nginx для `split` и WEB-only. |
 | `--web-secret-mode` | `plain`, `dd` | `dd` | Представление секрета в WEB-ссылке. |
 | `--web-path` | путь, например `app/sync` | корень | WEB под путём внутри домена (telemt 3.5.8+), см. [Путь WEB](#путь-web). |
-| `--web-decoy` | `empty`, `site`, `upstream` | `empty` | Пустой ответ, статический сайт либо приватный HTTP-origin. |
+| `--web-decoy` | `empty`, `site`, `mekodoom`, `upstream` | `empty` | Пустой ответ, статический сайт, отдельная игра MEKODOOM или приватный HTTP-origin. |
 | `--web-decoy-upstream` | `http://IP[:порт]` или `http://имя[:порт]` | — | Частный origin для `--web-decoy upstream`; DNS-имя требует `startup`. |
 | `--web-decoy-resolve` | `never`, `startup` | `never` | Разрешение DNS origin при подготовке конфига, telemt 3.5.14+. |
 
@@ -2141,8 +2141,8 @@ mtproxyl web haproxy-config   # Готовый фрагмент внешнего
 mtproxyl web frontend caddy   # Кто принимает WEB: nginx|caddy|haproxy|external|external-nginx
 mtproxyl web nginx-config on|off|edit|show|test|reset
 mtproxyl web nginx-config write < nginx.conf
-mtproxyl web set WEB_DECOY_MODE empty
-mtproxyl web set WEB_DECOY_SOURCE mekorunner
+mtproxyl web set WEB_DECOY_MODE mekodoom  # Игра только на домене WEB
+mtproxyl web enable                      # Применить настройки
 mtproxyl web set КЛЮЧ ЗНАЧ    # Изменить параметр
 mtproxyl web settable         # Список параметров (JSON)
 mtproxyl web json             # Статус в JSON
@@ -2853,8 +2853,11 @@ proxy_set_header If-None-Match "";
   Системная сборка с `--with-stream=dynamic` без явного `load_module` не
   используется: MTProxyL автоматически выбирает свою сборку со статическим
   stream, чтобы исключить ошибку `unknown directive "stream"`.
-- **IPv6 не обязателен.** На IPv4-only VPS nginx получает только
-  IPv4-listener; это работает одинаково в `split` и `shared`.
+- **IPv6 в nginx.** Если в системе есть адрес IPv6, управляемый nginx
+  слушает публичные порты HTTP и WEB по IPv4 и IPv6. Для доступа извне
+  нужны маршрутизируемый IPv6, запись AAAA и открытые порты. При явной
+  привязке к IPv4 (`PROXY_BIND_IP`) nginx слушает только этот адрес.
+  Локальные порты, ручной конфиг nginx и прямой вход в mtdd не меняются.
 - **Порт 443 для WEB.** Клиент ходит туда только на него и порт в ссылку не
   пишет.
 
@@ -3714,10 +3717,15 @@ MTProxyL, которые меняют конфиг держателя. Преж�
 картинками. Поднимать раздачу не нужно. Путь проверяется сразу — если его нет
 или в нём нет `index.html`, мастер скажет об этом, а не подставит заглушку.
 
-**MEKODOOM.** При установке укажите `--selfmask-template mekodoom`. В меню
-выбора сайта это пункт 7. В панели откройте Selfmask или WEB со статическим
-сайтом, выберите MEKODOOM и примените настройки. Прежний шаблон автоматически
-не меняется. Если сайт общий, выбор действует на оба домена.
+**MEKODOOM.** На заставке выберите первый или второй уровень Freedoom
+Phase 1 и нажмите «Играть». Второй уровень можно запустить сразу.
+
+- Для Selfmask укажите `--selfmask-template mekodoom` или выберите пункт 7
+  в списке шаблонов. Если WEB использует тот же каталог, игра появится на обоих доменах.
+- Для отдельной игры на WEB укажите `--web-decoy mekodoom`. В панели выберите
+  **WEB → Тип сайта-заглушки → MEKODOOM для WEB**, в меню скрипта —
+  **WEB → Сайт-заглушка WEB → [4] MEKODOOM**. Примените настройки WEB.
+  У игры будет отдельный каталог, сайт Selfmask сохранится.
 
 При применении сервер скачивает с GitHub около 34 МБ, проверяет SHA-256
 и размещает около 14 МБ статики. Для загрузки и распаковки оставьте
@@ -5029,7 +5037,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 Сопутствующие компоненты в репозитории:
 - `mtproxyl-panel/` — веб-панель (Go + React SPA в одном статическом бинарнике) и внешний HTTP API (`cmd/mtproxyl-api`); ставятся отдельно и вызывают CLI MTProxyL через узкие правила sudo.
 - `mtproxyl-tgbot/` — Telegram-бот на Python (обёртка над CLI MTProxyL через sudo, поставляется в архиве релиза MTProxyL).
-- `mtproxyl-static/` — локальный HTTP-сервер статики для сайта-заглушки за HAProxy (шаблоны — в `templates_html/`, заставка и портреты МЕКО — в `templates_html/mekodoom/`).
+- `mtproxyl-static/` — локальный HTTP-сервер статики для сайта-заглушки за HAProxy (шаблоны — в `templates_html/`, заставка, выбор уровня и портреты МЕКО для WEB и Selfmask — в `templates_html/mekodoom/`).
 - `engine/telemt/` и `.github/patches/` — патчи и сценарии сборки бинарников движков и зависимостей (`telemt`, `mtdd`, `warpscout`, `PQ nginx`, `Caddy`, `HAProxy`).
 
 ---
