@@ -563,6 +563,7 @@ export interface VlessStatus {
 }
 
 export interface VlessConfig {
+  full?: Record<string, unknown>;
   revision: string;
   enabled: boolean;
   config: Record<string, unknown>;

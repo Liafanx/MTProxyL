@@ -45,6 +45,51 @@ chmod 755 "$(_vless_bin)"
 # Проверка выхода в тесте не ходит в сеть.
 vless_test_json() { jq -nc --argjson ok "${_test_online:-true}" '{ok: $ok}'; }
 
+# Реальная запись upstream в тестовом каталоге, без запуска служб.
+(
+    source "$repo/lib/upstream.sh"
+    UPSTREAMS_FILE="$t/recover.conf"
+    _mktemp() { mktemp "$1/.tmp.XXXXXXXX"; }
+    _vless_start_xray() { :; }
+    _vless_engine_apply() { :; }
+    _vless_local_mask_backend() { [ "$mask" = true ]; }
+    mtdd_mgr_active() { return 0; }
+    systemctl() { :; }
+    mask=false
+    for VLESS_DANTE_PORT in 1080 0; do
+        VLESS_ENABLED=true VLESS_PORT=41100 VLESS_DISABLED_UPSTREAMS=""
+        echo 'vless|socks5|127.0.0.1:41222|||1||false|' > "$UPSTREAMS_FILE"
+        for mask in false false true true false; do
+            handle_vless_command recover || fail "recover Dante=$VLESS_DANTE_PORT mask=$mask"
+            load_upstreams
+            [[ ${UPSTREAM_NAMES[0]} == vless && ${UPSTREAM_ENABLED[0]} == true &&
+               ${UPSTREAM_ADDRS[0]} == 127.0.0.1:41100 ]] || fail "не восстановлен vless"
+            if [ "$mask" = true ]; then
+                [[ ${UPSTREAM_NAMES[*]} == 'vless vlesslocal' && ${UPSTREAM_SCOPES[1]} == local ]] || fail "local"
+            else
+                [[ ${UPSTREAM_NAMES[*]} == vless ]] || fail "дубликат маршрута"
+            fi
+        done
+        upstream_remove vless 2>/dev/null && fail "можно удалить последний маршрут"
+        handle_vless_command off || fail "отключение единственного vless"
+        load_upstreams
+        [[ ${UPSTREAM_NAMES[*]} == direct && ${UPSTREAM_ENABLED[0]} == true ]] || fail "нет direct после off"
+    done
+    VLESS_ENABLED=true VLESS_DANTE_PORT=1080
+    echo 'aux|direct||||3||true|me' >> "$UPSTREAMS_FILE"
+    handle_vless_command recover && handle_vless_command recover || fail "recover с другими маршрутами"
+    [[ $VLESS_DISABLED_UPSTREAMS == direct ]] || fail "список отключённых маршрутов"
+    handle_vless_command off || fail "выключение после recover"
+    load_upstreams
+    [[ ${UPSTREAM_NAMES[*]} == 'direct aux' && ${UPSTREAM_ENABLED[*]} == 'true true' &&
+       ${UPSTREAM_SCOPES[1]} == me && ${UPSTREAM_WEIGHTS[1]} == 3 ]] || fail "изменены другие маршруты"
+    echo 'vless|direct||||1||true|' >> "$UPSTREAMS_FILE"
+    cp "$UPSTREAMS_FILE" "$t/reserved"
+    VLESS_ENABLED=true
+    handle_vless_command recover >/dev/null 2>&1 && fail "перезаписан пользовательский маршрут"
+    cmp "$UPSTREAMS_FILE" "$t/reserved" || fail "не сохранён чужой upstream"
+) || exit 1
+
 # Заглушки движка и upstream.
 UPSTREAM_NAMES=(); UPSTREAM_ENABLED=(); UPSTREAM_SCOPES=()
 load_secrets() { :; }
@@ -192,7 +237,10 @@ EDIT
     jq -e '.config.outbounds[0].sendThrough=="198.51.100.27" and
       .config.outbounds[0].streamSettings.sockopt.tcpKeepAliveIdle==60 and
       .config.inbounds==null and .config.outbounds[0].settings==null and
-      (tostring|test("11111111-|AAAAAA|realitySettings|vnext")|not)' "$t/view" >/dev/null || fail "срез панели"
+      .full.inbounds[0].protocol=="socks" and .full.outbounds[1].protocol=="freedom" and
+      .full.outbounds[0].settings.vnext[0].users[0].id=="***" and
+      .full.outbounds[0].streamSettings.realitySettings.publicKey=="***" and
+      (.full|tostring|test("11111111-|AAAAAA|ab12")|not)' "$t/view" >/dev/null || fail "срез панели"
     cp "$cfg" "$t/before-panel"
     for filter in '.config.inbounds=[]' '.config.outbounds[0].settings={}' '.config.log={access:"x"}' \
                   '.config.outbounds[0].streamSettings.security="none"' '.config.routing=false | .revision=""'; do
@@ -216,6 +264,19 @@ EDIT
         .[1].outbounds[0].sendThrough=="192.0.2.42"' "$t/before-panel" "$cfg" >/dev/null || fail "потеря параметров"
     handle_vless_command config show > "$t/reload"
     jq -es '.[0]==.[1]' "$t/response" "$t/reload" >/dev/null || fail "неверная ревизия"
+    for filter in '.inbounds[0].port=1' '.outbounds[1].protocol="blackhole"' \
+                  '.outbounds[0].settings.vnext[0].users[0].id="changed"' '.outbounds[0].streamSettings.security="none"'; do
+        jq ".config=(.full | $filter)" "$t/reload" | handle_vless_command config write >/dev/null 2>&1 && fail "изменено защитное поле $filter"
+    done
+    jq '.config=(.full | .outbounds[0].sendThrough="192.0.2.43")' "$t/reload" > "$t/full-edit"
+    handle_vless_command config check < "$t/full-edit" >/dev/null || fail "проверка полного конфига"
+    handle_vless_command config write < "$t/full-edit" > "$t/full-result" || fail "запись полного конфига"
+    jq -es '.[0].outbounds[0].settings == .[1].outbounds[0].settings and
+        .[0].outbounds[0].streamSettings == .[1].outbounds[0].streamSettings and
+        .[1].outbounds[0].sendThrough=="192.0.2.43" and .[2].full.outbounds[0].sendThrough=="192.0.2.43"' "$t/before-panel" "$cfg" "$t/full-result" >/dev/null || fail "утрата ключей при записи"
+    VLESS_DANTE_PORT=1081
+    handle_vless_command config show | jq -e '.full.inbounds[0].settings.port==1081 and
+      .full.inbounds[0].protocol=="dokodemo-door" and .full.routing.rules[0].inboundTag==["dante-in"]' >/dev/null || fail "Dante в редакторе"
     cp "$t/before-panel" "$cfg"
 ) || exit 1
 
@@ -304,7 +365,6 @@ mtdd_mgr_active() { return 1; }
 : > "$t/systemd-run.log"; _engine_calls=0
 : > "$t/systemd-run.log"; _engine_calls=0
 vless_off --defer-restart >/dev/null || fail "vless_off --defer-restart"
-grep -q '^rm vless$' "$t/up.log" || fail "upstream не снят"
 [ "$VLESS_ENABLED" = false ] || fail "enabled не снят"
 [ "$_engine_calls" = 0 ] || fail "vless_off --defer-restart перезапустил движок"
 grep -q 'vless engine-apply' "$t/systemd-run.log" || fail "vless_off: нет отложенного применения"

@@ -1,3 +1,7 @@
+# MTProxyL-Panel 1.4.23
+
+- С MTProxyL 1.8.31 редактор Xray показывает собранный JSON с входом SOCKS5 или Dante, выходами и транспортом. Ключи и UUID скрыты. Со старым скриптом доступны ручные параметры.
+
 # MTProxyL-Panel 1.4.22
 
 - В Selfmask и WEB можно выбрать MEKODOOM с двумя уровнями. Вариант «MEKODOOM для WEB» сохраняет сайт Selfmask. Требуется MTProxyL 1.8.30 или новее.

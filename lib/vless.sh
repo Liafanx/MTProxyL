@@ -516,14 +516,42 @@ vless_config_write() (
         _vless_config_check "$_tmp" && _vless_config_install "$_tmp"
 )
 
-# В браузер передаются только ручные параметры. Вход, ключи и транспорт остаются на сервере.
+# config нужен старой панели. В full раскрываем только известные поля управляемых блоков.
 _vless_panel_view() {
     local _revision
     _revision=$({ printf '%s\n' "$VLESS_ACTIVE" "${VLESS_ENABLED:-false}"; jq -cS . "$1"; } | sha256sum) || return 1
     jq -ce --arg revision "${_revision%% *}" --argjson enabled "${VLESS_ENABLED:-false}" '
       def pick($keys): with_entries(select(.key as $k | $keys | index($k)));
+      def masked:
+        if type == "object" then with_entries(.value |= masked)
+        elif type == "array" then map(masked)
+        else "***" end;
+      def reveal($keys):
+        . as $src | masked + ($src | pick($keys) | with_entries(select(.value | scalars != null)));
+      def display:
+        . as $src | masked + ($src | pick(["dns","routing","policy"]))
+        | if $src.log then .log = ($src.log | reveal(["loglevel"]))
+            | if $src.log.access == "none" then .log.access="none" else . end
+          else . end
+        | .inbounds = ($src.inbounds | map(
+            . as $in | reveal(["tag","protocol","listen","port"])
+            | .settings = ($in.settings | reveal(["address","port","network","auth","udp"]))))
+        | .outbounds = ($src.outbounds | map(reveal(["tag","protocol"])))
+        | $src.outbounds[0] as $out
+        | .outbounds[0] += ($out | pick(["sendThrough","mux","proxySettings"]))
+        | .outbounds[0].settings.vnext = ($out.settings.vnext | map(
+            . as $server | reveal(["address","port"])
+            | .users = ($server.users | map(. as $user | reveal(["flow","level"])
+              | if $user.encryption == "none" then .encryption="none" else . end))))
+        | $out.streamSettings as $ss
+        | .outbounds[0].streamSettings = (
+            ($ss | reveal(["network","security"])) + ($ss | pick(["sockopt"]))
+            | if $ss.tlsSettings then .tlsSettings = ($ss.tlsSettings
+                | reveal(["serverName","fingerprint","allowInsecure"])) + ($ss.tlsSettings | pick(["alpn"])) else . end
+            | if $ss.realitySettings then .realitySettings = ($ss.realitySettings
+                | reveal(["serverName","fingerprint"])) else . end);
       . as $full | .outbounds[0] as $out |
-      {revision:$revision, enabled:$enabled, config:(
+      {revision:$revision, enabled:$enabled, full:display, config:(
         ($full | pick(["dns","routing","policy"])) +
         {outbounds:[(($out | pick(["tag","sendThrough","mux","proxySettings"])) +
           (if $out.streamSettings | has("sockopt") then {streamSettings:{sockopt:$out.streamSettings.sockopt}} else {} end))]}
@@ -554,8 +582,8 @@ _vless_panel_prepare() {
         return 1
     }
     _vless_panel_view "$_dir/config.json" > "$_dir/preview.json" &&
-        jq -es '.[0].config == .[1].config' "$_dir/request.json" "$_dir/preview.json" >/dev/null || {
-        log_error "Недопустимые поля. Можно менять dns, routing, policy и параметры vless-out: sendThrough, mux, proxySettings, streamSettings.sockopt"
+        jq -es '.[0].config == .[1].config or .[0].config == .[1].full' "$_dir/request.json" "$_dir/preview.json" >/dev/null || {
+        log_error "Вход, транспорт, ключи и другие служебные поля менять нельзя. Доступны dns, routing, policy и поля vless-out — sendThrough, mux, proxySettings, streamSettings.sockopt"
         return 1
     }
 }
@@ -756,17 +784,49 @@ _vless_local_mask_backend() {
     declare -F _warp_local_mask_backend >/dev/null && _warp_local_mask_backend
 }
 
+# Служебные маршруты обновляем на месте, даже если vless — единственный.
+_vless_route_indices() {
+    local i
+    for i in "${!UPSTREAM_NAMES[@]}"; do
+        case "${UPSTREAM_NAMES[$i]}" in
+            "$VLESS_UPSTREAM_NAME")
+                if [[ -n "$_main_idx" || ${UPSTREAM_TYPES[$i]} != socks5 ||
+                      ! ${UPSTREAM_ADDRS[$i]} =~ ^127\.0\.0\.1:[0-9]+$ ||
+                      -n "${UPSTREAM_USERS[$i]}${UPSTREAM_PASSES[$i]}${UPSTREAM_SCOPES[$i]:-}" ]]; then
+                    log_error "Имя $VLESS_UPSTREAM_NAME занято другим маршрутом. Проверьте список upstream"
+                    return 1
+                fi
+                _main_idx=$i ;;
+            "$VLESS_UPSTREAM_LOCAL")
+                if [[ -n "$_local_idx" || ${UPSTREAM_TYPES[$i]} != direct || ${UPSTREAM_SCOPES[$i]:-} != local ]]; then
+                    log_error "Имя $VLESS_UPSTREAM_LOCAL занято другим маршрутом. Проверьте список upstream"
+                    return 1
+                fi
+                _local_idx=$i ;;
+        esac
+    done
+    return 0
+}
+
 _vless_apply_upstream() {
     load_upstreams || return 1
     local UPSTREAM_DEFER_RESTART=true
-    local _port _others="" _i; _port=$(_vless_port)
+    local _port _others="" _i _main_idx="" _local_idx=""
+    _port=$(_vless_port)
+    _vless_route_indices || return 1
     for _i in "${!UPSTREAM_NAMES[@]}"; do
-        local _n="${UPSTREAM_NAMES[$_i]}"
-        [ "$_n" = "$VLESS_UPSTREAM_NAME" ] || [ "$_n" = "$VLESS_UPSTREAM_LOCAL" ] && continue
+        [ "$_i" != "$_main_idx" ] && [ "$_i" != "$_local_idx" ] || continue
         [ "${UPSTREAM_ENABLED[$_i]:-false}" = true ] || continue
         [ -z "${UPSTREAM_SCOPES[$_i]:-}" ] || continue
-        _others+="${_others:+,}${_n}"
+        _others+="${_others:+,}${UPSTREAM_NAMES[$_i]}"
     done
+    if [ -n "$_main_idx" ]; then
+        UPSTREAM_ADDRS[$_main_idx]="127.0.0.1:${_port}"
+        UPSTREAM_ENABLED[$_main_idx]=true
+        save_upstreams || { log_error "Не удалось обновить upstream $VLESS_UPSTREAM_NAME"; return 1; }
+    else
+        upstream_add "$VLESS_UPSTREAM_NAME" socks5 "127.0.0.1:${_port}" "" "" 1 "" "" >/dev/null || return 1
+    fi
     if [ -n "$_others" ]; then
         log_warn "Маршруты без области будут выключены на время VLESS: ${_others}"
         local _old="$IFS"; IFS=','; local -a _list=(); read -ra _list <<< "$_others"; IFS="$_old"
@@ -780,24 +840,33 @@ _vless_apply_upstream() {
             esac
         done
     fi
-    upstream_remove "$VLESS_UPSTREAM_NAME" >/dev/null 2>&1 || true
-    upstream_add "$VLESS_UPSTREAM_NAME" socks5 "127.0.0.1:${_port}" "" "" 1 "" "" >/dev/null \
-        || { log_error "Не удалось добавить upstream ${VLESS_UPSTREAM_NAME}"; return 1; }
-    upstream_remove "$VLESS_UPSTREAM_LOCAL" >/dev/null 2>&1 || true
     if _vless_local_mask_backend; then
-        upstream_add "$VLESS_UPSTREAM_LOCAL" direct "" "" "" 1 "" "local" >/dev/null \
-            || { log_error "Не удалось добавить локальный маршрут для маскировки"; return 1; }
+        if [ -n "$_local_idx" ]; then
+            upstream_toggle "$VLESS_UPSTREAM_LOCAL" enable >/dev/null || return 1
+        else
+            upstream_add "$VLESS_UPSTREAM_LOCAL" direct "" "" "" 1 "" "local" >/dev/null || return 1
+        fi
         mtdd_mgr_active || handle_expert_command set censorship tls_fetch_scope local --no-apply >/dev/null 2>&1 \
             || log_warn "Не удалось задать censorship.tls_fetch_scope — маскировка может не подтянуть сертификат"
+    elif [ -n "$_local_idx" ]; then
+        upstream_remove "$VLESS_UPSTREAM_LOCAL" >/dev/null || return 1
     fi
     return 0
 }
 
 _vless_drop_upstream() {
-    load_upstreams 2>/dev/null || true
-    UPSTREAM_DEFER_RESTART="true"
-    upstream_remove "$VLESS_UPSTREAM_NAME" >/dev/null 2>&1 || true
-    upstream_remove "$VLESS_UPSTREAM_LOCAL" >/dev/null 2>&1 || true
+    load_upstreams || return 1
+    local UPSTREAM_DEFER_RESTART=true _main_idx="" _local_idx=""
+    _vless_route_indices || return 1
+    # Если других маршрутов нет, сначала возвращаем штатный direct.
+    local _managed=0
+    [ -z "$_main_idx" ] || ((_managed+=1))
+    [ -z "$_local_idx" ] || ((_managed+=1))
+    if (( _managed > 0 && _managed == ${#UPSTREAM_NAMES[@]} )); then
+        upstream_add direct direct >/dev/null || return 1
+    fi
+    if [ -n "$_main_idx" ]; then upstream_remove "$VLESS_UPSTREAM_NAME" >/dev/null || return 1; fi
+    if [ -n "$_local_idx" ]; then upstream_remove "$VLESS_UPSTREAM_LOCAL" >/dev/null || return 1; fi
     mtdd_mgr_active || handle_expert_command clear censorship tls_fetch_scope --no-apply >/dev/null 2>&1 || true
     local _name _old="$IFS"; IFS=','; local -a _list=(); read -ra _list <<< "${VLESS_DISABLED_UPSTREAMS:-}"; IFS="$_old"
     for _name in "${_list[@]}"; do
@@ -805,7 +874,6 @@ _vless_drop_upstream() {
         upstream_toggle "$_name" enable >/dev/null 2>&1 || true
     done
     VLESS_DISABLED_UPSTREAMS=""
-    UPSTREAM_DEFER_RESTART="false"
 }
 
 # ── Тест ────────────────────────────────────────────────────
@@ -1155,8 +1223,8 @@ vless_off() {
     VLESS_DEFER_RESTART="$_defer"
     VLESS_ENGINE_PENDING=false
     check_root
+    _vless_drop_upstream || return 1
     systemctl disable --now "${VLESS_WATCH_UNIT}.timer" >/dev/null 2>&1 || true
-    _vless_drop_upstream
     VLESS_ENABLED="false"
     save_settings
     _vless_engine_apply || return 1

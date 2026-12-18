@@ -8,12 +8,14 @@ import { vlessApi, type VlessConfig } from '@/lib/api';
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2);
 
+const editorText = (doc: VlessConfig) => pretty(doc.full ?? doc.config);
+
 function parseDraft(text: string) {
   try {
     const config = JSON.parse(text);
     const out = config?.outbounds?.[0];
-    if (!Array.isArray(config?.outbounds) || config.outbounds.length !== 1 || out?.tag !== 'vless-out') {
-      return { error: 'Оставьте один выход с тегом vless-out.' };
+    if (!Array.isArray(config?.outbounds) || out?.tag !== 'vless-out') {
+      return { error: 'Первым выходом должен быть vless-out.' };
     }
     if (out.sendThrough !== undefined && typeof out.sendThrough !== 'string') {
       return { error: 'Значение sendThrough должно быть строкой.' };
@@ -33,7 +35,7 @@ export function VlessConfigEditor({ busy, onSaved }: { busy: boolean; onSaved: (
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const parsed = parseDraft(draft);
-  const dirty = saved && draft !== pretty(saved.config);
+  const dirty = saved && draft !== editorText(saved);
   const disabled = busy || !!pending;
 
   const edit = (value: string) => {
@@ -52,7 +54,7 @@ export function VlessConfigEditor({ busy, onSaved }: { busy: boolean; onSaved: (
       if (action === 'load') {
         const doc = await vlessApi.config();
         setSaved(doc);
-        setDraft(pretty(doc.config));
+        setDraft(editorText(doc));
       } else if (saved && parsed.config) {
         if (action === 'check') {
           await vlessApi.checkConfig(saved.revision, parsed.config);
@@ -60,7 +62,7 @@ export function VlessConfigEditor({ busy, onSaved }: { busy: boolean; onSaved: (
         } else {
           const doc = await vlessApi.writeConfig(saved.revision, parsed.config);
           setSaved(doc);
-          setDraft(pretty(doc.config));
+          setDraft(editorText(doc));
           setNotice(doc.enabled ? 'Сохранено. Xray работает.' : 'Сохранено. Настройки применятся при включении VLESS.');
           onSaved();
         }
@@ -104,11 +106,12 @@ export function VlessConfigEditor({ busy, onSaved }: { busy: boolean; onSaved: (
                   }} />
               </div>
               <p className="text-text-secondary">
+                {saved.full && <>Вход и транспорт задаёт MTProxyL. Звёздочками (***) скрыты ключи и другие защищённые значения. </>}
                 Правки общие для всех ссылок. Можно менять dns, routing, policy, а в vless-out — sendThrough,
-                mux, proxySettings и streamSettings.sockopt. Вход, ключи и транспорт задаёт MTProxyL.
+                mux, proxySettings и streamSettings.sockopt.
               </p>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label htmlFor="vless-json">Ручные параметры JSON</Label>
+                <Label htmlFor="vless-json">{saved.full ? 'Полный конфиг Xray · JSON' : 'Ручные параметры JSON'}</Label>
                 <Button variant="ghost" size="sm" disabled={disabled || !parsed.config}
                   onClick={() => edit(pretty(parsed.config))}>Форматировать</Button>
               </div>

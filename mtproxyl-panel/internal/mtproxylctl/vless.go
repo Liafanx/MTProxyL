@@ -42,7 +42,7 @@ func (c *Client) GetVlessStatus(ctx context.Context) (json.RawMessage, error) {
 	return json.RawMessage(line), nil
 }
 
-// VlessConfig uses stdin for edits. The CLI returns only the editable JSON projection.
+// VlessConfig uses stdin for edits. The CLI masks protected fields before returning the configuration.
 func (c *Client) VlessConfig(ctx context.Context, action string, body []byte) (json.RawMessage, error) {
 	switch action {
 	case "show":

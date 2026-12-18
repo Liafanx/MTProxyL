@@ -222,13 +222,22 @@ async function mock(page) {
       data = { checked: true };
     }
     else if (url.pathname.endsWith('/mtproxyl/vless/config')) {
-      state.editor ??= { revision:'one', enabled:false, config:{outbounds:[{tag:'vless-out'}],routing:{rules:[]}} };
+      state.editor ??= {
+        revision:'one', enabled:false, config:{outbounds:[{tag:'vless-out'}],routing:{rules:[]}},
+        full:{
+          inbounds:[{tag:'dante-in',protocol:'dokodemo-door',listen:'127.0.0.1',port:41100,
+            settings:{address:'127.0.0.1',port:1080,network:'tcp'}}],
+          outbounds:[{tag:'vless-out',protocol:'vless',settings:{vnext:[{address:'example.org',port:443,users:[{id:'***'}]}]},
+            streamSettings:{network:'tcp',security:'tls'}},{tag:'direct',protocol:'freedom'}],
+          routing:{rules:[]},
+        },
+      };
       if (route.request().method() === 'PUT') {
         if (state.stale) {
           return route.fulfill({ status:409, contentType:'application/json',
             body:JSON.stringify({ok:false, error:{code:'config_changed',message:'Конфиг или активная ссылка изменились'}}) });
         }
-        state.editor = { ...route.request().postDataJSON(), revision:'two', enabled:false };
+        state.editor = { ...state.editor, full:route.request().postDataJSON().config, revision:'two' };
       }
       data = state.editor;
     }
@@ -912,7 +921,11 @@ async function checkDante(page, state, width) {
   const editor = page.getByRole('button', { name:/Редактировать конфиг Xray/ });
   await editor.click();
   const field = page.getByLabel('Исходящий IP · sendThrough');
-  const json = page.getByLabel('Ручные параметры JSON');
+  const json = page.getByLabel('Полный конфиг Xray · JSON');
+  const full = JSON.parse(await json.inputValue());
+  assert.equal(full.inbounds[0].settings.port,1080);
+  assert.equal(full.outbounds[0].settings.vnext[0].users[0].id,'***');
+  assert.equal(full.outbounds[1].protocol,'freedom');
   await field.fill('192.0.2.15');
   const text = await json.inputValue();
   assert.equal(JSON.parse(text).outbounds[0].sendThrough,'192.0.2.15');
@@ -923,10 +936,11 @@ async function checkDante(page, state, width) {
   await page.getByRole('button', {name:'Проверить в Xray'}).click();
   await page.getByText(/Xray принял конфигурацию/).waitFor();
   assert.equal(state.checked.revision,'one');
-  assert.equal(state.editor.config.outbounds[0].sendThrough,undefined);
+  assert.deepEqual(state.checked.config.inbounds,full.inbounds);
+  assert.equal(state.editor.full.outbounds[0].sendThrough,undefined);
   await save.click();
   await page.getByText(/Сохранено. Настройки применятся/).waitFor();
-  assert.equal(state.editor.config.outbounds[0].sendThrough,'192.0.2.15');
+  assert.equal(state.editor.full.outbounds[0].sendThrough,'192.0.2.15');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   await page.screenshot({path:path.join(output, `xray-editor-${width}.png`),fullPage:true});
   state.stale = true;
