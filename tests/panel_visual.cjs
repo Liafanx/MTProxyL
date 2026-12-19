@@ -1121,7 +1121,7 @@ async function checkSelfmask(page, width) {
     pq_nginx_active: false, front: 'nginx', front_title: 'nginx' };
   const params = [
     { key: 'SELFMASK_DOMAIN', value: status.domain, validator: 'custom:domain', description: 'Домен сайта-заглушки' },
-    { key: 'SELFMASK_CERT_MODE', value: 'letsencrypt', validator: 'enum:letsencrypt,selfsigned', description: 'Тип сертификата' },
+    { key: 'SELFMASK_CERT_MODE', value: 'letsencrypt', validator: 'enum:letsencrypt,selfsigned,external', description: 'Тип сертификата' },
     { key: 'SELFMASK_SITE_SOURCE', value: 'stub', validator: 'custom:template', description: 'Источник сайта' },
   ];
   const reply = (route, data, code = 200) => route.fulfill({ status: code, json: { ok: true, data } });
@@ -1152,7 +1152,10 @@ async function checkSelfmask(page, width) {
   });
   await page.goto(`${base}/selfmask`);
   await page.getByText('SELFMASK_DOMAIN', { exact: true }).locator('../..').locator('input').fill('mask.example.org');
-  await page.getByText('SELFMASK_CERT_MODE', { exact: true }).locator('../..').locator('select').selectOption('selfsigned');
+  const certMode = page.getByText('SELFMASK_CERT_MODE', { exact: true }).locator('../..').locator('select');
+  await certMode.selectOption('external');
+  await page.getByText(/Сертификат обновляет владелец узла/).waitFor();
+  await certMode.selectOption('selfsigned');
   const template = page.getByText('SELFMASK_SITE_SOURCE', { exact: true }).locator('../..').locator('select');
   await template.selectOption('mekodoom');
   await page.getByText(/При установке сервер скачает/).waitFor();

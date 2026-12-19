@@ -374,9 +374,9 @@ availability_target() {
     [ -z "$_h" ] && [ "$_p" = "443" ] && _h=$(_availability_web_host 2>/dev/null)
     [ -z "$_h" ] && _h=$(_availability_public_ip)
 
-    # Самоподписанный сертификат не требует DNS; домен остаётся только в SNI.
+    # Внешний и самоподписанный сертификаты не требуют DNS для адреса узла.
     if [ -z "${AVAILABILITY_HOST:-}" ] && [ "${SELFMASK_ENABLED:-false}" = "true" ] \
-        && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ] \
+        && [ "${SELFMASK_CERT_MODE:-letsencrypt}" != letsencrypt ] \
         && [ "$_h" = "${SELFMASK_DOMAIN:-}" ]; then
         _h=$(_availability_server_ip) || _h=""
     fi

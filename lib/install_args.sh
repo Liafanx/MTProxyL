@@ -22,6 +22,7 @@ _IA_LISTEN_IP=""
 _IA_MASK=""; _IA_SNI_POLICY=""
 _IA_CPUS=""; _IA_MEMORY=""
 _IA_SECRETS=()
+_IA_NGX_CONN=""; _IA_NGX_FILES=""; _IA_SELFMASK_CERT_DIR=""
 _IA_SELFMASK_DOMAIN=""; _IA_SELFMASK_CERT=""; _IA_SELFMASK_EMAIL=""
 _IA_SELFMASK_TEMPLATE=""; _IA_SELFMASK_BACKEND_PORT=""; _IA_FRONT=""
 _IA_WEB=""; _IA_WEB_DOMAIN=""; _IA_WEB_CARRIER=""; _IA_WEB_CARRIERS=""; _IA_WEB_LAYOUT=""; _IA_WEB_FRONTEND=""
@@ -174,7 +175,10 @@ install_args_help() {
 
   Selfmask
     --selfmask <домен>         включить Selfmask на этом домене
-    --selfmask-cert letsencrypt|selfsigned
+    --selfmask-cert letsencrypt|selfsigned|external
+    --selfmask-cert-dir /path  для external — каталог fullchain.pem и privkey.pem
+    --nginx-worker-connections N    соединения одного процесса nginx
+    --nginx-worker-rlimit-nofile N  лимит открытых файлов процесса nginx
     --selfmask-email <email>   почта для Let's Encrypt (необязательна)
     --selfmask-template stub|filemanager|catrunner|mekorunner|mekodoom|<url>|</path>
     --selfmask-backend-port N  локальный порт заглушки (по умолчанию 8444)
@@ -443,6 +447,9 @@ _install_args_parse() {
             --web-decoy)       _IA_WEB_DECOY="${_v,,}" ;;
             --web-decoy-upstream) _IA_WEB_DECOY_UPSTREAM="$_v" ;;
             --selfmask)              _IA_SELFMASK_DOMAIN="$_v" ;;
+            --nginx-worker-connections) _IA_NGX_CONN="$_v" ;;
+            --nginx-worker-rlimit-nofile) _IA_NGX_FILES="$_v" ;;
+            --selfmask-cert-dir) _IA_SELFMASK_CERT_DIR="$_v" ;;
             --selfmask-cert)         _IA_SELFMASK_CERT="$_v" ;;
             --selfmask-email)        _IA_SELFMASK_EMAIL="$_v" ;;
             --selfmask-template)     _IA_SELFMASK_TEMPLATE="$_v" ;;
@@ -709,10 +716,25 @@ _install_args_validate() {
     if [ -n "$_IA_SELFMASK_DOMAIN" ] && ! validate_domain "$_IA_SELFMASK_DOMAIN"; then
         log_error "--selfmask: домен, получили '${_IA_SELFMASK_DOMAIN}'"; _ok=false
     fi
+    if [ "$_IA_SELFMASK_CERT" = external ]; then
+        if [ -z "$_IA_SELFMASK_DOMAIN" ] || [ -z "$_IA_SELFMASK_CERT_DIR" ]; then
+            log_error "Для external нужны --selfmask и --selfmask-cert-dir"; _ok=false
+        else
+            _selfmask_external_validate "$_IA_SELFMASK_CERT_DIR" "$_IA_SELFMASK_DOMAIN" || _ok=false
+        fi
+    elif [ -n "$_IA_SELFMASK_CERT_DIR" ]; then
+        log_error "--selfmask-cert-dir требует --selfmask-cert external"; _ok=false
+    fi
+    if [ -n "$_IA_NGX_CONN$_IA_NGX_FILES" ]; then
+        if [ "${_IA_FRONT:-nginx}" != nginx ] || { [ -z "$_IA_SELFMASK_DOMAIN" ] && [ "$_IA_WEB" != yes ]; }; then
+            log_error "Лимиты nginx требуют --front nginx и Selfmask или WEB"; _ok=false
+        fi
+        _selfmask_nginx_limits_valid "$_IA_NGX_CONN" "$_IA_NGX_FILES" || _ok=false
+    fi
     if [ -n "$_IA_SELFMASK_CERT" ]; then
         case "$_IA_SELFMASK_CERT" in
-            letsencrypt|selfsigned) ;;
-            *) log_error "--selfmask-cert: letsencrypt или selfsigned"; _ok=false ;;
+            letsencrypt|selfsigned|external) ;;
+            *) log_error "--selfmask-cert: letsencrypt, selfsigned или external"; _ok=false ;;
         esac
         if [ "$_IA_SELFMASK_CERT" = "selfsigned" ] && [ -z "$_IA_SELFMASK_DOMAIN" ] \
            && [ "$_IA_WEB" = "yes" ]; then
@@ -1283,7 +1305,9 @@ run_installer_args() {
     [ -z "$SERVER_IPS" ] || log_success "Адреса прокси: $(server_ips | paste -sd, - | sed 's/,/, /g')"
 
     PROXY_DOMAIN="${_IA_SNI:-${PROXY_DOMAIN:-autoscout24.ru}}"
-    auto_set_fake_cert_len "$PROXY_DOMAIN" 2>/dev/null || \
+    local -a _cert_args=()
+    if [ "$_IA_SELFMASK_CERT" = external ]; then _cert_args+=("$_IA_SELFMASK_CERT_DIR/fullchain.pem"); fi
+    auto_set_fake_cert_len "$PROXY_DOMAIN" "${_cert_args[@]}" 2>/dev/null || \
         log_warn "Не удалось снять TLS cert length с '${PROXY_DOMAIN}', оставляем ${FAKE_CERT_LEN:-2048}"
     log_success "FakeTLS домен: ${PROXY_DOMAIN}"
 
@@ -1307,6 +1331,7 @@ run_installer_args() {
     [ -n "$_IA_DC_RESTART_COOLDOWN" ] && DC_RESTART_COOLDOWN="$_IA_DC_RESTART_COOLDOWN"
 
     _install_args_secrets
+    _install_args_nginx_limits
 
     mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$STATS_DIR" "$BACKUP_DIR"
     chmod 700 "$CONFIG_DIR" "$STATS_DIR" "$BACKUP_DIR"
@@ -1531,12 +1556,22 @@ _install_args_autostart() {
 
 # Selfmask с готовыми параметрами: мастер опроса пропускается, всё остальное
 # (nginx, сертификат, патч настроек) делается тем же кодом, что и вручную.
+_install_args_nginx_limits() {
+    [ -n "$_IA_NGX_CONN$_IA_NGX_FILES" ] || return 0
+    NGINX_WORKER_CONNECTIONS="${_IA_NGX_CONN:-1024}"
+    NGINX_WORKER_RLIMIT_NOFILE="${_IA_NGX_FILES:-65536}"
+    if [ "$NGINX_WORKER_CONNECTIONS" -gt "$NGINX_WORKER_RLIMIT_NOFILE" ]; then
+        NGINX_WORKER_RLIMIT_NOFILE="$NGINX_WORKER_CONNECTIONS"
+    fi
+}
+
 _install_args_selfmask() {
     echo ""
     draw_header "SELFMASK"
     echo ""
     load_selfmask_settings 2>/dev/null || true
     SELFMASK_DOMAIN="${_IA_SELFMASK_DOMAIN,,}"
+    SELFMASK_CERT_DIR="$_IA_SELFMASK_CERT_DIR"
     SELFMASK_CERT_MODE="${_IA_SELFMASK_CERT:-letsencrypt}"
     [ -n "$_IA_SELFMASK_TEMPLATE" ] && SELFMASK_SITE_SOURCE="$_IA_SELFMASK_TEMPLATE"
     [ -n "$_IA_SELFMASK_BACKEND_PORT" ] && SELFMASK_NGINX_BACKEND_PORT="$_IA_SELFMASK_BACKEND_PORT"
@@ -1571,6 +1606,7 @@ _install_args_sites() {
                 log_error 'Не удалось настроить Selfmask для --mtdd-own-tls yes'
                 return 1
             fi
+            [ "$_IA_SELFMASK_CERT" != external ] || return 1
             log_warn "Selfmask не настроен — остальное установлено"
         fi
     fi
@@ -1875,6 +1911,7 @@ run_installer_args_mtdd() {
     PROXY_DOMAIN="${PROXY_DOMAIN:-${_IA_SNI:-autoscout24.ru}}"
     SERVER_IPS="$_IA_SERVER_IPS"
     PROXY_CPUS="$_IA_CPUS"; PROXY_MEMORY="$_IA_MEMORY"
+    _install_args_nginx_limits
     save_settings
     save_detect_settings
     backup_target_config "install" "true" || true
@@ -1919,7 +1956,10 @@ run_installer_args_mtdd() {
     install_availability_timer
 
     if [ -n "$_IA_SELFMASK_DOMAIN" ]; then
-        _install_args_selfmask || log_warn "Selfmask не настроен — остальное установлено"
+        if ! _install_args_selfmask; then
+            [ "$_IA_SELFMASK_CERT" != external ] || return 1
+            log_warn "Selfmask не настроен — остальное установлено"
+        fi
     fi
     if [ "$_IA_GEOIP" = "yes" ]; then
         echo ""

@@ -16,6 +16,7 @@ import { useMtproxylOperation } from '@/hooks/useMtproxyl';
 const CERT_MODE_LABELS: Record<string, string> = {
   letsencrypt: "Let's Encrypt",
   selfsigned: 'Самоподписанный',
+  external: 'Внешний сертификат',
 };
 
 export function SelfmaskPage() {
@@ -71,9 +72,7 @@ export function SelfmaskPage() {
   const certMode = valueOf('SELFMASK_CERT_MODE') || 'letsencrypt';
 
   const visibleParams = params.filter((p) => {
-    if (certMode === 'selfsigned') {
-      // Самоподписанный сертификат выпускаем сами — почта и автопродление
-      // Let's Encrypt к нему отношения не имеют.
+    if (certMode !== 'letsencrypt') {
       return p.key !== 'SELFMASK_CERT_EMAIL' && p.key !== 'SELFMASK_AUTO_RENEW';
     }
     return true;
@@ -268,6 +267,12 @@ export function SelfmaskPage() {
                   ))}
                 </div>
 
+                {certMode === 'external' && (
+                  <p className="text-xs text-text-secondary">
+                    Сертификат обновляет владелец узла. После замены fullchain.pem и privkey.pem
+                    в каталоге, указанном при установке, нажмите «Применить».
+                  </p>
+                )}
                 {certMode === 'letsencrypt' && (
                   <p className="text-xs text-text-secondary">
                     Для Let's Encrypt домену нужна A-запись на этот сервер и свободный порт 80.

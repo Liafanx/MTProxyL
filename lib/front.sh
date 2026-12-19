@@ -53,8 +53,8 @@ front_units() {
 }
 
 front_needs_http80() {
-    [ "${SELFMASK_CERT_MODE:-letsencrypt}" != selfsigned ] ||
-        { web_is_enabled 2>/dev/null && web_has_selfsigned_selfmask; }
+    [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ] ||
+        { web_is_enabled 2>/dev/null && web_needs_separate_cert; }
 }
 
 front_is_active() { systemctl is-active "$(front_service)" &>/dev/null; }

@@ -64,7 +64,8 @@ parse --engine mtdd --mtdd-media-user-mbps 20 --mtdd-tune media_user_rate_kbps=2
 [ "$before" = "$(sha256sum "$MTDD_MGR_CONFIG" "$MTDD_MGR_TUNE")" ] || fail 'валидация меняет файлы'
 parse --engine mtdd --mtdd-media-total-mbps 100000 || fail 'верхняя граница'
 [ "${_IA_MTDD_PAIRS[0]}" = shaping.media_download.total_kbps=100000000 ] || fail 'единицы верхней границы'
-parse --engine mtdd --mtdd-tune=workers=04 --mtdd-tune watch_ips= || fail 'ключ=значение и пустой список'
+if parse --engine mtdd --mtdd-tune=workers=04 2>/dev/null; then fail "приняты ведущие нули"; fi
+parse --engine mtdd --mtdd-tune=workers=4 --mtdd-tune watch_ips= || fail 'ключ=значение и пустой список'
 [ "${_IA_MTDD_PAIRS[0]}" = workers=4 ] && [ "${_IA_MTDD_PAIRS[1]}" = 'watch_ips=[]' ] || fail 'приведение типов'
 
 # Все доступные ключи каталога принимаются тем же валидатором установки.

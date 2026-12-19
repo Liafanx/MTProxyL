@@ -268,7 +268,7 @@ _mig_warn_dns() {
 
     load_selfmask_settings 2>/dev/null || true
     if [ "${SELFMASK_ENABLED:-false}" = "true" ] && [ -n "${SELFMASK_DOMAIN:-}" ] \
-       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" != "selfsigned" ]; then
+       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then
         _mig_dns_ready "$SELFMASK_DOMAIN"
         case $? in
             0) log_success "DNS ${SELFMASK_DOMAIN} уже смотрит на новую машину — Selfmask поднимется сразу" ;;
@@ -410,9 +410,16 @@ _mig_build_args() {
             _a+=(--mtdd-own-tls yes)
         fi
         _a+=(--selfmask-cert "${SELFMASK_CERT_MODE:-letsencrypt}")
+        [ "${SELFMASK_CERT_MODE:-}" = external ] && _a+=(--selfmask-cert-dir "$SELFMASK_CERT_DIR")
         [ -n "${SELFMASK_CERT_EMAIL:-}" ] && _a+=(--selfmask-email "$SELFMASK_CERT_EMAIL")
         [ -n "${SELFMASK_SITE_SOURCE:-}" ] && _a+=(--selfmask-template "$SELFMASK_SITE_SOURCE")
         [ -n "${SELFMASK_NGINX_BACKEND_PORT:-}" ] && _a+=(--selfmask-backend-port "$SELFMASK_NGINX_BACKEND_PORT")
+    fi
+    if [ "${SELFMASK_ENABLED:-false}" = true ] || web_is_enabled 2>/dev/null; then
+        if [ "${FRONT_SERVER:-nginx}" = nginx ]; then
+            [ -z "${NGINX_WORKER_CONNECTIONS:-}" ] || _a+=(--nginx-worker-connections "$NGINX_WORKER_CONNECTIONS")
+            [ -z "${NGINX_WORKER_RLIMIT_NOFILE:-}" ] || _a+=(--nginx-worker-rlimit-nofile "$NGINX_WORKER_RLIMIT_NOFILE")
+        fi
     fi
     if web_is_enabled 2>/dev/null; then
         _a+=(--web yes --web-layout "${WEB_LAYOUT:-shared}")

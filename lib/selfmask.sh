@@ -356,14 +356,53 @@ _selfmask_selfsigned_dir() {
     echo "${SELFMASK_PQ_PREFIX}/selfsigned/${SELFMASK_DOMAIN}"
 }
 
-# Каталог с fullchain.pem/privkey.pem текущего домена — Let's Encrypt либо
-# самоподписанный. Имена файлов одинаковы, nginx-конфиг менять не нужно.
-_selfmask_cert_dir() {
-    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ]; then
-        _selfmask_selfsigned_dir
-    else
-        echo "/etc/letsencrypt/live/${SELFMASK_DOMAIN}"
+_selfmask_external_validate() {
+    local dir="$1" domain="$2" cert="$1/fullchain.pem" key="$1/privkey.pem" pub keypub
+    if ! [[ "$dir" =~ ^/[A-Za-z0-9._/-]+$ ]] || [ ! -f "$cert" ] || [ ! -r "$cert" ] ||
+       [ ! -f "$key" ] || [ ! -r "$key" ]; then
+        log_error "Нужен абсолютный путь к каталогу без пробелов с читаемыми fullchain.pem и privkey.pem" >&2
+        return 1
     fi
+    command -v openssl >/dev/null || { log_error "Для проверки внешнего сертификата нужен openssl" >&2; return 1; }
+    # Проверяем пару и имя локально. Доверие к издателю определяет контроллер.
+    openssl verify -partial_chain -trusted "$cert" -purpose sslserver -verify_hostname "$domain" "$cert" >/dev/null 2>&1 ||
+        { log_error "Внешний сертификат недействителен или не подходит для $domain" >&2; return 1; }
+    pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null) &&
+        keypub=$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null) &&
+        [ -n "$pub" ] && [ "$pub" = "$keypub" ] ||
+        { log_error "Нужен приватный ключ без пароля, соответствующий fullchain.pem" >&2; return 1; }
+}
+
+_selfmask_cert_dir() {
+    case "${SELFMASK_CERT_MODE:-letsencrypt}" in
+        external)
+            [[ "${SELFMASK_CERT_DIR:-}" =~ ^/[A-Za-z0-9._/-]+$ ]] || return 1
+            printf '%s\n' "$SELFMASK_CERT_DIR" ;;
+        selfsigned) _selfmask_selfsigned_dir ;;
+        *) echo "/etc/letsencrypt/live/${SELFMASK_DOMAIN}" ;;
+    esac
+}
+
+_selfmask_nginx_limits_valid() {
+    local conn="${1:-1024}" files="${2:-}" n
+    for n in "$conn" "${files:-65536}"; do
+        if ! [[ "$n" =~ ^[1-9][0-9]{0,6}$ ]] || (( n < 128 || n > 1048576 )); then
+            log_error "Лимиты nginx должны быть целыми числами от 128 до 1048576" >&2
+            return 1
+        fi
+    done
+    if [ -n "$files" ] && (( files < conn )); then
+        log_error "--nginx-worker-rlimit-nofile не может быть меньше --nginx-worker-connections" >&2
+        return 1
+    fi
+}
+
+_selfmask_nginx_workers() {
+    local conn="${NGINX_WORKER_CONNECTIONS:-1024}" files="${NGINX_WORKER_RLIMIT_NOFILE:-}"
+    _selfmask_nginx_limits_valid "$conn" "$files" || return 1
+    echo 'worker_processes auto;'
+    [ -z "$files" ] || echo "worker_rlimit_nofile $files;"
+    printf '\nevents {\n    worker_connections %s;\n}\n' "$conn"
 }
 
 # Самоподписанный сертификат на произвольный (в т.ч. несуществующий) домен —
@@ -465,6 +504,8 @@ selfmask_show_requirements() {
         echo -e "  ${DIM}несуществующим — A-запись, порт 80 и Let's Encrypt не нужны.${NC}"
         echo -e "  ${DIM}Домен нигде не проверяется: TLS отдаёт наш же $(front_title), поэтому${NC}"
         echo -e "  ${DIM}поддержка PQ не зависит от выбранного имени.${NC}"
+    elif [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+        echo "  Внешний сертификат. После замены PEM-файлов выполните mtproxyl selfmask apply."
     else
         echo -e "  ${DIM}Если вы используете ${BOLD}чужой${NC}${DIM} домен для FakeTLS — его поддержку${NC}"
         echo -e "  ${DIM}PQ можно проверить: меню ${BOLD}Дополнения${NC}${DIM} → проверка домена на PQ,${NC}"
@@ -548,8 +589,14 @@ _selfmask_collect_params() {
     echo -e "  ${DIM}[1]${NC} Let's Encrypt ${DIM}(реальный домен, нужна A-запись на этот сервер)${NC}"
     echo -e "  ${DIM}[2]${NC} Самоподписанный ${DIM}(любой домен, в т.ч. несуществующий, A-запись не нужна)${NC}"
     local _cm_default="1"; [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ] && _cm_default="2"
+    if [ -n "${SELFMASK_CERT_DIR:-}" ]; then
+        echo "  [3] Внешний сертификат из $SELFMASK_CERT_DIR"
+        [ "${SELFMASK_CERT_MODE:-}" = external ] && _cm_default=3
+    fi
     local _cm; _cm=$(read_choice "выбор" "$_cm_default")
-    if [ "$_cm" = "2" ]; then
+    if [ "$_cm" = "3" ] && [ -n "${SELFMASK_CERT_DIR:-}" ]; then
+        SELFMASK_CERT_MODE=external
+    elif [ "$_cm" = "2" ]; then
         SELFMASK_CERT_MODE="selfsigned"
     else
         SELFMASK_CERT_MODE="letsencrypt"
@@ -612,6 +659,8 @@ _selfmask_collect_params() {
                 [[ "$_dns_yn" =~ ^[yY] ]] || return 1
                 ;;
         esac
+    elif [ "$SELFMASK_CERT_MODE" = external ]; then
+        log_info "Внешний сертификат — проверка A-записи не требуется"
     else
         log_info "Самоподписанный сертификат — проверка A-записи не требуется"
     fi
@@ -701,6 +750,8 @@ _selfmask_collect_params() {
     echo -e "    Домен:     ${SELFMASK_DOMAIN}"
     if [ "$SELFMASK_CERT_MODE" = "selfsigned" ]; then
         echo -e "    Сертификат: самоподписанный (10 лет)"
+    elif [ "$SELFMASK_CERT_MODE" = external ]; then
+        echo "    Сертификат: $SELFMASK_CERT_DIR"
     else
         echo -e "    Email:     ${SELFMASK_CERT_EMAIL}"
     fi
@@ -725,7 +776,7 @@ _selfmask_install_deps() {
     local _os _missing=() _pkg
     _os=$(detect_os)
 
-    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != "selfsigned" ]; then
+    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ] || front_needs_http80 2>/dev/null; then
         command -v certbot &>/dev/null || _missing+=("certbot")
     fi
     # Имена пакетов зависят от дистрибутива: libpcre2-8-0/zlib1g у Debian,
@@ -893,6 +944,11 @@ _selfmask_update_bundled_pq() {
 _selfmask_install_pq_service() {
     local _conf="${1:-$(_selfmask_pq_conf)}" _nginx_bin
     _nginx_bin="$(_selfmask_nginx_bin_for_conf "$_conf")"
+    local _limit=""
+    if [ -n "${NGINX_WORKER_RLIMIT_NOFILE:-}" ] && [ "$_conf" != "${NGINX_CUSTOM_FILE:-}" ]; then
+        _selfmask_nginx_limits_valid "${NGINX_WORKER_CONNECTIONS:-}" "$NGINX_WORKER_RLIMIT_NOFILE" || return 1
+        _limit="LimitNOFILE=$NGINX_WORKER_RLIMIT_NOFILE"
+    fi
     cat > "/etc/systemd/system/${SELFMASK_PQ_SERVICE}" << EOF
 [Unit]
 Description=MTProxyL PQ nginx for selfmask
@@ -901,6 +957,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+${_limit}
 ExecStartPre=${_nginx_bin} -t -c ${_conf}
 ExecStart=${_nginx_bin} -c ${_conf} -g 'daemon off;'
 ExecReload=/bin/kill -HUP \$MAINPID
@@ -1622,6 +1679,10 @@ _selfmask_obtain_web_cert() {
 }
 
 _selfmask_obtain_cert() {
+    if [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+        _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "$SELFMASK_DOMAIN"
+        return $?
+    fi
     log_info "Получение сертификата Let's Encrypt..."
 
     local _cert_dir; _cert_dir="$(_selfmask_cert_dir)"
@@ -1661,12 +1722,10 @@ _selfmask_obtain_cert() {
 
         local _acme_conf
         _acme_conf="$(_selfmask_generated_pq_conf)"
+        local _workers
+        _workers=$(_selfmask_nginx_workers) || return 1
         cat > "$_acme_conf" << EOF
-    worker_processes auto;
-
-    events {
-        worker_connections 1024;
-    }
+${_workers}
 
     http {
     ${_mime}
@@ -1921,6 +1980,10 @@ EOF
 }
 
 _selfmask_configure_nginx() {
+    if [ "${SELFMASK_CERT_MODE:-}" = external ] &&
+       { [ "${SELFMASK_ENABLED:-}" = true ] || [ "${SELFMASK_CONFIGURE_ACTIVE:-}" = true ]; }; then
+        _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "$SELFMASK_DOMAIN" || return 1
+    fi
     front_is nginx || { front_configure_alt; return; }
     log_info "Настройка PQ nginx..."
 
@@ -2070,12 +2133,10 @@ EOF
 
     local _generated_conf
     _generated_conf="$(_selfmask_generated_pq_conf)"
+    local _workers
+    _workers=$(_selfmask_nginx_workers) || return 1
     cat > "$_generated_conf" << EOF
-worker_processes auto;
-
-events {
-    worker_connections 1024;
-}
+${_workers}
 
 ${_web_stream}
 http {
@@ -2554,6 +2615,15 @@ _selfmask_verify_public_listener() {
             return 1
         }
         _options=(--insecure --resolve "${_domain}:${_port}:${_addr}")
+    elif [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+        _addr="${PROXY_BIND_IP:-127.0.0.1}"
+        case "$_addr" in
+            0.0.0.0) _addr=127.0.0.1 ;;
+            ::|"[::]") _addr="[::1]" ;;
+            "["*"]") ;;
+            *:*) _addr="[$_addr]" ;;
+        esac
+        _options=(--cacert "$SELFMASK_CERT_DIR/fullchain.pem" --resolve "${_domain}:${_port}:${_addr}")
     fi
     # Служба уже active, но после перезапуска порт может открыться позже.
     _http=000; _error=""
@@ -2582,7 +2652,7 @@ _selfmask_verify_public_listener() {
     done
     # При letsencrypt внешний запрос с самого сервера может не проходить из-за NAT hairpinning,
     # CDN или фаервола хостера — перепроверяем вход прокси напрямую по локальному адресу.
-    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" != selfsigned ]; then
+    if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then
         local _local_ip="${PROXY_BIND_IP:-127.0.0.1}" _local_res _local_http
         case "$_local_ip" in ""|0.0.0.0|::|"[::]") _local_ip="127.0.0.1" ;; esac
         if _local_res=$(curl -q -s --noproxy '*' --connect-timeout 4 --max-time 10 -o /dev/null \
@@ -2772,12 +2842,15 @@ selfmask_setup() {
         log_error "В shared домены Selfmask и WEB должны различаться; используйте другой домен или split"
         return 1
     fi
+    if [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+        _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "$SELFMASK_DOMAIN" || return 1
+    fi
     _selfmask_install_deps         || return 1
     _selfmask_install_pq_nginx     || return 1
     _selfmask_deploy_site          || return 1
     if [ "$SELFMASK_CERT_MODE" = "selfsigned" ]; then
         _selfmask_generate_selfsigned_cert || return 1
-    else
+    elif [ "$SELFMASK_CERT_MODE" != external ]; then
         _selfmask_obtain_cert          || { _selfmask_restore_port80_holders; return 1; }
     fi
     SELFMASK_CONFIGURE_ACTIVE="true" _selfmask_configure_nginx || { _selfmask_restore_port80_holders; return 1; }
@@ -2802,7 +2875,9 @@ _selfmask_setup_finish() {
     echo ""
     log_success "Selfmask настроен"
     _selfmask_web_decoy_notice
-    if [ "$SELFMASK_CERT_MODE" = "selfsigned" ]; then
+    if [ "$SELFMASK_CERT_MODE" = external ]; then
+        echo "  Домен (SNI): $SELFMASK_DOMAIN, внешний сертификат из $SELFMASK_CERT_DIR"
+    elif [ "$SELFMASK_CERT_MODE" = "selfsigned" ]; then
         echo -e "  ${BOLD}Домен(SNI):${NC} ${SELFMASK_DOMAIN} ${DIM}(самоподписанный, A-запись не нужна)${NC}"
         echo -e "  ${DIM}Снаружи домен не открывается — заглушка отдаётся только по SNI${NC}"
         echo -e "  ${DIM}на mask-backend, порт 80 не занимается.${NC}"
@@ -3365,7 +3440,7 @@ handle_selfmask_command() {
 # управляет сама установка.
 _SELFMASK_SETTABLE=(
     "SELFMASK_DOMAIN|custom:_validate_selfmask_domain|Домен сайта-заглушки"
-    "SELFMASK_CERT_MODE|enum:letsencrypt,selfsigned|Тип сертификата"
+    "SELFMASK_CERT_MODE|enum:letsencrypt,selfsigned,external|Тип сертификата"
     "SELFMASK_CERT_EMAIL|custom:_validate_selfmask_email|Email для Let's Encrypt"
     "SELFMASK_SITE_SOURCE|custom:_validate_selfmask_template|Шаблон, URL на index.html или путь к папке с сайтом"
     "SELFMASK_NGINX_BACKEND_PORT|range:1:65535|Порт локального nginx"
@@ -3431,6 +3506,9 @@ selfmask_set_param() {
         return 1
     fi
 
+    if [ "$_key" = SELFMASK_CERT_MODE ] && [ "$_val" = external ]; then
+        _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "${SELFMASK_DOMAIN:-}" || return 1
+    fi
     printf -v "$_key" '%s' "$_val"
     save_selfmask_settings
     log_success "${_key} = ${_val}"
@@ -3444,6 +3522,9 @@ selfmask_settable_json() {
         _key="${_entry%%|*}"
         local _rest="${_entry#*|}"
         _validator="${_rest%%|*}"
+        if [ "$_key" = SELFMASK_CERT_MODE ] && [ -z "${SELFMASK_CERT_DIR:-}" ]; then
+            _validator="enum:letsencrypt,selfsigned"
+        fi
         _desc="${_rest#*|}"
         [ $_first -eq 1 ] || printf ','
         _first=0
@@ -3490,15 +3571,18 @@ selfmask_apply() {
     log_info "Шаблон:  $(_selfmask_template_label "${SELFMASK_SITE_SOURCE:-stub}")"
     log_info "Сертификат: ${SELFMASK_CERT_MODE:-letsencrypt}"
 
+    if [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+        _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "$SELFMASK_DOMAIN" || return 1
+    fi
     _selfmask_install_deps         || return 1
     _selfmask_install_pq_nginx     || return 1
     _selfmask_deploy_site          || return 1
     if [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ]; then
         _selfmask_generate_selfsigned_cert || return 1
-    else
+    elif [ "${SELFMASK_CERT_MODE:-}" != external ]; then
         _selfmask_obtain_cert      || { _selfmask_restore_port80_holders; return 1; }
     fi
-    if web_is_enabled && web_has_selfsigned_selfmask; then
+    if web_is_enabled && web_needs_separate_cert; then
         _web_obtain_cert || { _selfmask_restore_port80_holders; return 1; }
     fi
     if mtdd_web_direct_active; then mtdd_web_direct_sync_cert || return 1; fi
@@ -3509,7 +3593,7 @@ selfmask_apply() {
         _selfmask_setup_renewal || true
         _selfmask_handoff_cert_to_panel || true
     fi
-    if web_is_enabled && web_has_selfsigned_selfmask; then _selfmask_setup_renewal || true; fi
+    if web_is_enabled && web_needs_separate_cert; then _selfmask_setup_renewal || true; fi
     _selfmask_restore_port80_holders
     selfmask_verify || return 1
 

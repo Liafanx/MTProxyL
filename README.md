@@ -46,6 +46,7 @@
   - [Экземпляры Zapret2 и SYN-лимитер по портам](#zapret2-multi-port)
   - [WEB Proxy](#cli-web)
     - [Транспорты mtdd и Selfmask с own_tls](#mtdd-transports)
+    - [Внешний сертификат Selfmask и лимиты nginx](#selfmask-external)
     - [Прямой WEB/TLS на mtdd](#mtdd-web-direct)
   - [Selfmask](#cli-selfmask)
   - [Веб-панель](#cli-panel)
@@ -589,7 +590,10 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
 | `--selfmask` | домен | выключен | Включить Selfmask: обычный MTProto прикрывается настоящим сайтом на этом домене. Для WEB не обязателен. |
-| `--selfmask-cert` | `letsencrypt`, `selfsigned` | `letsencrypt` | Тип сертификата. `letsencrypt` требует A-записи домена на этот сервер, `selfsigned` — нет. |
+| `--selfmask-cert` | `letsencrypt`, `selfsigned`, `external` | `letsencrypt` | Для Let's Encrypt нужна A-запись на этот сервер. Варианты `selfsigned` и [`external`](#selfmask-external) работают без неё. |
+| `--selfmask-cert-dir` | абсолютный путь | — | Для `external` укажите каталог с `fullchain.pem` и `privkey.pem` на этой машине. |
+| `--nginx-worker-connections` | 128–1048576 | 1024 | Число одновременных соединений на рабочий процесс управляемого nginx, включая соединения с внутренними сервисами. |
+| `--nginx-worker-rlimit-nofile` | 128–1048576 | системный | Лимит открытых файлов на процесс nginx. Должен быть не меньше `worker_connections`. |
 | `--selfmask-email` | почта | пусто | Адрес для писем Let's Encrypt об истечении сертификата. **Необязателен:** без него сертификат выпускается так же, просто напоминаний не будет. |
 | `--selfmask-template` | `stub`, `filemanager`, `catrunner`, `mekorunner`, `mekodoom`, URL на `index.html` или путь к папке | `stub` | Что показывать на сайте-маске. |
 | `--selfmask-backend-port` | 1–65535 | `8444` | Локальный порт заглушки, куда прокси отправляет замаскированные запросы. |
@@ -674,7 +678,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 > Selfmask с Let's Encrypt требует A-записи домена **на этот сервер**. Если она
 > ещё смотрит на старую машину, установка не станет выпускать сертификат, а
 > скажет об этом: остальное поставится, Selfmask доделаете позже командой
-> `mtproxyl selfmask setup`. С `--selfmask-cert selfsigned` A-запись не нужна.
+> `mtproxyl selfmask setup`. С `--selfmask-cert selfsigned` или `external` A-запись не нужна.
 
 ---
 
@@ -711,7 +715,8 @@ mtproxyl migrate root@203.0.113.10 --dry-run  # показать, что пое�
 > (`mtproxyl selfmask setup`, `mtproxyl panel cert <домен>`). MTProxyL сверяет
 > записи до начала работ, называет, куда они ведут сейчас, и переспрашивает.
 > С самоподписанным сертификатом (`--selfmask-cert selfsigned`) A-запись не
-> нужна вовсе, и порядок неважен.
+> нужна вовсе, и порядок неважен. При `--selfmask-cert external` перенесите
+> оба PEM-файла на новую машину заранее. Команда переноса содержит только путь.
 
 Как это работает:
 
@@ -1259,6 +1264,38 @@ mtproxyl install --mode manager --engine mtdd --proxy-mode mtproto \
 свой TLS выключен. При переустановке с `--force` пропущенный аргумент сохраняет
 настройку, а `--mtdd-own-tls no` отключает её. При переносе Selfmask вместе с движком
 mtdd скрипт добавляет в команду `--mtdd-own-tls yes`, если режим включён.
+
+<a id="selfmask-external"></a>
+
+#### Внешний сертификат Selfmask и лимиты nginx
+
+Если сертификат выпускает контроллер, заранее положите на ноду `fullchain.pem`
+(сертификат домена, затем промежуточные сертификаты) и `privkey.pem` (ключ без пароля).
+Используйте каталог под управлением root, например `/etc/mtproxyl-certs/node`
+с правами `0700`, и ограничьте доступ к ключу правами `0600`.
+
+```bash
+mtproxyl install --mode manager --engine mtdd --proxy-mode mtproto \
+  --port 443 --sni mask.example.org --mask on --selfmask mask.example.org \
+  --selfmask-cert external --selfmask-cert-dir /etc/mtproxyl-certs/node \
+  --mtdd-own-tls yes --front nginx \
+  --nginx-worker-connections 16384 --nginx-worker-rlimit-nofile 65536
+```
+
+MTProxyL проверяет срок действия, имя домена и соответствие ключа сертификату.
+За доверие к издателю, доставку и продление отвечает владелец ноды. Selfmask
+в этом режиме не требует A-записи на ноду и порта 80. Для WEB по-прежнему
+нужен отдельный доверенный сертификат.
+
+После замены обоих файлов выполните `mtproxyl selfmask apply`. Скрипт проверит
+пару, обновит защищённую копию для `own_tls` и перезапустит работающий прокси.
+Не редактируйте для этого `config.json`.
+
+Лимиты действуют для управляемого nginx в Selfmask и WEB. Они сохраняются
+при пересборке конфигурации и смене движка. Если задать только число соединений,
+лимит файлов составит минимум 65536 и не меньше числа соединений. Без обоих
+аргументов остаются 1024 соединения и системный лимит файлов. Для собственного
+конфига nginx задайте директивы самостоятельно.
 
 <a id="mtdd-web-direct"></a>
 
@@ -4991,7 +5028,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── zapret2_lua.sh           # Генераторы Lua-скриптов профилей Zapret2, включая v6
 │   ├── ipblock.sh               # Блокировка IP адресов и подсетей (nftables)
 │   ├── shaping.sh               # Ограничение скорости клиентов по IPv4 (tc)
-│   ├── selfmask.sh              # Selfmask (заглушка + Let's Encrypt / самоподписанный cert)
+│   ├── selfmask.sh              # Selfmask, сертификаты (включая внешние PEM) и лимиты nginx
 │   ├── front.sh                 # Держатель заглушки Selfmask/WEB (nginx, Caddy, HAProxy)
 │   ├── api.sh                   # Внешний HTTP API управления (mtproxyl-api)
 │   ├── web.sh                   # WEB Proxy: listener, vhost, фронтенд, ссылки

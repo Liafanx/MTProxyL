@@ -384,6 +384,9 @@ mtdd_web_direct_sync_cert() (
     local _lineage="${1:-}" _from _dest _parent _stage _old _link
     mtdd_mgr_names
     if [ "${2:-}" = own ]; then
+        if [ "${SELFMASK_CERT_MODE:-}" = external ]; then
+            _selfmask_external_validate "${SELFMASK_CERT_DIR:-}" "$SELFMASK_DOMAIN" || return 1
+        fi
         _from=$(_selfmask_cert_dir) || return 1
         _dest="$MTDD_MGR_DIR/own-tls/current"
     else

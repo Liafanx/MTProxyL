@@ -175,6 +175,13 @@ _argsgen_defaults >/dev/null 2>&1
     eval "args=($cmd)"
     out=$(ia "${args[@]}") || fail "argsgen own_tls: $out"
     [[ "$(_mig_build_args | tr '\n' ' ')" == *"--mtdd-own-tls yes"* ]] || fail "переезд потерял own_tls"
+    SELFMASK_CERT_MODE=external; SELFMASK_CERT_DIR=/etc/mtproxyl-certs/node
+    NGINX_WORKER_CONNECTIONS=16384; NGINX_WORKER_RLIMIT_NOFILE=65536
+    for cmd in "$(_argsgen_build)" "$(_mig_build_args | tr '\n' ' ')"; do
+        [[ "$cmd" == *"--selfmask-cert-dir /etc/mtproxyl-certs/node"* &&
+           "$cmd" == *"--nginx-worker-connections 16384"* &&
+           "$cmd" == *"--nginx-worker-rlimit-nofile 65536"* ]] || fail "экспорт Selfmask и nginx: $cmd"
+    done
     _AG_ON[selfmask]=no
     [[ "$(_argsgen_build)" != *"--mtdd-own-tls"* ]] || fail "экспорт own_tls без Selfmask"
 ) || exit 1

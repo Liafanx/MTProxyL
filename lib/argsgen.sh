@@ -367,12 +367,17 @@ _argsgen_build() {
             _a+=(--mtdd-own-tls yes)
         fi
         _a+=(--selfmask-cert "${SELFMASK_CERT_MODE:-letsencrypt}")
+        [ "${SELFMASK_CERT_MODE:-}" = external ] && _a+=(--selfmask-cert-dir "$SELFMASK_CERT_DIR")
         [ -n "${SELFMASK_CERT_EMAIL:-}" ] && _a+=(--selfmask-email "$SELFMASK_CERT_EMAIL")
         [ -n "${SELFMASK_SITE_SOURCE:-}" ] && _a+=(--selfmask-template "$SELFMASK_SITE_SOURCE")
         [ -n "${SELFMASK_NGINX_BACKEND_PORT:-}" ] && _a+=(--selfmask-backend-port "$SELFMASK_NGINX_BACKEND_PORT")
     fi
 
     if { [ "${_AG_ON[selfmask]}" = "yes" ] && [ -n "${SELFMASK_DOMAIN:-}" ]; } || [ "${_AG_ON[web]}" = "yes" ]; then
+        if [ "${FRONT_SERVER:-nginx}" = nginx ]; then
+            [ -z "${NGINX_WORKER_CONNECTIONS:-}" ] || _a+=(--nginx-worker-connections "$NGINX_WORKER_CONNECTIONS")
+            [ -z "${NGINX_WORKER_RLIMIT_NOFILE:-}" ] || _a+=(--nginx-worker-rlimit-nofile "$NGINX_WORKER_RLIMIT_NOFILE")
+        fi
         [ "${FRONT_SERVER:-nginx}" != "nginx" ] && _a+=(--front "$FRONT_SERVER")
     fi
 

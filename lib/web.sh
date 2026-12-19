@@ -189,12 +189,13 @@ web_has_own_cert() {
     [ -f "${_dir}/fullchain.pem" ] && [ -f "${_dir}/privkey.pem" ]
 }
 
-web_has_selfsigned_selfmask() {
+web_needs_separate_cert() {
+    if [ "${SELFMASK_CERT_MODE:-}" = external ]; then web_uses_managed_nginx; return; fi
     [ "${SELFMASK_CERT_MODE:-letsencrypt}" = selfsigned ] && mtdd_mgr_active && web_uses_managed_nginx
 }
 
 web_cert_dir() {
-    if web_has_selfsigned_selfmask || web_has_own_cert; then web_own_cert_dir; else _selfmask_cert_dir; fi
+    if web_needs_separate_cert || web_has_own_cert; then web_own_cert_dir; else _selfmask_cert_dir; fi
 }
 
 # Клиент приходит снаружи, поэтому адресом сервера может быть только
@@ -1416,7 +1417,7 @@ _web_resume_mtproto_fixes() {
 
 # Порядок важен: пока движок держит публичный порт, nginx на него не сядет.
 _web_obtain_cert() {
-    if web_has_selfsigned_selfmask; then
+    if web_needs_separate_cert; then
         local SELFMASK_DOMAIN SELFMASK_CERT_MODE=letsencrypt
         SELFMASK_DOMAIN=$(web_domain) || return 1
         _selfmask_obtain_cert
@@ -1807,7 +1808,7 @@ web_preflight_problems() {
     fi
     [ -n "$_d" ] || _p+="не задан домен: нужен свой FQDN с сертификатом"$'\n'
     if web_uses_managed_nginx && [ "${SELFMASK_ENABLED:-false}" = "true" ] \
-       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ] && ! web_has_selfsigned_selfmask; then
+       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = "selfsigned" ] && ! web_needs_separate_cert; then
         _p+="WEB требует доверенный сертификат — переключите Selfmask на Let's Encrypt либо отключите его"$'\n'
     fi
     if web_frontend_is_haproxy && [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
