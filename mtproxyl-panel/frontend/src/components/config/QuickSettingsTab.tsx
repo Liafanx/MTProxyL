@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { applyEdits } from './QuickSettingsTab.helpers';
 
 interface QuickSettingsTabProps {
+  readOnly?: boolean;
   content: string;
   onChange: (content: string) => void;
   mode?: 'api' | 'file';
@@ -40,7 +41,7 @@ interface FormValues {
   'general.tg_connect'?: number;
 }
 
-export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSettingsTabProps) {
+export function QuickSettingsTab({ content, onChange, readOnly = false, mode = 'file' }: QuickSettingsTabProps) {
   const [formValues, setFormValues] = useState<FormValues>({});
   const [parseError, setParseError] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -96,46 +97,16 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
     }
   }, [content]);
 
-  const handleFieldChange = (key: keyof FormValues, value: any) => {
-    const newValues = { ...formValues };
-
-    if (value === '' || value === null || value === undefined) {
-      delete newValues[key];
-    } else {
-      newValues[key] = value;
-    }
-
-    setFormValues(newValues);
-    updateContent(newValues);
-  };
-
-  const updateContent = (values: FormValues) => {
-    const allKeys: (keyof FormValues)[] = [
-      'server.port', 'server.listen_addr_ipv4', 'server.listen_addr_ipv6',
-      'general.use_middle_proxy', 'general.ad_tag', 'general.middle_proxy_nat_ip', 'general.middle_proxy_nat_probe',
-      'general.tg_connect',
-      'censorship.tls_domain', 'censorship.mask', 'censorship.mask_host', 'censorship.tls_emulation',
-      'network.ipv4', 'network.ipv6', 'network.prefer',
-      'timeouts.client_handshake', 'timeouts.client_ack',
-    ];
-
+  const handleFieldChange = (path: keyof FormValues, value: unknown) => {
+    if (readOnly) return;
+    const [section, key] = path.split('.');
     const changes = new Map<string, Map<string, unknown>>();
     const removals = new Map<string, Set<string>>();
-
-    for (const path of allKeys) {
-      const dot = path.indexOf('.');
-      const section = path.slice(0, dot);
-      const key = path.slice(dot + 1);
-      const value = values[path];
-      if (value === undefined) {
-        if (!removals.has(section)) removals.set(section, new Set());
-        removals.get(section)!.add(key);
-      } else {
-        if (!changes.has(section)) changes.set(section, new Map());
-        changes.get(section)!.set(key, value);
-      }
+    if (value === '' || value === null || value === undefined) {
+      removals.set(section, new Set([key]));
+    } else {
+      changes.set(section, new Map([[key, value]]));
     }
-
     onChange(applyEdits(content, changes, removals));
   };
 
@@ -166,6 +137,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
         >
           <Field label="Порт" description="TCP-порт для входящих подключений (рекомендуется 443)">
             <input
+              disabled={readOnly}
               type="number"
               value={formValues['server.port'] ?? ''}
               onChange={(e) => handleFieldChange('server.port', e.target.value ? parseInt(e.target.value) : undefined)}
@@ -176,6 +148,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
           <Field label="Адрес IPv4" description="Адрес привязки IPv4">
             <input
+              disabled={readOnly}
               type="text"
               value={formValues['server.listen_addr_ipv4'] ?? ''}
               onChange={(e) => handleFieldChange('server.listen_addr_ipv4', e.target.value || undefined)}
@@ -186,6 +159,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
           <Field label="Адрес IPv6" description="Адрес привязки IPv6">
             <input
+              disabled={readOnly}
               type="text"
               value={formValues['server.listen_addr_ipv6'] ?? ''}
               onChange={(e) => handleFieldChange('server.listen_addr_ipv6', e.target.value || undefined)}
@@ -204,6 +178,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
       >
         <Field label="Использовать Middle Proxy" description="Подключение через серверы Telegram Middle-End (обязательно для ad_tag)">
           <input
+            disabled={readOnly}
             type="checkbox"
             checked={formValues['general.use_middle_proxy'] ?? false}
             onChange={(e) => handleFieldChange('general.use_middle_proxy', e.target.checked)}
@@ -213,6 +188,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="Ad Tag" description="32-символьный hex Ad-Tag от @MTProxybot">
           <input
+            disabled={readOnly}
             type="text"
             value={formValues['general.ad_tag'] ?? ''}
             onChange={(e) => handleFieldChange('general.ad_tag', e.target.value || undefined)}
@@ -224,6 +200,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="NAT IP" description="Публичный IPv4-адрес сервера (пусто — определить автоматически)">
           <input
+            disabled={readOnly}
             type="text"
             value={formValues['general.middle_proxy_nat_ip'] ?? ''}
             onChange={(e) => handleFieldChange('general.middle_proxy_nat_ip', e.target.value || undefined)}
@@ -234,6 +211,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="NAT Probe" description="Автоопределение публичного IP через STUN-серверы">
           <input
+            disabled={readOnly}
             type="checkbox"
             checked={formValues['general.middle_proxy_nat_probe'] ?? false}
             onChange={(e) => handleFieldChange('general.middle_proxy_nat_probe', e.target.checked)}
@@ -250,6 +228,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
       >
         <Field label="TLS-домен" description="SNI-домен для FakeTLS (выберите популярный незаблокированный сайт)">
           <input
+            disabled={readOnly}
             type="text"
             value={formValues['censorship.tls_domain'] ?? ''}
             onChange={(e) => handleFieldChange('censorship.tls_domain', e.target.value || undefined)}
@@ -260,6 +239,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="Маскировка" description="Перенаправлять неудачные рукопожатия на настоящий сайт">
           <input
+            disabled={readOnly}
             type="checkbox"
             checked={formValues['censorship.mask'] ?? false}
             onChange={(e) => handleFieldChange('censorship.mask', e.target.checked)}
@@ -269,6 +249,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="Хост маскировки" description="Целевой хост для маскировки (по умолчанию tls_domain)">
           <input
+            disabled={readOnly}
             type="text"
             value={formValues['censorship.mask_host'] ?? ''}
             onChange={(e) => handleFieldChange('censorship.mask_host', e.target.value || undefined)}
@@ -279,6 +260,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="Эмуляция TLS" description="Загружать и повторять настоящую цепочку TLS-сертификатов">
           <input
+            disabled={readOnly}
             type="checkbox"
             checked={formValues['censorship.tls_emulation'] ?? false}
             onChange={(e) => handleFieldChange('censorship.tls_emulation', e.target.checked)}
@@ -296,6 +278,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
         >
           <Field label="IPv4" description="Использовать IPv4 для исходящих соединений">
             <input
+              disabled={readOnly}
               type="checkbox"
               checked={formValues['network.ipv4'] ?? false}
               onChange={(e) => handleFieldChange('network.ipv4', e.target.checked)}
@@ -305,6 +288,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
           <Field label="IPv6" description="Использовать IPv6 для исходящих соединений">
             <input
+              disabled={readOnly}
               type="checkbox"
               checked={formValues['network.ipv6'] ?? false}
               onChange={(e) => handleFieldChange('network.ipv6', e.target.checked)}
@@ -314,6 +298,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
           <Field label="Приоритет" description="Предпочитать IPv4 (4) или IPv6 (6)">
             <select
+              disabled={readOnly}
               value={formValues['network.prefer'] ?? ''}
               onChange={(e) => handleFieldChange('network.prefer', e.target.value ? parseInt(e.target.value) : undefined)}
               className="input"
@@ -334,6 +319,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
       >
         <Field label="Рукопожатие клиента" description="Максимальное время на завершение рукопожатия">
           <input
+            disabled={readOnly}
             type="number"
             value={formValues['timeouts.client_handshake'] ?? ''}
             onChange={(e) => handleFieldChange('timeouts.client_handshake', e.target.value ? parseInt(e.target.value) : undefined)}
@@ -344,6 +330,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="Подключение к Telegram" description="Максимальное время установки TCP-соединения с Telegram">
           <input
+            disabled={readOnly}
             type="number"
             value={formValues['general.tg_connect'] ?? ''}
             onChange={(e) => handleFieldChange('general.tg_connect', e.target.value ? parseInt(e.target.value) : undefined)}
@@ -354,6 +341,7 @@ export function QuickSettingsTab({ content, onChange, mode = 'file' }: QuickSett
 
         <Field label="ACK клиента" description="Максимальное бездействие клиента до разрыва соединения">
           <input
+            disabled={readOnly}
             type="number"
             value={formValues['timeouts.client_ack'] ?? ''}
             onChange={(e) => handleFieldChange('timeouts.client_ack', e.target.value ? parseInt(e.target.value) : undefined)}
@@ -401,10 +389,10 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1">
-      <label className="block text-sm font-medium text-text-primary">{label}</label>
-      <p className="text-xs text-text-secondary">{description}</p>
+    <label className="block space-y-1">
+      <span className="block text-sm font-medium text-text-primary">{label}</span>
+      <span className="block text-xs text-text-secondary">{description}</span>
       {children}
-    </div>
+    </label>
   );
 }

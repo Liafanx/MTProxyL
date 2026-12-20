@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useId, useLayoutEffect, useRef } from 'react'
+import { useOverlay } from '@/hooks/useOverlay'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
@@ -8,60 +9,26 @@ interface DialogProps {
   children: React.ReactNode
 }
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-/** Нижний лист на телефоне, модальное окно на десктопе. */
 function Dialog({ open, onClose, children }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null)
-  const closeRef = useRef(onClose)
-  useEffect(() => {
-    closeRef.current = onClose
-  }, [onClose])
-
-  useEffect(() => {
-    if (!open) return
-    const previouslyFocused = document.activeElement as HTMLElement | null
-    const panel = panelRef.current
-    // Фокусируем контейнер диалога, а не первый input — иначе на мобильных
-    // при открытии формы редактирования сразу выпрыгивает экранная клавиатура.
-    panel?.focus({ preventScroll: true })
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        closeRef.current()
-        return
-      }
-      if (e.key !== 'Tab' || !panel) return
-      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE))
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      }
+  const titleId = useId()
+  useOverlay(panelRef, open, onClose)
+  useLayoutEffect(() => {
+    const node = panelRef.current
+    if (!node || !open) return
+    const title = node.querySelector('h1,h2,h3')
+    if (title) {
+      if (!title.id) title.id = titleId
+      node.setAttribute('aria-labelledby', title.id)
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = previousOverflow
-      previouslyFocused?.focus()
-    }
-  }, [open])
+  }, [open, titleId])
 
   if (!open) return null
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center lg:items-center">
       <div className="absolute inset-0 bg-scrim/60" onClick={onClose} aria-hidden="true" />
-      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" className="relative z-50 flex w-full justify-center outline-none lg:m-4 lg:w-auto">
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" className="relative z-50 flex w-full min-w-0 max-w-full justify-center outline-none lg:m-4 lg:w-auto">
         {children}
       </div>
     </div>,
@@ -81,7 +48,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTML
       {...props}
     >
       <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted/40 lg:hidden" aria-hidden="true" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-5 lg:p-6">{children}</div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain wrap-anywhere px-5 pt-3 pb-5 lg:p-6">{children}</div>
     </div>
   ),
 )
@@ -98,7 +65,7 @@ const DialogTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HT
   ({ className, ...props }, ref) => (
     <h2
       ref={ref}
-      className={cn('text-[15px] font-bold leading-snug text-text', className)}
+      className={cn('text-base font-bold leading-snug text-text', className)}
       {...props}
     />
   ),
@@ -109,7 +76,7 @@ const DialogFooter = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLD
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn('mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+      className={cn('mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end', className)}
       {...props}
     />
   ),

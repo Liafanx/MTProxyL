@@ -4,4 +4,4 @@ package mtproxylctl
 
 import "os/exec"
 
-func configureWarpCancellation(cmd *exec.Cmd) {}
+func configureCancellation(cmd *exec.Cmd, immediate bool) {}

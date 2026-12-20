@@ -1,3 +1,4 @@
+import { useActionLock, usePageRead } from '@/hooks/usePageRequests';
 import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { Header } from '@/components/layout/Header';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -24,9 +25,9 @@ import { cn, formatBytes } from '@/lib/utils';
 import { useQuota, resetUserQuota, type QuotaEntry } from '@/hooks/useQuota';
 import { QuotaBar } from '@/components/QuotaBar';
 import {
-  buildProxyLinks, disabledOnlyUsers, extractSecret, loadWebLinkConfig, mergeUserStats,
-  saveWebLinkConfig, loadUsersPrefs, saveUsersPrefs, USERS_BACK_URL_KEY, USERS_SCROLL_KEY,
-  type UserLinks, type UserStats, type WebLinkConfig,
+  buildProxyLinks, disabledOnlyUsers, extractSecret, mergeUserStats,
+  loadUsersPrefs, saveUsersPrefs, USERS_BACK_URL_KEY, USERS_SCROLL_KEY,
+  type UserLinks, type UserStats,
   type UsersSortKey, type UsersStatusFilter, type UsersDesktopView,
 } from './usersPage.helpers';
 
@@ -50,23 +51,13 @@ interface UserInfo {
   links?: UserLinks;
 }
 
-/**
- * Переносит лимиты из формы пользователя в команду MTProxyL.
- *
- * Форма отправляет только заполненные поля, а `secret setlimits` понимает
- * пустой аргумент как «не менять». Разница в том, что пустое поле в форме
- * означает «без ограничения», то есть 0 — иначе снять лимит было бы нечем.
- */
 async function applyMtproxylLimits(label: string, data: Record<string, unknown>, adTagSupported = true) {
-  const num = (v: unknown) => (v === undefined || v === '' ? 0 : Number(v));
-  const expiration = data.expiration_rfc3339 ? String(data.expiration_rfc3339) : '';
-  await mtproxylUsersApi.setLimits(label, {
-    max_conns: num(data.max_tcp_conns),
-    max_ips: num(data.max_unique_ips),
-    quota_bytes: num(data.data_quota_bytes),
-    // MTProxyL принимает ГГГГ-ММ-ДД; из формы приходит полный RFC3339.
-    expires: expiration ? expiration.slice(0, 10) : '0',
-  });
+  const limits: Parameters<typeof mtproxylUsersApi.setLimits>[1] = {};
+  if ('max_tcp_conns' in data) limits.max_conns = Number(data.max_tcp_conns ?? 0);
+  if ('max_unique_ips' in data) limits.max_ips = Number(data.max_unique_ips ?? 0);
+  if ('data_quota_bytes' in data) limits.quota_bytes = Number(data.data_quota_bytes ?? 0);
+  if ('expiration_rfc3339' in data) limits.expires = String(data.expiration_rfc3339 ?? '').slice(0, 10) || '0';
+  if (Object.keys(limits).length) await mtproxylUsersApi.setLimits(label, limits);
   // Метка живёт в отдельной секции конфига, и у MTProxyL для неё отдельная
   // команда: в лимиты её не сложить. Форма отдаёт пустую строку, когда поле
   // очистили, — это снятие метки.
@@ -102,25 +93,28 @@ function QuotaCell({ user, entry }: { user: UserInfo; entry?: QuotaEntry }) {
 }
 
 export function UsersPage() {
-  const { data: users, error, loading, refresh } = usePolling<UserInfo[]>(
-    () => telemt.get('/v1/users'),
+  const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind } = useMtproxyl();
+  const { data: users, error, loading, refreshing, refresh: refreshLive } = usePolling<UserInfo[]>(
+    signal => telemt.get('/v1/users', signal),
     10000
   );
   // Живые данные — сессионные, обнуляются при рестарте движка. Накопленный
   // трафик и историю IP MTProxyL хранит отдельно и отдаёт по тому же label —
   // мержим, а не показываем как ещё одну независимую таблицу.
-  const { data: mtproxylUsers } = usePolling(() => mtproxylUsersApi.list(), 10000);
+  const { data: mtproxylUsers, refresh: refreshStored, error: storedError } = usePolling(
+    signal => mtproxylUsersApi.list(signal), 10000, undefined, mtproxylEnabled,
+  );
+  const refresh = useCallback(() => {
+    refreshLive();
+    refreshStored();
+  }, [refreshLive, refreshStored]);
   // Статус WEB нужен, чтобы дособрать tg://webproxy: движок такие ссылки не
   // отдаёт. Опрашиваем редко — он меняется вручную.
-  const { data: webLive, loading: webLoading, error: webError } = usePolling(() => mtproxylApi.web(), 60000);
-  // Пока живой статус WEB не пришёл, берём прошлый, а без него ссылки не
-  // показываем вовсе: угаданные обычные ссылки в режиме «Только WEB» неверны.
-  const [webCached] = useState(loadWebLinkConfig);
-  useEffect(() => {
-    if (webLive) saveWebLinkConfig(webLive);
-  }, [webLive]);
-  const webStatus: WebLinkConfig | null = webLive ?? (webError ? null : webCached);
-  const linksPending = !webLive && !webError && webLoading && !webCached;
+  const { data: webStatus, error: webError, refresh: refreshWeb } = usePolling(
+    signal => mtproxylApi.web(signal), 60000, undefined, mtproxylEnabled,
+  );
+  // Не подставляем в ссылки домен предыдущей сессии или другого режима.
+  const linksPending = mtproxylEnabled && !webStatus;
   const mergedUsers = useMemo(() => {
     const live = mergeUserStats(users ?? [], mtproxylUsers);
     const off = disabledOnlyUsers(users ?? [], mtproxylUsers).map((m): UserInfo & UserStats => ({
@@ -387,7 +381,6 @@ export function UsersPage() {
   // статистики остаётся у API движка: трафик и соединения знает только он.
   // У mtdd пользователей тоже ведёт MTProxyL: мост отвечает на чтение
   // telemt-эндпоинтов, а запись через них отклоняет.
-  const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind } = useMtproxyl();
   const usersOwnedByMtproxyl = mtproxylEnabled && (mtproxylMode === 'manager' || engineKind === 'mtdd');
   // Метку на пользователя держат telemt и mtdd 1.0.0+.
   const adTagSupported = true;
@@ -424,11 +417,20 @@ export function UsersPage() {
     expiration_rfc3339?: string;
   }>({});
 
-  useEffect(() => {
-    panelApi.get<typeof userDefaults>('/users/defaults')
-      .then(setUserDefaults)
-      .catch((e) => console.warn('Failed to load user defaults:', e));
-  }, []);
+  const defaultsRead = usePageRead();
+  const { pending: openingForm, exclusive } = useActionLock();
+  const openCreate = exclusive(async () => {
+    const signal = defaultsRead();
+    try {
+      const defaults = await panelApi.get<typeof userDefaults>('/users/defaults', signal);
+      if (signal.aborted) return;
+      setUserDefaults(defaults ?? {});
+      setActionError('');
+      setCreateOpen(true);
+    } catch (e) {
+      if (!signal.aborted) setActionError(e instanceof Error ? e.message : 'Не удалось получить начальные настройки пользователя');
+    }
+  });
 
   // Движок профиль WEB не заводит и не снимает: пользователь, созданный через
   // его /v1/users, остаётся без WEB-ссылки, а профиль удалённого делает конфиг
@@ -467,7 +469,7 @@ export function UsersPage() {
       }
       await applyMtproxylLimits(editUser.username, changes, adTagSupported);
     } else if (Object.keys(changes).length > 0) {
-      await telemt.patch(`/v1/users/${editUser.username}`, changes);
+      await telemt.patch(`/v1/users/${encodeURIComponent(editUser.username)}`, changes);
     }
     // У telemt нет операции rename. MTProxyL переносит имя во всех связанных
     // секциях (лимиты, квота, WEB-профиль), поэтому переименовываем последним:
@@ -492,7 +494,7 @@ export function UsersPage() {
       if (usersOwnedByMtproxyl || isOff || (mtproxylEnabled && webStatus?.enabled)) {
         await mtproxylUsersApi.remove(deleteUser);
       } else {
-        await telemt.delete(`/v1/users/${deleteUser}`);
+        await telemt.delete(`/v1/users/${encodeURIComponent(deleteUser)}`);
         await syncWebProfiles();
       }
       setDeleteUser(null);
@@ -568,10 +570,12 @@ export function UsersPage() {
 
   return (
     <div className="min-h-screen">
-      <Header title="Пользователи" refreshing={loading} onRefresh={refresh} />
+      <Header title="Пользователи" refreshing={loading || refreshing} onRefresh={refresh} />
 
       <div className="p-4 lg:p-6 space-y-4">
+        {storedError && <ErrorAlert message={storedError.message} onRetry={refreshStored} />}
         {error && <ErrorAlert message={error.message} onRetry={refresh} />}
+        {webError && <ErrorAlert message={`Не удалось проверить ссылки WEB. ${webError.message}`} onRetry={refreshWeb} />}
         {actionError && <ErrorAlert message={actionError} />}
 
         {/* Поиск + действия */}
@@ -611,7 +615,7 @@ export function UsersPage() {
                 <span className="sm:hidden">Файл</span>
               </Button>
             )}
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button onClick={openCreate} disabled={openingForm} aria-busy={openingForm}>
               <Plus size={16} className="mr-1.5" />
               <span className="hidden sm:inline">Создать пользователя</span>
               <span className="sm:hidden">Создать</span>

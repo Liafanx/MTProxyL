@@ -46,6 +46,10 @@ type SelfmaskStatus struct {
 
 // SelfmaskStatus reports the current decoy-site configuration.
 func (c *Client) SelfmaskStatus(ctx context.Context) (*SelfmaskStatus, error) {
+	return c.reads.selfmask.Get(ctx)
+}
+
+func (c *Client) loadSelfmaskStatus(ctx context.Context) (*SelfmaskStatus, error) {
 	out, err := c.run(ctx, "selfmask", "status", "--json")
 	if err != nil {
 		return nil, err
@@ -142,6 +146,10 @@ func ValidateSelfmaskParam(key, value string) error {
 
 // SelfmaskParams returns the settable parameters with their current values.
 func (c *Client) SelfmaskParams(ctx context.Context) ([]SelfmaskParam, error) {
+	return c.reads.selfmaskParams.Get(ctx)
+}
+
+func (c *Client) loadSelfmaskParams(ctx context.Context) ([]SelfmaskParam, error) {
 	out, err := c.run(ctx, "selfmask", "settable")
 	if err != nil {
 		return nil, err

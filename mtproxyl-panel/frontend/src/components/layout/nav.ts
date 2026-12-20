@@ -20,7 +20,6 @@ export interface NavItem {
 
 export const PANEL_NAV_ITEMS: NavItem[] = [
   { to: '/', icon: LayoutDashboard, label: 'Дашборд', primary: true },
-  { to: '/availability', icon: Radar, label: 'Доступность из России' },
   { to: '/users', icon: Users, label: 'Пользователи', primary: true },
   { to: '/runtime', icon: Activity, label: 'Телеметрия', telemtOnly: true, primary: true },
   { to: '/security', icon: Shield, label: 'Безопасность', telemtOnly: true },
@@ -34,6 +33,7 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 // Показываются только при включённом мосте MTProxyL.
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
+  { to: '/availability', icon: Radar, label: 'Доступность из России' },
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
   { to: '/selfmask', icon: Globe, label: 'Selfmask' },
   { to: '/web', icon: Globe2, label: 'WEB Proxy' },
@@ -70,9 +70,16 @@ export function engineHasItem(i: NavItem, engineKind: string = 'telemt', mode: s
   return !i.mtddOnly;
 }
 
+// Режим «Только инструменты» не привязан к API, пользователям и портам движка.
+const hostRoutes = new Set(['/', '/panel-settings', '/update', '/mode', '/nft', '/ipblock', '/geoblock', '/addons']);
+
+export function needsEngine(path: string) {
+  return !hostRoutes.has(path);
+}
+
 /** Пункты панели с учётом движка: у mtdd нет телеметрии, безопасности, апстримов и конфига telemt. */
-export function panelItems(engineKind: string = 'telemt'): NavItem[] {
-  return PANEL_NAV_ITEMS.filter((i) => engineHasItem(i, engineKind));
+export function panelItems(engineKind: string = 'telemt', toolsOnly = false): NavItem[] {
+  return PANEL_NAV_ITEMS.filter((i) => (!toolsOnly || !needsEngine(i.to)) && engineHasItem(i, engineKind));
 }
 
 /** Путь, недоступный текущему движку (для заглушки при прямом заходе по URL). */
@@ -81,13 +88,15 @@ export function isTelemtOnlyPath(pathname: string, engineKind: string = 'mtdd', 
 }
 
 /** Видимые пункты MTProxyL с учётом режима и движка. */
-export function mtproxylItems(enabled: boolean, mode: string, engineKind: string = 'telemt'): NavItem[] {
+export function mtproxylItems(enabled: boolean, mode: string, engineKind: string = 'telemt', toolsOnly = false): NavItem[] {
   if (!enabled) return [];
-  return MTPROXYL_NAV_ITEMS.filter((i) => (!i.managerOnly || mode === 'manager' || (engineKind === 'mtdd' && !!i.mtddAny)) && engineHasItem(i, engineKind, mode));
+  return MTPROXYL_NAV_ITEMS.filter((i) => (!toolsOnly || !needsEngine(i.to)) && (!i.managerOnly || mode === 'manager' || (engineKind === 'mtdd' && !!i.mtddAny)) && engineHasItem(i, engineKind, mode));
 }
 
 /** Первичные пункты для табов и рельсы: до четырёх, «Трафик» только при мосте. */
-export function primaryItems(enabled: boolean, mode: string, engineKind: string = 'telemt'): NavItem[] {
+export function primaryItems(enabled: boolean, mode: string, engineKind: string = 'telemt', toolsOnly = false): NavItem[] {
+  if (toolsOnly) return [...panelItems(engineKind, true), ...mtproxylItems(enabled, mode, engineKind, true)]
+    .filter(i => ['/', '/mode', '/nft', '/update'].includes(i.to));
   const items = [...panelItems(engineKind), ...mtproxylItems(enabled, mode, engineKind)].filter((i) => i.primary);
   if (!enabled) items.push(PANEL_NAV_ITEMS.find((i) => i.to === '/logs')!);
   return items.slice(0, 4);

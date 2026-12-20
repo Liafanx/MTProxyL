@@ -292,3 +292,81 @@ func (b *blockingSource) GetMode(ctx context.Context) (*mtproxylctl.ModeStatus, 
 	<-b.gate
 	return b.fakeSource.GetMode(ctx)
 }
+
+func TestSnapshotErrorIsNotCached(t *testing.T) {
+	src := &fakeSource{kind: "mtdd", snapErr: errors.New("temporary")}
+	shim := New(src)
+	if _, err := shim.snapshot(t.Context()); err == nil {
+		t.Fatal("expected failure")
+	}
+	src.snapErr = nil
+	if _, err := shim.snapshot(t.Context()); err != nil {
+		t.Fatalf("cached a temporary error: %v", err)
+	}
+}
+
+func TestUnknownEngineDoesNotForwardWrites(t *testing.T) {
+	src := &fakeSource{modeErr: errors.New("cannot read mode")}
+	shim := New(src)
+	var hits int
+	srv := upstream(t, &hits)
+	client := &http.Client{Transport: shim.Wrap(nil)}
+	if st, _ := do(t, client, http.MethodPost, srv.URL+"/v1/users"); st < 400 || hits != 0 {
+		t.Errorf("write reached unknown engine: %d hits=%d", st, hits)
+	}
+	src.kind = "mtdd"
+	src.modeErr = nil
+	if !shim.Active(t.Context()) {
+		t.Error("did not retry mode after error")
+	}
+}
+
+type switchingSource struct {
+	fakeSource
+	revision string
+}
+
+func (s *switchingSource) StateRevision() string { return s.revision }
+
+func TestExternalSwitchChangesFirstResponse(t *testing.T) {
+	src := &switchingSource{fakeSource: fakeSource{kind: "mtdd"}}
+	shim := New(src)
+	if !shim.Active(t.Context()) {
+		t.Fatal("no initial mtdd")
+	}
+	src.revision = "next"
+	src.kind = "telemt"
+	if shim.Active(t.Context()) {
+		t.Error("served previous engine after CLI switch")
+	}
+}
+
+type heldSource struct {
+	fakeSource
+	ready, release chan struct{}
+}
+
+func (s *heldSource) GetMode(ctx context.Context) (*mtproxylctl.ModeStatus, error) {
+	m, err := s.fakeSource.GetMode(ctx)
+	if m != nil && m.IsMtdd() {
+		close(s.ready)
+		<-s.release
+	}
+	return m, err
+}
+
+func TestInvalidationDuringProbe(t *testing.T) {
+	src := &heldSource{fakeSource: fakeSource{kind: "mtdd"}, ready: make(chan struct{}), release: make(chan struct{})}
+	shim := New(src)
+	done := make(chan bool, 1)
+	go func() { done <- shim.Active(t.Context()) }()
+	<-src.ready
+	src.mu.Lock()
+	src.kind = "telemt"
+	src.mu.Unlock()
+	shim.Invalidate()
+	close(src.release)
+	if <-done || shim.Active(t.Context()) {
+		t.Fatal("old probe overwrote Invalidate")
+	}
+}

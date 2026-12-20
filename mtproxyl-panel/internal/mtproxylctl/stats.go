@@ -40,6 +40,10 @@ var statsScopes = map[string]bool{
 
 // Stats reports what has accumulated.
 func (c *Client) Stats(ctx context.Context) (*StatsOverview, error) {
+	return c.reads.stats.Get(ctx)
+}
+
+func (c *Client) loadStats(ctx context.Context) (*StatsOverview, error) {
 	out, err := c.run(ctx, "stats", "--json")
 	if err != nil {
 		var ce *CommandError

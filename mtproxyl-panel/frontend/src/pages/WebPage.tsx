@@ -1,6 +1,7 @@
+import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { MtddWebTLSCard } from '@/components/MtddWebTLSCard';
-import { ExpertPage } from './ExpertPage';
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useState } from 'react';
+import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -15,6 +16,8 @@ import { CopyButton } from '@/components/CopyButton';
 import { CarrierOrderPicker } from '@/components/CarrierOrderPicker';
 import { mtproxylApi, mtproxylFrontApi, type SelfmaskStatus, type WebFrontendChoice, type WebParam, type WebStatus } from '@/lib/api';
 import { useManagerOnly, useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
+
+const ExpertPage = lazy(() => import('./ExpertPage').then(m => ({ default: m.ExpertPage })));
 
 const DECOY_LABELS: Record<string, string> = {
   empty: 'Пустой ответ',
@@ -48,6 +51,7 @@ const CARRIER_LABELS: Record<string, string> = {
 export function WebPage() {
   const { engineKind } = useMtproxyl();
   const [status, setStatus] = useState<WebStatus | null>(null);
+  const [showConfig, setShowConfig] = useState(false);
   const [nginxStatus, setNginxStatus] = useState<SelfmaskStatus | null>(null);
   const [params, setParams] = useState<WebParam[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -61,32 +65,36 @@ export function WebPage() {
   const [pendingDirect, setPendingDirect] = useState<'on' | 'off' | null>(null);
   const [pendingFrontend, setPendingFrontend] = useState<WebFrontendChoice | null>(null);
 
+  const beginRead = usePageRead();
+  const { pending, exclusive } = useActionLock();
   const load = useCallback(async () => {
+    const signal = beginRead();
+    if (signal.aborted) return;
     setLoading(true);
     try {
-      const [st, ps, nginx] = await Promise.all([
-        mtproxylApi.web(),
-        mtproxylApi.webParams(),
-        mtproxylApi.selfmask(),
+      const [st, ps] = await Promise.all([
+        mtproxylApi.web(signal),
+        mtproxylApi.webParams(signal),
       ]);
+      if (signal.aborted) return;
       setStatus(st);
-      setNginxStatus(nginx);
       setParams(ps);
-      setEdits({});
+      setEdits(remainingEdits(ps));
       setHAProxyConfig(null);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить статус WEB Proxy');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось получить статус WEB Proxy');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [beginRead]);
 
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, [
+  const { operation, start, dismiss, running: inProgress } = useMtproxylOperation(load, [
     'web:',
     'selfmask:nginx-custom-',
     'front:',
   ]);
+  const running = inProgress || pending;
   // В реаниматоре WEB цели поднимает MTProxyL, если его не настроил её хозяин:
   // тогда owner = target, и мы только читаем конфиг и собираем ссылки.
   const { allowed: isManagerMode, loading: modeLoading } = useManagerOnly();
@@ -120,7 +128,21 @@ export function WebPage() {
       : status?.front ?? 'nginx';
   const frontendTitle = (c: WebFrontendChoice) => FRONTEND_CHOICES.find((x) => x.id === c)?.title ?? c;
 
-  const changeFrontend = async () => {
+  const [configError, setConfigError] = useState('');
+  useEffect(() => {
+    if (!showConfig || !isManager || frontend !== 'nginx' || !status) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    setConfigError('');
+    mtproxylApi.selfmask(signal).then(next => {
+      if (!signal.aborted) setNginxStatus(next);
+    }).catch(e => {
+      if (!signal.aborted) setConfigError(e instanceof Error ? e.message : 'Не удалось прочитать состояние сайта');
+    });
+    return () => controller.abort();
+  }, [showConfig, status, isManager, frontend]);
+
+  const changeFrontend = exclusive(async () => {
     const target = pendingFrontend;
     setPendingFrontend(null);
     if (!target) return;
@@ -129,8 +151,8 @@ export function WebPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  };
-  const changeDirect = async () => {
+  });
+  const changeDirect = exclusive(async () => {
     const action = pendingDirect;
     setPendingDirect(null);
     if (!action) return;
@@ -139,7 +161,7 @@ export function WebPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  };
+  });
   const visibleParams = params.filter((p) => {
     if (status?.proxy_mode === 'web' && ['WEB_LAYOUT', 'WEB_TLS_PORT', 'WEB_MTPROXY_PORT'].includes(p.key)) return false;
     if (layout === 'split' && ['WEB_TLS_PORT', 'WEB_MTPROXY_PORT'].includes(p.key)) return false;
@@ -174,7 +196,7 @@ export function WebPage() {
     }
   };
 
-  const enable = async () => {
+  const enable = exclusive(async () => {
     setNotice(null);
     if (dirty.length > 0 && !(await saveParams())) return;
     try {
@@ -182,18 +204,18 @@ export function WebPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось запустить включение');
     }
-  };
+  });
 
-  const runDisable = async () => {
+  const runDisable = exclusive(async () => {
     setConfirmDisable(false);
     try {
       start(await mtproxylApi.webDisable());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось отключить WEB Proxy');
     }
-  };
+  });
 
-  const changeMode = async (mode: 'web' | 'combined') => {
+  const changeMode = exclusive(async (mode: 'web' | 'combined') => {
     setNotice(null);
     if (dirty.length > 0 && !(await saveParams())) return;
     try {
@@ -201,18 +223,18 @@ export function WebPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось переключить режим');
     }
-  };
+  });
 
-  const showLinks = async () => {
+  const showLinks = exclusive(async () => {
     try {
       const r = await mtproxylApi.webLinks();
       setLinks(r.output);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось получить ссылки');
     }
-  };
+  });
 
-  const showHAProxyConfig = async () => {
+  const showHAProxyConfig = exclusive(async () => {
     if (dirty.length > 0 && !(await saveParams())) return;
     try {
       const r = await mtproxylApi.webHAProxyConfig();
@@ -221,7 +243,7 @@ export function WebPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось получить конфигурацию HAProxy');
     }
-  };
+  });
 
   // Предполётные причины приходят одной строкой через точку с запятой.
   const problems = (status?.problems ?? '').split(';').map((p) => p.trim()).filter(Boolean);
@@ -234,9 +256,7 @@ export function WebPage() {
         <p className="text-sm text-text-secondary mt-1">
           {engineKind === 'mtdd'
             ? 'WEB Proxy mtdd поддерживает HTTPS и WebSocket. Дополнительные транспорты зависят от сборки. TLS завершает выбранный frontend либо сам mtdd с собственной PEM-парой.'
-            : <>Тип прокси WEB: MTProto внутри обычного HTTPS. TLS терминирует
-              {` ${fr} `}MTProxyL либо внешний HAProxy; движок получает простой HTTP
-              на приватном порту.</>}
+            : <>WEB передаёт MTProto по HTTPS. TLS принимает {fr} или внешний HAProxy. Движок получает HTTP на локальном порту.</>}
         </p>
       </div>
 
@@ -247,13 +267,40 @@ export function WebPage() {
         </div>
       )}
       <OperationProgress operation={operation} onDismiss={dismiss} />
-      <HttpsHeadersCard disabled={running} />
 
       {loading && !status ? (
-        <div className="text-sm text-text-secondary">Загрузка…</div>
+        <div role="status" className="text-sm text-text-secondary">Загрузка WEB…</div>
       ) : (
         status && (
           <>
+            {isManager && (
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Кнопку не блокируем списком причин: он собран при загрузке
+                    страницы и после неудачного включения оставался бы вечным.
+                    Предполёт всё равно повторяет CLI и назовёт свежую причину. */}
+                <Button onClick={enable} disabled={saving || running}>
+                  {status.enabled ? 'Применить заново' : 'Включить'}
+                </Button>
+                <Button variant="outline" onClick={() => void load()} disabled={loading || running}>
+                  Проверить снова
+                </Button>
+                {status.enabled && (
+                  <>
+                    <Button variant="outline" onClick={showLinks} disabled={running}>
+                      Ссылки
+                    </Button>
+                    {proxyMode !== 'web' && !(status.frontend.startsWith('haproxy') && status.layout === 'shared') && <Button
+                      variant="danger"
+                      onClick={() => setConfirmDisable(true)}
+                      disabled={running}
+                    >
+                      Выключить
+                    </Button>}
+                  </>
+                )}
+              </div>
+            )}
+
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-3">
@@ -262,8 +309,8 @@ export function WebPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <Row label="Домены" value={status.hosts?.join(', ') || status.domain || 'не задан'} mono />
-                <Row
+                <StatusRow label="Домены" value={status.hosts?.join(', ') || status.domain || 'не задан'} mono />
+                <StatusRow
                   label="Режим"
                   value={proxyMode === 'web' ? 'Только WEB' : proxyMode === 'combined' ? 'MTProto + WEB' : 'Только MTProto'}
                 />
@@ -271,8 +318,8 @@ export function WebPage() {
                     показывать нули и пустые поля честнее не показывать вовсе. */}
                 {status.layout !== 'target' && (
                   <>
-                    <Row label="Раскладка" value={LAYOUT_LABELS[status.layout] ?? status.layout} />
-                    <Row
+                    <StatusRow label="Раскладка" value={LAYOUT_LABELS[status.layout] ?? status.layout} />
+                    <StatusRow
                       label="Frontend"
                       value={status.frontend === 'haproxy'
                         ? 'Внешний HAProxy'
@@ -280,22 +327,22 @@ export function WebPage() {
                           ? `Внешний HAProxy → ${fr} MTProxyL`
                           : `${fr} MTProxyL`}
                     />
-                    <Row
+                    <StatusRow
                       label="Транспорт"
                       value={carrierChain.length > 0
                         ? `перебор: ${[status.carrier, ...carrierChain].join(' → ')}`
                         : CARRIER_LABELS[status.carrier] ?? status.carrier}
                     />
-                    <Row label="Секрет в ссылке" value={status.secret_mode} />
-                    <Row label="public_addr" value={status.public_addr || 'не определён'} mono />
+                    <StatusRow label="Секрет в ссылке" value={status.secret_mode} />
+                    <StatusRow label="public_addr" value={status.public_addr || 'не определён'} mono />
                     {(status.base_path_saved || status.base_path) && (
-                      <Row
+                      <StatusRow
                         label="Путь WEB"
                         value={status.path_supported ? `/${status.base_path}/` : `/${status.base_path_saved}/ — не действует, нужен telemt 3.5.8+`}
                         mono
                       />
                     )}
-                    <Row
+                    <StatusRow
                       label="Порты"
                       value={
                         status.mtdd_direct_active
@@ -316,26 +363,26 @@ export function WebPage() {
                     />
                     {status.frontend.startsWith('haproxy') && (
                       <>
-                        <Row label="HAProxy" value={status.haproxy_ready ? 'слушает ожидаемые порты' : 'нужно применить конфигурацию'} />
-                        {status.frontend === 'haproxy' && <Row label="PEM" value={status.haproxy_cert} mono />}
+                        <StatusRow label="HAProxy" value={status.haproxy_ready ? 'слушает ожидаемые порты' : 'нужно применить конфигурацию'} />
+                        {status.frontend === 'haproxy' && <StatusRow label="PEM" value={status.haproxy_cert} mono />}
                       </>
                     )}
                     {status.decoy_mode === 'empty' ? (
-                      <Row label="Сайт-заглушка" value="Выключен — пустой ответ" />
+                      <StatusRow label="Сайт-заглушка" value="Выключен — пустой ответ" />
                     ) : status.decoy_mode === 'static_directory' || status.decoy_mode === 'mekodoom' ? (
                       <>
-                        <Row label="Шаблон заглушки" value={siteSourceLabel(status.decoy_source || 'stub')} />
-                        <Row label="Сайт-заглушка" value={status.decoy_dir} mono />
+                        <StatusRow label="Шаблон заглушки" value={siteSourceLabel(status.decoy_source || 'stub')} />
+                        <StatusRow label="Сайт-заглушка" value={status.decoy_dir} mono />
                       </>
                     ) : (
-                      <Row label="Сайт-заглушка" value="HTTP upstream" />
+                      <StatusRow label="Сайт-заглушка" value="HTTP upstream" />
                     )}
                   </>
                 )}
                 {status.layout === 'target' && (
                   <>
-                    <Row label="Секрет в ссылке" value={status.secret_mode || '—'} />
-                    <Row label="Порт цели" value={String(status.public_port)} mono />
+                    <StatusRow label="Секрет в ссылке" value={status.secret_mode || '—'} />
+                    <StatusRow label="Порт цели" value={String(status.public_port)} mono />
                   </>
                 )}
               </CardContent>
@@ -525,34 +572,18 @@ export function WebPage() {
               </Card>
             )}
 
-            {isManager && (
-              <div className="flex flex-wrap gap-2">
-                {/* Кнопку не блокируем списком причин: он собран при загрузке
-                    страницы и после неудачного включения оставался бы вечным.
-                    Предполёт всё равно повторяет CLI и назовёт свежую причину. */}
-                <Button onClick={enable} disabled={saving || running}>
-                  {status.enabled ? 'Применить заново' : 'Включить'}
-                </Button>
-                <Button variant="outline" onClick={() => void load()} disabled={loading || running}>
-                  Проверить снова
-                </Button>
-                {status.enabled && (
-                  <>
-                    <Button variant="outline" onClick={showLinks} disabled={running}>
-                      Ссылки
-                    </Button>
-                    {proxyMode !== 'web' && !(status.frontend.startsWith('haproxy') && status.layout === 'shared') && <Button
-                      variant="danger"
-                      onClick={() => setConfirmDisable(true)}
-                      disabled={running}
-                    >
-                      Выключить
-                    </Button>}
-                  </>
-                )}
-              </div>
+            <HttpsHeadersCard disabled={running} />
+            {isManager && frontend === 'nginx' && !showConfig && (
+              <Button variant="outline" disabled={running} onClick={() => setShowConfig(true)}>
+                Свой конфиг {fr}
+              </Button>
             )}
-
+            {showConfig && frontend === 'nginx' && configError && (
+              <ErrorAlert message={configError} onRetry={load} />
+            )}
+            {showConfig && frontend === 'nginx' && !configError && !nginxStatus && (
+              <p role="status">Загрузка конфигурации…</p>
+            )}
             {isManager && frontend === 'nginx' && nginxStatus && (
               <NginxCustomConfigCard
                 status={nginxStatus}
@@ -640,23 +671,6 @@ export function WebPage() {
         onClose={() => setPendingFrontend(null)}
       />
       {engineKind === 'mtdd' && <>{isManager && !status?.mtdd_direct_enabled && <MtddWebTLSCard />}<ExpertPage sectionPrefix="web" /></>}
-    </div>
-  );
-}
-
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-text-secondary shrink-0">{label}</span>
-      <span
-        className={
-          mono
-            ? 'font-mono text-xs text-text-primary break-all text-right'
-            : 'text-text-primary text-right'
-        }
-      >
-        {value}
-      </span>
     </div>
   );
 }

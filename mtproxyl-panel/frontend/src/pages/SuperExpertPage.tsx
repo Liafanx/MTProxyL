@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { AlertTriangle } from 'lucide-react';
+import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -150,9 +151,9 @@ export function SuperExpertPage() {
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2 text-sm">
-                    <Row label="Файл" value={status.file} mono />
-                    <Row label="Файл существует" value={status.file_exists ? 'да' : 'нет'} />
-                    {status.file_exists && <Row label="Размер" value={formatBytes(status.size)} />}
+                    <StatusRow label="Файл" value={status.file} mono />
+                    <StatusRow label="Файл существует" value={status.file_exists ? 'да' : 'нет'} />
+                    {status.file_exists && <StatusRow label="Размер" value={formatBytes(status.size)} />}
                     {status.enabled && !status.active && (
                       <p className="text-sm text-danger">
                         Режим включён, но файла нет — движок не получит конфиг. Сохраните файл
@@ -242,23 +243,6 @@ export function SuperExpertPage() {
         confirmVariant={confirmToggle ? 'default' : 'danger'}
         loading={toggling}
       />
-    </div>
-  );
-}
-
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-text-secondary shrink-0">{label}</span>
-      <span
-        className={
-          mono
-            ? 'font-mono text-xs text-text-primary break-all text-right'
-            : 'text-text-primary text-right'
-        }
-      >
-        {value}
-      </span>
     </div>
   );
 }

@@ -75,6 +75,10 @@ func (e *CheckRejected) Error() string { return e.Message }
 
 // AvailabilityStatus returns the last verdict without the probe list.
 func (c *Client) AvailabilityStatus(ctx context.Context) (*AvailabilityState, error) {
+	return c.reads.availability.Get(ctx)
+}
+
+func (c *Client) loadAvailabilityStatus(ctx context.Context) (*AvailabilityState, error) {
 	return c.availabilityState(ctx, "status", "--json")
 }
 

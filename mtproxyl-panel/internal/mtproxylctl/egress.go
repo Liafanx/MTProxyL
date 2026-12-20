@@ -32,6 +32,10 @@ type Egress struct {
 var ErrEgressUnsupported = fmt.Errorf("установленный MTProxyL не сообщает выход к Telegram")
 
 func (c *Client) GetEgress(ctx context.Context) (*Egress, error) {
+	return c.reads.egress.Get(ctx)
+}
+
+func (c *Client) loadGetEgress(ctx context.Context) (*Egress, error) {
 	out, err := c.run(ctx, "egress", "--json")
 	if err != nil {
 		if unsupportedCommand(out, err) {

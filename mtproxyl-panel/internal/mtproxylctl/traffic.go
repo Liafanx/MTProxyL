@@ -54,6 +54,10 @@ type TrafficReport struct {
 
 // Traffic returns accumulated per-user traffic.
 func (c *Client) Traffic(ctx context.Context) (*TrafficReport, error) {
+	return c.reads.traffic.Get(ctx)
+}
+
+func (c *Client) loadTraffic(ctx context.Context) (*TrafficReport, error) {
 	out, err := c.run(ctx, "traffic", "--json")
 	if err != nil {
 		return nil, err

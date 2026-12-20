@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePolling } from '@/hooks/usePolling';
+import { useMemo, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Globe, Users } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -34,44 +35,9 @@ function sourceNote(report: TrafficReport): string {
 }
 
 export function TrafficPage() {
-  const [report, setReport] = useState<TrafficReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: report, error, loading, refreshing, refresh: load } = usePolling(mtproxylNetApi.traffic, 15_000);
   const [sortKey, setSortKey] = useState<SortKey>('total');
   const [asc, setAsc] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setReport(await mtproxylNetApi.traffic());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить статистику трафика');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // setTimeout, а не setInterval — см. usePolling.ts: следующий опрос
-    // планируется только после завершения предыдущего, без накопления.
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    const tick = async () => {
-      await load();
-      if (!cancelled) {
-        timeoutId = setTimeout(tick, 15_000);
-      }
-    };
-
-    void tick();
-
-    return () => {
-      cancelled = true;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [load]);
 
   const directional = report?.directional ?? false;
 
@@ -99,10 +65,10 @@ export function TrafficPage() {
 
   return (
     <div>
-      <Header title="Трафик" refreshing={loading} onRefresh={load} />
+      <Header title="Трафик" refreshing={loading || refreshing} onRefresh={load} />
 
       <div className="p-4 lg:p-6 space-y-4">
-        {error && <ErrorAlert message={error} onRetry={load} />}
+        {error && <ErrorAlert message={error.message} onRetry={load} />}
 
         {report?.error && (
           <div className="bg-warning/10 border border-warning/30 rounded-lg p-3 text-sm text-text-primary">

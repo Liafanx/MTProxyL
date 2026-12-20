@@ -30,17 +30,7 @@ func countingSecretList(t *testing.T, delay time.Duration) (script, counter stri
 	return script, counter
 }
 
-// resetUsersCache возвращает пакетное состояние кэша к нулю между тестами:
-// он глобальный, и без сброса результат одного теста утекал бы в следующий.
-func resetUsersCache() {
-	usersCache.mu.Lock()
-	usersCache.c, usersCache.snap = nil, nil
-	usersCache.mu.Unlock()
-}
-
 func TestCachedUsersCoalescesConcurrentCalls(t *testing.T) {
-	resetUsersCache()
-
 	script, counter := countingSecretList(t, 200*time.Millisecond)
 	c := mtproxylctl.New(config.MtproxylConfig{Enabled: true, ScriptPath: script, UseSudo: false})
 
@@ -51,7 +41,7 @@ func TestCachedUsersCoalescesConcurrentCalls(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			defer wg.Done()
-			_, err := cachedUsers(context.Background(), c)
+			_, err := c.CachedUsers(context.Background())
 			errs[i] = err
 		}(i)
 	}
@@ -75,15 +65,13 @@ func TestCachedUsersCoalescesConcurrentCalls(t *testing.T) {
 }
 
 func TestCachedUsersServesFromCacheWithinTTL(t *testing.T) {
-	resetUsersCache()
-
 	script, counter := countingSecretList(t, 0)
 	c := mtproxylctl.New(config.MtproxylConfig{Enabled: true, ScriptPath: script, UseSudo: false})
 
-	if _, err := cachedUsers(context.Background(), c); err != nil {
+	if _, err := c.CachedUsers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cachedUsers(context.Background(), c); err != nil {
+	if _, err := c.CachedUsers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,16 +82,14 @@ func TestCachedUsersServesFromCacheWithinTTL(t *testing.T) {
 }
 
 func TestInvalidateUsersCacheForcesRefetch(t *testing.T) {
-	resetUsersCache()
-
 	script, counter := countingSecretList(t, 0)
 	c := mtproxylctl.New(config.MtproxylConfig{Enabled: true, ScriptPath: script, UseSudo: false})
 
-	if _, err := cachedUsers(context.Background(), c); err != nil {
+	if _, err := c.CachedUsers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	invalidateUsersCache()
-	if _, err := cachedUsers(context.Background(), c); err != nil {
+	c.InvalidateUsers()
+	if _, err := c.CachedUsers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 

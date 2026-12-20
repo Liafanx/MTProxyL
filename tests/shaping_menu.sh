@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 INSTALL_DIR="$test_dir"
+VERSION=test
+source lib/colors.sh || true
+source lib/utils.sh
 source lib/shaping.sh
 log_error() { printf '%s\n' "$*" >&2; }
 shaping_status_json() { jq -nc --argjson config "$(shaping_config)" '{config:$config,state:{active_ips:0},rates:{ip_bps:90000000}}'; }

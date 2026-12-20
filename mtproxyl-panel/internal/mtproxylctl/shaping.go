@@ -78,6 +78,10 @@ func ValidateShapingConfig(c ShapingConfig) error {
 }
 
 func (c *Client) ShapingStatus(ctx context.Context) (ShapingStatus, error) {
+	return c.reads.shaping.Get(ctx)
+}
+
+func (c *Client) loadShapingStatus(ctx context.Context) (ShapingStatus, error) {
 	out, err := c.run(ctx, "shaping", "status", "--json")
 	if err != nil {
 		return ShapingStatus{}, err

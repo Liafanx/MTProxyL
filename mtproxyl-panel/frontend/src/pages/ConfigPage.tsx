@@ -1,7 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { Settings, Save, RotateCw, X, Info, AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { panelApi } from '@/lib/api';
+import { useActionLock, usePageRead } from '@/hooks/usePageRequests';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ErrorAlert } from '@/components/ErrorAlert';
+import { Button } from '@/components/ui/button';
+import { ApiError, panelApi } from '@/lib/api';
 import { QuickSettingsTab } from '@/components/config/QuickSettingsTab';
 import { AdvancedEditorTab } from '@/components/config/AdvancedEditorTab';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
@@ -20,13 +24,17 @@ interface ConfigData {
 export function ConfigPage() {
   const [activeTab, setActiveTab] = useState<Tab>('quick');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
+  const beginRead = usePageRead();
+  const [confirm, setConfirm] = useState<'reload' | 'discard' | 'restart' | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const [originalContent, setOriginalContent] = useState('');
   const [currentContent, setCurrentContent] = useState('');
   const [configPath, setConfigPath] = useState('');
-  const [hasChanges, setHasChanges] = useState(false);
+  const hasChanges = currentContent !== originalContent;
   const [mode, setMode] = useState<'api' | 'file'>('api');
   const [modeReason, setModeReason] = useState<string | undefined>();
   const [configHash, setConfigHash] = useState('');
@@ -37,120 +45,75 @@ export function ConfigPage() {
   const { enabled: mtproxylEnabled, mode: mtproxylMode } = useMtproxyl();
   const configOwnedByMtproxyl = mtproxylEnabled && mtproxylMode === 'manager';
 
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasChanges) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasChanges]);
-
-  const loadConfig = async () => {
+  const loadConfig = useCallback(async () => {
+    const signal = beginRead();
     try {
       setLoading(true);
       setError(null);
-      const data = await panelApi.get<ConfigData>('/telemt/config/raw');
+      const data = await panelApi.get<ConfigData>('/telemt/config/raw', signal);
+      if (signal.aborted) return;
       setOriginalContent(data.content);
       setCurrentContent(data.content);
       setConfigPath(data.path);
       setMode(data.mode ?? 'file');
       setModeReason(data.mode_reason);
       setConfigHash(data.hash ?? '');
-      setHasChanges(false);
-    } catch (err: any) {
-      setError(err.message || 'Не удалось загрузить конфиг');
+      setConflict(false);
+      setNotice('');
+    } catch (err) {
+      if (!signal.aborted) setError(err instanceof Error ? err.message : 'Не удалось загрузить конфиг');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  };
+  }, [beginRead]);
 
-  const handleSave = async (restart: boolean) => {
+  useEffect(() => { void loadConfig(); }, [loadConfig]);
+
+  useEffect(() => {
     if (!hasChanges) return;
-    if (configOwnedByMtproxyl) {
-      // Не отправляем запрос, который заведомо не пройдёт: config.toml
-      // примонтирован в контейнер только для чтения, и движок отвечает
-      // «Device or resource busy».
-      alert(
-        'В режиме Manager движок не может записать свой конфиг: файл ' +
-          'примонтирован в контейнер только для чтения.\n\n' +
-          'Порт, домен и маскировку меняйте в «Настройках прокси», остальное — ' +
-          'через «Экспертные параметры» (они переживут пересборку) или возьмите ' +
-          'конфиг целиком в «Супер эксперте».',
-      );
-      return;
-    }
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasChanges]);
 
+  const handleSave = exclusive(async (restart: boolean) => {
+    if (!hasChanges || configOwnedByMtproxyl || conflict) return;
+    setError(null);
+    setNotice('');
     try {
-      setSaving(true);
-      setError(null);
-
       const result = await panelApi.post<{ new_hash?: string; restart_required?: boolean }>(
-        '/telemt/config/save',
-        { content: currentContent, hash: configHash, restart },
+        '/telemt/config/save', { content: currentContent, hash: configHash, restart },
       );
-
       setOriginalContent(currentContent);
-      setHasChanges(false);
       if (result?.new_hash) setConfigHash(result.new_hash);
-
-      const restarted = restart || result?.restart_required;
-      alert(restarted ? 'Конфиг сохранён, Telemt перезапускается…' : 'Конфиг сохранён');
-    } catch (err: any) {
-      if (err?.code === 'revision_conflict') {
-        setError('Конфиг изменился на сервере, перезагружаем…');
-        await loadConfig();
-        alert(
-          'Конфиг Telemt изменился с тех пор, как вы его открыли. Правки не сохранены — ' +
-            'загружена актуальная версия.',
-        );
+      setNotice(restart || result?.restart_required ? 'Конфиг сохранён, Telemt перезапускается…' : 'Конфиг сохранён');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'revision_conflict') {
+        setConflict(true);
+        setError('Конфиг изменился на сервере. Скопируйте свои правки из редактора перед загрузкой новой версии.');
         return;
       }
-      setError(err.message || 'Не удалось сохранить конфиг');
-      alert('Ошибка: ' + (err.message || 'Не удалось сохранить конфиг'));
-    } finally {
-      setSaving(false);
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить конфиг');
     }
+  });
+
+  const handleContentChange = (content: string) => {
+    if (configOwnedByMtproxyl || saving) return;
+    setNotice('');
+    setCurrentContent(content);
   };
 
-  const handleDiscard = () => {
-    if (!hasChanges) return;
-    if (confirm('Отменить все изменения?')) {
-      setCurrentContent(originalContent);
-      setHasChanges(false);
-    }
-  };
-
-  const handleContentChange = (newContent: string) => {
-    setCurrentContent(newContent);
-    setHasChanges(newContent !== originalContent);
-  };
-
-  if (loading) {
+  if (loading || (error && !configPath && !currentContent)) {
     return (
-      <div className="flex items-center justify-center h-full">
-        <div className="text-text-secondary">Загрузка конфигурации…</div>
-      </div>
-    );
-  }
-
-  if (error && !currentContent) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <div className="text-error">{error}</div>
+      <div className="space-y-4 p-4 lg:p-6">
+        <h1>Конфигурация Telemt</h1>
+        {loading ? <p role="status">Загрузка конфигурации…</p> : <ErrorAlert message={error!} onRetry={loadConfig} />}
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex min-h-[85dvh] flex-col">
       {configOwnedByMtproxyl && (
         <div className="px-4 py-3 bg-warning/10 border-b border-warning/30 text-sm flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-warning" />
@@ -159,10 +122,7 @@ export function ConfigPage() {
               В режиме Manager сохранение отсюда недоступно — только просмотр.
             </p>
             <p>
-              Конфиг движка примонтирован в его контейнер только для чтения, поэтому telemt
-              физически не может его записать: любая попытка возвращает «Device or resource
-              busy». Владелец конфига здесь — MTProxyL, он пересобирает{' '}
-              <code>config.toml</code> из своих настроек. Порт, домен и маскировку меняйте в{' '}
+              MTProxyL собирает <code>config.toml</code> заново. Порт, домен и маскировку меняйте в{' '}
               <Link to="/proxy-settings" className="text-accent hover:underline">
                 настройках прокси
               </Link>
@@ -197,31 +157,28 @@ export function ConfigPage() {
               Значения читаются через API движка — показаны все, включая заводские.
             </p>
             <p>
-              Поэтому в списке много строк, которых вы не задавали: это действующие значения
-              telemt по умолчанию, а не что-то, что записала панель. Но при сохранении они
-              будут записаны в конфиг явно и перестанут следовать за обновлениями движка —
-              меняйте только то, что нужно. Чтобы работать с файлом как есть, задайте{' '}
+              Панель отправляет изменённые разделы. Для прямого редактирования файла задайте{' '}
               <code>config_edit_mode = "file"</code> в конфиге панели.
             </p>
           </div>
         </div>
       )}
       {/* Header */}
-      <div className="flex flex-col gap-3 p-4 border-b border-border sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 p-4 border-b border-border xl:flex-row xl:items-center xl:justify-between">
         <div className="flex items-center gap-3 min-w-0">
           <Settings className="w-5 h-5 text-primary shrink-0" />
           <div className="min-w-0">
             <h1 className="text-lg font-semibold text-text-primary">Конфигурация Telemt</h1>
-            <p className="text-sm text-text-secondary truncate">{configPath}</p>
+            <p className="text-sm text-text-secondary wrap-anywhere">{configPath}</p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {hasChanges && (
             <button
-              onClick={handleDiscard}
+              onClick={() => setConfirm('discard')}
               disabled={saving}
-              className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-surface-hover transition-colors flex items-center gap-2"
+              className="min-h-10 px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-surface-hover transition-colors flex items-center gap-2"
             >
               <X className="w-4 h-4" />
               Отменить
@@ -230,17 +187,17 @@ export function ConfigPage() {
 
           <button
             onClick={() => handleSave(false)}
-            disabled={!hasChanges || saving || configOwnedByMtproxyl}
-            className="px-3 py-1.5 text-sm rounded-lg bg-accent-strong text-accent-text hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
+            disabled={!hasChanges || saving || configOwnedByMtproxyl || conflict}
+            className="min-h-10 px-3 py-1.5 text-sm rounded-lg bg-accent-strong text-accent-text hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
           >
             <Save className="w-4 h-4" />
             {saving ? 'Сохранение…' : 'Сохранить'}
           </button>
 
           <button
-            onClick={() => handleSave(true)}
-            disabled={!hasChanges || saving || configOwnedByMtproxyl}
-            className="px-3 py-1.5 text-sm rounded-lg bg-warn/15 text-warn hover:bg-warn/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
+            onClick={() => setConfirm('restart')}
+            disabled={!hasChanges || saving || configOwnedByMtproxyl || conflict}
+            className="min-h-10 px-3 py-1.5 text-sm rounded-lg bg-warn/15 text-warn hover:bg-warn/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
           >
             <RotateCw className="w-4 h-4" />
             {saving ? 'Сохранение…' : 'Сохранить и перезапустить'}
@@ -248,6 +205,32 @@ export function ConfigPage() {
         </div>
       </div>
 
+      {notice && <p role="status" className="p-4 text-sm text-ok">{notice}</p>}
+      {(error || conflict) && (
+        <div className="space-y-2 p-4">
+          <ErrorAlert message={error || 'Загрузите текущую версию с сервера'} />
+          {conflict && <Button variant="outline" onClick={() => setConfirm('reload')}>Загрузить с сервера</Button>}
+        </div>
+      )}
+      <ConfirmDialog
+        open={confirm !== null}
+        onClose={() => setConfirm(null)}
+        title={confirm === 'restart' ? 'Перезапустить Telemt?' : 'Отменить правки?'}
+        message={confirm === 'restart'
+          ? 'Конфиг будет сохранён. Активные соединения прервутся на время перезапуска.'
+          : 'Несохранённые изменения будут потеряны.'}
+        confirmLabel={confirm === 'restart' ? 'Перезапустить' : confirm === 'reload' ? 'Загрузить' : 'Отменить правки'}
+        loadingLabel="Выполняется…"
+        onConfirm={async () => {
+          setConfirm(null);
+          if (confirm === 'restart') await handleSave(true);
+          else if (confirm === 'reload' || conflict) await loadConfig();
+          else {
+            setCurrentContent(originalContent);
+            setError(null);
+          }
+        }}
+      />
       {/* Tabs */}
       <div className="flex border-b border-border">
         <button
@@ -276,12 +259,15 @@ export function ConfigPage() {
       <div className="flex-1 overflow-auto">
         {activeTab === 'quick' ? (
           <QuickSettingsTab
+            readOnly={configOwnedByMtproxyl || saving}
             content={currentContent}
             onChange={handleContentChange}
             mode={mode}
           />
         ) : (
           <AdvancedEditorTab
+            onSave={() => handleSave(false)}
+            readOnly={configOwnedByMtproxyl || saving}
             content={currentContent}
             onChange={handleContentChange}
           />

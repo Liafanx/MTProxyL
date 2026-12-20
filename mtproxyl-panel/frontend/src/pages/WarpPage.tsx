@@ -1,3 +1,5 @@
+import { usePageRead } from '@/hooks/usePageRequests';
+import { usePolling } from '@/hooks/usePolling';
 import { useCallback, useEffect, useState } from 'react';
 import { Waypoints, RefreshCw, Search } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
@@ -42,10 +44,14 @@ export function WarpPage() {
   const [scanMode, setScanMode] = useState<'upstream' | 'iface'>('upstream');
   const [enableReview, setEnableReview] = useState<EnableReview | null>(null);
 
+  const beginRead = usePageRead();
   const load = useCallback(async () => {
+    const signal = beginRead();
+    if (signal.aborted) return;
     setLoading(true);
     try {
-      const res = await warpApi.status();
+      const res = await warpApi.status(signal);
+      if (signal.aborted) return;
       if (!res.supported) {
         setUnsupported(res.message || 'Возможность недоступна');
         setStatus(null);
@@ -54,20 +60,21 @@ export function WarpPage() {
         setStatus(res.status ?? null);
         // Результат разведки — вспомогательный: его отсутствие не ошибка.
         try {
-          const sc = await warpApi.lastScan();
+          const sc = await warpApi.lastScan(signal);
+          if (signal.aborted) return;
           setScan(sc.supported ? sc.scan ?? null : null);
           setScanError(null);
         } catch (e) {
-          setScanError(e instanceof Error ? e.message : 'Не удалось прочитать результаты разведки');
+          if (!signal.aborted) setScanError(e instanceof Error ? e.message : 'Не удалось прочитать результаты разведки');
         }
       }
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить состояние');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось получить состояние');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [beginRead]);
 
   useEffect(() => {
     void load();
@@ -75,13 +82,15 @@ export function WarpPage() {
 
   const { operation, start, dismiss, running } = useMtproxylOperation(load, ['warp:']);
 
+  const progress = usePolling(warpApi.lastScan, 3000, undefined, running && !!operation?.name?.startsWith('warp:scan'));
   useEffect(() => {
     if (!running) return;
-    const id = window.setInterval(() => {
-      void warpApi.lastScan().then(res => setScan(res.scan ?? null)).catch(e => setScanError(String(e)));
-    }, 3000);
-    return () => window.clearInterval(id);
-  }, [running]);
+    if (progress.error) setScanError(progress.error.message);
+    else if (progress.data) {
+      setScan(progress.data.scan ?? null);
+      setScanError(null);
+    }
+  }, [progress.data, progress.error, running]);
 
   // Всё, кроме настроек, идёт фоновой операцией: разведка занимает минуты.
   const act = async (fn: () => Promise<MtproxylOperation>) => {

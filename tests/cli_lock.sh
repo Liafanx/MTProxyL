@@ -10,8 +10,10 @@ fail() { echo "FAIL: $*"; exit 1; }
 kind() { [ "$(cli_lock_kind "$@")" = "$K" ] || fail "$* → $(cli_lock_kind "$@"), ждали $K"; }
 
 K=none; kind; kind status --json; kind secret list; kind secret link a; kind awg status --json
+kind web json; kind web settable; kind selfmask settable
 kind update --list; kind traffic; kind block hits --tsv; kind dc status --json
 K=wait; kind secret add a; kind settings set x 1; kind update; kind update --version 1.7.17
+kind web set WEB_DOMAIN example.org; kind selfmask apply; kind web disable
 kind restore f; kind awg check --json; kind awg on a b; kind start
 K=tick; kind awg watch; kind dc watch; kind availability check --quiet
 K=none; kind availability check --json

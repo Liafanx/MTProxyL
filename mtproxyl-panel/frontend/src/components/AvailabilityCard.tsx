@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { availabilityApi, type AvailabilityLevel, type AvailabilityResult } from '@/lib/api';
+import { type AvailabilityStatusResponse, type AvailabilityLevel, type AvailabilityResult } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 const LEVEL_TEXT: Record<AvailabilityLevel, string> = {
@@ -22,35 +21,13 @@ const LEVEL_LABEL: Record<AvailabilityLevel, string> = {
 };
 
 /** Сводка проверки доступности на дашборде. Подробности — на своей странице. */
-export function AvailabilityCard() {
-  const [enabled, setEnabled] = useState(true);
-  const [status, setStatus] = useState<AvailabilityResult | null>(null);
-  const [autoCheck, setAutoCheck] = useState(true);
-  const [message, setMessage] = useState<string | undefined>();
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await availabilityApi.status();
-      setEnabled(res.enabled);
-      setStatus(res.status ?? null);
-      setAutoCheck(res.auto_check ?? true);
-      setMessage(res.message);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить статус');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    // Проверка идёт по таймеру, минутами, а не секундами — чаще опрашивать нечего.
-    const id = setInterval(load, 60_000);
-    return () => clearInterval(id);
-  }, [load]);
+export function AvailabilityCard({ data, loading, error: failure }: {
+  data: AvailabilityStatusResponse | null;
+  loading: boolean;
+  error: Error | null;
+}) {
+  const { enabled = true, status = null, auto_check: autoCheck = true, message } = data ?? {};
+  const error = failure?.message ?? null;
 
   // Выключенную проверку на дашборде не показываем — это не состояние прокси.
   if (!enabled && !loading) return null;

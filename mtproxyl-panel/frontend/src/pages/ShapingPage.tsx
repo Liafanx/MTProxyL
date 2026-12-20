@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePolling } from '@/hooks/usePolling';
+import { useActionLock } from '@/hooks/usePageRequests';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -197,51 +199,32 @@ function MtddMediaCard() {
 
 export function ShapingPage() {
   const { engineKind } = useMtproxyl();
-  const [status, setStatus] = useState<ShapingStatus | null>(null);
+  const { data: status, error: loadError, refresh: load, refreshing, loading } = usePolling<ShapingStatus>(
+    mtproxylNetApi.shaping, next => next?.config.enabled ? 30000 : 0,
+  );
   const [form, setForm] = useState<ShapingConfig>(EMPTY);
   const [drafts, setDrafts] = useState(() => numberDrafts(EMPTY));
   const [profiles, setProfiles] = useState<string[]>([]);
-  const [availableProfiles, setAvailableProfiles] = useState<string[]>([]);
-  const [profileError, setProfileError] = useState('');
   const [ips, setIps] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { exclusive, pending } = useActionLock();
+  const busy = pending || refreshing || !status;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const fillForm = useRef(true);
+  const { data: users, error: profileError, refresh: loadProfiles } = usePolling(
+    mtproxylUsersApi.list, 0, undefined, !!status && !Array.isArray(status.available_profiles),
+  );
+  const availableProfiles = useMemo(() => status?.available_profiles ??
+    [...new Set((users ?? []).map(user => user.label))].sort((a, b) => a.localeCompare(b, 'ru')), [users, status]);
 
-  const loadProfiles = useCallback(async () => {
-    try {
-      const users = await mtproxylUsersApi.list();
-      setAvailableProfiles([...new Set(users.map((user) => user.label))].sort((a, b) => a.localeCompare(b, 'ru')));
-      setProfileError('');
-    } catch (e) { setProfileError(e instanceof Error ? e.message : String(e)); }
-  }, []);
-
-  const load = useCallback(async (replaceForm = true) => {
-    try {
-      const next = await mtproxylNetApi.shaping();
-      setStatus(next);
-      if (Array.isArray(next.available_profiles)) {
-        setAvailableProfiles(next.available_profiles);
-        setProfileError('');
-      } else {
-        void loadProfiles();
-      }
-      if (replaceForm) {
-        setForm(next.config);
-        setDrafts(numberDrafts(next.config));
-        setProfiles(next.config.profile_exempt);
-        setIps(next.config.ip_exempt.join(', '));
-      }
-      setError('');
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, [loadProfiles]);
-
-  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!status?.config.enabled) return;
-    const timer = window.setInterval(() => { void load(false); }, 30000);
-    return () => window.clearInterval(timer);
-  }, [status?.config.enabled, status?.config.mode, load]);
+    if (!status || !fillForm.current) return;
+    fillForm.current = false;
+    setForm(status.config);
+    setDrafts(numberDrafts(status.config));
+    setProfiles(status.config.profile_exempt);
+    setIps(status.config.ip_exempt.join(', '));
+  }, [status]);
 
   const setNumber = (key: NumericKey) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setDrafts((old) => ({ ...old, [key]: e.target.value }));
@@ -267,9 +250,10 @@ export function ShapingPage() {
     return '';
   }, [form.mode, drafts, numbers.channel_mbps, numbers.reserve_percent, numbers.expected_users, numbers.manual_total_mbps, numbers.manual_ip_mbps, profiles, ips]);
 
-  const apply = async (enabled: boolean) => {
+  const apply = exclusive(async (enabled: boolean) => {
+    if (busy) return;
     if (validation) { setError(validation); return; }
-    setBusy(true); setError(''); setNotice('');
+    setError(''); setNotice('');
     try {
       const config = { ...form, ...numbers, enabled, profile_exempt: profiles, ip_exempt: [...new Set(splitList(ips))] };
       if (form.mode === 'manual') {
@@ -281,11 +265,11 @@ export function ShapingPage() {
         config.manual_ip_mbps = form.manual_ip_mbps;
       }
       await mtproxylNetApi.setShaping(config);
-      await load();
+      fillForm.current = true;
+      load();
       setNotice(enabled ? 'Ограничение скорости применено' : 'Ограничение скорости выключено');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
-  };
+  });
 
   return (
     <div className="p-4 lg:p-6 space-y-4">
@@ -294,7 +278,9 @@ export function ShapingPage() {
         <p className="text-sm text-text-secondary mt-1">Ограничивается отдача клиентам по IPv4. Несколько соединений с одного IP считаются одним пользователем.</p>
       </div>
       {engineKind === 'mtdd' && <MtddMediaCard />}
-      {error && <ErrorAlert message={error} onRetry={() => { void load(); }} />}
+      {error && <ErrorAlert message={error} />}
+      {loading && <p role="status">Загрузка настроек…</p>}
+      {loadError && <ErrorAlert message={loadError.message} onRetry={load} />}
       {notice && <div className="bg-accent/10 border border-accent/30 rounded-lg p-3 text-sm">{notice}</div>}
       {status && <Card>
         <CardHeader><CardTitle>Состояние</CardTitle></CardHeader>
@@ -323,7 +309,7 @@ export function ShapingPage() {
           </div>}
           <p className="text-sm text-text-secondary">Предварительно: общий потолок {validation ? '—' : total.toLocaleString('ru-RU')} Мбит/с; на один IP {validation ? '—' : personal.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} Мбит/с{form.mode === 'dynamic' ? ` при делителе ${divisor}` : ''}.</p>
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-1"><Label htmlFor="shaping-profiles">Профили без лимита на IP</Label><select id="shaping-profiles" className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text-primary" value="" onChange={(e) => { if (e.target.value) setProfiles((old) => [...old, e.target.value]); }}><option value="">Выберите профиль из telemt</option>{availableProfiles.filter((name) => !profiles.includes(name)).map((name) => <option key={name} value={name}>{name}</option>)}</select><div className="flex flex-wrap gap-2">{profiles.map((name) => <button key={name} type="button" className="rounded-md border border-border px-2 py-1 text-xs text-text-primary" onClick={() => setProfiles((old) => old.filter((item) => item !== name))} title="Убрать исключение">{name} ×</button>)}</div>{profileError && <p className="text-xs text-danger">Не удалось загрузить профили: {profileError} <button type="button" className="underline" onClick={() => { void loadProfiles(); }}>Повторить</button></p>}<p className="text-xs text-text-secondary">IP профиля остаются внутри общего потолка; если один IP используют разные профили, действует лимит.</p></div>
+            <div className="space-y-1"><Label htmlFor="shaping-profiles">Профили без лимита на IP</Label><select id="shaping-profiles" className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text-primary" value="" onChange={(e) => { if (e.target.value) setProfiles((old) => [...old, e.target.value]); }}><option value="">Выберите профиль из telemt</option>{availableProfiles.filter((name) => !profiles.includes(name)).map((name) => <option key={name} value={name}>{name}</option>)}</select><div className="flex flex-wrap gap-2">{profiles.map((name) => <button key={name} type="button" className="rounded-md border border-border px-2 py-1 text-xs text-text-primary" onClick={() => setProfiles((old) => old.filter((item) => item !== name))} title="Убрать исключение">{name} ×</button>)}</div>{profileError && <p className="text-xs text-danger">Не удалось загрузить профили: {profileError.message} <button type="button" className="underline" onClick={() => { void loadProfiles(); }}>Повторить</button></p>}<p className="text-xs text-text-secondary">IP профиля остаются внутри общего потолка; если один IP используют разные профили, действует лимит.</p></div>
             <div className="space-y-1"><Label htmlFor="shaping-ips">IPv4/CIDR вне общего потолка</Label><Input id="shaping-ips" placeholder="203.0.113.5, 198.51.100.0/24" value={ips} onChange={(e) => setIps(e.target.value)} /><p className="text-xs text-text-secondary">Исключённые адреса способны занять весь физический канал.</p></div>
           </div>
           <p className="text-xs text-text-secondary">Один IP получает один общий лимит на все свои TCP-соединения, даже если к одному профилю подключены многие IP. Список берётся из API telemt каждые 30 секунд: новые адреса до следующего замера временно делят один общий класс с таким же лимитом. На общем WEB/Selfmask-порту правила могут затронуть и веб-трафик.</p>

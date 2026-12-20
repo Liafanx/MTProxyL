@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/Liafanx/mtproxyl-panel/internal/config"
+	"github.com/Liafanx/mtproxyl-panel/internal/sysutil"
 )
 
 // ErrDisabled is returned when the MTProxyL bridge is not enabled in config.
@@ -27,11 +28,16 @@ const assumeYesEnv = "MTPROXYL_ASSUME_YES=1"
 
 // Client runs MTProxyL CLI commands.
 type Client struct {
-	cfg config.MtproxylConfig
+	cfg     config.MtproxylConfig
+	slots   chan struct{}
+	writers chan struct{}
+	reads   readState
 }
 
 func New(cfg config.MtproxylConfig) *Client {
-	return &Client{cfg: cfg}
+	c := &Client{cfg: cfg, slots: make(chan struct{}, 2), writers: make(chan struct{}, 1)}
+	c.initReads()
+	return c
 }
 
 // Enabled reports whether the bridge is configured.
@@ -97,19 +103,32 @@ func (c *Client) runWithStdin(ctx context.Context, stdin string, args ...string)
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout())
 	defer cancel()
 
+	read := observation(args)
+	slots := c.slots
+	if !read {
+		slots = c.writers
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if !read {
+		defer c.afterWrite(args)
+	}
+
 	name := c.cfg.ScriptPath
 	full := args
 	if c.cfg.UseSudo {
 		name = "sudo"
 		// -n: never prompt for a password. Without it a misconfigured sudoers
 		// drop-in would block until the command times out.
-		full = append([]string{"-n", c.cfg.ScriptPath}, args...)
+		full = sysutil.PanelSudo(c.cfg.ScriptPath, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, name, full...)
-	if len(args) > 0 && args[0] == "warp" {
-		configureWarpCancellation(cmd)
-	}
+	configureCancellation(cmd, read && !c.cfg.UseSudo)
 	// Inherit nothing: the panel's own environment is irrelevant to the script
 	// and an inherited PATH/HOME from the service unit could change behavior.
 	cmd.Env = []string{
@@ -121,7 +140,8 @@ func (c *Client) runWithStdin(ctx context.Context, stdin string, args ...string)
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	var stderr Progress
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	// A long operation can mirror its output somewhere the UI can read while it
@@ -134,14 +154,20 @@ func (c *Client) runWithStdin(ctx context.Context, stdin string, args ...string)
 
 	err := cmd.Run()
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			err = fmt.Errorf("timed out after %s", c.cfg.Timeout())
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", fmt.Errorf("mtproxyl: timed out: %w", ctx.Err())
+			}
+			return "", ctx.Err()
 		}
 		return stdout.String(), &CommandError{
 			Args:   args,
 			Err:    err,
 			Output: lastMeaningfulLine(stderr.String(), stdout.String()),
 		}
+	}
+	if flag, ok := ctx.Value(largeReadKey{}).(*bool); ok && stdout.Len() > 512<<10 {
+		*flag = true
 	}
 	return stdout.String(), nil
 }

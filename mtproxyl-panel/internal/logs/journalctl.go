@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/Liafanx/mtproxyl-panel/internal/sysutil"
 )
 
 type journalctlSource struct {
@@ -56,7 +58,7 @@ func journalctlArgs(serviceName string, follow bool, n int, opts LogOptions) []s
 
 func journalctlCommand(ctx context.Context, args []string, withSudo bool) *exec.Cmd {
 	if withSudo {
-		return exec.CommandContext(ctx, "sudo", append([]string{"-n", "journalctl"}, args...)...)
+		return exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("journalctl", args...)...)
 	}
 	return exec.CommandContext(ctx, "journalctl", args...)
 }

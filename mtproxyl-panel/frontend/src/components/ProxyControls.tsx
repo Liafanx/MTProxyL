@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Play, RotateCw, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { OperationProgress } from '@/components/OperationProgress';
 import { StatusBadge } from '@/components/StatusBadge';
-import { mtproxylApi, type MtproxylModeStatus, type ProxyAction } from '@/lib/api';
+import { useActionLock } from '@/hooks/usePageRequests';
+import { ErrorAlert } from '@/components/ErrorAlert';
+import { mtproxylApi, type ProxyAction } from '@/lib/api';
 import { useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
 
 /**
@@ -16,42 +18,28 @@ import { useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
  * systemctl restart telemt.service и в режиме менеджера не работала вовсе.
  */
 export function ProxyControls() {
-  const { enabled } = useMtproxyl();
-  const [status, setStatus] = useState<MtproxylModeStatus | null>(null);
+  const { enabled, engineKind, toolsOnly, details: status, detailsError, refresh } = useMtproxyl();
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ProxyAction | null>(null);
 
-  const load = useCallback(async () => {
-    if (!enabled) return;
-    try {
-      setStatus(await mtproxylApi.getMode());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить состояние прокси');
-    }
-  }, [enabled]);
+  const { operation, start, dismiss, running: active } = useMtproxylOperation(undefined, ['proxy:']);
+  const {pending, exclusive} = useActionLock();
+  const running = active || pending || !status || !!detailsError;
 
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['proxy:']);
+  if (!enabled || toolsOnly) return null;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (!enabled) return null;
-
-  const run = async (action: ProxyAction) => {
+  const run = exclusive(async (action: ProxyAction) => {
+    if (running) return;
     try {
       start(await mtproxylApi.proxyAction(action));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось выполнить действие');
     }
-  };
+  });
 
   const isManager = status?.mode !== 'reanimator';
   const what = isManager ? 'прокси' : 'цель';
-  // Пока состояние не загружено, показываем обе кнопки: скрыть «Запустить» из-за
-  // неизвестного состояния хуже, чем показать лишнюю.
   const up = status?.running ?? true;
   const down = status?.running === false;
 
@@ -64,10 +52,10 @@ export function ProxyControls() {
             {!isManager && <span className="ml-2 text-xs">(обнаруженная цель)</span>}
           </h3>
           {status && (
-            <div className="text-xs text-text-secondary/70 mt-0.5">
+            <div className="text-xs text-text-secondary mt-0.5">
               {isManager
                 ? status.engine === 'binary'
-                  ? 'Свой движок MTProxyL-Telemt'
+                  ? `Свой движок ${engineKind === 'mtdd' ? 'mtdd' : 'Telemt'}`
                   : 'Свой контейнер MTProxyL'
                 : `Цель: ${status.detected_mode}`}{' '}
               · {status.proxy_mode === 'web' ? 'WEB :443' : `порт ${status.port}`}
@@ -79,7 +67,7 @@ export function ProxyControls() {
         )}
       </div>
 
-      {error && <div className="text-sm text-danger">{error}</div>}
+      {(error || detailsError) && <ErrorAlert message={error || detailsError!} onRetry={() => { setError(null); void refresh?.(); }} />}
       <OperationProgress operation={operation} onDismiss={dismiss} />
 
       <div className="flex flex-wrap gap-2">

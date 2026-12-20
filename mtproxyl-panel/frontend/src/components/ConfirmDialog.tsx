@@ -1,3 +1,4 @@
+import { useActionLock } from '@/hooks/usePageRequests';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Button, type ButtonProps } from '@/components/ui/button';
 
@@ -24,19 +25,22 @@ export function ConfirmDialog({
   confirmVariant = 'danger',
   loading,
 }: ConfirmDialogProps) {
+  const { pending, exclusive } = useActionLock();
+  const busy = loading || pending;
+  const confirm = exclusive(async () => { await onConfirm(); });
   return (
-    <Dialog open={open} onClose={onClose}>
+    <Dialog open={open} onClose={() => { if (!busy) onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <p className="text-sm text-text-secondary py-4">{message}</p>
+        <p className="text-sm text-text-secondary leading-relaxed">{message}</p>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={loading}>
+          <Button variant="outline" onClick={onClose} disabled={busy}>
             Отмена
           </Button>
-          <Button variant={confirmVariant} onClick={onConfirm} disabled={loading}>
-            {loading ? loadingLabel : confirmLabel}
+          <Button variant={confirmVariant} onClick={confirm} aria-busy={!!busy} disabled={busy}>
+            {busy ? loadingLabel : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

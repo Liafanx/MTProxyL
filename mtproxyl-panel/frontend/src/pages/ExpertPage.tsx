@@ -158,7 +158,9 @@ export function ExpertPage({ sectionPrefix = '' }: { sectionPrefix?: string } = 
   return (
     <div className="p-4 lg:p-6 space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary">{sectionPrefix ? "Параметры WEB mtdd" : "Экспертные параметры"}</h1>
+        {sectionPrefix
+          ? <h2 className="text-lg font-semibold text-text">Параметры WEB mtdd</h2>
+          : <h1 className="text-xl font-semibold text-text">Экспертные параметры</h1>}
         <p className="text-sm text-text-secondary mt-1">
           {isMtdd
             ? 'Ключи JSON-конфига mtdd: умолчания и допустимые значения — как у самого mtdd. ' +

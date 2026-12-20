@@ -1,3 +1,5 @@
+import { EmptyState } from '@/components/ui/empty-state';
+import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -7,8 +9,7 @@ import { ParamField } from '@/components/ParamField';
 import { ManagerOnlyNotice } from '@/components/ManagerOnlyNotice';
 import { useManagerOnly, useMtproxyl } from '@/hooks/useMtproxyl';
 import { mtproxylSettingsApi, type MtproxylSetting } from '@/lib/api';
-import { MAINTENANCE_KEYS } from '@/pages/MaintenancePage';
-import { AVAILABILITY_KEYS } from '@/pages/AvailabilityPage';
+import { MAINTENANCE_KEYS, AVAILABILITY_KEYS } from './settingsKeys';
 
 /**
  * Настройки сгруппированы по смыслу, а не свалены одним списком из 16 полей.
@@ -66,12 +67,19 @@ export function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  useEffect(() => {
+    if (!reloading) return;
+    const timer = window.setTimeout(() => window.location.reload(), API_PORT_RELOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, [reloading]);
 
   const { allowed, loading: modeLoading } = useManagerOnly();
   const { engineKind } = useMtproxyl();
   const isMtdd = engineKind === 'mtdd';
 
+  const beginRead = usePageRead();
+  const { pending, exclusive } = useActionLock();
   const load = useCallback(async () => {
     // Настройки принадлежат собственному прокси MTProxyL. В реаниматоре его
     // нет — там конфигом владеет чужая цель, и править её надо в её же файле.
@@ -79,19 +87,23 @@ export function SettingsPage() {
       setLoading(false);
       return;
     }
+    const signal = beginRead();
+    if (signal.aborted) return;
     setLoading(true);
     try {
       // Ключи telemt, которых у движка нет (mtdd: SNI-политика, длина
       // сертификата, уровень логов…), MTProxyL помечает supported:false.
-      setParams((await mtproxylSettingsApi.list()).filter((p) => p.supported !== false));
-      setEdits({});
+      const next = (await mtproxylSettingsApi.list(signal)).filter((p) => p.supported !== false);
+      if (signal.aborted) return;
+      setParams(next);
+      setEdits(remainingEdits(next));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось загрузить настройки');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить настройки');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [allowed]);
+  }, [beginRead, allowed]);
 
   useEffect(() => {
     void load();
@@ -105,32 +117,31 @@ export function SettingsPage() {
     [edits, byKey],
   );
 
-  const save = async () => {
-    if (dirty.length === 0) return;
-    setSaving(true);
+  const save = exclusive(async () => {
+    if (!dirty.length || loading || reloading) return;
     setNotice(null);
     try {
       // Последовательно: смена порта перезапускает контейнер, и параллельные
       // записи в settings.conf затёрли бы друг друга.
-      for (const key of dirty) {
+      const ordered = [...dirty].sort((a, b) => Number(a === 'PROXY_API_PORT') - Number(b === 'PROXY_API_PORT'));
+      for (const key of ordered) {
         await mtproxylSettingsApi.set(key, edits[key]);
       }
       setNotice(`Сохранено настроек: ${dirty.length}`);
       setError(null);
       if (dirty.includes('PROXY_API_PORT')) {
         setNotice(`Сохранено настроек: ${dirty.length}. Панель переключается на новый порт API — страница обновится сама.`);
-        window.setTimeout(() => window.location.reload(), API_PORT_RELOAD_MS);
+        setEdits({});
+        setReloading(true);
         return;
       }
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
       // Часть могла примениться — перечитываем, чтобы форма не врала.
       await load();
-    } finally {
-      setSaving(false);
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
     }
-  };
+  });
 
   const dirtyWarnings = dirty.map((k) => WARNINGS[k]).filter(Boolean);
 
@@ -140,11 +151,8 @@ export function SettingsPage() {
         <h1 className="text-xl font-semibold text-text-primary">Настройки прокси</h1>
         <p className="text-sm text-text-secondary mt-1">
           {isMtdd
-            ? 'Настройки MTProxyL, из которых он собирает конфиг mtdd. Меняются через его CLI, как в терминале. ' +
-              'Ключи конфига mtdd (таймауты, буферы, middle proxy, подозрительные адреса) — в «Экспертных параметрах».'
-            : 'Настройки MTProxyL, из которых он собирает конфиг движка. Меняются через его CLI: ' +
-              'в режиме Manager конфигурацией управляет MTProxyL для Docker и бинарного движка. ' +
-              'Уровень логирования применяется на лету; переменная RUST_LOG движка имеет приоритет.'}
+            ? 'MTProxyL сохранит изменения в конфигурации mtdd. Таймауты, буферы и middle proxy доступны в разделе «Экспертные параметры».'
+            : 'MTProxyL применит изменения к выбранному движку. Уровень логирования меняется сразу, если его не задаёт переменная RUST_LOG.'}
         </p>
       </div>
 
@@ -154,7 +162,7 @@ export function SettingsPage() {
         <>
           {error && <ErrorAlert message={error} onRetry={load} />}
           {notice && (
-            <div className="bg-accent/10 border border-accent/30 rounded-lg p-3 text-sm text-text-primary">
+            <div role="status" className="bg-accent/10 border border-accent/30 rounded-lg p-3 text-sm text-text-primary">
               {notice}
             </div>
           )}
@@ -162,7 +170,9 @@ export function SettingsPage() {
           {isMtdd && <MtddAdTagCard />}
 
           {loading && params.length === 0 ? (
-            <div className="text-sm text-text-secondary">Загрузка…</div>
+            <div role="status" className="text-sm text-text-secondary">Загрузка настроек…</div>
+          ) : !params.length ? (
+            !error && <EmptyState title="Нет доступных настроек для этого движка" />
           ) : (
             <div className="space-y-4">
               {GROUPS.map((group) => {
@@ -190,6 +200,7 @@ export function SettingsPage() {
                                 </div>
                               </div>
                               <ParamField
+                                disabled={pending}
                                 param={p}
                                 value={valueOf(key)}
                                 onChange={(v) => setEdits((prev) => ({ ...prev, [key]: v }))}
@@ -230,6 +241,7 @@ export function SettingsPage() {
                               </div>
                             </div>
                             <ParamField
+                              disabled={pending}
                               param={p}
                               value={valueOf(p.key)}
                               onChange={(v) => setEdits((prev) => ({ ...prev, [p.key]: v }))}
@@ -245,7 +257,7 @@ export function SettingsPage() {
           )}
 
           {dirty.length > 0 && (
-            <div className="md:sticky md:bottom-4 bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg">
+            <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-4 z-10 max-h-[45dvh] overflow-y-auto bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg">
               {dirtyWarnings.length > 0 && (
                 <ul className="text-xs text-warning space-y-0.5">
                   {dirtyWarnings.map((wtext) => (
@@ -254,14 +266,14 @@ export function SettingsPage() {
                 </ul>
               )}
               <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-sm text-text-primary flex-1">
+                <span role="status" className="text-sm text-text-primary basis-full sm:flex-1">
                   Изменено настроек: {dirty.length}
                 </span>
-                <Button variant="outline" onClick={() => setEdits({})} disabled={saving}>
+                <Button variant="outline" onClick={() => setEdits({})} disabled={pending || loading || reloading}>
                   Отменить
                 </Button>
-                <Button onClick={save} disabled={saving}>
-                  {saving ? 'Сохранение…' : 'Сохранить'}
+                <Button onClick={save} disabled={pending || loading || reloading}>
+                  {pending ? 'Сохранение…' : 'Сохранить'}
                 </Button>
               </div>
             </div>

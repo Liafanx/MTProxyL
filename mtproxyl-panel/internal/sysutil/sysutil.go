@@ -15,6 +15,16 @@ import (
 
 var fileCopier = io.Copy
 
+// PanelSudo передаёт переменные аргументы через проверку списка команд на sudo-rs.
+func PanelSudo(program string, args ...string) []string {
+	const gate = "/usr/lib/mtproxyl-panel/exec"
+	base := []string{"-n"}
+	if st, err := os.Stat(gate); err == nil && st.Mode().IsRegular() {
+		base = append(base, gate)
+	}
+	return append(append(base, program), args...)
+}
+
 // CanWrite checks if the current process can write to the given directory.
 // It attempts to create and immediately remove a temp file.
 func CanWrite(dir string) bool {

@@ -9,8 +9,8 @@ const variantStyles = {
 }
 
 const sizeStyles = {
-  sm: 'min-h-[34px] px-3 text-xs rounded-md',
-  default: 'min-h-[38px] px-4 text-sm rounded-lg',
+  sm: 'min-h-10 sm:min-h-9 px-3 py-1 text-xs rounded-md',
+  default: 'min-h-10 px-4 py-1.5 text-sm rounded-lg',
   lg: 'min-h-[44px] px-5 text-[15px] rounded-lg',
 }
 
@@ -25,9 +25,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          'inline-flex items-center justify-center gap-2 whitespace-nowrap font-semibold transition-colors',
+          'inline-flex items-center justify-center gap-2 min-w-0 max-w-full whitespace-normal wrap-anywhere text-center leading-snug font-semibold transition-colors',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
-          'disabled:pointer-events-none disabled:opacity-50',
+          'disabled:cursor-not-allowed disabled:opacity-60',
           sizeStyles[size],
           variantStyles[variant],
           className,

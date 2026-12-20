@@ -1,4 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { panelApi } from '@/lib/api';
+import { usePolling } from '@/hooks/usePolling';
+import { ErrorAlert } from '@/components/ErrorAlert';
+import { useState, useEffect, useRef, useCallback, memo, useMemo } from 'react';
 import { useLogStream } from '@/hooks/useLogStream';
 import { parseLogLineParts, type LogPartKind } from '@/pages/logsPage.helpers';
 import { Play, Square, Pause, Download, Trash2, Search } from 'lucide-react';
@@ -107,9 +110,14 @@ const SINCE_OPTIONS = [
   { value: 'all', label: 'Всё доступное' },
 ];
 
+const LogRow = memo(function LogRow({ text }: { text: string }) {
+  return <div className="whitespace-pre-wrap break-all">{renderLogLine(text)}</div>;
+});
+
 export function LogsPage() {
-  const [status, setStatus] = useState<LogSourceStatus | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
+  const { data: status, loading: statusLoading, error: statusError, refresh } = usePolling(
+    signal => panelApi.get<LogSourceStatus>('/logs/status', signal), 0,
+  );
   const [search, setSearch] = useState('');
   const [initialLines, setInitialLines] = useState(200);
   const [since, setSince] = useState('1h');
@@ -129,15 +137,6 @@ export function LogsPage() {
     resume,
     clear,
   } = useLogStream();
-
-  useEffect(() => {
-    const base = (window as any).__BASE_PATH__ || '';
-    fetch(`${base}/api/logs/status`, { credentials: 'same-origin' })
-      .then((r) => r.json())
-      .then((json) => { if (json.ok) setStatus(json.data); })
-      .catch(() => {})
-      .finally(() => setStatusLoading(false));
-  }, []);
 
   useEffect(() => {
     if (autoScrollRef.current && logContainerRef.current) {
@@ -172,27 +171,25 @@ export function LogsPage() {
     URL.revokeObjectURL(url);
   }, [lines]);
 
-  const filteredLines = search
-    ? lines.filter((l) => l.text.toLowerCase().includes(search.toLowerCase()))
-    : lines;
+  const filteredLines = useMemo(() => {
+    const query = search.toLowerCase();
+    return query ? lines.filter(line => line.text.toLowerCase().includes(query)) : lines;
+  }, [lines, search]);
 
   if (statusLoading) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold text-text-primary mb-4">Логи</h1>
-        <div className="text-text-secondary">Loading...</div>
+        <div className="text-text-secondary">Загрузка…</div>
       </div>
     );
   }
 
-  if (status && !status.available) {
+  if (statusError || (status && !status.available)) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold text-text-primary mb-4">Логи</h1>
-        <div className="bg-error/10 border border-error/30 rounded-lg p-4 text-sm text-error">
-          <div className="font-medium mb-1">Источник логов недоступен</div>
-          <div>{status.error}</div>
-        </div>
+        <ErrorAlert message={statusError?.message || status?.error || 'Источник логов недоступен'} onRetry={refresh} />
       </div>
     );
   }
@@ -314,9 +311,7 @@ export function LogsPage() {
           </div>
         ) : (
           filteredLines.map((line) => (
-            <div key={line.id} className="whitespace-pre-wrap break-all">
-              {renderLogLine(line.text)}
-            </div>
+            <LogRow key={line.id} text={line.text} />
           ))
         )}
       </div>

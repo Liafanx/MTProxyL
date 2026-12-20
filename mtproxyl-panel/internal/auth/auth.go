@@ -32,6 +32,11 @@ func GenerateToken(username string, secret []byte, ttl time.Duration) (string, e
 }
 
 func ValidateToken(tokenStr string, secret []byte) (string, error) {
+	sub, _, err := validateSession(tokenStr, secret)
+	return sub, err
+}
+
+func validateSession(tokenStr string, secret []byte) (string, time.Time, error) {
 	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
@@ -39,18 +44,22 @@ func ValidateToken(tokenStr string, secret []byte) (string, error) {
 		return secret, nil
 	})
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok || !token.Valid {
-		return "", fmt.Errorf("invalid token")
+		return "", time.Time{}, fmt.Errorf("invalid token")
 	}
 
 	sub, err := claims.GetSubject()
 	if err != nil {
-		return "", fmt.Errorf("missing subject: %w", err)
+		return "", time.Time{}, fmt.Errorf("missing subject: %w", err)
 	}
 
-	return sub, nil
+	var expires time.Time
+	if exp, err := claims.GetExpirationTime(); err == nil && exp != nil {
+		expires = exp.Time
+	}
+	return sub, expires, nil
 }

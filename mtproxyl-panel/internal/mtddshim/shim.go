@@ -38,12 +38,14 @@ const (
 
 // Shim decides per request whether the target is mtdd and, if so, serves it.
 type Shim struct {
-	src         Source
-	modeTTL     time.Duration
-	snapshotTTL time.Duration
-	now         func() time.Time
+	src     Source
+	modeTTL time.Duration
 
-	modeFetchMu sync.Mutex // one mode probe at a time
+	now func() time.Time
+
+	probe       chan struct{}
+	gen         uint64
+	revisionAt  string
 	mu          sync.Mutex
 	mtdd        bool
 	modeKnown   bool // false at start and after Invalidate: the next request waits for the CLI
@@ -52,16 +54,19 @@ type Shim struct {
 	refreshWG   sync.WaitGroup // background mode refreshes; tests wait on it
 	lastModeErr string
 
-	fetchMu sync.Mutex // one snapshot fetch at a time; waiters reuse its result
-	snapMu  sync.Mutex
-	snap    *snapshot
-	snapErr error
-	snapAt  time.Time
+	snap mtproxylctl.SnapCache[*snapshot]
 }
 
-// New returns a shim backed by MTProxyL's CLI.
 func New(src Source) *Shim {
-	return &Shim{src: src, modeTTL: defaultModeTTL, snapshotTTL: defaultSnapshotTTL, now: time.Now}
+	s := &Shim{src: src, now: time.Now, modeTTL: defaultModeTTL, probe: make(chan struct{}, 1)}
+	s.snap.Load = s.loadSnapshot
+	s.snap.Fresh = defaultSnapshotTTL
+	s.snap.Timeout = cliTimeout
+	s.snap.Strict = true
+	if c, ok := src.(interface{ UserFiles() []string }); ok {
+		s.snap.Watch = c.UserFiles()
+	}
+	return s
 }
 
 // snapshot is the output of `mtproxyl target-api snapshot`. Fields stay raw:
@@ -77,141 +82,137 @@ type snapshot struct {
 	Connections json.RawMessage   `json:"connections"`
 }
 
-// cachedMode returns the last answer, whether it is still fresh, and whether
-// there is an answer at all.
-func (s *Shim) cachedMode() (v, fresh, known bool) {
+// На штатном клиенте смена настроек из CLI видна до истечения TTL.
+func (s *Shim) revision() string {
+	if src, ok := s.src.(interface{ StateRevision() string }); ok {
+		return src.StateRevision()
+	}
+	return ""
+}
+
+func (s *Shim) cachedMode() (bool, bool, bool) {
+	rev := s.revision()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.modeKnown {
+	if !s.modeKnown || s.revisionAt != rev {
 		return false, false, false
 	}
 	return s.mtdd, s.now().Sub(s.modeAt) < s.modeTTL, true
 }
 
-// Active reports whether the current target is mtdd. A stale answer is
-// returned at once and re-read in the background, so a request to telemt
-// never waits for the CLI just because the cache expired. Only the first
-// request (and the first after Invalidate) waits. On a CLI error the last
-// known answer stands (telemt at start).
+// Active оставляет прежний ответ во время фонового опроса только для той же конфигурации.
 func (s *Shim) Active(ctx context.Context) bool {
+	mtdd, _ := s.mode(ctx)
+	return mtdd
+}
+
+func (s *Shim) mode(ctx context.Context) (bool, error) {
 	v, fresh, known := s.cachedMode()
 	if fresh {
-		return v
+		return v, nil
 	}
-	if known {
-		s.mu.Lock()
-		start := !s.refreshing
-		if start {
-			s.refreshing = true
-			s.refreshWG.Add(1)
-		}
-		s.mu.Unlock()
-		if start {
-			go func() {
-				defer s.refreshWG.Done()
-				s.fetchMode(context.WithoutCancel(ctx))
-			}()
-		}
-		return v
+	if !known {
+		return s.fetchMode(ctx)
 	}
-	return s.fetchMode(ctx)
-}
-
-func (s *Shim) fetchMode(ctx context.Context) bool {
-	s.modeFetchMu.Lock()
-	defer s.modeFetchMu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.refreshing = false
-		s.mu.Unlock()
-	}()
-	if v, fresh, _ := s.cachedMode(); fresh {
-		return v
-	}
-
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cliTimeout)
-	defer cancel()
-	st, err := s.src.GetMode(cctx)
-
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.modeAt = s.now()
-	s.modeKnown = true
-	if err != nil {
-		// Раз в 30 с одна и та же ошибка — шум; пишем только новую.
-		if err.Error() != s.lastModeErr {
-			log.Printf("[mtddshim] mode: %v", err)
-			s.lastModeErr = err.Error()
-		}
-		return s.mtdd
+	if !s.refreshing {
+		s.refreshing = true
+		s.refreshWG.Add(1)
+		go func() {
+			defer s.refreshWG.Done()
+			_, _ = s.fetchMode(context.Background())
+			s.mu.Lock()
+			s.refreshing = false
+			s.mu.Unlock()
+		}()
 	}
-	s.lastModeErr = ""
-	if st.IsMtdd() != s.mtdd {
-		log.Printf("[mtddshim] target engine: mtdd=%v", st.IsMtdd())
-	}
-	s.mtdd = st.IsMtdd()
-	return s.mtdd
+	s.mu.Unlock()
+	return v, nil
 }
 
-// Invalidate drops every cached answer: after a mode switch the target may
-// be another engine.
+func (s *Shim) fetchMode(ctx context.Context) (bool, error) {
+	cctx, cancel := context.WithTimeout(ctx, cliTimeout)
+	defer cancel()
+	select {
+	case s.probe <- struct{}{}:
+		defer func() { <-s.probe }()
+	case <-cctx.Done():
+		return false, cctx.Err()
+	}
+	for {
+		if err := cctx.Err(); err != nil {
+			return false, err
+		}
+		if v, fresh, _ := s.cachedMode(); fresh {
+			return v, nil
+		}
+		rev := s.revision()
+		s.mu.Lock()
+		gen := s.gen
+		s.mu.Unlock()
+		st, err := s.src.GetMode(cctx)
+		if rev != s.revision() {
+			continue
+		}
+		s.mu.Lock()
+		if gen != s.gen {
+			s.mu.Unlock()
+			continue
+		}
+		if err != nil {
+			if cctx.Err() == nil && err.Error() != s.lastModeErr {
+				log.Printf("[mtddshim] mode: %v", err)
+				s.lastModeErr = err.Error()
+			}
+			if s.modeKnown && rev == s.revisionAt && cctx.Err() == nil {
+				s.modeAt = s.now()
+				err = nil
+			}
+			v := s.mtdd
+			s.mu.Unlock()
+			return v && err == nil, err
+		}
+		if st.IsMtdd() != s.mtdd || rev != s.revisionAt {
+			s.InvalidateSnapshot()
+		}
+		s.mtdd, s.modeKnown, s.modeAt, s.revisionAt = st.IsMtdd(), true, s.now(), rev
+		s.lastModeErr = ""
+		s.mu.Unlock()
+		return st.IsMtdd(), nil
+	}
+}
+
 func (s *Shim) Invalidate() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	s.modeKnown = false
-	s.modeAt = time.Time{}
+	s.gen++
 	s.mu.Unlock()
 	s.InvalidateSnapshot()
 }
 
-// InvalidateSnapshot drops the cached snapshot after a user change, so the
-// next page poll shows it at once rather than after the cache expires.
 func (s *Shim) InvalidateSnapshot() {
-	if s == nil {
-		return
+	if s != nil {
+		s.snap.Invalidate()
 	}
-	s.snapMu.Lock()
-	s.snapAt = time.Time{}
-	s.snapMu.Unlock()
-}
-
-func (s *Shim) cached() (*snapshot, error, bool) {
-	s.snapMu.Lock()
-	defer s.snapMu.Unlock()
-	if s.snapAt.IsZero() || s.now().Sub(s.snapAt) >= s.snapshotTTL {
-		return nil, nil, false
-	}
-	return s.snap, s.snapErr, true
 }
 
 func (s *Shim) snapshot(ctx context.Context) (*snapshot, error) {
-	if sn, err, ok := s.cached(); ok {
-		return sn, err
-	}
-	s.fetchMu.Lock()
-	defer s.fetchMu.Unlock()
-	if sn, err, ok := s.cached(); ok {
-		return sn, err
-	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cliTimeout)
-	defer cancel()
-	raw, err := s.src.TargetSnapshot(cctx)
-	var sn *snapshot
-	if err == nil {
-		sn = &snapshot{}
-		if jerr := json.Unmarshal(raw, sn); jerr != nil {
-			sn, err = nil, fmt.Errorf("target-api snapshot: %w", jerr)
-		}
-	}
+	return s.snap.Get(ctx)
+}
+
+func (s *Shim) loadSnapshot(ctx context.Context) (*snapshot, error) {
+	raw, err := s.src.TargetSnapshot(ctx)
 	if err != nil {
-		log.Printf("[mtddshim] snapshot: %v", err)
+		return nil, err
 	}
-	s.snapMu.Lock()
-	s.snap, s.snapErr, s.snapAt = sn, err, s.now()
-	s.snapMu.Unlock()
-	return sn, err
+	var sn snapshot
+	if err := json.Unmarshal(raw, &sn); err != nil {
+		return nil, fmt.Errorf("target-api snapshot: %w", err)
+	}
+	return &sn, nil
 }
 
 // Wrap returns a RoundTripper that serves mtdd targets itself and passes
@@ -229,14 +230,21 @@ type roundTripper struct {
 }
 
 func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !rt.shim.Active(req.Context()) {
+	active, err := rt.shim.mode(req.Context())
+	if !active && err == nil {
 		return rt.base.RoundTrip(req)
 	}
 	if req.Body != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(req.Body, 1<<20))
 		req.Body.Close()
 	}
-	status, body := rt.shim.serve(req)
+	var status int
+	var body []byte
+	if err != nil {
+		status, body = fail(http.StatusBadGateway, "mode_unavailable", "Не удалось определить движок MTProxyL")
+	} else {
+		status, body = rt.shim.serve(req)
+	}
 	return &http.Response{
 		Status:        fmt.Sprintf("%d %s", status, http.StatusText(status)),
 		StatusCode:    status,

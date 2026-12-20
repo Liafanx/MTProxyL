@@ -115,6 +115,7 @@ _settings_mtdd_unsupported() {
 settings_settable_json() {
     local PROXY_LOG_LEVEL; PROXY_LOG_LEVEL=$(proxy_log_level)
     local _entry _key _validator _desc _rest _first=1 _sup
+    local _JSON_ESCAPE_OUT _key_json _valid_json _desc_json
     printf '['
     for _entry in "${_SETTINGS_SETTABLE[@]}"; do
         _key="${_entry%%|*}"
@@ -124,9 +125,12 @@ settings_settable_json() {
         _sup=true; _settings_mtdd_unsupported "$_key" && _sup=false
         [ $_first -eq 1 ] || printf ','
         _first=0
+        json_escape_fast "$_key"; _key_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_validator"; _valid_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_desc"; _desc_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "${!_key:-}"
         printf '{"key":"%s","validator":"%s","description":"%s","value":"%s","supported":%s}' \
-            "$(json_escape "$_key")" "$(json_escape "$_validator")" \
-            "$(json_escape "$_desc")" "$(json_escape "${!_key:-}")" "$_sup"
+            "$_key_json" "$_valid_json" "$_desc_json" "$_JSON_ESCAPE_OUT" "$_sup"
     done
     printf ']\n'
 }

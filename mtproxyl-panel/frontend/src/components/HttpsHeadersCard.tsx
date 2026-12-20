@@ -1,46 +1,66 @@
-import { useEffect, useState } from 'react';
-import { Card } from '@/components/ui/card';
+import { useState } from 'react';
+import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { ParamField } from '@/components/ParamField';
+import { useActionLock, usePageRead } from '@/hooks/usePageRequests';
 import { mtproxylSettingsApi, type MtproxylSetting } from '@/lib/api';
 
 export function HttpsHeadersCard({ disabled = false }: { disabled?: boolean }) {
   const [params, setParams] = useState<MtproxylSetting[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const beginRead = usePageRead();
+  const {pending, exclusive} = useActionLock();
+
   const load = async () => {
-    const values = await mtproxylSettingsApi.list();
-    setParams(values.filter(p => p.key.startsWith('HTTPS_')));
+    const signal = beginRead();
+    if (signal.aborted) return;
+    setError('');
+    setLoading(true);
+    try {
+      const values = await mtproxylSettingsApi.list(signal);
+      if (!signal.aborted) setParams(values.filter(p => p.key.startsWith('HTTPS_') && p.supported !== false));
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось прочитать заголовки');
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
   };
-  useEffect(() => { void load().catch(e => setError(String(e))); }, []);
-  const save = async (key: string, value: string) => {
-    setBusy(true);
+
+  const save = exclusive(async (key: string, value: string) => {
+    setSaved(false);
     setError('');
     try {
       await mtproxylSettingsApi.set(key, value);
       await load();
-    } catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
-  };
-  if (!params.length && !error) return null;
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить заголовки');
+    }
+  });
+
   return (
-    <Card className="p-4 space-y-3">
-      <div className="font-medium">HTTPS-заголовки Selfmask и WEB</div>
-      <p className="text-xs text-text-secondary">
-        Общие настройки держателя заглушки. HSTS действует только для текущего домена,
-        кроме самоподписанных сертификатов, и переводит HTTP на HTTPS на всех его портах.
-        Отключение отправляет max-age=0.
-        Permissions-Policy запрещает камеру, микрофон и геолокацию.
-        Свой конфиг держателя и внешний HAProxy нужно обновить вручную.
-      </p>
-      {error && <ErrorAlert message={error} />}
-      {params.map(p => (
-        <label key={p.key} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-          {p.description}
-          <ParamField param={p} value={p.value} disabled={disabled || busy}
-            onChange={value => void save(p.key, value)} />
-        </label>
-      ))}
-    </Card>
+    <CollapsibleSection title="HTTPS-заголовки Selfmask и WEB" defaultOpen={false}
+      onOpen={() => { setSaved(false); if (!pending) void load(); }}>
+      <div className="space-y-3">
+        <p className="text-sm text-text-secondary">
+          HSTS переводит HTTP на HTTPS на всех портах домена с доверенным сертификатом.
+          Отключение отправляет max-age=0. Permissions-Policy запрещает камеру, микрофон и геолокацию.
+          Свой конфиг и внешний HAProxy нужно обновить вручную.
+        </p>
+        {error && <ErrorAlert message={error} onRetry={load} />}
+        {loading && <p role="status">Загрузка заголовков…</p>}
+        {!loading && !error && !params.length && <p>Параметры недоступны в этой версии MTProxyL.</p>}
+        {params.map(p => (
+          <label key={p.key} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 flex-1 basis-64">{p.description}</span>
+            <ParamField param={p} value={p.value} disabled={disabled || pending || loading}
+              onChange={value => void save(p.key, value)} />
+          </label>
+        ))}
+        {saved && !error && <p role="status" className="text-sm text-ok">Заголовки сохранены</p>}
+      </div>
+    </CollapsibleSection>
   );
 }

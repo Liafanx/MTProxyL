@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -64,92 +65,86 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(64 << 10)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
-	var (
-		mu        sync.Mutex
-		stopCh    = make(chan struct{})
-		cancelMap = make(map[string]chan struct{})
-	)
-
-	// Writer helper (thread-safe)
-	send := func(msg ServerMessage) {
-		mu.Lock()
-		defer mu.Unlock()
-		msg.Timestamp = time.Now().UnixMilli()
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if err := conn.WriteJSON(msg); err != nil {
-			log.Printf("ws write error: %v", err)
-		}
+	type subscription struct {
+		stop     context.CancelFunc
+		interval time.Duration
 	}
-
-	// Poll a single Telemt endpoint and push results
-	pollEndpoint := func(endpoint string, interval time.Duration, stop chan struct{}) {
-		// Fetch immediately on subscribe
-		h.fetchAndSend(endpoint, send)
-
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
+	active := make(map[string]subscription)
+	var writer sync.Mutex
+	poll := func(sub context.Context, endpoint string, interval time.Duration) {
+		send := func(msg ServerMessage) {
+			writer.Lock()
+			defer writer.Unlock()
+			if sub.Err() != nil {
+				return
+			}
+			msg.Timestamp = time.Now().UnixMilli()
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteJSON(msg); err != nil {
+				cancel()
+			}
+		}
+		for sub.Err() == nil {
+			h.fetchAndSend(sub, endpoint, send)
 			select {
-			case <-ticker.C:
-				h.fetchAndSend(endpoint, send)
-			case <-stop:
+			case <-sub.Done():
 				return
-			case <-stopCh:
-				return
+			case <-time.After(interval):
 			}
 		}
 	}
 
-	// Stop all pollers
-	stopAll := func() {
-		for _, ch := range cancelMap {
-			close(ch)
-		}
-		cancelMap = make(map[string]chan struct{})
-	}
-
-	// Read messages from client
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			break
+			return
 		}
-
 		var msg ClientMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
+		if json.Unmarshal(raw, &msg) != nil || msg.Type != "subscribe" {
 			continue
 		}
-
-		if msg.Type == "subscribe" {
-			// Stop existing pollers and start new ones
-			mu.Lock()
-			stopAll()
-			mu.Unlock()
-
-			interval := time.Duration(msg.Interval) * time.Second
-			if interval < 2*time.Second {
-				interval = 5 * time.Second
-			}
-			if interval > 60*time.Second {
-				interval = 60 * time.Second
-			}
-
-			for _, ep := range msg.Endpoints {
-				stop := make(chan struct{})
-				mu.Lock()
-				cancelMap[ep] = stop
-				mu.Unlock()
-				go pollEndpoint(ep, interval, stop)
+		interval := time.Duration(msg.Interval) * time.Second
+		if msg.Interval < 2 {
+			interval = 5 * time.Second
+		}
+		if msg.Interval > 60 {
+			interval = 60 * time.Second
+		}
+		wanted := make(map[string]bool)
+		for _, ep := range msg.Endpoints {
+			if ep != "" {
+				wanted[ep] = true
 			}
 		}
+		// Сохраняем неизменившиеся подписки, остальные сразу прерывают HTTP.
+		if len(wanted) > 64 {
+			return
+		}
+		for ep, sub := range active {
+			if !wanted[ep] || sub.interval != interval {
+				sub.stop()
+				delete(active, ep)
+			}
+		}
+		for ep := range wanted {
+			if _, ok := active[ep]; ok {
+				continue
+			}
+			sub, stopPoll := context.WithCancel(ctx)
+			active[ep] = subscription{stopPoll, interval}
+			go poll(sub, ep, interval)
+		}
 	}
-
-	close(stopCh)
 }
 
-func (h *Handler) fetchAndSend(endpoint string, send func(ServerMessage)) {
-	req, err := http.NewRequest("GET", h.telemtURL+endpoint, nil)
+func (h *Handler) fetchAndSend(ctx context.Context, endpoint string, send func(ServerMessage)) {
+	req, err := http.NewRequestWithContext(ctx, "GET", h.telemtURL+endpoint, nil)
 	if err != nil {
 		send(ServerMessage{Type: "error", Endpoint: endpoint, Error: err.Error()})
 		return
@@ -205,8 +200,6 @@ func (h *Handler) fetchAndSend(endpoint string, send func(ServerMessage)) {
 		return
 	}
 
-	// Send raw data to avoid double-encoding
-	var data interface{}
-	_ = json.Unmarshal(envelope.Data, &data)
-	send(ServerMessage{Type: "data", Endpoint: endpoint, Data: data})
+	// Передаём JSON без преобразования больших счётчиков в float64.
+	send(ServerMessage{Type: "data", Endpoint: endpoint, Data: envelope.Data})
 }

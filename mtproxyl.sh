@@ -74,10 +74,29 @@ if [ "$_stdin_is_payload" != "true" ] \
     exec < /dev/tty 2>/dev/null || true
 fi
 
+# Точные команды чтения панели не запускают обслуживание служб и не
+# загружают меню, установщик и генераторы, которые им не нужны.
+_panel_read=0
+case "$#:${1:-}:${2:-}:${3:-}" in
+    2:mode:--json:|2:traffic:--json:|2:stats:--json:|2:egress:--json:|2:target-api:snapshot:|\
+    2:web:json:|2:web:settable:|2:selfmask:settable:|3:selfmask:status:--json|3:front:status:--json|\
+    3:settings:list:--json|3:secret:list:--json|3:shaping:status:--json)
+        _panel_read=1
+        _SETTINGS_READ_ONLY=1 ;;
+esac
+
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
 for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
+        if [ "$_panel_read" = 1 ]; then
+            case "$_lib" in
+                tui_*|install|install_args|migrate|argsgen|report|backup|release|tgbot|zapret2_lua)
+                    continue ;;
+                donor|awg|warp|vless_parse|vless|egress)
+                    [ "$1" = egress ] || continue ;;
+            esac
+        fi
         # shellcheck source=/dev/null
         source "${LIB_DIR}/${_lib}.sh"
     else

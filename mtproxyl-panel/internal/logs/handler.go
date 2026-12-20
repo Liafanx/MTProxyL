@@ -106,8 +106,11 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close()
 
 	// Connection-scoped context
-	connCtx, connCancel := context.WithCancel(context.Background())
+	connCtx, connCancel := context.WithCancel(r.Context())
 	defer connCancel()
+	closeOnDone := context.AfterFunc(connCtx, func() { _ = conn.Close() })
+	defer closeOnDone()
+	conn.SetReadLimit(64 << 10)
 
 	var (
 		mu        sync.Mutex
@@ -120,9 +123,14 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send := func(msg ServerMsg) {
 		mu.Lock()
 		defer mu.Unlock()
+		if connCtx.Err() != nil {
+			return
+		}
 		msg.Timestamp = time.Now().UnixMilli()
 		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		conn.WriteJSON(msg)
+		if err := conn.WriteJSON(msg); err != nil {
+			connCancel()
+		}
 	}
 
 	stopStream := func() {
@@ -138,12 +146,27 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	defer stopStream()
 
-	for {
-		_, raw, err := conn.ReadMessage()
-		if err != nil {
-			break
+	// Разрыв соединения отменяет и ещё загружаемую историю.
+	messages := make(chan []byte, 4)
+	go func() {
+		defer connCancel()
+		defer close(messages)
+		for {
+			_, raw, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			select {
+			case messages <- raw:
+			case <-connCtx.Done():
+				return
+			}
 		}
-
+	}()
+	for raw := range messages {
+		if connCtx.Err() != nil {
+			return
+		}
 		var msg ClientMsg
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			send(ServerMsg{Type: "error", Message: "invalid message"})
@@ -164,7 +187,9 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var history []string
 			src, err := h.currentSource()
 			if err == nil {
-				history, err = src.Tail(connCtx, lines, opts)
+				tailCtx, stop := context.WithTimeout(connCtx, 30*time.Second)
+				history, err = src.Tail(tailCtx, lines, opts)
+				stop()
 			}
 			if err != nil {
 				send(ServerMsg{Type: "error", Message: err.Error()})
@@ -181,10 +206,7 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			streaming = true
 			streamMu.Unlock()
 
-			var ch <-chan string
-			if src, err = h.currentSource(); err == nil {
-				ch, err = src.Stream(ctx, opts)
-			}
+			ch, err := src.Stream(ctx, opts)
 			if err != nil {
 				cancel()
 				streamMu.Lock()
@@ -199,12 +221,16 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(ServerMsg{Type: "status", Streaming: true})
 
 			go func() {
+				defer c()
 				for line := range ch {
+					if ctx.Err() != nil {
+						return
+					}
 					send(ServerMsg{Type: "line", Data: line})
 				}
 				// Channel closed — process exited unexpectedly or context cancelled
 				streamMu.Lock()
-				if thisStream != streamSeq {
+				if thisStream != streamSeq || connCtx.Err() != nil {
 					streamMu.Unlock()
 					return
 				}
@@ -239,7 +265,9 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var history []string
 			src, err := h.currentSource()
 			if err == nil {
-				history, err = src.Tail(connCtx, lines, opts)
+				tailCtx, stop := context.WithTimeout(connCtx, 30*time.Second)
+				history, err = src.Tail(tailCtx, lines, opts)
+				stop()
 			}
 			if err != nil {
 				send(ServerMsg{Type: "error", Message: err.Error()})

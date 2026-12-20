@@ -1,178 +1,158 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { mtproxylApi, type MtproxylMode, type MtproxylOperation } from '@/lib/api';
+import { useLocation } from 'react-router-dom';
+import { mtproxylApi, type MtproxylAvailability, type MtproxylMode, type MtproxylModeStatus, type MtproxylOperation } from '@/lib/api';
 
-/**
- * Tracks whether the MTProxyL bridge is available.
- *
- * The panel also runs against a plain telemt install, where these features are
- * absent — the nav hides them rather than showing pages that only error.
- */
-export function useMtproxylAvailability() {
-  const [enabled, setEnabled] = useState(false);
-  const [mode, setMode] = useState<MtproxylMode | ''>('');
-  const [apiMismatch, setApiMismatch] = useState<string>('');
-  const [engineKind, setEngineKind] = useState<EngineKind>('telemt');
-  const [loading, setLoading] = useState(true);
+export type EngineKind = 'telemt' | 'mtdd';
+interface MtproxylState {
+  enabled: boolean;
+  mode: MtproxylMode | '';
+  apiMismatch?: string;
+  engineKind?: EngineKind;
+  toolsOnly?: boolean;
+  details?: MtproxylModeStatus;
+  detailsError?: string;
+  loading: boolean;
+  error?: string;
+  operation?: MtproxylOperation | null;
+  refresh?: () => Promise<void>;
+  observe?: () => void;
+  setOperation?: (op: MtproxylOperation | null) => void;
+}
+
+export const MtproxylContext = createContext<MtproxylState>({ enabled: false, mode: '', loading: true });
+
+// У панели один слот операций. Страницы и меню читают его из одного ответа.
+export function useMtproxylAvailability(): MtproxylState {
+  const { pathname } = useLocation();
+  const [status, setStatus] = useState<MtproxylAvailability | null>(null);
+  const [error, setError] = useState('');
+  const [operation, setOperationState] = useState<MtproxylOperation | null>(null);
+  const [poll, setPoll] = useState(0);
+  const [detailsError, setDetailsError] = useState('');
+  const activePath = useRef('');
+  const current = useRef<AbortController | null>(null);
+  const lastPath = useRef('');
+  const path = useRef(pathname);
+  path.current = pathname;
 
   const refresh = useCallback(async () => {
+    if (current.current && activePath.current === path.current) return;
+    current.current?.abort();
+    const controller = new AbortController();
+    current.current = controller;
+    const from = path.current;
+    activePath.current = from;
+    const includeMode = from === '/' || from === '/mode';
     try {
-      const s = await mtproxylApi.status();
-      setEnabled(s.enabled);
-      setMode(s.mode);
-      setApiMismatch(s.api_mismatch ?? '');
-      setEngineKind(s.engine_kind === 'mtdd' ? 'mtdd' : 'telemt');
-    } catch {
-      setEnabled(false);
-      setMode('');
-      setApiMismatch('');
-      setEngineKind('telemt');
+      let next = await mtproxylApi.status(controller.signal, includeMode);
+      if (controller.signal.aborted) return;
+      if (next.enabled && !next.mode) throw new Error('Не удалось определить режим MTProxyL. Проверьте доступ панели к CLI.');
+      let detailFailure = '';
+      if (includeMode && next.enabled && !next.mode_status) {
+        try {
+          const details = await mtproxylApi.getMode(controller.signal);
+          next = { ...next, mode_status: details };
+        } catch (e) {
+          detailFailure = e instanceof Error ? e.message : 'Не удалось получить состояние прокси';
+        }
+      }
+      if (controller.signal.aborted) return;
+      lastPath.current = from;
+      setOperationState(next.operation ?? null);
+      setDetailsError(detailFailure);
+      setStatus(next);
+      setError('');
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось получить статус MTProxyL');
     } finally {
-      setLoading(false);
+      if (current.current === controller) {
+        current.current = null;
+        setPoll(n => n + 1);
+      }
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+    const visible = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      document.removeEventListener('visibilitychange', visible);
+      current.current?.abort();
+      current.current = null;
+    };
   }, [refresh]);
 
-  return { enabled, mode, apiMismatch, engineKind, loading, refresh };
+  useEffect(() => {
+    if (operation?.phase !== 'running' || document.hidden) return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void refresh();
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [operation, poll, refresh]);
+
+  const observe = useCallback(() => {
+    if (lastPath.current !== path.current && !document.hidden) void refresh();
+  }, [refresh]);
+
+  const setOperation = useCallback((op: MtproxylOperation | null) => {
+    current.current?.abort();
+    current.current = null;
+    setOperationState(op);
+    if (op && op.phase !== 'running') void refresh();
+  }, [refresh]);
+
+  return {
+    enabled: status?.enabled ?? false, mode: status?.mode ?? '',
+    apiMismatch: status?.api_mismatch ?? '',
+    details: lastPath.current === pathname ? status?.mode_status : undefined,
+    toolsOnly: status?.tools_only === true,
+    detailsError: error || detailsError,
+    engineKind: status?.engine_kind === 'mtdd' ? 'mtdd' : 'telemt',
+    loading: !status && !error, error, operation, refresh, observe, setOperation,
+  };
 }
-
-/** Движок прокси. Пустое или неизвестное значение с бэкенда — telemt. */
-export type EngineKind = 'telemt' | 'mtdd';
-
-interface MtproxylState {
-  enabled: boolean;
-  mode: MtproxylMode | '';
-  /** Сообщение о том, что панель смотрит на движок другого режима. */
-  apiMismatch?: string;
-  engineKind?: EngineKind;
-  loading: boolean;
-  refresh?: () => Promise<void>;
-}
-
-export const MtproxylContext = createContext<MtproxylState>({
-  enabled: false,
-  mode: '',
-  apiMismatch: '',
-  loading: true,
-});
 
 export const useMtproxyl = () => {
   const ctx = useContext(MtproxylContext);
   return { ...ctx, engineKind: ctx.engineKind ?? ('telemt' as EngineKind) };
 };
 
-/**
- * Часть возможностей MTProxyL существует только в режиме manager: бэкапы и
- * исходящие маршруты завязаны на владение конфигом, и в реаниматоре сам
- * MTProxyL их отклоняет. Прятать их надёжнее, чем показывать заведомо
- * падающие кнопки.
- */
 export const useManagerOnly = () => {
   const { mode, loading } = useMtproxyl();
   return { allowed: mode === 'manager', mode, loading };
 };
 
-/**
- * Относится ли операция к текущей странице.
- *
- * Имя операции строится как "область:действие" (mode:manager, selfmask:setup,
- * backup:restore, nft:apply). Страница без указанной области принимает любые.
- */
 function belongsHere(op: MtproxylOperation, scope?: string[]): boolean {
-  if (!scope || scope.length === 0) return true;
+  if (!scope?.length) return true;
   if (!op.name) return op.phase === 'idle';
-  return scope.some((prefix) => op.name!.startsWith(prefix));
+  return scope.some(prefix => op.name!.startsWith(prefix));
 }
 
-const POLL_INTERVAL_MS = 2000;
-
-/**
- * Polls the shared operation slot while a long-running command is in flight.
- *
- * Mode switches, selfmask setup and restores run in the background on the
- * server, so the UI has to poll rather than await a response.
- */
 export function useMtproxylOperation(onFinished?: () => void, scope?: string[]) {
-  const [operation, setOperation] = useState<MtproxylOperation | null>(null);
-  const timer = useRef<number | null>(null);
-  // Kept in a ref so restarting the poll loop does not depend on a changing
-  // callback identity.
-  const finishedRef = useRef(onFinished);
-  finishedRef.current = onFinished;
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
+  const { observe, setOperation, operation: shared } = useMtproxyl();
+  const operation = shared && belongsHere(shared, scope) ? shared : null;
+  const previous = useRef<MtproxylOperation | null>(null);
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
 
-  const stop = useCallback(() => {
-    if (timer.current !== null) {
-      window.clearInterval(timer.current);
-      timer.current = null;
-    }
-  }, []);
-
-  const poll = useCallback(async () => {
-    try {
-      const status = await mtproxylApi.status();
-      // Без этой проверки отсутствующее поле operation роняет обработчик в
-      // catch ниже — и спиннер остаётся крутиться навсегда, хотя операция
-      // давно завершилась.
-      const op = status?.operation;
-      if (!op || typeof op.phase !== 'string') {
-        stop();
-        finishedRef.current?.();
-        return;
-      }
-      setOperation(op);
-      if (op.phase !== 'running') {
-        stop();
-        finishedRef.current?.();
-      }
-    } catch {
-      // A failed poll is not fatal: the operation keeps running server-side and
-      // the next tick may succeed. Stopping here would strand the UI.
-    }
-  }, [stop]);
-
-  const start = useCallback(
-    (initial: MtproxylOperation) => {
-      setOperation(initial);
-      stop();
-      timer.current = window.setInterval(poll, POLL_INTERVAL_MS);
-    },
-    [poll, stop],
-  );
-
-  // Подхватываем операцию, начатую в другой вкладке или до перезагрузки.
-  // Слот общий, поэтому страница берёт только свою — иначе бэкапы показали бы
-  // вывод давно завершившегося selfmask.
+  useEffect(() => { observe?.(); }, [observe]);
   useEffect(() => {
-    let cancelled = false;
-    mtproxylApi
-      .status()
-      .then((s) => {
-        const op = s?.operation;
-        if (cancelled || !op || typeof op.phase !== 'string') return;
-        if (!belongsHere(op, scopeRef.current)) return;
-        setOperation(op);
-        if (op.phase === 'running') {
-          timer.current = window.setInterval(poll, POLL_INTERVAL_MS);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [poll, stop]);
+    const wasRunning = previous.current?.phase === 'running';
+    previous.current = operation;
+    if (wasRunning && operation?.phase !== 'running') finished.current?.();
+  }, [operation]);
 
-  // Закрыть окно с результатом. Слот один на панель и хранит последний
-  // результат, поэтому гасим и на сервере — иначе блок вернётся после F5.
+  const start = useCallback((op: MtproxylOperation) => {
+    setOperation?.(op);
+    if (op.phase !== 'running') finished.current?.();
+  }, [setOperation]);
+
   const dismiss = useCallback(() => {
-    stop();
-    setOperation(null);
-    void mtproxylApi.dismissOperation().catch(() => undefined);
-  }, [stop]);
+    if (!operation || operation.phase === 'running' || operation !== shared) return;
+    setOperation?.(null);
+    void mtproxylApi.dismissOperation().catch(() => observe?.());
+  }, [operation, shared, setOperation, observe]);
 
   return { operation, start, dismiss, running: operation?.phase === 'running' };
 }

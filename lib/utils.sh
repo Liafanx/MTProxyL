@@ -865,6 +865,7 @@ cli_lock_kind() {
     esac
     case "$_c $_s" in
         "awg check"*) echo wait; return ;;
+        "web json"|"web settable"|"selfmask settable") echo none; return ;;
     esac
     for _a in "$@"; do
         case "$_a" in --json|--tsv|--help) echo none; return ;; esac

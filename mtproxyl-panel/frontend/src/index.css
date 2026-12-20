@@ -18,7 +18,7 @@
 
   --accent: 94 166 225;
   --accent-strong: 43 113 174;
-  --accent-hover: 106 183 238;
+  --accent-hover: 34 95 153;
   --accent-text: 255 255 255;
 
   --ok: 94 201 126;
@@ -291,6 +291,7 @@
   --color-brand-text: rgb(var(--brand-text));
 
   --color-background: rgb(var(--bg));
+  --color-surface-secondary: rgb(var(--surface-2));
   --color-surface-hover: rgb(var(--surface-2));
   --color-border-hi: rgb(var(--border-strong));
   --color-primary: rgb(var(--accent));
@@ -359,6 +360,7 @@
   }
   html {
     -webkit-text-size-adjust: 100%;
+    scroll-padding-block: 4.5rem calc(5rem + env(safe-area-inset-bottom));
   }
   body {
     @apply bg-bg text-text antialiased;
@@ -371,10 +373,6 @@
       transparent 0 3px,
       rgb(87 194 107 / 0.018) 3px 4px
     );
-  }
-  :focus-visible {
-    outline: 2px solid rgb(var(--focus-ring));
-    outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
@@ -411,4 +409,25 @@
 .panel-background .bg-bg,
 .panel-background .bg-background {
   background-color: rgb(var(--bg) / 0.88);
+}
+
+:is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid rgb(var(--focus-ring));
+  outline-offset: 2px;
+}
+
+main h1 {
+  font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+main :is(h2, h3, label, [role="alert"]) {
+  overflow-wrap: anywhere;
+}
+
+:where(button, select, input, textarea):disabled {
+  cursor: not-allowed;
 }

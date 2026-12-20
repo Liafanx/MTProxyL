@@ -1,3 +1,4 @@
+import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, ExternalLink, Target, Activity } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
@@ -24,22 +25,6 @@ import {
 } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-/**
- * Все настройки проверки живут здесь, а не в «Настройках прокси»: в конфиг
- * движка они не попадают. Вкл/выкл и цель — свои формы ниже.
- */
-export const AVAILABILITY_KEYS = [
-  'AVAILABILITY_ENABLED',
-  'AVAILABILITY_INTERVAL',
-  'AVAILABILITY_PROBES',
-  'AVAILABILITY_THRESHOLD',
-  'AVAILABILITY_HISTORY_LIMIT',
-  'AVAILABILITY_HOST',
-  'AVAILABILITY_PORT',
-  'AVAILABILITY_SNI',
-  'AVAILABILITY_SOCKS',
-];
-
 /** Поля общей формы; остальное — переключатель и «Что проверять». */
 const PARAM_KEYS = [
   'AVAILABILITY_INTERVAL',
@@ -61,7 +46,11 @@ const LEVEL_LABEL: Record<AvailabilityLevel, string> = {
 };
 
 export function AvailabilityPage() {
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [collapsed, setCollapsed] = useState(historyCollapsedInitial);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const beginRead = usePageRead();
   const [result, setResult] = useState<AvailabilityResult | null>(null);
   const [quota, setQuota] = useState<AvailabilityQuota | undefined>();
   const [autoCheck, setAutoCheck] = useState(true);
@@ -71,14 +60,17 @@ export function AvailabilityPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
-  const [checking, setChecking] = useState(false);
+  const {pending: checking, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (withHistory = true) => {
+    const signal = beginRead();
+    if (signal.aborted) return;
     setLoading(true);
     try {
-      const res = await availabilityApi.details();
+      const res = await availabilityApi.details(signal);
+      if (signal.aborted) return;
       setEnabled(res.enabled);
       setResult(res.result ?? null);
       setQuota(res.quota);
@@ -86,27 +78,33 @@ export function AvailabilityPage() {
       setSchedule(res);
       setMessage(res.message);
       setError(null);
-      try {
-        const historyRes = await availabilityApi.history();
-        setHistory(historyRes.points ?? []);
-        setHistoryLimit(historyRes.limit || res.history_limit || 1000);
-        setHistoryError(null);
-      } catch (historyErr) {
-        setHistoryError(historyErr instanceof Error ? historyErr.message : 'Не удалось загрузить историю');
-      }
+      if (withHistory && res.enabled) setHistoryVersion(v => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось загрузить результаты проверки');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить результаты проверки');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [beginRead]);
 
+  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!enabled || collapsed) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    setHistoryLoading(true);
+    availabilityApi.history(signal).then(res => {
+      if (signal.aborted) return;
+      setHistory(res.points ?? []);
+      setHistoryLimit(res.limit || schedule.history_limit || 1000);
+      setHistoryError(null);
+    }).catch(e => {
+      if (!signal.aborted) setHistoryError(e instanceof Error ? e.message : 'Не удалось загрузить историю');
+    }).finally(() => { if (!signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, [enabled, collapsed, historyVersion, schedule.history_limit]);
 
-  const check = async () => {
-    setChecking(true);
+  const check = exclusive(async () => {
+    if (!enabled || loading) return;
     setError(null);
     try {
       const res = await availabilityApi.check();
@@ -115,17 +113,15 @@ export function AvailabilityPage() {
       setMessage(res.message);
       // Проверка отвечает одним результатом — квоту и расписание она не
       // пересчитывает, а потраченные кредиты показать надо.
-      void load();
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось запустить проверку');
-    } finally {
-      setChecking(false);
     }
-  };
+  });
 
   return (
     <div>
-      <Header title="Доступность из России" refreshing={loading} onRefresh={load} />
+      <Header title="Доступность из России" refreshing={loading} onRefresh={() => void load()} />
 
       <div className="p-4 lg:p-6 space-y-4 lg:space-y-6">
         <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -143,13 +139,13 @@ export function AvailabilityPage() {
             Критерий успеха — получение TLS-сертификата, то же рукопожатие,
             что делает клиент Telegram.
           </p>
-          <Button onClick={check} disabled={checking || !enabled} className="gap-2 shrink-0">
+          <Button onClick={check} disabled={checking || loading || !enabled} className="gap-2 shrink-0">
             <RefreshCw size={14} className={cn(checking && 'animate-spin')} />
             {checking ? 'Проверяем…' : 'Проверить сейчас'}
           </Button>
         </div>
 
-        {error && <ErrorAlert message={error} onRetry={load} />}
+        {error && <ErrorAlert message={error} onRetry={() => void load()} />}
 
         {enabled && (
           <AutoCheckToggle enabled={autoCheck} schedule={schedule} onChange={setAutoCheck} />
@@ -159,6 +155,9 @@ export function AvailabilityPage() {
 
         {enabled && (
           <AvailabilityHistoryCard
+            collapsed={collapsed}
+            setCollapsed={setCollapsed}
+            loading={historyLoading}
             points={history}
             limit={historyLimit}
             threshold={schedule.threshold}
@@ -171,17 +170,19 @@ export function AvailabilityPage() {
           />
         )}
 
-        {enabled && <ParamsForm budget={quota?.budget ?? 250} autoCheck={autoCheck} onSaved={load} />}
+        {enabled && <ParamsForm budget={quota?.budget ?? 250} autoCheck={autoCheck} onSaved={() => void load(false)} />}
 
         {enabled && schedule.socks !== undefined && (
-          <GlobalpingSocksForm address={schedule.socks} onSaved={load} />
+          <GlobalpingSocksForm address={schedule.socks} onSaved={() => void load(false)} />
         )}
 
-        {enabled && <TokenForm hasToken={quota?.has_token ?? false} onSaved={load} />}
+        {enabled && <TokenForm hasToken={quota?.has_token ?? false} onSaved={() => void load(false)} />}
 
-        {enabled && <TargetForm onSaved={load} />}
+        {enabled && <TargetForm onSaved={() => void load(false)} />}
 
-        {!enabled ? (
+        {enabled === null ? (
+          loading && <p role="status" className="text-sm text-text-muted">Загрузка результатов…</p>
+        ) : !enabled ? (
           <Card className="p-6 text-sm text-text-secondary">
             {message || 'Проверка доступности недоступна'}
           </Card>
@@ -296,22 +297,19 @@ function AutoCheckToggle({
   schedule: AvailabilitySchedule;
   onChange: (v: boolean) => void;
 }) {
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
 
-  const toggle = async () => {
+  const toggle = exclusive(async () => {
     const next = !enabled;
-    setSaving(true);
     setError(null);
     try {
       const res = await availabilityApi.setAutoCheck(next);
       onChange(res.auto_check);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось сохранить');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   return (
     <div className="flex items-center justify-between gap-3 bg-surface border border-border rounded-lg p-3 flex-wrap">
@@ -384,30 +382,35 @@ function ParamsForm({
 }) {
   const [params, setParams] = useState<MtproxylSetting[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const load = useCallback(async () => {
+  const beginRead = usePageRead();
+  const [loading, setLoading] = useState(false);
+  const load = async () => {
+    const signal = beginRead();
+    if (signal.aborted) return;
+    setLoading(true);
     try {
-      const all = await mtproxylSettingsApi.list();
-      setParams(PARAM_KEYS.map((k) => all.find((p) => p.key === k)).filter((p): p is MtproxylSetting => !!p));
-      setEdits({});
+      const all = await mtproxylSettingsApi.list(signal);
+      if (signal.aborted) return;
+      const next = PARAM_KEYS.map(k => all.find(p => p.key === k)).filter((p): p is MtproxylSetting => !!p);
+      setParams(next);
+      setEdits(remainingEdits(next));
+      setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось загрузить настройки');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить настройки');
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  };
 
   const valueOf = (key: string) => edits[key] ?? params.find((p) => p.key === key)?.value ?? '';
   const dirty = Object.keys(edits).filter((k) => edits[k] !== params.find((p) => p.key === k)?.value);
   const cost = scheduleCost(Number(valueOf('AVAILABILITY_INTERVAL')), Number(valueOf('AVAILABILITY_PROBES')));
 
-  const save = async () => {
-    setSaving(true);
+  const save = exclusive(async () => {
     setError(null);
     setSaved(false);
     try {
@@ -418,23 +421,21 @@ function ParamsForm({
       await load();
       onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось сохранить');
       await load();
-    } finally {
-      setSaving(false);
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить настройки');
     }
-  };
-
-  if (params.length === 0 && !error) return null;
+  });
 
   return (
-    <CollapsibleSection title="Параметры проверки" defaultOpen={false}>
+    <CollapsibleSection title="Параметры проверки" defaultOpen={false} onOpen={load}>
+      {loading && <p role="status">Загрузка настроек…</p>}
+      {!loading && !error && !params.length && <p>Параметры недоступны</p>}
       <div className="space-y-3">
         {params.map((p) => (
           <div key={p.key} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
             <div className="sm:w-1/2 min-w-0">
               <div className="text-sm text-text-primary">{p.description}</div>
-              <div className="text-xs text-text-secondary font-mono truncate">{p.key}</div>
+              <div className="text-xs text-text-secondary font-mono wrap-anywhere">{p.key}</div>
             </div>
             <ParamField
               param={p}
@@ -455,7 +456,7 @@ function ParamsForm({
         </p>
       )}
       <div className="flex items-center gap-2 mt-3 flex-wrap">
-        <Button onClick={save} disabled={saving || dirty.length === 0} size="sm">
+        <Button onClick={save} disabled={saving || loading || dirty.length === 0} size="sm">
           {saving ? 'Сохраняем…' : 'Сохранить'}
         </Button>
         {dirty.length > 0 && (
@@ -476,15 +477,14 @@ function ParamsForm({
 
 function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: () => void }) {
   const [value, setValue] = useState(address);
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setValue(address), [address]);
 
   const next = value.trim();
   const match = /^(?:127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})$/.exec(next);
   const valid = match !== null && Number(match[1]) <= 65535;
-  const save = async (endpoint: string) => {
-    setSaving(true);
+  const save = exclusive(async (endpoint: string) => {
     setError(null);
     try {
       await mtproxylSettingsApi.set('AVAILABILITY_SOCKS', endpoint);
@@ -492,10 +492,8 @@ function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: (
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось сохранить адрес SOCKS5');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   return (
     <CollapsibleSection
@@ -541,12 +539,11 @@ function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: (
  */
 function TokenForm({ hasToken, onSaved }: { hasToken: boolean; onSaved: () => void }) {
   const [value, setValue] = useState('');
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const submit = async (token: string) => {
-    setSaving(true);
+  const submit = exclusive(async (token: string) => {
     setError(null);
     setSaved(false);
     try {
@@ -556,10 +553,8 @@ function TokenForm({ hasToken, onSaved }: { hasToken: boolean; onSaved: () => vo
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось сохранить токен');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   return (
     <CollapsibleSection
@@ -618,7 +613,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
   const [sni, setSni] = useState('');
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -629,15 +624,20 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
     setSni(res.override.sni ?? '');
   }, []);
 
-  useEffect(() => {
-    availabilityApi
-      .target()
-      .then(apply)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Не удалось загрузить цель проверки'));
-  }, [apply]);
+  const beginRead = usePageRead();
+  const load = async () => {
+    if (data) return;
+    const signal = beginRead();
+    setError(null);
+    try {
+      const res = await availabilityApi.target(signal);
+      if (!signal.aborted) apply(res);
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить цель проверки');
+    }
+  };
 
-  const save = async () => {
-    setSaving(true);
+  const save = exclusive(async () => {
     setError(null);
     setSaved(false);
     try {
@@ -656,16 +656,10 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось сохранить цель проверки');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
-  const reset = async () => {
-    setHost('');
-    setPort('');
-    setSni('');
-    setSaving(true);
+  const reset = exclusive(async () => {
     setError(null);
     setSaved(false);
     try {
@@ -674,10 +668,8 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось сбросить цель проверки');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   const overridden = Boolean(data?.override.host || data?.override.port || data?.override.sni);
   const resolved = data?.resolved;
@@ -685,24 +677,24 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
   return (
     <CollapsibleSection
       title="Что проверять"
+      onOpen={load}
       defaultOpen={false}
       badge={
         <Badge variant={overridden ? 'default' : 'outline'}>
-          {overridden ? 'задано вручную' : 'определяется автоматически'}
+          {!data ? 'Адрес и SNI' : overridden ? 'задано вручную' : 'определяется автоматически'}
         </Badge>
       }
     >
+      {!data && !error && <p role="status">Загрузка адреса…</p>}
       <p className="text-xs text-text-secondary mb-3">
-        Пустое поле — определить автоматически; в подсказке показано, что подставится.
-        Пригодится, когда прокси доступен по другому домену, чем определяет сервер.
+        Оставьте поле пустым для автоматического определения. Подсказки показывают текущие значения.
       </p>
-
       {resolved?.error && <ErrorAlert message={resolved.error} />}
-
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <label className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Адрес или домен</span>
           <Input
+            disabled={saving || !data}
             value={host}
             onChange={(e) => setHost(e.target.value)}
             placeholder={resolved?.host || 'определяется автоматически'}
@@ -712,6 +704,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Порт</span>
           <Input
+            disabled={saving || !data}
             value={port}
             onChange={(e) => setPort(e.target.value)}
             placeholder={resolved?.port ? String(resolved.port) : '443'}
@@ -721,6 +714,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Fake SNI</span>
           <Input
+            disabled={saving || !data}
             value={sni}
             onChange={(e) => setSni(e.target.value)}
             placeholder={resolved?.sni || 'без SNI'}
@@ -731,12 +725,12 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
 
       {error && (
         <div className="mt-3">
-          <ErrorAlert message={error} />
+          <ErrorAlert message={error} onRetry={!data ? load : undefined} />
         </div>
       )}
 
       <div className="flex items-center gap-2 mt-3 flex-wrap">
-        <Button onClick={save} disabled={saving} size="sm" className="gap-2">
+        <Button onClick={save} disabled={saving || !data} size="sm" className="gap-2">
           <Target size={14} />
           {saving ? 'Сохраняем…' : 'Сохранить'}
         </Button>
@@ -771,12 +765,16 @@ function historyCollapsedInitial(): boolean {
  * зондов меняется от проверки к проверке и не обязано совпадать с настройкой.
  */
 function AvailabilityHistoryCard({
+  collapsed, setCollapsed, loading,
   points,
   limit,
   threshold,
   error,
   onChanged,
 }: {
+  collapsed: boolean;
+  setCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
+  loading: boolean;
   points: AvailabilityHistoryPoint[];
   limit: number;
   threshold?: number;
@@ -786,9 +784,8 @@ function AvailabilityHistoryCard({
   const [scope, setScope] = useState<HistoryScope>(50);
   const [selected, setSelected] = useState<AvailabilityHistoryPoint | null>(null);
   const [limitValue, setLimitValue] = useState(String(limit));
-  const [saving, setSaving] = useState(false);
+  const {pending: saving, exclusive} = useActionLock();
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(historyCollapsedInitial);
 
   useEffect(() => setLimitValue(String(limit)), [limit]);
 
@@ -817,7 +814,7 @@ function AvailabilityHistoryCard({
     setSelected(visible[visible.length - 1] ?? null);
   }, [visible]);
 
-  const saveLimit = async () => {
+  const saveLimit = exclusive(async () => {
     const next = Number(limitValue);
     if (!Number.isInteger(next) || next < 1 || next > 100000) {
       setSaveError('Укажите целое число от 1 до 100000');
@@ -828,16 +825,13 @@ function AvailabilityHistoryCard({
     )) {
       return;
     }
-    setSaving(true);
     setSaveError(null);
     try {
       onChanged(await availabilityApi.setHistoryLimit(next));
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Не удалось изменить размер истории');
-    } finally {
-      setSaving(false);
     }
-  };
+  });
 
   return (
     <Card className="p-4 lg:p-5 space-y-4">
@@ -882,7 +876,7 @@ function AvailabilityHistoryCard({
             <Button
               size="sm"
               variant="outline"
-              disabled={saving || limitValue === String(limit)}
+              disabled={saving || loading || !!error || limitValue === String(limit)}
               onClick={saveLimit}
             >
               {saving ? 'Сохраняем…' : 'Применить'}

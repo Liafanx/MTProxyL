@@ -3517,6 +3517,7 @@ selfmask_set_param() {
 
 selfmask_settable_json() {
     local _entry _key _validator _desc _first=1
+    local _JSON_ESCAPE_OUT _key_json _valid_json _desc_json
     printf '['
     for _entry in "${_SELFMASK_SETTABLE[@]}"; do
         _key="${_entry%%|*}"
@@ -3528,9 +3529,12 @@ selfmask_settable_json() {
         _desc="${_rest#*|}"
         [ $_first -eq 1 ] || printf ','
         _first=0
+        json_escape_fast "$_key"; _key_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_validator"; _valid_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_desc"; _desc_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "${!_key:-}"
         printf '{"key":"%s","validator":"%s","description":"%s","value":"%s"}' \
-            "$(json_escape "$_key")" "$(json_escape "$_validator")" \
-            "$(json_escape "$_desc")" "$(json_escape "${!_key:-}")"
+            "$_key_json" "$_valid_json" "$_desc_json" "$_JSON_ESCAPE_OUT"
     done
     printf ']\n'
 }

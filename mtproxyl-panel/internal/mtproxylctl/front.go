@@ -25,6 +25,10 @@ type FrontStatus struct {
 var ErrFrontUnsupported = fmt.Errorf("MTProxyL без выбора держателя заглушки")
 
 func (c *Client) FrontStatus(ctx context.Context) (*FrontStatus, error) {
+	return c.reads.front.Get(ctx)
+}
+
+func (c *Client) loadFrontStatus(ctx context.Context) (*FrontStatus, error) {
 	out, err := c.run(ctx, "front", "status", "--json")
 	if err != nil {
 		if strings.Contains(err.Error(), "Неизвестная команда") || strings.Contains(err.Error(), "not allowed") {

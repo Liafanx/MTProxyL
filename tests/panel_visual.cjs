@@ -134,7 +134,11 @@ async function mock(page) {
       data = { supported: true, status: state.warp };
     }
     else if (url.pathname.endsWith('/egress')) data = { supported: false };
-    else if (url.pathname.endsWith('/shaping')) data = { config: { enabled: false } };
+    else if (url.pathname.endsWith('/shaping')) data = {
+      config: { enabled:false, mode:'manual', channel_mbps:1000, reserve_percent:10, expected_users:10,
+        manual_total_mbps:900, manual_ip_mbps:90, profile_exempt:[], ip_exempt:[] },
+      rates: { total_bps:900000000, ip_bps:90000000 }, state:{active_ips:1}, available_profiles:[],
+    };
     else if (url.pathname.endsWith('/awg/status')) data = { supported: true, status: {
       enabled: true, active: 'ipv6', mtu: 1280, iface: 'mtpawg', tunnel_up: true, awg_installed: true,
       rules: true, handshake_age: 2, rx_bytes: 1000, tx_bytes: 500, egress_ip: '203.0.113.7',
@@ -148,7 +152,8 @@ async function mock(page) {
       data = { output: 'Конфиг сохранён' };
     }
     else if (url.pathname.endsWith('/mtproxyl/status')) {
-      data = engineSwitch ? {enabled:true, mode:state.engineMode, engine_kind:state.engineKind} : (mtdd || listenIp || process.argv.includes('--routes')) ? { enabled: true, mode: 'manager', engine_kind: mtdd ? 'mtdd' : 'telemt' } : { enabled: false };
+      // По умолчанию тесты открывают маршруты интеграции с CLI.
+      data = { enabled: true, mode: state.engineMode, engine_kind: engineSwitch ? state.engineKind : mtdd ? 'mtdd' : 'telemt' };
       if (state.vlessOperation?.phase === 'running') {
         if (!state.vlessStatusInterrupted) {
           state.vlessStatusInterrupted = true;
@@ -414,6 +419,9 @@ async function mock(page) {
           metric, range: '30m', state: 'ready', requested_from_epoch_secs: now - 1800,
           retention_secs: 7200, points: points(metric),
         })) };
+    }
+    else if (process.argv.includes('--matrix')) {
+      return route.fulfill({ status:503, json:{ok:false,error:{message:'Данные временно недоступны'}} });
     }
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, data }) });
   });
@@ -740,6 +748,14 @@ async function checkEngineSwitch(page, state, width) {
 async function checkWeb(page, state, width) {
   await page.goto(`${base}/web`);
   await page.getByText('web.example.com, alt.example.com', { exact: true }).waitFor();
+  const portLines = await page.getByText(/WEB :15080/).evaluate((element) => {
+    const start = element.textContent.indexOf(':15080');
+    const range = document.createRange();
+    range.setStart(element.firstChild, start);
+    range.setEnd(element.firstChild, start + 6);
+    return range.getClientRects().length;
+  });
+  assert.equal(portLines, 1, `WEB port broken across lines at ${width}px`);
   const decoy = page.getByLabel('Тип сайта-заглушки WEB');
   await decoy.selectOption('static_directory');
   await page.getByText('WEB_DECOY_SOURCE', { exact: true }).waitFor();
@@ -1398,14 +1414,22 @@ async function checkZapret2(page, width) {
   let browser;
   try {
     browser = await playwright.chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
-    for (const width of [360, 390, 768, 1440]) {
+    for (const width of [1440, 360, 390, 768]) {
       const context = await browser.newContext({ ignoreHTTPSErrors: true, hasTouch: width < 600, viewport: { width, height: 1100 } });
       try {
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--listen-ip')) await checkListenIp(page,state,width);
+        if (process.argv.includes('--workload')) await require('./panel_workload.cjs')(page,state,width,base);
+        else if (process.argv.includes('--config-editor')) await require('./panel_config.cjs')(page,width,base);
+        else if (process.argv.includes('--availability-guards')) await require('./panel_availability.cjs')(page,width,base);
+        else if (process.argv.includes('--matrix')) await require('./panel_matrix.cjs')(page,state,width,base);
+        else if (process.argv.includes('--layout-a11y')) await require('./panel_accessibility.cjs')(page,state,width,base);
+        else if (process.argv.includes('--updates')) await require('./panel_updates.cjs')(page,state,width,base,navigate);
+        else if (process.argv.includes('--actions')) await require('./panel_actions.cjs')(page,state,width,base,navigate);
+        else if (process.argv.includes('--lifecycle')) await require('./panel_lifecycle.cjs')(page,state,width,base,navigate);
+        else if (process.argv.includes('--listen-ip')) await checkListenIp(page,state,width);
         else if (process.argv.includes('--mtdd-versions')) await checkMtddVersions(page,state,width);
         else if (process.argv.includes('--engine-switch')) await checkEngineSwitch(page,state,width);
         else if (process.argv.includes('--mtdd-direct')) await checkMtddDirect(page, width);

@@ -68,7 +68,9 @@ for i in $(seq 1 90); do
 done
 if [ "$ready" != true ]; then tail -30 "$test_dir/telemt.log"; exit 1; fi
 INSTALL_DIR="$test_dir"
+source "$repo/lib/utils.sh"
 source "$repo/lib/settings.sh"
+source "$repo/lib/front.sh"
 source "$repo/lib/web.sh"
 WEB_ENABLED=true
 PROXY_MODE=web

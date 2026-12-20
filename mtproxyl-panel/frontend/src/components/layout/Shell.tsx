@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useOverlay } from '@/hooks/useOverlay';
+import { SectionList } from './SectionList';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { LogOut, MoreHorizontal, Palette, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -13,15 +15,15 @@ import { panelItems, isNavItemActive, mtproxylItems, primaryItems, type NavItem 
 /** Одна навигация в трёх геометриях: табы до 600px, рельса до 1180px, полное меню шире. */
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const { enabled, mode, engineKind } = useMtproxyl();
+  const { enabled, mode, engineKind, toolsOnly } = useMtproxyl();
   const keyboardInset = useKeyboardInset();
   const [moreOpen, setMoreOpen] = useState(false);
   const [railMoreOpen, setRailMoreOpen] = useState(false);
-  const primary = primaryItems(enabled, mode, engineKind);
-  const visiblePanel = panelItems(engineKind);
+  const primary = primaryItems(enabled, mode, engineKind, toolsOnly);
+  const visiblePanel = panelItems(engineKind, toolsOnly);
   const primaryPaths = new Set(primary.map((i) => i.to));
   const secondaryPanel = visiblePanel.filter((i) => !primaryPaths.has(i.to));
-  const secondaryMtproxyl = mtproxylItems(enabled, mode, engineKind).filter((i) => !primaryPaths.has(i.to));
+  const secondaryMtproxyl = mtproxylItems(enabled, mode, engineKind, toolsOnly).filter((i) => !primaryPaths.has(i.to));
   const secondaryActive = [...secondaryPanel, ...secondaryMtproxyl].some((i) => isNavItemActive(i.to, pathname));
 
   useEffect(() => {
@@ -29,18 +31,21 @@ export function Shell({ children }: { children: ReactNode }) {
     setRailMoreOpen(false);
   }, [pathname]);
 
+  const railRef = useRef<HTMLDivElement>(null);
+  useOverlay(railRef, railMoreOpen, () => setRailMoreOpen(false));
+
   useEffect(() => {
-    if (!railMoreOpen) return;
-    const close = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setRailMoreOpen(false);
+    const change = () => {
+      if (window.innerWidth >= 600) setMoreOpen(false);
+      if (window.innerWidth < 600 || window.innerWidth >= 1180) setRailMoreOpen(false);
     };
-    document.addEventListener('keydown', close);
-    return () => document.removeEventListener('keydown', close);
-  }, [railMoreOpen]);
+    window.addEventListener('resize', change);
+    return () => window.removeEventListener('resize', change);
+  }, []);
 
   return (
     <div className="flex min-h-dvh min-[600px]:flex-row">
-      <FullSidebar pathname={pathname} panelItems={visiblePanel} mtproxylItems={mtproxylItems(enabled, mode, engineKind)} />
+      <FullSidebar panelItems={visiblePanel} mtproxylItems={mtproxylItems(enabled, mode, engineKind, toolsOnly)} />
 
       <aside className="sticky top-0 z-30 hidden h-dvh w-16 shrink-0 flex-col items-center border-r border-border bg-surface py-3 min-[600px]:flex min-[1180px]:hidden">
         <BrandMark compact />
@@ -56,7 +61,7 @@ export function Shell({ children }: { children: ReactNode }) {
             (secondaryActive || railMoreOpen) && 'bg-accent/14 text-accent',
           )}
           aria-label="Ещё разделы"
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={railMoreOpen}
           onClick={() => setRailMoreOpen((v) => !v)}
         >
@@ -65,19 +70,19 @@ export function Shell({ children }: { children: ReactNode }) {
         {railMoreOpen && (
           <>
             <button type="button" className="fixed inset-0 z-30 cursor-default" aria-label="Закрыть" onClick={() => setRailMoreOpen(false)} />
-            <div className="fixed bottom-3 left-[72px] z-40 max-h-[85dvh] w-72 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-2xl">
-              <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} pathname={pathname} onNavigate={() => setRailMoreOpen(false)} />
+            <div ref={railRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Разделы" className="fixed bottom-3 left-[72px] z-40 max-h-[85dvh] w-72 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-2xl">
+              <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} onNavigate={() => setRailMoreOpen(false)} />
             </div>
           </>
         )}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface px-4 py-2 pt-safe min-[600px]:hidden">
+        <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface px-4 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] min-[600px]:hidden">
           <BrandMark compact />
           <PanelTitle />
         </div>
-        <main className="flex-1 pb-[76px] min-[600px]:pb-0">{children}</main>
+        <main id="panel-content" tabIndex={-1} className="min-w-0 flex-1 pb-[76px] min-[600px]:pb-0">{children}</main>
         <nav
           className="fixed inset-x-0 bottom-0 z-40 flex min-h-[60px] border-t border-border bg-surface pb-safe min-[600px]:hidden"
           style={{ bottom: keyboardInset }}
@@ -113,7 +118,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <X size={18} />
             </button>
           </div>
-          <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} pathname={pathname} onNavigate={() => setMoreOpen(false)} />
+          <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} onNavigate={() => setMoreOpen(false)} />
         </DialogContent>
       </Dialog>
     </div>
@@ -122,7 +127,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function PanelTitle() {
   const { branding } = useBranding();
-  return <h1 className="min-w-0 flex-1 truncate text-[15px] font-bold text-text" title={branding.panel_name}>{branding.panel_name}</h1>;
+  return <span className="min-w-0 flex-1 truncate text-[15px] font-bold text-text" title={branding.panel_name}>{branding.panel_name}</span>;
 }
 
 function BrandMark({ compact = false }: { compact?: boolean }) {
@@ -138,47 +143,23 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function FullSidebar({ pathname, panelItems, mtproxylItems: mtItems }: { pathname: string; panelItems: NavItem[]; mtproxylItems: NavItem[] }) {
+function FullSidebar({ panelItems, mtproxylItems: mtItems }: { panelItems: NavItem[]; mtproxylItems: NavItem[] }) {
   const { branding } = useBranding();
+  const { engineKind, mode, enabled } = useMtproxyl();
   return (
-    <aside className="sticky top-0 z-30 hidden h-dvh w-[240px] shrink-0 flex-col border-r border-border bg-surface px-3 py-4 min-[1180px]:flex">
+    <aside className="sticky top-0 z-30 hidden h-dvh w-[276px] shrink-0 flex-col border-r border-border bg-surface px-3 py-4 min-[1180px]:flex">
       <div className="flex items-center gap-2.5 px-2.5 pb-4">
         <BrandMark />
-        <span title={branding.panel_name} className="min-w-0 flex-1 truncate text-sm font-bold text-text">{branding.panel_name}</span>
+        <div className="min-w-0">
+          <div title={branding.panel_name} className="truncate text-sm font-bold text-text">{branding.panel_name}</div>
+          {enabled && mode && <div className="mt-0.5 text-meta text-text-muted">
+            {engineKind === 'mtdd' ? 'mtdd' : 'Telemt'} · {mode === 'manager' ? 'Manager' : 'Reanimator'}
+          </div>}
+        </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1" style={{ scrollbarGutter: 'stable' }}>
-        <SidebarGroup label="Панель" items={panelItems} pathname={pathname} />
-        {mtItems.length > 0 && <SidebarGroup label="MTProxyL" items={mtItems} pathname={pathname} className="mt-4" />}
-      </div>
+      <SectionList panel={panelItems} bridge={mtItems} />
       <SidebarFooter />
     </aside>
-  );
-}
-
-function SidebarGroup({ label, items, pathname, className }: { label: string; items: NavItem[]; pathname: string; className?: string }) {
-  return (
-    <div className={className}>
-      <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-faint">{label}</p>
-      <nav className="flex flex-col gap-0.5" aria-label={label}>
-        {items.map(({ to, label: text, icon: Icon }) => {
-          const active = isNavItemActive(to, pathname);
-          return (
-            <Link
-              key={to}
-              to={to}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'flex min-h-[38px] items-center gap-3 rounded-lg px-2.5 text-[13.5px] font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text',
-                active && 'bg-accent/14 font-semibold text-accent',
-              )}
-            >
-              <Icon size={18} className="shrink-0" />
-              <span className="truncate">{text}</span>
-            </Link>
-          );
-        })}
-      </nav>
-    </div>
   );
 }
 
@@ -186,8 +167,8 @@ function SidebarFooter() {
   const { logout, username } = useAuth();
   const { theme, setTheme } = useTheme();
   return (
-    <div className="mt-auto flex flex-col gap-0.5 border-t border-border pt-3">
-      <div className="truncate px-2.5 pb-1 text-micro text-text-faint">{username}</div>
+    <div className="mt-2 flex shrink-0 flex-col gap-0.5 border-t border-border pt-2">
+      <div className="truncate px-2.5 text-meta text-text-muted">{username}</div>
       <label className="flex min-h-[38px] items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-text-muted transition-colors hover:bg-surface-2 hover:text-text">
         <Palette size={18} className="shrink-0" />
         <span className="sr-only">Тема</span>
@@ -246,62 +227,11 @@ function BottomLink({ item, active }: { item: NavItem; active: boolean }) {
   );
 }
 
-function SecondaryLinks({ panelItems, mtproxylItems: mtItems, pathname, onNavigate }: { panelItems: NavItem[]; mtproxylItems: NavItem[]; pathname: string; onNavigate: () => void }) {
-  const { logout, username } = useAuth();
-  const { theme, setTheme } = useTheme();
-  const link = (item: NavItem) => {
-    const active = isNavItemActive(item.to, pathname);
-    const Icon = item.icon;
-    return (
-      <Link
-        key={item.to}
-        to={item.to}
-        role="menuitem"
-        onClick={onNavigate}
-        aria-current={active ? 'page' : undefined}
-        className={cn('flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-row font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-text', active && 'bg-accent/14 font-semibold text-accent')}
-      >
-        <Icon size={18} className="shrink-0" />
-        <span className="truncate">{item.label}</span>
-      </Link>
-    );
-  };
+function SecondaryLinks({ panelItems, mtproxylItems: mtItems, onNavigate }: { panelItems: NavItem[]; mtproxylItems: NavItem[]; onNavigate: () => void }) {
   return (
-    <div role="menu" className="flex flex-col gap-0.5">
-      <p className="px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-faint">Панель</p>
-      {panelItems.map(link)}
-      {mtItems.length > 0 && (
-        <>
-          <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-faint">MTProxyL</p>
-          {mtItems.map(link)}
-        </>
-      )}
-      <div className="my-2 border-t border-border" />
-      <label className="flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-row text-text-muted hover:bg-surface-2 hover:text-text">
-        <Palette size={18} className="shrink-0" />
-        <span className="sr-only">Тема</span>
-        <select
-          value={theme}
-          onChange={(e) => {
-            if (isTheme(e.target.value)) setTheme(e.target.value);
-          }}
-          className="min-h-[30px] w-full min-w-0 cursor-pointer rounded-md bg-transparent text-row text-inherit focus:outline-none"
-          aria-label="Тема оформления"
-        >
-          {THEMES.map((value) => (
-            <option key={value} value={value} className="bg-surface text-text">{THEME_LABELS[value]}</option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={logout}
-        className="flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-left text-row font-medium text-text-muted transition-colors hover:bg-surface-2 hover:text-error"
-      >
-        <LogOut size={18} className="shrink-0" />
-        Выйти{username ? ` (${username})` : ''}
-      </button>
+    <div className="flex flex-col gap-1">
+      <SectionList panel={panelItems} bridge={mtItems} onNavigate={onNavigate} compact />
+      <SidebarFooter />
     </div>
   );
 }

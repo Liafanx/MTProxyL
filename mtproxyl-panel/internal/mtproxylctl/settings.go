@@ -62,6 +62,10 @@ func ValidateSetting(key, value string) error {
 
 // Settings returns MTProxyL's settable settings with their current values.
 func (c *Client) Settings(ctx context.Context) ([]Setting, error) {
+	return c.reads.settings.Get(ctx)
+}
+
+func (c *Client) loadSettings(ctx context.Context) ([]Setting, error) {
 	out, err := c.run(ctx, "settings", "list", "--json")
 	if err != nil {
 		return nil, err

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { RotateCw, Loader2 } from 'lucide-react';
 import { panelApi } from '@/lib/api';
@@ -42,7 +42,14 @@ export function StartupStatus({ status, stage, progressPct }: StartupStatusProps
   const [error, setError] = useState<string | null>(null);
   const { enabled: mtproxylEnabled } = useMtproxyl();
 
-  const isReady = status === 'ready' && progressPct === 100;
+  const ready = status?.toLowerCase();
+  const isReady = (ready === 'ready' || ready === 'done') && (progressPct === undefined || progressPct === 100);
+  const [cooldown, setCooldown] = useState(false);
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setCooldown(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
 
   // Кнопка делает systemctl restart telemt.service, а при включённом мосте
   // движок может жить в Docker — там перезапуск в «Управлении прокси».
@@ -54,27 +61,31 @@ export function StartupStatus({ status, stage, progressPct }: StartupStatusProps
     setError(null);
     try {
       await panelApi.post('/telemt/restart');
+      setCooldown(true);
     } catch (err) {
       // Раньше ошибка уходила только в консоль: пользователь жал кнопку и не
       // получал ни перезапуска, ни объяснения.
       setError(err instanceof Error ? err.message : 'Не удалось перезапустить сервис');
     } finally {
-      setTimeout(() => setRestarting(false), 5000);
+      setRestarting(false);
     }
   };
+
+  const hasStatus = Boolean(status || stage || progressPct !== undefined);
+  if (!hasStatus && !showRestart) return null;
 
   return (
     <>
       <div className="bg-surface border border-border rounded-lg p-4">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center flex-wrap gap-2 justify-between mb-3">
           <h3 className="text-sm font-medium text-text-primary">Состояние сервиса</h3>
           {showRestart && (
             <Button
               variant="outline"
               onClick={() => setShowConfirm(true)}
-              disabled={restarting}
+              disabled={restarting || cooldown}
             >
-              {restarting ? (
+              {restarting || cooldown ? (
                 <>
                   <Loader2 size={14} className="animate-spin mr-1.5" />
                   Перезапуск…
@@ -89,19 +100,19 @@ export function StartupStatus({ status, stage, progressPct }: StartupStatusProps
           )}
         </div>
 
-        {error && <div className="mb-3 text-sm text-danger">{error}</div>}
+        {error && <div role="alert" className="mb-3 text-sm text-danger">{error}</div>}
 
-        {!isReady && (
+        {!isReady && hasStatus && (
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
               <span className="text-text-secondary">Статус:</span>
               <span className="text-text-primary font-medium">{translate(STATUS_LABELS, status)}</span>
             </div>
-            <div className="flex justify-between text-xs">
+            {stage && <div className="flex justify-between text-xs">
               <span className="text-text-secondary">Этап:</span>
               <span className="text-text-primary font-medium">{translate(STAGE_LABELS, stage)}</span>
-            </div>
-            <div className="space-y-1">
+            </div>}
+            {progressPct !== undefined && <div className="space-y-1">
               <div className="flex justify-between text-xs">
                 <span className="text-text-secondary">Прогресс:</span>
                 <span className="text-text-primary font-medium">{progressPct?.toFixed(0) || 0}%</span>
@@ -112,7 +123,7 @@ export function StartupStatus({ status, stage, progressPct }: StartupStatusProps
                   style={{ width: `${progressPct || 0}%` }}
                 />
               </div>
-            </div>
+            </div>}
           </div>
         )}
 

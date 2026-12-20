@@ -95,6 +95,10 @@ func (d ContainerDisposition) Valid() bool {
 
 // GetMode returns the current mode and, in reanimator mode, what was detected.
 func (c *Client) GetMode(ctx context.Context) (*ModeStatus, error) {
+	return c.reads.mode.Get(ctx)
+}
+
+func (c *Client) loadGetMode(ctx context.Context) (*ModeStatus, error) {
 	out, err := c.run(ctx, "mode", "--json")
 	if err != nil {
 		return nil, err

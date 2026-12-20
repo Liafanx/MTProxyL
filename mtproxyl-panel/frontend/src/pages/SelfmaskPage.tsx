@@ -1,4 +1,6 @@
+import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -35,27 +37,37 @@ export function SelfmaskPage() {
   const [confirmUseWebSite, setConfirmUseWebSite] = useState(false);
   const [usingWebSite, setUsingWebSite] = useState(false);
 
+  const beginRead = usePageRead();
+  const { pending, exclusive } = useActionLock();
   const load = useCallback(async () => {
+    const signal = beginRead();
+    if (signal.aborted) return;
     setLoading(true);
     try {
-      const [st, ps, web] = await Promise.all([
-        mtproxylApi.selfmask(),
-        mtproxylApi.selfmaskParams(),
-        mtproxylApi.web().catch(() => null),
+      const [st, ps] = await Promise.all([
+        mtproxylApi.selfmask(signal),
+        mtproxylApi.selfmaskParams(signal),
       ]);
+      if (signal.aborted) return;
       setStatus(st);
-      setWebStatus(web);
+      setWebStatus(null);
+      if (st.enabled) {
+        mtproxylApi.web(signal).then(web => {
+          if (!signal.aborted) setWebStatus(web);
+        }).catch(() => {});
+      }
       setParams(ps);
-      setEdits({});
+      setEdits(remainingEdits(ps));
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить статус Selfmask');
+      if (!signal.aborted) setError(e instanceof Error ? e.message : 'Не удалось получить статус Selfmask');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [beginRead]);
 
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['selfmask:', 'front:']);
+  const { operation, start, dismiss, running: inProgress } = useMtproxylOperation(load, ['selfmask:', 'front:']);
+  const running = inProgress || pending;
 
   useEffect(() => {
     void load();
@@ -96,7 +108,7 @@ export function SelfmaskPage() {
     }
   };
 
-  const saveOnly = async () => {
+  const saveOnly = exclusive(async () => {
     setNotice(null);
     if (await saveParams()) {
       setNotice(
@@ -104,9 +116,9 @@ export function SelfmaskPage() {
       );
       await load();
     }
-  };
+  });
 
-  const apply = async () => {
+  const apply = exclusive(async () => {
     setNotice(null);
     if (dirty.length > 0 && !(await saveParams())) return;
     try {
@@ -115,9 +127,9 @@ export function SelfmaskPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Не удалось запустить установку');
     }
-  };
+  });
 
-  const runVerify = async () => {
+  const runVerify = exclusive(async () => {
     setVerifying(true);
     setVerifyOutput(null);
     try {
@@ -129,9 +141,9 @@ export function SelfmaskPage() {
     } finally {
       setVerifying(false);
     }
-  };
+  });
 
-  const runDisable = async () => {
+  const runDisable = exclusive(async () => {
     setDisabling(true);
     try {
       await mtproxylApi.selfmaskDisable();
@@ -144,8 +156,8 @@ export function SelfmaskPage() {
     } finally {
       setDisabling(false);
     }
-  };
-  const useSiteForWeb = async () => {
+  });
+  const useSiteForWeb = exclusive(async () => {
     if (!status || usingWebSite) return;
     setUsingWebSite(true);
     try {
@@ -161,9 +173,9 @@ export function SelfmaskPage() {
     } finally {
       setUsingWebSite(false);
     }
-  };
+  });
   const webUsesSameSite = webStatus?.decoy_mode === 'static_directory'
-    && webStatus.decoy_dir.replace(/\/+$/, '') === status?.site_dir.replace(/\/+$/, '');
+    && webStatus.decoy_dir?.replace(/\/+$/, '') === status?.site_dir?.replace(/\/+$/, '');
 
   return (
     <div className="p-4 lg:p-6 space-y-4">
@@ -182,10 +194,9 @@ export function SelfmaskPage() {
         </div>
       )}
       <OperationProgress operation={operation} onDismiss={dismiss} />
-      <HttpsHeadersCard disabled={running} />
 
       {loading && !status ? (
-        <div className="text-sm text-text-secondary">Загрузка…</div>
+        <div role="status" className="text-sm text-text-secondary">Загрузка Selfmask…</div>
       ) : (
         status && (
           <>
@@ -197,24 +208,24 @@ export function SelfmaskPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <Row label="Домен" value={status.domain || 'не задан'} />
-                <Row label="Источник сайта" value={siteSourceLabel(status.site_source)} />
-                <Row label="Каталог сайта" value={status.site_dir} mono />
-                <Row label="Backend" value={`127.0.0.1:${status.backend_port}`} mono />
-                <Row
+                <StatusRow label="Домен" value={status.domain || 'не задан'} />
+                <StatusRow label="Источник сайта" value={siteSourceLabel(status.site_source)} />
+                <StatusRow label="Каталог сайта" value={status.site_dir} mono />
+                <StatusRow label="Backend" value={`127.0.0.1:${status.backend_port}`} mono />
+                <StatusRow
                   label="Тип сертификата"
                   value={CERT_MODE_LABELS[status.cert_mode] ?? status.cert_mode}
                 />
                 {status.cert_mode === 'letsencrypt' && (
-                  <Row label="Автопродление" value={status.auto_renew ? 'включено' : 'выключено'} />
+                  <StatusRow label="Автопродление" value={status.auto_renew ? 'включено' : 'выключено'} />
                 )}
-                <Row
+                <StatusRow
                   label={`Конфиг ${status.front_title || 'nginx'}`}
                   value={status.nginx_conf_exists ? status.nginx_conf : 'не найден'}
                   mono
                 />
-                <Row label="Сертификат" value={status.cert_found ? 'найден' : 'не найден'} />
-                <Row label={status.front_title || 'PQ nginx'} value={status.pq_nginx_active ? 'активен' : 'не запущен'} />
+                <StatusRow label="Сертификат" value={status.cert_found ? 'найден' : 'не найден'} />
+                <StatusRow label={status.front_title || 'PQ nginx'} value={status.pq_nginx_active ? 'активен' : 'не запущен'} />
               </CardContent>
             </Card>
             {status.enabled && webStatus?.enabled && !webUsesSameSite && (
@@ -254,12 +265,14 @@ export function SelfmaskPage() {
                       {p.key === 'SELFMASK_SITE_SOURCE' ? (
                         <SiteSourcePicker
                           value={valueOf(p.key)}
+                          disabled={running}
                           onChange={(v) => setEdits((prev) => ({ ...prev, [p.key]: v }))}
                         />
                       ) : (
                         <ParamField
                           param={p}
                           value={valueOf(p.key)}
+                          disabled={running}
                           onChange={(v) => setEdits((prev) => ({ ...prev, [p.key]: v }))}
                         />
                       )}
@@ -322,6 +335,7 @@ export function SelfmaskPage() {
               </CardContent>
             </Card>
 
+            <HttpsHeadersCard disabled={running} />
             <FrontServerCard
               running={running}
               onStart={start}
@@ -364,23 +378,6 @@ export function SelfmaskPage() {
         loadingLabel="Настройка…"
         loading={usingWebSite}
       />
-    </div>
-  );
-}
-
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-text-secondary shrink-0">{label}</span>
-      <span
-        className={
-          mono
-            ? 'font-mono text-xs text-text-primary break-all text-right'
-            : 'text-text-primary text-right'
-        }
-      >
-        {value}
-      </span>
     </div>
   );
 }

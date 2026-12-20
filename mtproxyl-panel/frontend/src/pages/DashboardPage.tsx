@@ -85,6 +85,34 @@ const ENDPOINTS = [
 const DC_THRESHOLD_FALLBACK = 80;
 
 export function DashboardPage() {
+  const { toolsOnly } = useMtproxyl();
+  if (!toolsOnly) return <EngineDashboard />;
+  return (
+    <div>
+      <Header title="Дашборд" />
+      <div className="space-y-4 p-4 lg:p-6">
+        <MtproxylUpdateBanner />
+        <PanelUpdateBanner />
+        <HealthBanner
+          state="muted" title="Только инструменты"
+          detail="Панель не управляет движком. Доступны инструменты сервера и обновления."
+        />
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[
+            ['/mode', 'Выбрать режим'], ['/nft', 'Лимитер и защита'], ['/ipblock', 'Блокировка IP адресов'],
+            ['/geoblock', 'Блокировка стран'], ['/addons', 'Дополнения'], ['/update', 'Обновление'],
+          ].map(([to, label]) => (
+            <Link key={to} to={to} className="rounded-xl border bg-surface p-4 font-semibold hover:bg-surface-2">
+              {label}
+            </Link>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EngineDashboard() {
   const { data: wsData, errors, connected, refresh } = useWsSubscription('dashboard', ENDPOINTS, 5);
 
   const health = useEndpoint<HealthData>(wsData, '/v1/health');
@@ -92,20 +120,18 @@ export function DashboardPage() {
   const system = useEndpoint<SystemInfoData>(wsData, '/v1/system/info');
   const gates = useEndpoint<GatesData>(wsData, '/v1/runtime/gates');
   const dcs = useEndpoint<DcsData>(wsData, '/v1/stats/dcs');
-  const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind } = useMtproxyl();
+  const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind, details, refresh: refreshStatus } = useMtproxyl();
   const engineName = engineKind === 'mtdd' ? 'mtdd' : 'Telemt';
 
   const { data: usersData } = usePolling<UserTrafficData[]>(
-    () => telemt.get('/v1/users'),
+    signal => telemt.get('/v1/users', signal),
     10000
   );
 
-  const { data: availability } = usePolling<AvailabilityStatusResponse>(
-    () => availabilityApi.status(),
-    60000,
-  );
+  const availabilityPoll = usePolling<AvailabilityStatusResponse>(availabilityApi.status, 60000, undefined, mtproxylEnabled);
+  const { data: availability } = availabilityPoll;
 
-  const { data: egressData } = usePolling(() => egressApi.get(), 30000);
+  const { data: egressData } = usePolling(egressApi.get, 30000, undefined, mtproxylEnabled);
   const egress = mtproxylEnabled && egressData?.supported ? egressData.egress ?? null : null;
 
   const totalTraffic = useMemo(() => {
@@ -137,7 +163,7 @@ export function DashboardPage() {
   const isHealthy = health?.status === 'ok';
   const firstError = Object.values(errors)[0];
 
-  const dcThreshold = useDcThreshold();
+  const dcThreshold = useDcThreshold(mtproxylEnabled && mtproxylMode === 'manager');
   const dcSummary = useMemo(() => summarizeDcs(dcs, dcThreshold.value), [dcs, dcThreshold.value]);
 
   const badRecent = badDelta ?? 0;
@@ -156,6 +182,7 @@ export function DashboardPage() {
   // Неудавшаяся проверка (квота, сеть) — не вердикт: зонды ничего не измерили.
   const availStatus = availability?.status;
   const availVerdict = availStatus && !availStatus.error && availStatus.total_probes > 0 ? availStatus : null;
+  const disagreement = connected && isHealthy && details?.running === false;
   const hero = describeHealth({ health, connected, hasData: Boolean(summary), starting, dcOk: dcSummary?.ok ?? true, availability: availVerdict?.level, engineName });
 
   const facts: HealthFact[] = [];
@@ -175,6 +202,15 @@ export function DashboardPage() {
   }
   if (connected && health && !isHealthy) {
     problems.push({ key: 'health', severity: 'error', label: `${engineName} не отвечает`, detail: `Состояние: ${health.status}`, to: '/logs' });
+  }
+  if (disagreement) {
+    problems.push({
+      key: 'service',
+      severity: 'warn',
+      label: 'Проверить подключение к движку',
+      detail: 'Открыть режим работы и состояние службы',
+      to: '/mode',
+    });
   }
   if (health?.read_only) {
     problems.push({ key: 'ro', severity: 'warn', label: 'API движка в режиме «только чтение»', detail: 'Изменения конфигурации и пользователей сейчас недоступны.', to: engineKind === 'mtdd' ? undefined : '/config' });
@@ -228,7 +264,7 @@ export function DashboardPage() {
 
   return (
     <div>
-      <Header title="Дашборд" refreshing={!connected} onRefresh={refresh} />
+      <Header title="Дашборд" refreshing={!connected} onRefresh={() => { refresh(); void refreshStatus?.(); }} />
 
       <div className="p-4 lg:p-6 space-y-4 lg:space-y-5">
         {firstError && <ErrorAlert message={firstError} onRetry={refresh} />}
@@ -237,9 +273,11 @@ export function DashboardPage() {
         <PanelUpdateBanner />
 
         <HealthBanner
-          state={hero.state}
-          title={hero.title}
-          detail={hero.detail}
+          state={disagreement ? 'warn' : hero.state}
+          title={disagreement ? 'Состояния расходятся' : hero.title}
+          detail={disagreement
+            ? 'API движка отвечает, но MTProxyL видит остановленную службу. Проверьте адрес API и выбранный режим.'
+            : hero.detail}
           facts={facts}
           aside={
             <>
@@ -312,7 +350,7 @@ export function DashboardPage() {
           />
         )}
 
-        <AvailabilityCard />
+        {mtproxylEnabled && <AvailabilityCard {...availabilityPoll} />}
 
         {/* Startup Status */}
         {gates && (
@@ -578,13 +616,15 @@ function formatDuration(totalSeconds: number): string {
  * чисел, по которому непонятно, что хорошо, а что плохо.
  */
 /** Порог покрытия DC из настроек MTProxyL — он общий с телеграм-ботом. */
-function useDcThreshold() {
+function useDcThreshold(enabled: boolean) {
   const [value, setValue] = useState(DC_THRESHOLD_FALLBACK);
   const [editable, setEditable] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
     mtproxylSettingsApi
-      .list()
+      .list(controller.signal)
       .then((list) => {
         const found = list.find((p) => p.key === 'DC_THRESHOLD');
         if (!found) return;
@@ -593,7 +633,8 @@ function useDcThreshold() {
         setEditable(true);
       })
       .catch(() => undefined);
-  }, []);
+    return () => controller.abort();
+  }, [enabled]);
 
   const save = useCallback(async (next: number) => {
     await mtproxylSettingsApi.set('DC_THRESHOLD', String(next));

@@ -127,11 +127,20 @@ func loginClientIP(r *http.Request) string {
 }
 
 type Server struct {
-	cfg *config.Config
+	cfg    *config.Config
+	client *mtproxylctl.Client
+	shim   *mtddshim.Shim
 }
 
 func New(cfg *config.Config) *Server {
-	return &Server{cfg: cfg}
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	s := &Server{cfg: cfg, client: mtproxylctl.New(cfg.Mtproxyl)}
+	if s.client.Enabled() {
+		s.shim = mtddshim.New(s.client)
+	}
+	return s
 }
 
 type jsonResponse struct {
@@ -178,9 +187,8 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 	}
 	// Цель mtdd говорит не на API telemt: страницы, WS и история получают
 	// ответы telemt из снимка MTProxyL. Без моста к MTProxyL цели mtdd нет.
-	if mc := mtproxylctl.New(s.cfg.Mtproxyl); mc.Enabled() {
-		mtddShim = mtddshim.New(mc)
-		telemtProxy.WrapTransport(mtddShim.Wrap)
+	if s.shim != nil {
+		telemtProxy.WrapTransport(s.shim.Wrap)
 	}
 
 	limiter := newLoginRateLimiter()
@@ -280,8 +288,8 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 
 	// WebSocket endpoint (auth checked via cookie on upgrade)
 	wsHandler := ws.NewHandler(s.cfg.Telemt.URL, s.cfg.Telemt.AuthHeader)
-	if mtddShim != nil {
-		wsHandler.WrapTransport(mtddShim.Wrap)
+	if s.shim != nil {
+		wsHandler.WrapTransport(s.shim.Wrap)
 	}
 	mux.Handle("/api/ws", auth.RequireAuth(jwtSecret, wsHandler))
 
@@ -490,7 +498,7 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 	s.registerMtproxylRoutes(mux, jwtSecret)
 
 	// Доступность прокси из России глазами обычных пользователей
-	s.registerAvailabilityRoutes(mux, jwtSecret, mtproxylctl.New(s.cfg.Mtproxyl))
+	s.registerAvailabilityRoutes(mux, jwtSecret, s.client)
 
 	// Telemt service restart endpoint
 	mux.Handle("POST /api/telemt/restart", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -501,196 +509,7 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"status": "restarting"}})
 	})))
 
-	// Один клиент MTProxyL на маршруты конфига: по нему определяется, не
-	// обслуживаем ли мы сейчас чужую цель, конфиг которой править через API
-	// нельзя.
-	mtproxylForConfig := mtproxylctl.New(s.cfg.Mtproxyl)
-
-	// Helper: resolve Telemt config path from panel config or Telemt API
-	getTelemtConfigPath := func(w http.ResponseWriter) (string, bool) {
-		if s.cfg.Telemt.ConfigPath != "" {
-			return s.cfg.Telemt.ConfigPath, true
-		}
-		systemInfo, err := telemtProxy.GetSystemInfo()
-		if err != nil {
-			writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
-			return "", false
-		}
-		return systemInfo.ConfigPath, true
-	}
-
-	// Telemt config endpoints
-	mux.Handle("GET /api/telemt/config/raw", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := resolveConfigEditTarget(r.Context(), s.cfg.Telemt, mtproxylForConfig)
-
-		if target.Mode == "api" {
-			sections, revision, err := telemtProxy.GetManagedConfig()
-			if err != nil {
-				writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
-				return
-			}
-			content, err := telemt_config.SectionsToTOML(sections)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "render_failed", err.Error())
-				return
-			}
-			writeJSON(w, http.StatusOK, jsonResponse{
-				OK: true,
-				Data: map[string]string{
-					"content": content,
-					"path":    "telemt://v1/config",
-					"hash":    revision,
-					"mode":    "api",
-				},
-			})
-			return
-		}
-
-		// file mode
-		configPath := target.Path
-		if configPath == "" {
-			var ok bool
-			if configPath, ok = getTelemtConfigPath(w); !ok {
-				return
-			}
-		}
-		var content, hash string
-		if target.Reanimator {
-			raw, err := mtproxylForConfig.TargetConfigShow(r.Context())
-			if err != nil {
-				writeCLIError(w, "read_config_failed", err)
-				return
-			}
-			content, hash = raw, telemt_config.Hash(raw)
-		} else {
-			var err error
-			if content, hash, err = telemt_config.ReadConfig(configPath); err != nil {
-				writeError(w, http.StatusInternalServerError, "read_config_failed", err.Error())
-				return
-			}
-		}
-		data := map[string]string{
-			"content": content,
-			"path":    configPath,
-			"hash":    hash,
-			"mode":    "file",
-		}
-		if target.Reanimator {
-			// Панель показывает это как причину, почему баннер про заводские
-			// значения не появился и правится именно файл.
-			data["mode_reason"] = "reanimator"
-		}
-		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: data})
-	})))
-
-	mux.Handle("POST /api/telemt/config/save", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Content string `json:"content"`
-			Hash    string `json:"hash"`
-			Restart bool   `json:"restart"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "Некорректное тело запроса")
-			return
-		}
-
-		target := resolveConfigEditTarget(r.Context(), s.cfg.Telemt, mtproxylForConfig)
-
-		if target.Mode == "api" {
-			sections, err := telemt_config.TOMLToSections(req.Content)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_toml", err.Error())
-				return
-			}
-			// Только изменённые секции: редактор заполняется действующей
-			// конфигурацией движка, и отправка целиком записала бы заводские
-			// значения в файл явно.
-			if current, _, err := telemtProxy.GetManagedConfig(); err == nil {
-				sections = telemt_config.ChangedSections(sections, current)
-				if len(sections) == 0 {
-					writeJSON(w, http.StatusOK, jsonResponse{
-						OK: true,
-						Data: map[string]interface{}{
-							"success": true, "new_hash": req.Hash, "changed": false,
-						},
-					})
-					return
-				}
-			} else {
-				// Не смогли прочитать текущее состояние — отправляем как есть:
-				// потерять правку хуже, чем записать лишние значения.
-				log.Printf("[config] не удалось прочитать текущий конфиг для сравнения: %s", err)
-			}
-			res, err := telemtProxy.PatchManagedConfig(sections, req.Hash)
-			if err != nil {
-				var apiErr *proxy.TelemtAPIError
-				if errors.As(err, &apiErr) {
-					writeError(w, apiErr.Status, apiErr.Code, apiErr.Message)
-					return
-				}
-				writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
-				return
-			}
-			if req.Restart || res.RestartRequired {
-				if err := updater.RestartService(s.cfg.Telemt.ServiceName); err != nil {
-					writeError(w, http.StatusInternalServerError, "restart_failed", err.Error())
-					return
-				}
-			}
-			writeJSON(w, http.StatusOK, jsonResponse{
-				OK: true,
-				Data: map[string]interface{}{
-					"success":          true,
-					"new_hash":         res.Revision,
-					"restart_required": res.RestartRequired,
-					"changed":          res.Changed,
-				},
-			})
-			return
-		}
-
-		// file mode
-		if target.Reanimator {
-			// Перезапуск тоже за MTProxyL: цель может быть контейнером или
-			// юнитом, а панель настроена на имя службы своего движка.
-			if _, err := mtproxylForConfig.TargetConfigWrite(r.Context(), req.Content, req.Restart); err != nil {
-				writeCLIError(w, "save_failed", err)
-				return
-			}
-			writeJSON(w, http.StatusOK, jsonResponse{
-				OK:   true,
-				Data: map[string]interface{}{"success": true, "new_hash": telemt_config.Hash(req.Content)},
-			})
-			return
-		}
-
-		configPath := target.Path
-		if configPath == "" {
-			var ok bool
-			if configPath, ok = getTelemtConfigPath(w); !ok {
-				return
-			}
-		}
-		backupDir := filepath.Join(os.TempDir(), "mtproxyl-panel-config-backups")
-		if s.cfg.DataDir != "" {
-			backupDir = filepath.Join(s.cfg.DataDir, "config-backups")
-		}
-		if err := telemt_config.SaveConfigFile(configPath, req.Content, backupDir); err != nil {
-			writeError(w, http.StatusBadRequest, "save_failed", err.Error())
-			return
-		}
-		newHash := telemt_config.Hash(req.Content)
-		if req.Restart {
-			if err := updater.RestartService(s.cfg.Telemt.ServiceName); err != nil {
-				writeError(w, http.StatusInternalServerError, "restart_failed", err.Error())
-				return
-			}
-		}
-		writeJSON(w, http.StatusOK, jsonResponse{
-			OK:   true,
-			Data: map[string]interface{}{"success": true, "new_hash": newHash},
-		})
-	})))
+	s.registerConfigRoutes(mux, jwtSecret, telemtProxy)
 
 	// GeoIP lookup endpoint. The database is resolved lazily, so one installed
 	// later is picked up on the next lookup without a restart.
@@ -731,12 +550,12 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 	// зависит от текущего режима, а он меняется на ходу.
 	logTarget := func() (service, container string) {
 		service, container = s.cfg.Telemt.ServiceName, s.cfg.Telemt.ContainerName
-		if !mtproxylForConfig.Enabled() {
+		if !s.client.Enabled() {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		st, err := cachedMode(ctx, mtproxylForConfig)
+		st, err := s.client.GetMode(ctx)
 		if err != nil || st == nil || st.LogTarget == "" {
 			return
 		}
@@ -762,7 +581,7 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 
 	// Telemt connectivity check (diagnostic endpoint)
 	mux.Handle("GET /api/telemt/connectivity", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if mtddShim != nil && mtddShim.Active(r.Context()) {
+		if s.shim != nil && s.shim.Active(r.Context()) {
 			// К mtdd панель ходит не по URL telemt, а через MTProxyL.
 			writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]any{
 				"status": "ok", "engine_kind": "mtdd", "telemt_url": "mtdd через MTProxyL (target-api snapshot)",
@@ -845,6 +664,239 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 	log.Printf("ВНИМАНИЕ: пароль и токен сессии передаются открытым текстом. " +
 		"Включить HTTPS: self_signed = true в секции [tls] конфига панели")
 	return srv.ListenAndServe()
+}
+
+func (s *Server) registerConfigRoutes(mux *http.ServeMux, jwtSecret []byte, telemtProxy *proxy.TelemtProxy) {
+	mtproxylForConfig := s.client
+	// Для файла проверка версии и сама запись должны быть одной операцией.
+	editor := make(chan struct{}, 1)
+	conflict := func(w http.ResponseWriter) {
+		writeError(w, http.StatusConflict, "revision_conflict", "Конфиг изменился на сервере")
+	}
+
+	// Helper: resolve Telemt config path from panel config or Telemt API
+	getTelemtConfigPath := func(w http.ResponseWriter) (string, bool) {
+		if s.cfg.Telemt.ConfigPath != "" {
+			return s.cfg.Telemt.ConfigPath, true
+		}
+		systemInfo, err := telemtProxy.GetSystemInfo()
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
+			return "", false
+		}
+		return systemInfo.ConfigPath, true
+	}
+
+	// Telemt config endpoints
+	mux.Handle("GET /api/telemt/config/raw", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case editor <- struct{}{}:
+			defer func() { <-editor }()
+		case <-r.Context().Done():
+			return
+		}
+		target, err := resolveConfigEditTarget(r.Context(), s.cfg.Telemt, mtproxylForConfig)
+		if err != nil {
+			writeCLIError(w, "config_target_failed", err)
+			return
+		}
+
+		if target.Mode == "api" {
+			sections, revision, err := telemtProxy.GetManagedConfig()
+			if err != nil {
+				writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
+				return
+			}
+			content, err := telemt_config.SectionsToTOML(sections)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "render_failed", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, jsonResponse{
+				OK: true,
+				Data: map[string]string{
+					"content": content,
+					"path":    "telemt://v1/config",
+					"hash":    revision,
+					"mode":    "api",
+				},
+			})
+			return
+		}
+
+		// file mode
+		configPath := target.Path
+		if configPath == "" {
+			var ok bool
+			if configPath, ok = getTelemtConfigPath(w); !ok {
+				return
+			}
+		}
+		var content, hash string
+		if target.Reanimator {
+			raw, err := mtproxylForConfig.TargetConfigShow(r.Context())
+			if err != nil {
+				writeCLIError(w, "read_config_failed", err)
+				return
+			}
+			content, hash = raw, telemt_config.Hash(raw)
+		} else {
+			var err error
+			if content, hash, err = telemt_config.ReadConfig(configPath); err != nil {
+				writeError(w, http.StatusInternalServerError, "read_config_failed", err.Error())
+				return
+			}
+		}
+		data := map[string]string{
+			"content": content,
+			"path":    configPath,
+			"hash":    hash,
+			"mode":    "file",
+		}
+		if target.Reanimator {
+			// Панель показывает это как причину, почему баннер про заводские
+			// значения не появился и правится именно файл.
+			data["mode_reason"] = "reanimator"
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: data})
+	})))
+
+	mux.Handle("POST /api/telemt/config/save", auth.RequireAuth(jwtSecret, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Content string `json:"content"`
+			Hash    string `json:"hash"`
+			Restart bool   `json:"restart"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "Некорректное тело запроса")
+			return
+		}
+
+		select {
+		case editor <- struct{}{}:
+			defer func() { <-editor }()
+		case <-r.Context().Done():
+			return
+		}
+		target, err := resolveConfigEditTarget(r.Context(), s.cfg.Telemt, mtproxylForConfig)
+		if err != nil {
+			writeCLIError(w, "config_target_failed", err)
+			return
+		}
+
+		if target.Mode == "api" {
+			sections, err := telemt_config.TOMLToSections(req.Content)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_toml", err.Error())
+				return
+			}
+			// Только изменённые секции: редактор заполняется действующей
+			// конфигурацией движка, и отправка целиком записала бы заводские
+			// значения в файл явно.
+			current, revision, err := telemtProxy.GetManagedConfig()
+			if err != nil {
+				writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
+				return
+			}
+			if req.Hash != "" && revision != "" && revision != req.Hash {
+				conflict(w)
+				return
+			}
+			sections = telemt_config.ChangedSections(sections, current)
+			if len(sections) == 0 {
+				writeJSON(w, http.StatusOK, jsonResponse{
+					OK: true,
+					Data: map[string]interface{}{
+						"success": true, "new_hash": req.Hash, "changed": false,
+					},
+				})
+				return
+			}
+			res, err := telemtProxy.PatchManagedConfig(sections, req.Hash)
+			if err != nil {
+				var apiErr *proxy.TelemtAPIError
+				if errors.As(err, &apiErr) {
+					writeError(w, apiErr.Status, apiErr.Code, apiErr.Message)
+					return
+				}
+				writeError(w, http.StatusBadGateway, "telemt_api_error", err.Error())
+				return
+			}
+			if req.Restart || res.RestartRequired {
+				if err := updater.RestartService(s.cfg.Telemt.ServiceName); err != nil {
+					writeError(w, http.StatusInternalServerError, "restart_failed", err.Error())
+					return
+				}
+			}
+			writeJSON(w, http.StatusOK, jsonResponse{
+				OK: true,
+				Data: map[string]interface{}{
+					"success":          true,
+					"new_hash":         res.Revision,
+					"restart_required": res.RestartRequired,
+					"changed":          res.Changed,
+				},
+			})
+			return
+		}
+
+		// file mode
+		if target.Reanimator {
+			// Перезапуск тоже за MTProxyL: цель может быть контейнером или
+			// юнитом, а панель настроена на имя службы своего движка.
+			if req.Hash != "" {
+				raw, err := mtproxylForConfig.TargetConfigShow(r.Context())
+				if err != nil {
+					writeCLIError(w, "read_config_failed", err)
+					return
+				}
+				if req.Hash != telemt_config.Hash(raw) {
+					conflict(w)
+					return
+				}
+			}
+			if _, err := mtproxylForConfig.TargetConfigWrite(r.Context(), req.Content, req.Restart); err != nil {
+				writeCLIError(w, "save_failed", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, jsonResponse{
+				OK:   true,
+				Data: map[string]interface{}{"success": true, "new_hash": telemt_config.Hash(strings.TrimRight(req.Content, "\n") + "\n")},
+			})
+			return
+		}
+
+		configPath := target.Path
+		if configPath == "" {
+			var ok bool
+			if configPath, ok = getTelemtConfigPath(w); !ok {
+				return
+			}
+		}
+		backupDir := filepath.Join(os.TempDir(), "mtproxyl-panel-config-backups")
+		if s.cfg.DataDir != "" {
+			backupDir = filepath.Join(s.cfg.DataDir, "config-backups")
+		}
+		newHash, err := telemt_config.SaveConfigRevision(configPath, req.Content, backupDir, req.Hash)
+		if errors.Is(err, telemt_config.ErrRevisionConflict) {
+			conflict(w)
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "save_failed", err.Error())
+			return
+		}
+		if req.Restart {
+			if err := updater.RestartService(s.cfg.Telemt.ServiceName); err != nil {
+				writeError(w, http.StatusInternalServerError, "restart_failed", err.Error())
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{
+			OK:   true,
+			Data: map[string]interface{}{"success": true, "new_hash": newHash},
+		})
+	})))
 }
 
 func securityHeaders(next http.Handler) http.Handler {

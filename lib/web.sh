@@ -2372,6 +2372,7 @@ _validate_web_haproxy_cert() {
 
 web_settable_json() {
     local _e _k _v _d _value _first=1
+    local _JSON_ESCAPE_OUT _key_json _valid_json _desc_json
     printf '['
     for _e in "${_WEB_SETTABLE[@]}"; do
         IFS='|' read -r _k _v _d <<< "$_e"
@@ -2398,8 +2399,12 @@ web_settable_json() {
         else
             _value="${!_k:-}"
         fi
+        json_escape_fast "$_k"; _key_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_v"; _valid_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_d"; _desc_json="$_JSON_ESCAPE_OUT"
+        json_escape_fast "$_value"
         printf '{"key":"%s","validator":"%s","desc":"%s","value":"%s"}' \
-            "$_k" "$(json_escape "$_v")" "$(json_escape "$_d")" "$(json_escape "$_value")"
+            "$_key_json" "$_valid_json" "$_desc_json" "$_JSON_ESCAPE_OUT"
     done
     printf ']\n'
 }

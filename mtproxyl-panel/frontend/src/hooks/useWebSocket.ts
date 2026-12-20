@@ -1,3 +1,4 @@
+import { checkSession } from '@/lib/api';
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 
 interface ServerMessage {
@@ -54,46 +55,56 @@ export function useWsProvider(): WsContextValue {
     return endpointIntervals;
   }, []);
 
+  const lastSubscription = useRef('');
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const watchdog = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
+  const disconnect = useCallback(() => {
+    clearTimeout(idleTimer.current);
+    clearTimeout(reconnectTimer.current);
+    clearInterval(watchdog.current);
+    const previous = wsRef.current;
+    wsRef.current = null;
+    lastSubscription.current = '';
+    responses.current.clear();
+    previous?.close();
+    setConnected(false);
+  }, []);
+
   const sendSubscriptions = useCallback(() => {
     const ws = wsRef.current;
     if (ws?.readyState !== WebSocket.OPEN) return;
-
     const agg = getAggregated();
-    // Пустая подписка тоже отправляется: сервер должен остановить старые опросы.
-    const allEndpoints = [...agg.keys()];
-    const minInterval = agg.size ? Math.min(...agg.values()) : 5;
-    responses.current = new Map(allEndpoints.map(endpoint => [endpoint, Date.now()]));
-
-    ws.send(JSON.stringify({
-      type: 'subscribe',
-      endpoints: allEndpoints,
-      interval: minInterval,
-    }));
+    const endpoints = [...agg.keys()].sort();
+    const interval = agg.size ? Math.min(...agg.values()) : 5;
+    const message = JSON.stringify({ type: 'subscribe', endpoints, interval });
+    if (message === lastSubscription.current) return;
+    responses.current = new Map(endpoints.map(ep => [ep, responses.current.get(ep) ?? Date.now()]));
+    lastSubscription.current = message;
+    ws.send(message);
   }, [getAggregated]);
 
   const connect = useCallback(() => {
-    if (!active.current || document.hidden) return;
-    if (wsRef.current?.readyState === WebSocket.OPEN || wsRef.current?.readyState === WebSocket.CONNECTING) return;
+    if (!active.current || document.hidden || !subscribers.current.size) return;
+    if (wsRef.current) return;
     clearTimeout(reconnectTimer.current);
-
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const base = (window as any).__BASE_PATH__ || '';
-    const ws = new WebSocket(`${proto}//${window.location.host}${base}/api/ws`);
+    const ws = new WebSocket(`${proto}//${location.host}${base}/api/ws`);
     wsRef.current = ws;
     connectionStarted.current = Date.now();
-
+    const current = () => active.current && wsRef.current === ws;
     ws.onopen = () => {
-      if (!active.current || wsRef.current !== ws) return;
+      if (!current()) return;
       setConnected(true);
       sendSubscriptions();
     };
-
-    ws.onmessage = (event) => {
-      if (!active.current || wsRef.current !== ws) return;
+    ws.onmessage = event => {
+      if (!current()) return;
       let msg: ServerMessage;
       try { msg = JSON.parse(event.data); } catch { return; }
-      if (!msg || typeof msg.endpoint !== 'string' || (msg.type !== 'data' && msg.type !== 'error')) return;
-      if (responses.current.has(msg.endpoint)) responses.current.set(msg.endpoint, Date.now());
+      if (!msg || !responses.current.has(msg.endpoint)) return;
+      responses.current.set(msg.endpoint, Date.now());
       if (msg.type === 'data') {
         setData(prev => ({ ...prev, [msg.endpoint]: msg.data }));
         setErrors(prev => {
@@ -103,72 +114,79 @@ export function useWsProvider(): WsContextValue {
           return next;
         });
       } else if (msg.type === 'error') {
-        setErrors(prev => ({ ...prev, [msg.endpoint]: msg.error || 'unknown error' }));
+        setErrors(prev => ({ ...prev, [msg.endpoint]: msg.error || 'Не удалось получить данные' }));
       }
     };
-
     ws.onclose = () => {
-      if (!active.current || wsRef.current !== ws) return;
-      setConnected(false);
-      wsRef.current = null;
-      if (!document.hidden) reconnectTimer.current = setTimeout(connect, 3000);
+      if (!current()) return;
+      disconnect();
+      if (document.hidden || !subscribers.current.size) return;
+      void checkSession();
+      reconnectTimer.current = setTimeout(connect, 3000);
     };
+    ws.onerror = () => { if (current()) ws.close(); };
 
-    ws.onerror = () => { if (wsRef.current === ws) ws.close(); };
-  }, [sendSubscriptions]);
+    watchdog.current = setInterval(() => {
+      if (!current() || document.hidden) return;
+      const now = Date.now();
+      const interval = Math.min(...getAggregated().values());
+      const limit = Math.max(30000, interval * 1000 + 15000);
+      if ((ws.readyState === WebSocket.CONNECTING && now - connectionStarted.current > 30000)
+        || (ws.readyState === WebSocket.OPEN && [...responses.current.values()].some(t => now - t > limit))) {
+        disconnect();
+        connect();
+      }
+    }, 5000);
+  }, [disconnect, getAggregated, sendSubscriptions]);
 
   const restart = useCallback(() => {
-    clearTimeout(reconnectTimer.current);
-    const previous = wsRef.current;
-    wsRef.current = null;
-    previous?.close();
-    setConnected(false);
+    disconnect();
     connect();
-  }, [connect]);
+  }, [connect, disconnect]);
 
   useEffect(() => {
     active.current = true;
     connect();
-    const onVisible = () => { if (!document.hidden) restart(); };
-    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onVisible(); };
-    document.addEventListener('visibilitychange', onVisible);
+    const visible = () => { if (document.hidden) disconnect(); else connect(); };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) restart(); };
+    document.addEventListener('visibilitychange', visible);
     window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('online', onVisible);
-    // Мобильный браузер может оставить зависший сокет в состоянии OPEN.
-    const watchdog = setInterval(() => {
-      if (document.hidden) return;
-      const ws = wsRef.current;
-      if (!ws) { connect(); return; }
-      const now = Date.now();
-      const agg = getAggregated();
-      const timeout = Math.max(30000, (agg.size ? Math.min(...agg.values()) : 5) * 1000 + 15000);
-      if (ws.readyState === WebSocket.CONNECTING && now - connectionStarted.current > 30000
-        || ws.readyState === WebSocket.OPEN && [...responses.current.values()].some(time => now - time > timeout)) {
-        restart();
-      }
-    }, 5000);
+    window.addEventListener('online', restart);
     return () => {
       active.current = false;
-      clearInterval(watchdog);
-      clearTimeout(reconnectTimer.current);
-      document.removeEventListener('visibilitychange', onVisible);
+      disconnect();
+      document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('online', onVisible);
-      const previous = wsRef.current;
-      wsRef.current = null;
-      previous?.close();
+      window.removeEventListener('online', restart);
     };
-  }, [connect, restart, getAggregated]);
+  }, [connect, disconnect, restart]);
 
   const subscribe = useCallback((id: string, endpoints: string[], interval = 5) => {
+    clearTimeout(idleTimer.current);
     subscribers.current.set(id, { endpoints, interval });
+    connect();
     sendSubscriptions();
-  }, [sendSubscriptions]);
+  }, [connect, sendSubscriptions]);
 
   const unsubscribe = useCallback((id: string) => {
     subscribers.current.delete(id);
-    sendSubscriptions();
-  }, [sendSubscriptions]);
+    if (!active.current) return;
+    const wanted = getAggregated();
+    const prune = <T,>(obj: Record<string, T>) => Object.fromEntries(
+      Object.entries(obj).filter(([ep]) => wanted.has(ep)),
+    );
+    setData(prune);
+    setErrors(prune);
+    // Переход между двумя страницами за один кадр не требует нового соединения.
+    queueMicrotask(() => {
+      if (!active.current) return;
+      sendSubscriptions();
+      if (!subscribers.current.size && wsRef.current) {
+        clearTimeout(idleTimer.current);
+        idleTimer.current = setTimeout(disconnect, 1500);
+      }
+    });
+  }, [disconnect, getAggregated, sendSubscriptions]);
 
   return { data, errors, connected, subscribe, unsubscribe, refresh: restart };
 }

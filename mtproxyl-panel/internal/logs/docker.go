@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Liafanx/mtproxyl-panel/internal/sysutil"
 )
 
 type dockerSource struct {
@@ -97,7 +99,7 @@ func dockerSinceUnixArg(v string) string {
 // so the installer grants exactly this one command through sudoers.
 func dockerCommand(ctx context.Context, args []string, useSudo bool) *exec.Cmd {
 	if useSudo {
-		return exec.CommandContext(ctx, "sudo", append([]string{"-n", "docker"}, args...)...)
+		return exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("docker", args...)...)
 	}
 	return exec.CommandContext(ctx, "docker", args...)
 }

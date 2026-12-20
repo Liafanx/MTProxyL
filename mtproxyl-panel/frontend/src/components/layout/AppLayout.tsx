@@ -32,6 +32,7 @@ export function AppLayout() {
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
+    document.getElementById('panel-content')?.focus({ preventScroll: true });
   }, [pathname, navigationType, state]);
 
   if (loading) {
@@ -60,9 +61,15 @@ export function AppLayout() {
     ? { backgroundImage: `linear-gradient(rgb(var(--bg) / 0.72), rgb(var(--bg) / 0.84)), url("${backgroundURL}")` }
     : undefined;
 
+  const skipLink = (
+    <a className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:p-3 focus:text-accent"
+      href="#panel-content">К содержимому</a>
+  );
+
   if (layout === 'modern') {
     return (
       <div className={`min-h-dvh ${backgroundClass}`} style={backgroundStyle}>
+        {skipLink}
         <Shell>
           {mismatch}
           <EngineGuardedOutlet />
@@ -73,20 +80,21 @@ export function AppLayout() {
 
   return (
     <div className={`flex min-h-screen ${backgroundClass}`} style={backgroundStyle}>
+      {skipLink}
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
-      <main className="flex-1 min-w-0 overflow-x-hidden lg:ml-60 pb-16 lg:pb-0">
-        <div className="lg:hidden sticky top-0 z-20 bg-surface border-b border-border px-4 py-2 flex items-center gap-2 pt-safe">
+      <main id="panel-content" tabIndex={-1} className="flex-1 min-w-0 lg:ml-[288px] pb-16 lg:pb-0">
+        <div className="lg:hidden sticky top-0 z-20 bg-surface border-b border-border px-4 pb-2 flex items-center gap-2 pt-[calc(0.5rem+env(safe-area-inset-top))]">
           <button
             onClick={() => setSidebarOpen(true)}
             className="tap-target -ml-2 flex items-center justify-center rounded-lg text-text-muted hover:bg-surface-2 hover:text-text"
-            aria-label="Открыть меню"
+            aria-label="Открыть меню" aria-haspopup="dialog" aria-expanded={sidebarOpen}
           >
             <Menu size={20} />
           </button>
-          <h1 className="text-[15px] font-bold text-text truncate" title={branding.panel_name}>
+          <span className="text-[15px] font-bold text-text truncate" title={branding.panel_name}>
             {branding.panel_name}
-          </h1>
+          </span>
         </div>
 
         {mismatch}

@@ -55,7 +55,10 @@ fi
             NFT_SCRIPT_FILE="$2/live.sh"; NFT_MODE=smart; NFT_EXTRA_COUNT=0
             NFT_SERVER_IP=203.0.113.10; apply_nft_rules >/dev/null 2>&1 || exit 2
             cp "$NFT_SCRIPT_FILE" "$2/good.sh"
-            NFT_SERVER_IP=999.1.1.1; apply_nft_rules >/dev/null 2>&1 && exit 3
+            # Неверный адрес теперь означает все IP. Ошибку nft проверяем на неверном порте.
+            nft_default_port() { echo invalid-test-port; }
+            apply_nft_rules >"$2/error" 2>&1 && exit 3
+            grep -q "nft: " "$2/error" || exit 6
             cmp -s "$NFT_SCRIPT_FILE" "$2/good.sh" || exit 4
             nft list ruleset | grep -q "ip daddr 203.0.113.10 tcp dport 443" || exit 5
         ' _ "$PWD" "$d"

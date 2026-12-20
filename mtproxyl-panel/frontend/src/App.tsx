@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
 import { WsContext, useWsProvider } from '@/hooks/useWebSocket';
@@ -7,51 +8,50 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { UsersPage } from '@/pages/UsersPage';
-import { UserDetailPage } from '@/pages/UserDetailPage';
-import { RuntimePage } from '@/pages/RuntimePage';
-import { SecurityPage } from '@/pages/SecurityPage';
-import { UpstreamsPage } from '@/pages/UpstreamsPage';
-import { UpdatePage } from '@/pages/UpdatePage';
-import { ConfigPage } from '@/pages/ConfigPage';
-import { LogsPage } from '@/pages/LogsPage';
 import { ModePage } from '@/pages/ModePage';
 import { SettingsPage } from '@/pages/SettingsPage';
-import { MaintenancePage } from '@/pages/MaintenancePage';
 import { SelfmaskPage } from '@/pages/SelfmaskPage';
 import { WebPage } from '@/pages/WebPage';
-import { ControlApiPage } from '@/pages/ControlApiPage';
-import { BackupsPage } from '@/pages/BackupsPage';
-import { NftPage } from '@/pages/NftPage';
-import { GeoblockPage } from '@/pages/GeoblockPage';
-import { IpBlockPage } from '@/pages/IpBlockPage';
-import { RoutesPage } from '@/pages/RoutesPage';
 import { TrafficPage } from '@/pages/TrafficPage';
-import { ShapingPage } from '@/pages/ShapingPage';
-import { MtddIpsPage } from '@/pages/MtddIpsPage';
-import { MtddSuspectsPage } from '@/pages/MtddSuspectsPage';
-import { MtddEventsPage } from '@/pages/MtddEventsPage';
-import { VlessPage } from '@/pages/VlessPage';
-import { ExpertPage } from '@/pages/ExpertPage';
-import { SuperExpertPage } from '@/pages/SuperExpertPage';
-import { AddonsPage } from '@/pages/AddonsPage';
-import { AvailabilityPage } from '@/pages/AvailabilityPage';
-import { WarpPage } from '@/pages/WarpPage';
-import { DonorPage } from '@/pages/DonorPage';
-import { AwgPage } from '@/pages/AwgPage';
-import { TgbotPage } from '@/pages/TgbotPage';
 import { MtproxylContext, useMtproxylAvailability } from '@/hooks/useMtproxyl';
 import { BrandingContext, useBrandingProvider } from '@/hooks/useBranding';
-import { PanelSettingsPage } from '@/pages/PanelSettingsPage';
+
+const UserDetailPage = lazy(() => import('@/pages/UserDetailPage').then(m => ({ default: m.UserDetailPage })));
+const RuntimePage = lazy(() => import('@/pages/RuntimePage').then(m => ({ default: m.RuntimePage })));
+const SecurityPage = lazy(() => import('@/pages/SecurityPage').then(m => ({ default: m.SecurityPage })));
+const UpstreamsPage = lazy(() => import('@/pages/UpstreamsPage').then(m => ({ default: m.UpstreamsPage })));
+const UpdatePage = lazy(() => import('@/pages/UpdatePage').then(m => ({ default: m.UpdatePage })));
+const ConfigPage = lazy(() => import('@/pages/ConfigPage').then(m => ({ default: m.ConfigPage })));
+const LogsPage = lazy(() => import('@/pages/LogsPage').then(m => ({ default: m.LogsPage })));
+const MaintenancePage = lazy(() => import('@/pages/MaintenancePage').then(m => ({ default: m.MaintenancePage })));
+const ControlApiPage = lazy(() => import('@/pages/ControlApiPage').then(m => ({ default: m.ControlApiPage })));
+const BackupsPage = lazy(() => import('@/pages/BackupsPage').then(m => ({ default: m.BackupsPage })));
+const NftPage = lazy(() => import('@/pages/NftPage').then(m => ({ default: m.NftPage })));
+const GeoblockPage = lazy(() => import('@/pages/GeoblockPage').then(m => ({ default: m.GeoblockPage })));
+const IpBlockPage = lazy(() => import('@/pages/IpBlockPage').then(m => ({ default: m.IpBlockPage })));
+const RoutesPage = lazy(() => import('@/pages/RoutesPage').then(m => ({ default: m.RoutesPage })));
+const ShapingPage = lazy(() => import('@/pages/ShapingPage').then(m => ({ default: m.ShapingPage })));
+const MtddIpsPage = lazy(() => import('@/pages/MtddIpsPage').then(m => ({ default: m.MtddIpsPage })));
+const MtddSuspectsPage = lazy(() => import('@/pages/MtddSuspectsPage').then(m => ({ default: m.MtddSuspectsPage })));
+const MtddEventsPage = lazy(() => import('@/pages/MtddEventsPage').then(m => ({ default: m.MtddEventsPage })));
+const VlessPage = lazy(() => import('@/pages/VlessPage').then(m => ({ default: m.VlessPage })));
+const ExpertPage = lazy(() => import('@/pages/ExpertPage').then(m => ({ default: m.ExpertPage })));
+const SuperExpertPage = lazy(() => import('@/pages/SuperExpertPage').then(m => ({ default: m.SuperExpertPage })));
+const AddonsPage = lazy(() => import('@/pages/AddonsPage').then(m => ({ default: m.AddonsPage })));
+const AvailabilityPage = lazy(() => import('@/pages/AvailabilityPage').then(m => ({ default: m.AvailabilityPage })));
+const WarpPage = lazy(() => import('@/pages/WarpPage').then(m => ({ default: m.WarpPage })));
+const DonorPage = lazy(() => import('@/pages/DonorPage').then(m => ({ default: m.DonorPage })));
+const AwgPage = lazy(() => import('@/pages/AwgPage').then(m => ({ default: m.AwgPage })));
+const TgbotPage = lazy(() => import('@/pages/TgbotPage').then(m => ({ default: m.TgbotPage })));
+const PanelSettingsPage = lazy(() => import('@/pages/PanelSettingsPage').then(m => ({ default: m.PanelSettingsPage })));
 
 function AuthenticatedApp() {
   const { username, loading } = useAuth();
-  const ws = useWsProvider();
-  const mtproxyl = useMtproxylAvailability();
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-text-secondary">Загрузка…</div>
+      <div className="min-h-screen flex items-center justify-center bg-bg">
+        <div role="status" className="text-text-secondary">Проверяем сессию…</div>
       </div>
     );
   }
@@ -60,9 +60,22 @@ function AuthenticatedApp() {
     return <Navigate to="/login" replace />;
   }
 
+  return <Panel key={username} />;
+}
+
+function Panel() {
+  const mtproxyl = useMtproxylAvailability();
+  return (
+    <MtproxylContext.Provider value={mtproxyl}>
+      <PanelRoutes key={`${mtproxyl.enabled}:${mtproxyl.mode}:${mtproxyl.engineKind}:${mtproxyl.toolsOnly}`} />
+    </MtproxylContext.Provider>
+  );
+}
+
+function PanelRoutes() {
+  const ws = useWsProvider();
   return (
     <WsContext.Provider value={ws}>
-      <MtproxylContext.Provider value={mtproxyl}>
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<DashboardPage />} />
@@ -100,9 +113,9 @@ function AuthenticatedApp() {
           <Route path="/donor" element={<DonorPage />} />
           <Route path="/awg" element={<AwgPage />} />
           <Route path="/tgbot" element={<TgbotPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-      </MtproxylContext.Provider>
     </WsContext.Provider>
   );
 }

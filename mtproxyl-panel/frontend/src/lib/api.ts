@@ -1,3 +1,5 @@
+import { forgetReads, sharedRead } from './sharedRead';
+
 const BASE = (window as any).__BASE_PATH__ || '';
 const TELEMT_BASE = `${BASE}/api/telemt`;
 const AUTH_BASE = `${BASE}/api/auth`;
@@ -9,49 +11,72 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(base: string, path: string, options?: RequestInit): Promise<T> {
-  const url = `${base}${path}`;
+let sessionVersion = 0;
+export const sessionExpiredEvent = 'mtproxyl:session-expired';
+
+function request<T>(base: string, path: string, options?: RequestInit): Promise<T> {
+  const method = options?.method ?? 'GET';
+  const fetchJSON = (signal?: AbortSignal | null) => send<T>(base, path, { ...options, signal });
+  if (method === 'GET' && !options?.headers && !path.includes('refresh=1')) {
+    return sharedRead(base + path, fetchJSON, options?.signal);
+  }
+  if (method === 'GET') return fetchJSON(options?.signal);
+  if (base === AUTH_BASE) sessionVersion++;
+  forgetReads();
+  return fetchJSON(options?.signal).finally(forgetReads);
+}
+
+async function send<T>(base: string, path: string, options: RequestInit): Promise<T> {
+  const version = sessionVersion;
   const controller = new AbortController();
-  // Долгие операции CLI (смена движка, vless on, обновление ядра) идут до
-  // 10 минут; 60 секунд обрывали их, и браузер показывал «Failed to fetch».
+  const cancel = () => controller.abort();
+  if (options.signal?.aborted) cancel();
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  // Смена движка и установка могут занимать до десяти минут.
   const timeoutMs = 11 * 60_000;
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-  let res: Response;
-  let json: any;
+  const timeout = window.setTimeout(cancel, timeoutMs);
+  const label = `${options.method || 'GET'} ${path.split('?')[0]}`;
   try {
-    res = await fetch(url, {
+    const res = await fetch(base + path, {
       ...options,
       credentials: 'same-origin',
-      signal: options?.signal || controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers,
-      },
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', ...options.headers },
     });
-    if (res.status === 401 && base === TELEMT_BASE) {
-      window.location.href = `${BASE}/login`;
-      throw new ApiError('unauthorized', 'Сессия истекла');
+    let json;
+    try {
+      json = await res.json();
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      throw new ApiError('invalid_response', `Сервер вернул некорректный ответ (HTTP ${res.status}, ${label})`);
     }
-    json = await res.json();
+    if (version !== sessionVersion && path !== '/branding' && path !== '/theme') throw new DOMException('Сессия изменилась', 'AbortError');
+    const authError = res.status === 401 && json?.error?.code === 'unauthorized';
+    if (authError && base !== AUTH_BASE && (base !== TELEMT_BASE ||
+        ['missing session cookie', 'invalid or expired session'].includes(json.error.message))) {
+      sessionVersion++;
+      forgetReads();
+      window.dispatchEvent(new Event(sessionExpiredEvent));
+      throw new ApiError('unauthorized', 'Сессия истекла. Войдите снова.');
+    }
+    if (!res.ok || !json?.ok) {
+      const message = json?.error?.message || `Ошибка HTTP ${res.status}`;
+      throw new ApiError(json?.error?.code || 'unknown', `${message} (${label})`);
+    }
+    return json.data;
   } catch (error) {
-    if (!options?.signal && controller.signal.aborted) {
-      throw new ApiError('timeout', `Сервер панели не ответил за ${Math.round(timeoutMs / 60_000)} минут (${options?.method || 'GET'} ${path})`);
+    if (!options.signal?.aborted && controller.signal.aborted) {
+      throw new ApiError('timeout', `Сервер панели не ответил за ${Math.round(timeoutMs / 60_000)} минут (${label})`);
     }
     throw error;
   } finally {
+    options.signal?.removeEventListener('abort', cancel);
     window.clearTimeout(timeout);
   }
-
-  if (!json.ok) {
-    const message = json.error?.message || 'Неизвестная ошибка';
-    throw new ApiError(json.error?.code || 'unknown', `${message} (${options?.method || 'GET'} ${path})`);
-  }
-
-  return json.data;
 }
 
 export const telemt = {
-  get: <T>(path: string) => request<T>(TELEMT_BASE, path),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(TELEMT_BASE, path, { signal }),
   post: <T>(path: string, body: unknown) =>
     request<T>(TELEMT_BASE, path, { method: 'POST', body: JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) =>
@@ -160,7 +185,7 @@ export function activePanelBackgroundURL(branding: PanelBranding): string {
 
 
 export const panelApi = {
-  get: <T>(path: string) => request<T>(PANEL_BASE, path),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(PANEL_BASE, path, { signal }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(PANEL_BASE, path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   put: <T>(path: string, body?: unknown) =>
@@ -178,6 +203,19 @@ export const authApi = {
   me: () =>
     request<{ username: string }>(AUTH_BASE, '/me'),
 };
+
+// При разрыве сокета проверяем cookie. Сетевой сбой сам по себе не завершает сеанс.
+export async function checkSession() {
+  const version = sessionVersion;
+  try { await authApi.me(); }
+  catch (error) {
+    if (version === sessionVersion && error instanceof ApiError && error.code === 'unauthorized') {
+      sessionVersion++;
+      forgetReads();
+      window.dispatchEvent(new Event(sessionExpiredEvent));
+    }
+  }
+}
 
 // ── MTProxyL integration ────────────────────────────────────────────────────
 // Host-level features backed by the MTProxyL CLI rather than telemt's API.
@@ -329,6 +367,8 @@ export interface MtproxylOperation {
 }
 
 export interface MtproxylAvailability {
+  mode_status?: MtproxylModeStatus;
+  tools_only?: boolean;
   enabled: boolean;
   /** Пусто, если режим не удалось прочитать. */
   mode: MtproxylMode | '';
@@ -661,8 +701,8 @@ export const mtddApi = {
     }),
   resetAdTag: () =>
     request<{ output: string }>(MTPROXYL_BASE, '/mtdd/ad-tag', { method: 'DELETE' }),
-  events: (limit = 50) =>
-    request<MtddEventsDoc>(MTPROXYL_BASE, `/mtdd/events?limit=${limit}`),
+  events: (limit = 50, signal?: AbortSignal) =>
+    request<MtddEventsDoc>(MTPROXYL_BASE, `/mtdd/events?limit=${limit}`, { signal }),
 };
 
 export interface MtddEvent {
@@ -685,7 +725,8 @@ export interface MtddEventsDoc {
 }
 
 export const mtproxylApi = {
-  status: () => request<MtproxylAvailability>(MTPROXYL_BASE, '/status'),
+  status: (signal?: AbortSignal, details = false) =>
+    request<MtproxylAvailability>(MTPROXYL_BASE, details ? '/status?include=mode' : '/status', { signal }),
 
   getMtddSuspects: () => request<MtddSuspectsStatus>(MTPROXYL_BASE, '/mtdd/suspects'),
   mtddSuspects: (a: MtddSuspectsAction) =>
@@ -744,7 +785,7 @@ export const mtproxylApi = {
 
   dcStatus: () => request<MtproxylDCStatus>(MTPROXYL_BASE, '/dc'),
 
-  stats: () => request<MtproxylStats>(MTPROXYL_BASE, '/stats'),
+  stats: (signal?: AbortSignal) => request<MtproxylStats>(MTPROXYL_BASE, '/stats', { signal }),
   statsReset: (scope: MtproxylStatsScope, label = '') =>
     request<{ output: string }>(MTPROXYL_BASE, '/stats/reset', {
       method: 'POST',
@@ -757,7 +798,7 @@ export const mtproxylApi = {
   dismissOperation: () =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/operation/dismiss', { method: 'POST' }),
 
-  getMode: () => request<MtproxylModeStatus>(MTPROXYL_BASE, '/mode'),
+  getMode: (signal?: AbortSignal) => request<MtproxylModeStatus>(MTPROXYL_BASE, '/mode', { signal }),
   // container обязателен при переходе в реаниматор: без него CLI выберет
   // умолчание и удалит контейнер, а это решение пользователя.
   switchMode: (mode: MtproxylMode, container?: ContainerDisposition) =>
@@ -769,8 +810,8 @@ export const mtproxylApi = {
   proxyAction: (action: ProxyAction) =>
     request<MtproxylOperation>(MTPROXYL_BASE, `/proxy/${action}`, { method: 'POST' }),
 
-  selfmask: () => request<SelfmaskStatus>(MTPROXYL_BASE, '/selfmask'),
-  selfmaskParams: () => request<SelfmaskParam[]>(MTPROXYL_BASE, '/selfmask/params'),
+  selfmask: (signal?: AbortSignal) => request<SelfmaskStatus>(MTPROXYL_BASE, '/selfmask', { signal }),
+  selfmaskParams: (signal?: AbortSignal) => request<SelfmaskParam[]>(MTPROXYL_BASE, '/selfmask/params', { signal }),
   setSelfmaskParam: (key: string, value: string) =>
     request<{ output: string }>(MTPROXYL_BASE, '/selfmask/params', {
       method: 'POST',
@@ -800,8 +841,8 @@ export const mtproxylApi = {
   testSelfmaskNginxConfig: () =>
     request<{ output: string }>(MTPROXYL_BASE, '/selfmask/nginx-config/test', { method: 'POST' }),
 
-  web: () => request<WebStatus>(MTPROXYL_BASE, '/web'),
-  webParams: () => request<WebParam[]>(MTPROXYL_BASE, '/web/params'),
+  web: (signal?: AbortSignal) => request<WebStatus>(MTPROXYL_BASE, '/web', { signal }),
+  webParams: (signal?: AbortSignal) => request<WebParam[]>(MTPROXYL_BASE, '/web/params', { signal }),
   setWebParam: (key: string, value: string) =>
     request<{ output: string }>(MTPROXYL_BASE, '/web/params', {
       method: 'POST',
@@ -949,7 +990,7 @@ export const mtproxylPanelAccessApi = {
 };
 
 export const mtproxylSettingsApi = {
-  list: () => request<MtproxylSetting[]>(MTPROXYL_BASE, '/settings'),
+  list: (signal?: AbortSignal) => request<MtproxylSetting[]>(MTPROXYL_BASE, '/settings', { signal }),
   set: (key: string, value: string) =>
     request<{ output: string }>(MTPROXYL_BASE, '/settings', {
       method: 'POST',
@@ -1005,7 +1046,7 @@ export interface MtproxylUserLimits {
 }
 
 export const mtproxylUsersApi = {
-  list: () => request<MtproxylUser[]>(MTPROXYL_BASE, '/users'),
+  list: (signal?: AbortSignal) => request<MtproxylUser[]>(MTPROXYL_BASE, '/users', { signal }),
   exportUrl: () => `${MTPROXYL_BASE}/users/export`,
   importFile: (body: string) =>
     request<{ output: string }>(MTPROXYL_BASE, '/users/import', {
@@ -1295,8 +1336,8 @@ export interface ShapingStatus {
 }
 
 export const mtproxylNetApi = {
-  traffic: () => request<TrafficReport>(MTPROXYL_BASE, '/traffic'),
-  shaping: () => request<ShapingStatus>(MTPROXYL_BASE, '/shaping'),
+  traffic: (signal?: AbortSignal) => request<TrafficReport>(MTPROXYL_BASE, '/traffic', { signal }),
+  shaping: (signal?: AbortSignal) => request<ShapingStatus>(MTPROXYL_BASE, '/shaping', { signal }),
   setShaping: (config: ShapingConfig) => request<{ output: string }>(MTPROXYL_BASE, '/shaping', {
     method: 'POST', body: JSON.stringify(config),
   }),
@@ -1590,11 +1631,11 @@ const AVAILABILITY_BASE = `${BASE}/api/availability`;
 
 export const availabilityApi = {
   /** Короткая сводка — для индикатора на дашборде. */
-  status: () => request<AvailabilityStatusResponse>(AVAILABILITY_BASE, '/status'),
+  status: (signal?: AbortSignal) => request<AvailabilityStatusResponse>(AVAILABILITY_BASE, '/status', { signal }),
   /** Полный результат со списком зондов. */
-  details: () => request<AvailabilityDetailsResponse>(AVAILABILITY_BASE, '/details'),
+  details: (signal?: AbortSignal) => request<AvailabilityDetailsResponse>(AVAILABILITY_BASE, '/details', { signal }),
   /** Компактная история для графика. */
-  history: () => request<AvailabilityHistoryResponse>(AVAILABILITY_BASE, '/history'),
+  history: (signal?: AbortSignal) => request<AvailabilityHistoryResponse>(AVAILABILITY_BASE, '/history', { signal }),
   /** Изменить число хранимых проверок; уменьшение применяется сразу. */
   setHistoryLimit: (limit: number) =>
     request<AvailabilityHistoryResponse>(AVAILABILITY_BASE, '/history', {
@@ -1605,7 +1646,7 @@ export const availabilityApi = {
   check: () =>
     request<AvailabilityDetailsResponse>(AVAILABILITY_BASE, '/check', { method: 'POST' }),
   /** Текущая цель проверки и то, что определилось само. */
-  target: () => request<AvailabilityTargetResponse>(AVAILABILITY_BASE, '/target'),
+  target: (signal?: AbortSignal) => request<AvailabilityTargetResponse>(AVAILABILITY_BASE, '/target', { signal }),
   /** Задать цель. Пустые поля возвращают автоопределение. */
   saveTarget: (o: AvailabilityOverride) =>
     request<AvailabilityTargetResponse>(AVAILABILITY_BASE, '/target', {
@@ -1799,7 +1840,7 @@ export interface WarpSettingsPatch {
 }
 
 export const warpApi = {
-  status: () => request<WarpStatusResponse>(WARP_BASE, '/status'),
+  status: (signal?: AbortSignal) => request<WarpStatusResponse>(WARP_BASE, '/status', { signal }),
   preflight: (mode: 'socks' | 'iface' | 'upstream') =>
     request<WarpPreflight>(WARP_BASE, `/preflight?mode=${encodeURIComponent(mode)}`),
   enable: (
@@ -1821,7 +1862,7 @@ export const warpApi = {
   recover: () => request<MtproxylOperation>(WARP_BASE, '/recover', { method: 'POST' }),
   install: () => request<MtproxylOperation>(WARP_BASE, '/install', { method: 'POST' }),
   watchdog: (enabled: boolean) => request<MtproxylOperation>(WARP_BASE, enabled ? '/watchdog-on' : '/watchdog-off', { method: 'POST' }),
-  lastScan: () => request<WarpScanResponse>(WARP_BASE, '/scan'),
+  lastScan: (signal?: AbortSignal) => request<WarpScanResponse>(WARP_BASE, '/scan', { signal }),
   reapply: () => request<MtproxylOperation>(WARP_BASE, '/reapply', { method: 'POST' }),
   save: (patch: WarpSettingsPatch) =>
     request<WarpStatusResponse>(WARP_BASE, '/settings', {
@@ -2059,7 +2100,7 @@ export interface Egress {
 }
 
 export const egressApi = {
-  get: () => request<{ supported: boolean; egress?: Egress }>(`${BASE}/api`, '/egress'),
+  get: (signal?: AbortSignal) => request<{ supported: boolean; egress?: Egress }>(PANEL_BASE, '/egress', { signal }),
 };
 
 const EGRESS_NAMES: Record<Exclude<EgressVia, 'direct' | 'vless'>, string> = {

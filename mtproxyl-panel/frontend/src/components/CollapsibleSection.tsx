@@ -7,17 +7,22 @@ interface CollapsibleSectionProps {
   description?: string;
   badge?: React.ReactNode;
   defaultOpen?: boolean;
+  onOpen?: () => void;
   children: React.ReactNode;
 }
 
-export function CollapsibleSection({ title, description, badge, defaultOpen = true, children }: CollapsibleSectionProps) {
+export function CollapsibleSection({ title, description, badge, defaultOpen = true, onOpen, children }: CollapsibleSectionProps) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-surface">
       <button
-        onClick={() => setOpen(!open)}
+        type="button"
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
         aria-expanded={open}
-        className="flex min-h-[48px] w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-surface-2"
+        className="flex min-h-[48px] w-full flex-wrap gap-2 items-center justify-between px-4 py-3 text-left transition-colors hover:bg-surface-2"
       >
         <div className="flex min-w-0 items-center gap-2">
           <h3 className="text-[13px] font-semibold text-text">{title}</h3>

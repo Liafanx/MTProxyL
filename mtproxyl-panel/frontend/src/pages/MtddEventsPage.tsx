@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { usePolling } from '@/hooks/usePolling';
+import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ErrorAlert';
@@ -30,29 +31,11 @@ const ACTION_LABELS: Record<string, string> = {
  * логам панели, а ответ на «кто это сделал».
  */
 export function MtddEventsPage() {
-  const [doc, setDoc] = useState<MtddEventsDoc | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(50);
-
-  const load = useCallback(async () => {
-    setBusy(true);
-    try {
-      setDoc(await mtddApi.events(limit));
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [limit]);
-
-  useEffect(() => {
-    void load();
-    const t = window.setInterval(() => { void load(); }, 15000);
-    return () => window.clearInterval(t);
-  }, [load]);
-
+  const { data: doc, loading, refreshing, error, refresh: load } = usePolling<MtddEventsDoc>(
+    signal => mtddApi.events(limit, signal), 15000, String(limit),
+  );
+  const busy = loading || refreshing;
   const events = doc?.events ?? [];
 
   return (
@@ -66,7 +49,7 @@ export function MtddEventsPage() {
         </p>
       </div>
 
-      {error && <ErrorAlert message={error} onRetry={() => { void load(); }} />}
+      {error && <ErrorAlert message={error.message} onRetry={() => { void load(); }} />}
 
       <Card>
         <CardHeader>

@@ -1,3 +1,4 @@
+import { useMtproxyl } from '@/hooks/useMtproxyl';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useLocation, Link } from 'react-router-dom';
 import { Header } from '@/components/layout/Header';
@@ -321,8 +322,9 @@ export function UserDetailPage() {
     }
     return '/users';
   }, [location.state]);
-  const { data: users, error, loading, refresh } = usePolling<UserInfo[]>(
-    () => telemt.get('/v1/users'),
+  const { enabled: mtproxylEnabled } = useMtproxyl();
+  const { data: users, error, loading, refreshing, refresh: refreshLive } = usePolling<UserInfo[]>(
+    signal => telemt.get('/v1/users', signal),
     10000
   );
   const { quotaByUser, supported: quotaSupported, refresh: refreshQuota } = useQuota(10000);
@@ -331,7 +333,13 @@ export function UserDetailPage() {
   // Накопленный трафик и история IP живут отдельно от сессионных данных
   // движка (см. UsersPage) — MTProxyL хранит их на диске, они переживают
   // рестарт цели/движка и одинаково доступны в обоих режимах.
-  const { data: mtproxylUsers } = usePolling(() => mtproxylUsersApi.list(), 10000);
+  const { data: mtproxylUsers, refresh: refreshStored, error: storedError } = usePolling(
+    signal => mtproxylUsersApi.list(signal), 10000, undefined, mtproxylEnabled,
+  );
+  const refresh = useCallback(() => {
+    refreshLive();
+    refreshStored();
+  }, [refreshLive, refreshStored]);
   const mtproxylUser = useMemo(() => {
     if (!username) return undefined;
     return mergeUserStats([{ username }], mtproxylUsers)[0];
@@ -422,7 +430,7 @@ export function UserDetailPage() {
 
   return (
     <div className="min-h-screen">
-      <Header title={user ? user.username : 'Пользователь'} refreshing={loading} onRefresh={refresh} />
+      <Header title={user ? user.username : 'Пользователь'} refreshing={loading || refreshing} onRefresh={refresh} />
 
       <div className="p-4 lg:p-6 space-y-4">
         <Link
@@ -434,16 +442,17 @@ export function UserDetailPage() {
           К пользователям
         </Link>
 
+        {storedError && <ErrorAlert message={storedError.message} onRetry={refreshStored} />}
         {error && <ErrorAlert message={error.message} onRetry={refresh} />}
 
-        {!loading && !user && (
-          <ErrorAlert message={`User "${username}" not found`} />
+        {!loading && !error && !user && (
+          <ErrorAlert message={`Пользователь «${username}» не найден`} onRetry={refresh} />
         )}
 
         {user && (
           <>
             {/* Metric cards */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 2xl:grid-cols-7 gap-3">
               <MetricCard label="Соединения" value={String(user.current_connections)} />
               <MetricCard label="Активные IP" value={`${user.active_unique_ips}${user.max_unique_ips ? ` / ${user.max_unique_ips}` : ''}`} />
               <MetricCard label="Недавние IP" value={String(user.recent_unique_ips)} />
@@ -566,7 +575,7 @@ function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="bg-surface border border-border rounded-lg p-3">
       <div className="text-xs text-text-secondary">{label}</div>
-      <div className="text-lg font-semibold text-text-primary mt-1">{value}</div>
+      <div className="text-base font-semibold text-text-primary mt-1 wrap-anywhere">{value}</div>
     </div>
   );
 }

@@ -12,6 +12,10 @@ source "$repo/lib/config.sh"
 source "$repo/lib/expert_mode.sh"
 source "$repo/lib/web.sh"
 source "$repo/lib/warp.sh"
+engine_is_mtdd() { return 1; }
+mtdd_mgr_active() { return 1; }
+egress_take_over() { [ "$1" = warp ]; }
+egress_restore() { :; }
 source "$repo/lib/settings_cli.sh"
 mkdir -p "$(_warp_dir)"
 log_info() { :; }
@@ -45,7 +49,11 @@ WARP_LOCATION=ARN
 _warp_exit_matches_location SE ARN || fail 'selected WARP node rejected'
 if _warp_exit_matches_location RU DME; then fail 'wrong WARP node accepted'; fi
 WARP_LOCATION=SE
-_warp_exit_matches_location SE DME || fail 'selected WARP country rejected'
+# Страна узла берётся из состояния, а не из геолокации внешнего IP.
+printf '%s\n' '{"node":"ARN","country":"SE"}' > "$(_warp_state)"
+_warp_exit_matches_location NL ARN || fail 'selected WARP country rejected'
+if _warp_exit_matches_location SE DME; then fail 'wrong WARP country accepted'; fi
+rm -f "$(_warp_state)"
 WARP_LOCATION='ARN,AMS'
 _warp_exit_matches_location NL AMS || fail 'second selected WARP node rejected'
 
@@ -272,6 +280,7 @@ flock -u "$lock"
     nft() { :; }
     _warp_me_enabled() { return 0; }
     _warp_owns_engine_config() { return 1; }
+    _warp_bin_supports_mtu() { return 0; }
     _warp_generate_nft() { printf '#!/bin/sh\nexit 0\n' > "$(_warp_nft_script)"; }
     WARP_WATCHDOG_ENABLED=true
     WARP_ENABLED=false

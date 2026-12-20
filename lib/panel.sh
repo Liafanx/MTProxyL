@@ -481,6 +481,7 @@ panel_uninstall() {
         rm -f "$PANEL_BINARY" "/etc/systemd/system/${PANEL_SERVICE}.service"
         rm -f "/etc/sudoers.d/${PANEL_SERVICE}" "/etc/sudoers.d/${PANEL_SERVICE}-mtproxyl" \
               "/etc/sudoers.d/${PANEL_SERVICE}-engine" "/etc/sudoers.d/${PANEL_SERVICE}-quiet"
+        rm -f /usr/lib/mtproxyl-panel/{exec,logs.allow,cli.allow,engine.allow}
         systemctl daemon-reload &>/dev/null || true
     fi
     log_success "Панель удалена"
@@ -500,6 +501,7 @@ panel_grant_engine_journal() {
     _sc=$(command -v systemctl); _jc=$(command -v journalctl)
     [ -n "$_sc" ] && [ -n "$_jc" ] || return 0
 
+    [[ "$_svc" =~ ^[a-zA-Z0-9_@.][a-zA-Z0-9_@.-]*$ ]] || return 1
     local _f="/etc/sudoers.d/${PANEL_SERVICE}-engine"
     local _tmp; _tmp=$(_mktemp) || return 1
     cat > "$_tmp" <<SUDO_EOF
@@ -511,9 +513,20 @@ ${_user} ALL=(root) NOPASSWD: ${_jc} -u ${_svc} -n * --since * --no-pager -o sho
 ${_user} ALL=(root) NOPASSWD: ${_jc} -u ${_svc} -f --no-pager -o short-iso
 ${_user} ALL=(root) NOPASSWD: ${_jc} -u ${_svc} -f --since * --no-pager -o short-iso
 SUDO_EOF
+    local _policy=/usr/lib/mtproxyl-panel _rules=""
+    if [ -x "$_policy/exec" ] && visudo -V 2>&1 | grep -q 'visudo-rs'; then
+        _rules=$(_mktemp "$_policy") || return 1
+        awk -v cmd="$_jc" '$4 == cmd {sub(/^.*NOPASSWD: /,""); print}' "$_tmp" >"$_rules" || return 1
+        sed -i '/NOPASSWD: .*\*/d' "$_tmp" || return 1
+    fi
     if command -v visudo &>/dev/null && ! visudo -cf "$_tmp" >/dev/null 2>&1; then
         log_warn "Правило sudo для журнала движка отклонено visudo — пропускаем"
-        rm -f "$_tmp"; return 1
+        rm -f "$_tmp"
+        [ -z "$_rules" ] || rm -f "$_rules"
+        return 1
+    fi
+    if [ -n "$_rules" ]; then
+        mv -f "$_rules" "$_policy/engine.allow" || return 1
     fi
     install -m 0440 "$_tmp" "$_f" && rm -f "$_tmp" \
         && log_success "Панель получила доступ к журналу ${_svc}"
@@ -596,6 +609,7 @@ _panel_detach_mtproxyl() {
     fi
 
     rm -f "/etc/sudoers.d/${PANEL_SERVICE}-mtproxyl" "/etc/sudoers.d/${PANEL_SERVICE}-engine"
+    rm -f /usr/lib/mtproxyl-panel/{cli.allow,engine.allow}
 
     local _cfg="${PANEL_CONFIG_DIR}/config.toml"
     if [ -f "$_cfg" ]; then

@@ -34,15 +34,15 @@ const mu = (label, enabled) => ({ label, secret: 'a'.repeat(32), created: 0, ena
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, data }) });
     });
     await page.goto(`${base}/users`);
-    const root = width < 1024 ? page.locator('.lg\\:hidden.space-y-3') : page.locator('table');
-    await root.getByText('carol').first().waitFor();
-    // carol выключена: без ссылки на подробности, есть «Включить»
-    const carolRow = width < 1024 ? root.locator('> div', { hasText: 'carol' }) : root.locator('tr', { hasText: 'carol' });
+    const row = (name) => page.getByText(name, { exact: true }).locator(width < 1024
+      ? 'xpath=ancestor::div[.//button[@title="Удалить"]][1]' : 'xpath=ancestor::tr').filter({ visible: true });
+    const carolRow = row('carol');
+    await carolRow.waitFor();
     assert.equal(await carolRow.locator('a').count(), 0, 'disabled user is a link');
     assert.equal(await carolRow.getByTitle('Изменить').count(), mode === 'manager' ? 1 : 0);
-    const bobRow = width < 1024 ? root.locator('> div', { hasText: 'bob' }) : root.locator('tr', { hasText: 'bob' });
+    const bobRow = row('bob');
     await bobRow.getByTitle('Выключить').click();
-    await page.getByRole('button', { name: 'Выключить' }).last().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Выключить' }).click();
     await bobRow.getByTitle('Включить').waitFor({ timeout: 15000 });
     await bobRow.getByTitle('Включить').click();
     await bobRow.getByTitle('Выключить').waitFor({ timeout: 15000 });

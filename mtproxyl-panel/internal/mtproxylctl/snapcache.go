@@ -10,140 +10,163 @@ import (
 	"time"
 )
 
-// SnapCache держит результат дорогого вызова CLI (bash под sudo — около
-// секунды на сотнях пользователей) и отдаёт его сразу.
-//
-//   - Пока отслеживаемые файлы не менялись и прошло меньше Fresh — отдаём
-//     как есть.
-//   - Файлы не менялись, но Fresh вышел — отдаём прежнее и обновляем в фоне:
-//     так меняются только счётчики трафика, им секунды задержки не вредят.
-//   - Файлы поменялись (правка из меню, панели или API) или кэш сброшен —
-//     ждём свежий результат: устаревших пользователей и ссылок не отдаём.
-//
-// Одновременные запросы ждут один вызов CLI.
+// SnapCache объединяет одновременные чтения. После правки файлов или
+// Invalidate все ожидающие получают новый снимок, даже если загрузка уже шла.
 type SnapCache[T any] struct {
-	Load  func(ctx context.Context) (T, error)
-	Watch []string
-	Fresh time.Duration
-	// Timeout — предел одного вызова Load, который идёт мимо контекста
-	// запроса: ушедший клиент не должен обрывать загрузку для остальных.
+	Load    func(context.Context) (T, error)
+	Watch   []string
+	Fresh   time.Duration
 	Timeout time.Duration
+	// Strict ждёт новые данные по истечении Fresh. Для счётчиков допустимо фоновое обновление.
+	Strict bool
+	Keep   func(T) bool
 
-	mu       sync.Mutex
-	have     bool
-	val      T
-	err      error
-	at       time.Time
-	sig      string
-	inFlight chan struct{}
-	// inFlightSig и inFlightGen — подпись файлов и поколение сброса на
-	// момент запуска текущей загрузки.
-	inFlightSig string
-	inFlightGen int
-	gen         int
+	mu     sync.Mutex
+	have   bool
+	val    T
+	at     time.Time
+	sig    string
+	gen    uint64
+	flight *readCall[T]
 }
 
-// Get возвращает снимок по правилам выше.
+type largeReadKey struct{}
+
+type readCall[T any] struct {
+	done       chan struct{}
+	cancel     context.CancelFunc
+	gen        uint64
+	waiters    int
+	background bool
+	sig        string
+	val        T
+	err        error
+}
+
+// Get не привязывает общую работу к контексту первого клиента.
 func (c *SnapCache[T]) Get(ctx context.Context) (T, error) {
+	var zero T
 	for {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
 		sig := c.signature()
 		c.mu.Lock()
-		if c.have && c.err == nil && sig == c.sig {
-			v := c.val
-			if time.Since(c.at) >= c.fresh() && c.inFlight == nil {
-				c.startLocked(sig)
+		if c.have && sig == c.sig {
+			fresh := c.Fresh
+			if fresh <= 0 {
+				fresh = 10 * time.Second
 			}
-			c.mu.Unlock()
-			return v, nil
+			expired := time.Since(c.at) >= fresh
+			if !expired || !c.Strict {
+				v := c.val
+				if expired && c.flight == nil {
+					c.startLocked(sig, true)
+				}
+				c.mu.Unlock()
+				return v, nil
+			}
 		}
-		// Загрузка, начатая до правки, прочитала бы старое — ждём её и
-		// запускаем свою.
-		ch, stale := c.inFlight, c.inFlightSig != sig || c.inFlightGen != c.gen
-		if ch == nil {
-			ch, stale = c.startLocked(sig), false
+		f := c.flight
+		if f == nil {
+			f = c.startLocked(sig, false)
 		}
+		f.waiters++
 		c.mu.Unlock()
 		select {
-		case <-ch:
 		case <-ctx.Done():
-			var zero T
+			c.mu.Lock()
+			f.waiters--
+			if f == c.flight && !f.background && f.waiters == 0 {
+				c.flight = nil
+				f.cancel()
+			}
+			c.mu.Unlock()
 			return zero, ctx.Err()
+		case <-f.done:
 		}
-		if stale {
-			continue
+		if err := ctx.Err(); err != nil {
+			return zero, err
 		}
+		current := c.signature()
 		c.mu.Lock()
-		v, err := c.val, c.err
+		valid := f.gen == c.gen && f.sig == sig && f.sig == current
 		c.mu.Unlock()
-		return v, err
+		if valid {
+			return f.val, f.err
+		}
 	}
 }
 
-// Put кладёт значение, посчитанное без CLI (после своей записи), как свежее:
-// пачка записей подряд не запускает CLI ради снимка после каждой, обновление
-// придёт как обычно, через Fresh. Загрузки, начатые раньше, его не перезапишут.
+// Put публикует результат записи без повторного запуска CLI.
 func (c *SnapCache[T]) Put(v T) {
 	sig := c.signature()
 	c.mu.Lock()
-	c.gen++
-	c.val, c.err, c.have, c.sig, c.at = v, nil, true, sig, time.Now()
+	c.invalidateLocked()
+	c.val, c.have, c.sig, c.at = v, true, sig, time.Now()
 	c.mu.Unlock()
 }
 
-// Peek — последнее загруженное значение без проверок и ожидания.
+// Peek возвращает последний сохранённый результат без обновления.
 func (c *SnapCache[T]) Peek() (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.val, c.have && c.err == nil
+	return c.val, c.have
 }
 
-// Invalidate сбрасывает кэш: следующий Get дождётся свежего результата.
+func (c *SnapCache[T]) invalidateLocked() {
+	var zero T
+	c.have = false
+	c.val = zero
+	c.gen++
+	if c.flight != nil {
+		c.flight.cancel()
+		c.flight = nil
+	}
+}
+
 func (c *SnapCache[T]) Invalidate() {
 	c.mu.Lock()
-	c.have = false
-	c.sig = ""
-	c.gen++
+	c.invalidateLocked()
 	c.mu.Unlock()
 }
 
-func (c *SnapCache[T]) fresh() time.Duration {
-	if c.Fresh > 0 {
-		return c.Fresh
-	}
-	return 10 * time.Second
+// Refresh пропускает готовый результат, но присоединяется к текущему запросу.
+func (c *SnapCache[T]) Refresh(ctx context.Context) (T, error) {
+	c.mu.Lock()
+	c.have = false
+	c.mu.Unlock()
+	return c.Get(ctx)
 }
 
-// startLocked запускает загрузку; c.mu уже взят. sig снята до загрузки:
-// правка во время загрузки даст расхождение, и следующий Get загрузит заново.
-func (c *SnapCache[T]) startLocked(sig string) chan struct{} {
-	ch := make(chan struct{})
-	c.inFlight, c.inFlightSig, c.inFlightGen = ch, sig, c.gen
-	gen := c.gen
+func (c *SnapCache[T]) startLocked(sig string, background bool) *readCall[T] {
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	f := &readCall[T]{done: make(chan struct{}), cancel: cancel, gen: c.gen, sig: sig, background: background}
+	c.flight = f
 	go func() {
-		timeout := c.Timeout
-		if timeout <= 0 {
-			timeout = 2 * time.Minute
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		v, err := c.Load(ctx)
-		cancel()
+		defer cancel()
+		var large bool
+		f.val, f.err = c.Load(context.WithValue(ctx, largeReadKey{}, &large))
+		keep := !large && f.err == nil && ctx.Err() == nil && (c.Keep == nil || c.Keep(f.val))
 		c.mu.Lock()
-		if (err == nil && gen == c.gen) || !c.have {
-			c.val, c.err = v, err
+		if c.flight == f {
+			c.have = keep
+			if keep {
+				c.val, c.at, c.sig = f.val, time.Now(), sig
+			} else {
+				var zero T
+				c.val = zero
+			}
+			c.flight = nil
 		}
-		// Ошибку фонового обновления не выдаём поверх рабочего снимка, но
-		// и свежим его не считаем — следующий запрос попробует снова.
-		// Загрузка до сброса — не свежая: её только отдадут ждавшим.
-		if err == nil && gen == c.gen {
-			c.have, c.at, c.sig = true, time.Now(), sig
-		} else if !c.have {
-			c.at, c.sig = time.Now(), ""
-		}
-		c.inFlight = nil
+		close(f.done)
 		c.mu.Unlock()
-		close(ch)
 	}()
-	return ch
+	return f
 }
 
 // signature — время изменения, размер и inode отслеживаемых путей. Хватает

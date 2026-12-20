@@ -540,7 +540,7 @@ _warp_cached_endpoint() {
             ($location | split(",") | map(gsub("[[:space:]]"; "") | ascii_upcase)) as $wanted |
             [.nodes[] |
                 (.node // "" | ascii_upcase) as $node |
-                ((.location // "") | try capture(", (?<code>[A-Z]{2})$").code catch "") as $country |
+                ((.location // "") | (try capture(", (?<code>[A-Z]{2})$").code catch "") // "") as $country |
                 select(($wanted | index($node)) != null or ($wanted | index($country)) != null)
             ][0].endpoint // empty
         else .best_endpoint // .nodes[0].endpoint // empty end

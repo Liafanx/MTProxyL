@@ -1,4 +1,4 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -130,6 +130,7 @@ export function UserFormDialog({
 }: UserFormDialogProps) {
   const isMtdd = engine === 'mtdd';
   const [form, setForm] = useState<UserFormData>(emptyForm);
+  const submitting = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [secretShown, setSecretShown] = useState(false);
@@ -155,6 +156,8 @@ export function UserFormDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     setError('');
 
@@ -190,19 +193,19 @@ export function UserFormDialog({
       // снимает метку только null. Ключ шлём, лишь когда он реально изменился:
       // отсутствие ключа означает «оставить как есть».
       const adTag = String(form.user_ad_tag ?? '').trim();
-      if (!adTagEditable) {
-        // поле скрыто — метку не трогаем
-      } else if (adTag) payload.user_ad_tag = adTag;
-      else if (initialData?.user_ad_tag) payload.user_ad_tag = null;
-      if (form.max_tcp_conns !== '' && form.max_tcp_conns !== undefined && Number(form.max_tcp_conns) > 0) {
-        payload.max_tcp_conns = Number(form.max_tcp_conns);
+      if (adTagEditable && (mode === 'create' ? !!adTag : adTag !== (initialData?.user_ad_tag ?? ''))) {
+        payload.user_ad_tag = adTag || null;
       }
-      if (form.expiration_rfc3339) payload.expiration_rfc3339 = form.expiration_rfc3339;
-      if (form.data_quota_bytes !== '' && form.data_quota_bytes !== undefined && Number(form.data_quota_bytes) > 0) {
-        payload.data_quota_bytes = Number(form.data_quota_bytes);
+
+      // В Merge Patch пропущенное поле сохраняет лимит, null снимает его.
+      for (const key of ['max_tcp_conns', 'max_unique_ips', 'data_quota_bytes'] as const) {
+        const value = Number(form[key]) || 0;
+        const before = mode === 'edit' ? Number(initialData?.[key]) || 0 : 0;
+        if (value !== before) payload[key] = value > 0 ? value : null;
       }
-      if (form.max_unique_ips !== '' && form.max_unique_ips !== undefined && Number(form.max_unique_ips) > 0) {
-        payload.max_unique_ips = Number(form.max_unique_ips);
+      const expires = (form.expiration_rfc3339 ?? '').trim();
+      if (expires !== (mode === 'edit' ? initialData?.expiration_rfc3339 ?? '' : '')) {
+        payload.expiration_rfc3339 = expires || null;
       }
 
       // Скорость шлём, только если её задали или сняли: так её не трогают
@@ -234,6 +237,7 @@ export function UserFormDialog({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка');
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
@@ -242,7 +246,7 @@ export function UserFormDialog({
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
 
   return (
-    <Dialog open={open} onClose={onClose}>
+    <Dialog open={open} onClose={() => { if (!submitting.current) onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{mode === 'create' ? 'Создание пользователя' : 'Редактирование пользователя'}</DialogTitle>

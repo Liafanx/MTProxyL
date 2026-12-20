@@ -19,7 +19,7 @@ import (
 // Registered even when the bridge is off, so the frontend gets a clear
 // "disabled" answer instead of a 404 it would have to special-case.
 func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
-	client := mtproxylctl.New(s.cfg.Mtproxyl)
+	client := s.client
 	runner := mtproxylctl.NewRunner()
 	telemtURL := s.cfg.Telemt.URL
 
@@ -70,8 +70,14 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if client.Enabled() {
 			// A failure here must not break the probe: the UI still needs to
 			// know the bridge is on, even if the mode could not be read.
-			if st, err := cachedMode(r.Context(), client); err == nil {
+			if st, err := client.GetMode(r.Context()); err == nil {
 				resp["mode"] = string(st.Mode)
+				if st.ToolsOnly && st.Mode == mtproxylctl.ModeReanimator {
+					resp["tools_only"] = true
+				}
+				if r.URL.Query().Get("include") == "mode" {
+					resp["mode_status"] = st
+				}
 				resp["engine_kind"] = st.EngineKind
 				if resp["engine_kind"] == "" {
 					resp["engine_kind"] = "telemt"
@@ -84,7 +90,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 					resp["api_expected_port"] = st.APIPort
 				}
 				resp["api_enabled"] = st.APIEnabled
-			} else {
+			} else if r.Context().Err() == nil {
 				log.Printf("[mtproxyl] could not read mode: %s", err)
 			}
 		}
@@ -110,7 +116,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) {
 			return
 		}
-		info, err := cachedUpdateInfo(r.Context(), client, r.URL.Query().Get("refresh") == "1")
+		info, err := client.CachedUpdate(r.Context(), r.URL.Query().Get("refresh") == "1")
 		if err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
@@ -128,12 +134,11 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		// Скрипт, не знающий --no-restart, проглотит флаг и уйдёт в exec
 		// интерактивного меню — операция провисит до таймаута. Проверка
 		// версии заодно подтверждает, что флаг понимают.
-		if _, err := cachedUpdateInfo(r.Context(), client, false); err != nil {
+		if _, err := client.CachedUpdate(r.Context(), false); err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
 		started := runner.Start("update:mtproxyl", func(ctx context.Context) (string, error) {
-			defer invalidateUpdateCache()
 			return client.ApplyUpdate(ctx)
 		})
 		if !started {
@@ -190,8 +195,8 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			// The cached mode is stale the moment the switch begins, and the UI
 			// polls this endpoint throughout — leaving it would report the old
 			// mode for seconds after the switch landed.
-			defer invalidateModeCache()
-			invalidateModeCache()
+			defer s.shim.Invalidate()
+			s.shim.Invalidate()
 			return "", client.SwitchMode(ctx, mode, disposition)
 		})
 		if !started {
@@ -580,7 +585,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) {
 			return
 		}
-		list, err := cachedUsers(r.Context(), client)
+		list, err := client.CachedUsers(r.Context())
 		if err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
@@ -709,7 +714,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 		out, err := client.ImportSecrets(r.Context(), req.Body)
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		if err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
@@ -734,7 +739,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -747,7 +752,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -765,7 +770,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -787,7 +792,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -811,7 +816,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -852,7 +857,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			}
 			out = o
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -936,7 +941,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		accepted := make(chan struct{})
 		if !runner.Start(name, func(ctx context.Context) (string, error) {
 			<-accepted
-			defer invalidateUsersCache()
+			defer s.shim.InvalidateSnapshot()
 			return action(ctx)
 		}) {
 			writeError(w, http.StatusConflict, "operation_busy", "Другая операция MTProxyL уже выполняется")
@@ -1291,7 +1296,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -1311,7 +1316,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -1331,7 +1336,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -1351,7 +1356,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -1364,7 +1369,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -1384,7 +1389,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
 		}
-		invalidateUsersCache()
+		s.shim.InvalidateSnapshot()
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"output": out}})
 	}))
 
@@ -2121,7 +2126,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		started := runner.Start("proxy:"+string(action), func(ctx context.Context) (string, error) {
 			// Состояние движка меняется — закэшированный ответ mode --json
 			// сообщал бы прежнее running ещё несколько секунд.
-			defer invalidateModeCache()
+			defer s.shim.Invalidate()
 			return client.ControlProxy(ctx, action)
 		})
 		if !started {

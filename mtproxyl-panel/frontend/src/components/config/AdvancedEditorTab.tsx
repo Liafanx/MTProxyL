@@ -4,6 +4,8 @@ import { useTheme } from '@/hooks/useTheme';
 
 interface AdvancedEditorTabProps {
   content: string;
+  readOnly?: boolean;
+  onSave?: () => void;
   onChange: (content: string) => void;
 }
 
@@ -32,8 +34,10 @@ function useIsNarrow(): boolean {
   return narrow;
 }
 
-export function AdvancedEditorTab({ content, onChange }: AdvancedEditorTabProps) {
-  const editorRef = useRef<any>(null);
+export function AdvancedEditorTab({ content, onChange, readOnly, onSave }: AdvancedEditorTabProps) {
+  const [plain, setPlain] = useState(false);
+  const saveRef = useRef(onSave);
+  saveRef.current = onSave;
   const { scheme } = useTheme();
   const narrow = useIsNarrow();
 
@@ -41,7 +45,7 @@ export function AdvancedEditorTab({ content, onChange }: AdvancedEditorTabProps)
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        // Save is handled by parent component
+        saveRef.current?.();
       }
     };
 
@@ -49,39 +53,35 @@ export function AdvancedEditorTab({ content, onChange }: AdvancedEditorTabProps)
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleEditorDidMount = (editor: any) => {
-    editorRef.current = editor;
-  };
-
-  if (narrow) {
+  if (narrow || plain) {
     return (
-      <div className="flex h-full flex-col">
-        <p className="px-3 py-2 text-xs text-text-secondary border-b border-border">
-          Простой редактор для узкого экрана: подсветки нет, зато текст листается и выделяется
-          как обычно.
-        </p>
+      <div className="flex min-h-[55dvh] flex-col">
         <textarea
+          aria-label="Конфигурация Telemt в формате TOML"
           value={content}
+          readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          className="flex-1 w-full resize-none bg-background px-3 py-2 font-mono text-xs leading-relaxed text-text-primary outline-none"
+          className="min-h-[55dvh] w-full resize-y bg-surface p-3 font-mono text-sm leading-relaxed text-text"
         />
       </div>
     );
   }
 
   return (
-    <div className="h-full">
+    <div className="h-[60dvh]">
       <Editor
         height="100%"
         defaultLanguage="toml"
         value={content}
         onChange={(value) => onChange(value || '')}
-        onMount={handleEditorDidMount}
+        loading={<button className="p-3 text-accent" onClick={() => setPlain(true)}>Открыть без подсветки</button>}
         theme={scheme === 'dark' ? 'vs-dark' : 'light'}
         options={{
+          readOnly,
+          ariaLabel: 'Конфигурация Telemt в формате TOML',
           minimap: { enabled: false },
           fontSize: 14,
           lineNumbers: 'on',

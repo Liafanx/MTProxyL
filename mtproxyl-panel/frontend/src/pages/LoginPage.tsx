@@ -1,4 +1,5 @@
-import { useState, FormEvent } from 'react';
+import { useRef, useState, FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,9 @@ import { useBranding } from '@/hooks/useBranding';
 
 export function LoginPage() {
   const { username, login } = useAuth();
+  const sending = useRef(false);
   const [user, setUser] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -25,6 +28,8 @@ export function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
     setError('');
     setLoading(true);
     try {
@@ -32,6 +37,7 @@ export function LoginPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось войти');
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
@@ -57,12 +63,15 @@ export function LoginPage() {
 
         <form
           onSubmit={handleSubmit}
-          className="bg-surface/95 backdrop-blur-sm border border-border rounded-lg p-6 space-y-4 shadow-xl"
+          className="bg-surface/95 backdrop-blur-sm border border-border rounded-xl p-5 sm:p-6 space-y-5 shadow-lg"
         >
           <div className="space-y-2">
             <Label htmlFor="username">Имя пользователя</Label>
             <Input
               id="username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
               value={user}
               onChange={(e) => setUser(e.target.value)}
               placeholder="admin"
@@ -73,18 +82,31 @@ export function LoginPage() {
 
           <div className="space-y-2">
             <Label htmlFor="password">Пароль</Label>
-            <Input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-            />
+            <div className="relative">
+              <Input
+                id="password"
+                name="password"
+                autoComplete="current-password"
+                type={showPassword ? 'text' : 'password'}
+                className="pr-12"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                required
+              />
+              <button
+                type="button"
+                className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-lg text-text-muted hover:text-text"
+                aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                onClick={() => setShowPassword(shown => !shown)}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </div>
 
           {error && (
-            <p className="text-sm text-danger">{error}</p>
+            <p role="alert" className="text-sm text-danger">{error}</p>
           )}
 
           <Button type="submit" className="w-full" disabled={loading}>

@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 type errorResponse struct {
@@ -28,7 +30,7 @@ func RequireAuth(jwtSecret []byte, next http.Handler) http.Handler {
 			return
 		}
 
-		username, err := ValidateToken(cookie.Value, jwtSecret)
+		username, expires, err := validateSession(cookie.Value, jwtSecret)
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -39,6 +41,12 @@ func RequireAuth(jwtSecret []byte, next http.Handler) http.Handler {
 			return
 		}
 
+		// Долгий WebSocket закрывается в срок уже проверенной сессии.
+		if !expires.IsZero() && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			ctx, cancel := context.WithDeadline(r.Context(), expires)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		r.Header.Set("X-Auth-User", username)
 		next.ServeHTTP(w, r)
 	})

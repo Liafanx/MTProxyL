@@ -155,8 +155,9 @@ export function useThemeProvider(authenticated: boolean): ThemeContextValue {
           if (nextTheme === 'custom' && Object.keys(nextColors).length === 0) markChanged()
           else setSyncStatus('saved')
         } else {
-          // Existing browser preferences become the initial server setting after login.
-          markChanged()
+          // Переносим только сохранённый выбор. Первый вход с обычной темой ничего не пишет.
+          if (theme !== 'dark' || Object.keys(customColors).length) markChanged()
+          else setSyncStatus('saved')
         }
       }
       setServerLoaded(true)

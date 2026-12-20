@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useActionLock } from '@/hooks/usePageRequests';
+import { useState } from 'react';
 import { Server, Stethoscope } from 'lucide-react';
+import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,9 +12,8 @@ import {
   mtproxylApi,
   type ContainerDisposition,
   type MtproxylMode,
-  type MtproxylModeStatus,
 } from '@/lib/api';
-import { useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
 
 /** Word the user must type to confirm, mirroring MTProxyL's own CLI prompt. */
 const CONFIRM_WORD = 'yes';
@@ -96,32 +97,18 @@ const MODES: { id: MtproxylMode; title: string; icon: typeof Server; description
 ];
 
 export function ModePage() {
-  const [status, setStatus] = useState<MtproxylModeStatus | null>(null);
+  const { details: status, detailsError, refresh, toolsOnly, engineKind } = useMtproxyl();
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [target, setTarget] = useState<MtproxylMode | null>(null);
   const [confirmText, setConfirmText] = useState('');
   // Умолчание совпадает с рекомендацией CLI, но теперь это видимый выбор, а не
   // то, что произойдёт молча.
   const [disposition, setDisposition] = useState<ContainerDisposition>('remove');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setStatus(await mtproxylApi.getMode());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось получить режим');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const { operation, start, dismiss, running } = useMtproxylOperation(load, ['mode:']);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { pending, exclusive } = useActionLock();
+  const { operation, start, dismiss, running: inProgress } = useMtproxylOperation(undefined, ['mode:']);
+  const running = inProgress || pending || !status || !!detailsError;
+  const engineName = engineKind === 'mtdd' ? 'mtdd' : 'Telemt';
 
   const closeDialog = () => {
     setTarget(null);
@@ -129,7 +116,7 @@ export function ModePage() {
     setDisposition('remove');
   };
 
-  const confirmSwitch = async () => {
+  const confirmSwitch = exclusive(async () => {
     if (!target) return;
     try {
       start(
@@ -141,7 +128,7 @@ export function ModePage() {
       setError(e instanceof Error ? e.message : 'Не удалось переключить режим');
       closeDialog();
     }
-  };
+  });
 
   const current = status?.mode;
   // Носитель движка менеджера: контейнер или служба MTProxyL-Telemt.
@@ -158,14 +145,15 @@ export function ModePage() {
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Режим работы</h1>
         <p className="text-sm text-text-secondary mt-1">
-          Определяет, владеет ли MTProxyL своим экземпляром telemt или обслуживает чужой.
+          Выберите, управляет ли MTProxyL собственным движком или обслуживает существующую установку.
         </p>
       </div>
 
-      {error && <ErrorAlert message={error} onRetry={load} />}
+      {(error || detailsError) && <ErrorAlert message={error || detailsError!} onRetry={() => { setError(null); void refresh?.(); }} />}
+      {toolsOnly && <p className="text-sm text-text-muted">Только инструменты. Управляемый движок не выбран.</p>}
       <OperationProgress operation={operation} onDismiss={dismiss} />
 
-      {loading && !status ? (
+      {!status && !detailsError ? (
         <div className="text-sm text-text-secondary">Загрузка…</div>
       ) : (
         <>
@@ -210,11 +198,11 @@ export function ModePage() {
                 <CardTitle>Движок</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <Row
+                <StatusRow
                   label="Носитель"
-                  value={isBinaryEngine ? 'Бинарник MTProxyL-Telemt (systemd)' : 'Docker-контейнер'}
+                  value={isBinaryEngine ? `Бинарный ${engineName} (systemd)` : 'Docker-контейнер'}
                 />
-                <Row
+                <StatusRow
                   label="Состояние"
                   value={
                     CONTAINER_STATE_LABELS[status.own_container ?? ''] ??
@@ -222,28 +210,28 @@ export function ModePage() {
                     'неизвестно'
                   }
                 />
-                <Row label="Конфиг" value={status.engine_config || 'не найден'} mono />
-                <Row
+                <StatusRow label="Конфиг" value={status.engine_config || 'не найден'} mono />
+                <StatusRow
                   label="Транспорт"
                   value={status.proxy_mode === 'web' ? 'Только WEB' : status.proxy_mode === 'combined' ? 'MTProto + WEB' : 'Только MTProto'}
                 />
-                <Row label="Порт" value={status.proxy_mode === 'web' ? '443 (WEB)' : String(status.port)} />
+                <StatusRow label="Порт" value={status.proxy_mode === 'web' ? '443 (WEB)' : String(status.port)} />
               </CardContent>
             </Card>
           )}
 
-          {status && current === 'reanimator' && (
+          {status && !toolsOnly && current === 'reanimator' && (
             <Card>
               <CardHeader>
                 <CardTitle>Обнаруженная цель</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <Row
+                <StatusRow
                   label="Тип установки"
                   value={DETECTED_MODE_LABELS[status.detected_mode] ?? status.detected_mode}
                 />
-                <Row label="Конфиг" value={status.detected_config || 'не найден'} mono />
-                <Row label="Порт" value={String(status.port)} />
+                <StatusRow label="Конфиг" value={status.detected_config || 'не найден'} mono />
+                <StatusRow label="Порт" value={String(status.port)} />
               </CardContent>
             </Card>
           )}
@@ -308,7 +296,7 @@ export function ModePage() {
             </Button>
             <Button
               variant="danger"
-              disabled={confirmText.trim() !== CONFIRM_WORD}
+              disabled={running || confirmText.trim() !== CONFIRM_WORD}
               onClick={confirmSwitch}
             >
               Переключить
@@ -316,17 +304,6 @@ export function ModePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-text-secondary shrink-0">{label}</span>
-      <span className={mono ? 'font-mono text-xs text-text-primary break-all text-right' : 'text-text-primary text-right'}>
-        {value}
-      </span>
     </div>
   );
 }

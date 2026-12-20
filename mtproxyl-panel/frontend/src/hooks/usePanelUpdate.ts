@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { usePolling } from './usePolling';
 import { panelApi } from '@/lib/api';
 
 export interface PanelUpdateInfo {
@@ -13,22 +13,8 @@ export function panelVersionLabel(version: string) {
 }
 
 export function usePanelUpdate() {
-  const [info, setInfo] = useState<PanelUpdateInfo | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setInfo(await panelApi.get<PanelUpdateInfo>('/panel/update/check'));
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось проверить версию панели');
-    } finally { setLoading(false); }
-  }, []);
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => { void load(); }, 300_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
-  return { info, error, loading, load };
+  const { data, loading, refreshing, error, refresh } = usePolling(
+    signal => panelApi.get<PanelUpdateInfo>('/panel/update/check', signal), 300_000,
+  );
+  return { info: data, error: error?.message ?? '', loading: loading || refreshing, load: refresh };
 }

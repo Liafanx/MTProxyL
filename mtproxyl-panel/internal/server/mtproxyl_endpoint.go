@@ -10,11 +10,9 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/Liafanx/mtproxyl-panel/internal/config"
 	"github.com/Liafanx/mtproxyl-panel/internal/geoip"
-	"github.com/Liafanx/mtproxyl-panel/internal/mtddshim"
 	"github.com/Liafanx/mtproxyl-panel/internal/mtproxylctl"
 )
 
@@ -83,151 +81,6 @@ func displayURL(raw string) string {
 		return net.JoinHostPort(host, port)
 	}
 	return u.Host
-}
-
-// modeCache keeps the mode probe from spawning a sudo subprocess on every poll.
-// The mode only changes through an explicit switch, so a short cache is free.
-var modeCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	val  *mtproxylctl.ModeStatus
-	err  error
-	busy bool
-}
-
-const modeCacheTTL = 3 * time.Second
-
-func cachedMode(ctx context.Context, c *mtproxylctl.Client) (*mtproxylctl.ModeStatus, error) {
-	modeCache.mu.Lock()
-	if time.Since(modeCache.at) < modeCacheTTL && (modeCache.val != nil || modeCache.err != nil) {
-		v, e := modeCache.val, modeCache.err
-		modeCache.mu.Unlock()
-		return v, e
-	}
-	modeCache.mu.Unlock()
-
-	st, err := c.GetMode(ctx)
-
-	modeCache.mu.Lock()
-	modeCache.at = time.Now()
-	modeCache.val, modeCache.err = st, err
-	modeCache.mu.Unlock()
-	return st, err
-}
-
-// invalidateModeCache is called after a mode switch so the next probe re-reads.
-func invalidateModeCache() {
-	modeCache.mu.Lock()
-	modeCache.at = time.Time{}
-	modeCache.val, modeCache.err = nil, nil
-	modeCache.mu.Unlock()
-	mtddShim.Invalidate()
-}
-
-// mtddShim answers telemt API requests for an mtdd target (see package
-// mtddshim). nil while the MTProxyL bridge is off.
-var mtddShim *mtddshim.Shim
-
-// usersCache — список пользователей из кэша: `secret list --json` запускает
-// bash под sudo (на сотнях пользователей около секунды), а вкладки опрашивают
-// его постоянно. Одновременные запросы ждут один вызов; правка secrets.conf
-// или settings.conf (из меню, API или панели) видна сразу, трафик обновляется
-// в фоне раз в usersFresh.
-var usersCache struct {
-	mu   sync.Mutex
-	c    *mtproxylctl.Client
-	snap *mtproxylctl.SnapCache[[]mtproxylctl.Secret]
-}
-
-const usersFresh = 10 * time.Second
-
-func usersSnap(c *mtproxylctl.Client) *mtproxylctl.SnapCache[[]mtproxylctl.Secret] {
-	usersCache.mu.Lock()
-	defer usersCache.mu.Unlock()
-	if usersCache.snap == nil || usersCache.c != c {
-		usersCache.c = c
-		usersCache.snap = &mtproxylctl.SnapCache[[]mtproxylctl.Secret]{
-			Load: c.ListSecrets, Watch: c.UserFiles(), Fresh: usersFresh,
-		}
-	}
-	return usersCache.snap
-}
-
-func cachedUsers(ctx context.Context, c *mtproxylctl.Client) ([]mtproxylctl.Secret, error) {
-	return usersSnap(c).Get(ctx)
-}
-
-// invalidateUsersCache is called after any write to users so the next read
-// (including one already waiting on a stale in-flight result) sees it.
-func invalidateUsersCache() {
-	usersCache.mu.Lock()
-	snap := usersCache.snap
-	usersCache.mu.Unlock()
-	if snap != nil {
-		snap.Invalidate()
-	}
-	mtddShim.InvalidateSnapshot()
-}
-
-// updateCache holds the last MTProxyL version check. The dashboard shows the
-// «вышла новая версия» badge and polls, while a check spawns bash under sudo
-// and reaches out to github — too much to repeat every minute.
-var updateCache struct {
-	mu       sync.Mutex
-	at       time.Time
-	val      *mtproxylctl.UpdateInfo
-	err      error
-	inFlight chan struct{}
-}
-
-const updateCacheTTL = time.Hour
-
-// cachedUpdateInfo returns the last check, running a new one when it is older
-// than updateCacheTTL or when force is set (the «Проверить» button).
-func cachedUpdateInfo(ctx context.Context, c *mtproxylctl.Client, force bool) (*mtproxylctl.UpdateInfo, error) {
-	updateCache.mu.Lock()
-	if !force && time.Since(updateCache.at) < updateCacheTTL && (updateCache.val != nil || updateCache.err != nil) {
-		v, e := updateCache.val, updateCache.err
-		updateCache.mu.Unlock()
-		return v, e
-	}
-	if ch := updateCache.inFlight; ch != nil {
-		updateCache.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		updateCache.mu.Lock()
-		v, e := updateCache.val, updateCache.err
-		updateCache.mu.Unlock()
-		return v, e
-	}
-	ch := make(chan struct{})
-	updateCache.inFlight = ch
-	updateCache.mu.Unlock()
-
-	info, err := c.CheckUpdate(context.Background())
-	if err == nil && info != nil {
-		info.CheckedAt = time.Now().Format(time.RFC3339)
-	}
-
-	updateCache.mu.Lock()
-	updateCache.at = time.Now()
-	updateCache.val, updateCache.err = info, err
-	updateCache.inFlight = nil
-	updateCache.mu.Unlock()
-	close(ch)
-	return info, err
-}
-
-// invalidateUpdateCache is called after an update lands: the installed version
-// changed, and a cached «доступно обновление» would linger for an hour.
-func invalidateUpdateCache() {
-	updateCache.mu.Lock()
-	updateCache.at = time.Time{}
-	updateCache.val, updateCache.err = nil, nil
-	updateCache.mu.Unlock()
 }
 
 // geoipCache holds the lazily-opened GeoIP database. The panel is unprivileged
@@ -301,31 +154,35 @@ type ConfigEditTarget struct {
 // resolveConfigEditTarget picks between editing the engine's config file and
 // patching it through the API. In reanimator the file always wins: the API
 // reports the *effective* config, freezing today's defaults into a foreign one.
-func resolveConfigEditTarget(ctx context.Context, cfg config.TelemtConfig, c *mtproxylctl.Client) ConfigEditTarget {
+func resolveConfigEditTarget(ctx context.Context, cfg config.TelemtConfig, c *mtproxylctl.Client) (ConfigEditTarget, error) {
 	configured := ConfigEditTarget{Mode: cfg.EffectiveConfigEditMode()}
 	if configured.Mode == "file" {
 		configured.Path = cfg.ConfigPath
 	}
 	if c == nil || !c.Enabled() {
-		return configured
+		return configured, nil
 	}
-	st, err := cachedMode(ctx, c)
-	if err != nil || st == nil || st.Mode != mtproxylctl.ModeReanimator {
-		return configured
+	st, err := c.GetMode(ctx)
+	if err != nil {
+		return ConfigEditTarget{}, err
+	}
+	if st == nil || !st.Mode.Valid() || st.IsMtdd() || st.ToolsOnly {
+		return ConfigEditTarget{}, errors.New("текущий режим не позволяет открыть конфиг Telemt")
+	}
+	if st.Mode != mtproxylctl.ModeReanimator {
+		return configured, nil
 	}
 	path := st.EngineConfig
 	if path == "" {
 		path = st.DetectedConfig
 	}
 	if path == "" {
-		// Цель есть, а её конфиг не найден — навязывать файловый режим без
-		// пути нельзя, редактор просто не откроется.
-		return configured
+		return ConfigEditTarget{}, errors.New("конфиг цели не найден, выполните mtproxyl detect")
 	}
 	return ConfigEditTarget{
 		Mode:         "file",
 		Path:         path,
 		ForcedByMode: cfg.EffectiveConfigEditMode() != "file",
 		Reanimator:   true,
-	}
+	}, nil
 }

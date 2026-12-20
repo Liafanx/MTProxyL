@@ -8,8 +8,12 @@ import (
 	"time"
 )
 
-func configureWarpCancellation(cmd *exec.Cmd) {
+func configureCancellation(cmd *exec.Cmd, immediate bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	signal := syscall.SIGTERM
+	if immediate {
+		signal = syscall.SIGKILL
+	}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, signal) }
 	cmd.WaitDelay = 5 * time.Second
 }

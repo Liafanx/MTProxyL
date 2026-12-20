@@ -1,3 +1,5 @@
+import { usePolling } from '@/hooks/usePolling';
+import { useActionLock, usePageRead } from '@/hooks/usePageRequests';
 import { useState, useEffect, useRef } from 'react';
 import { Header } from '@/components/layout/Header';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
@@ -385,19 +387,56 @@ function ConfirmModal({
   );
 }
 
+function updating(status?: UpdateStatus | null) {
+  return !!status?.phase && !['idle', 'done', 'error'].includes(status.phase);
+}
+
+function useUpdateJob(path: string, enabled: boolean, onComplete: () => void) {
+  const { pending, exclusive } = useActionLock();
+  const [failure, setFailure] = useState('');
+  const started = useRef(false);
+  const completed = useRef(onComplete);
+  completed.current = onComplete;
+  const { data: status, error, refresh, refreshing, loading } = usePolling<UpdateStatus>(
+    signal => panelApi.get<UpdateStatus>(path + '/status', signal),
+    result => !result ? 5000 : updating(result) ? 1000 : 0,
+    path, enabled,
+  );
+  useEffect(() => {
+    if (!status) return;
+    if (updating(status)) started.current = true;
+    else if (started.current) {
+      started.current = false;
+      if (status.phase !== 'error') completed.current();
+    }
+  }, [status]);
+
+  const busy = loading || pending || refreshing || updating(status);
+  const apply = exclusive(async (version: string) => {
+    if (!enabled || busy) return;
+    setFailure('');
+    try {
+      await panelApi.post(path + '/apply', { version });
+      started.current = true;
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : 'Не удалось начать обновление');
+    }
+    refresh();
+  });
+  return { status, apply, busy, error: failure || error?.message };
+}
+
 export function UpdatePage() {
   const panelUpdate = usePanelUpdate();
+  const { enabled: mtproxylEnabled, toolsOnly } = useMtproxyl();
+  const beginReleases = usePageRead();
+  const beginPanelReleases = usePageRead();
+  const beginAutoStatus = usePageRead();
   // Telemt update state
   const [currentVersion, setCurrentVersion] = useState('');
-  const [status, setStatus] = useState<UpdateStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Panel update state
   const [panelCurrentVersion, setPanelCurrentVersion] = useState('');
-  const [panelStatus, setPanelStatus] = useState<UpdateStatus | null>(null);
-  const [panelError, setPanelError] = useState<string | null>(null);
-  const panelPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Telemt releases
   const [releases, setReleases] = useState<ReleaseInfo[]>([]);
@@ -418,8 +457,11 @@ export function UpdatePage() {
 
   // Fetch auto-update status
   const fetchAutoStatus = async () => {
+    const signal = beginAutoStatus();
+    if (signal.aborted) return;
     try {
-      const res = await panelApi.get<AutoUpdateStatus>('/auto-update/status');
+      const res = await panelApi.get<AutoUpdateStatus>('/auto-update/status', signal);
+      if (signal.aborted) return;
       setAutoStatus(res);
     } catch {
       // Ignore - feature may not be available
@@ -440,147 +482,75 @@ export function UpdatePage() {
     }
   };
 
-  const isUpdating = status && !['idle', 'done', 'error'].includes(status.phase);
-  const isPanelUpdating = panelStatus && !['idle', 'done', 'error'].includes(panelStatus.phase);
 
   // Fetch releases functions
   const fetchReleases = async () => {
+    if (mtproxylEnabled) return;
+    const signal = beginReleases();
+    if (signal.aborted) return;
     setReleasesLoading(true);
     setReleasesError('');
     try {
-      const res = await panelApi.get<ReleasesResult>('/update/releases');
+      const res = await panelApi.get<ReleasesResult>('/update/releases', signal);
+      if (signal.aborted) return;
       setCurrentVersion(res.current_version || '');
       setReleases(res.releases || []);
       const defaultRelease = (res.releases || []).find(r => !r.prerelease && !r.is_downgrade);
       setSelectedRelease(defaultRelease || null);
     } catch (e: any) {
+      if (signal.aborted) return;
       setReleasesError(e.message || 'Ошибка загрузки релизов');
     } finally {
-      setReleasesLoading(false);
+      if (!signal.aborted) setReleasesLoading(false);
     }
   };
 
   const fetchPanelReleases = async () => {
+    const signal = beginPanelReleases();
+    if (signal.aborted) return;
     setPanelReleasesLoading(true);
     setPanelReleasesError('');
     try {
-      const res = await panelApi.get<ReleasesResult>('/panel/update/releases');
+      const res = await panelApi.get<ReleasesResult>('/panel/update/releases', signal);
+      if (signal.aborted) return;
       setPanelCurrentVersion(res.current_version || '');
       setPanelReleases(res.releases || []);
       const defaultRelease = (res.releases || []).find(r => !r.prerelease && !r.is_downgrade);
       setPanelSelectedRelease(defaultRelease || null);
-      void panelUpdate.load();
     } catch (e: any) {
+      if (signal.aborted) return;
       setPanelReleasesError(e.message || 'Ошибка загрузки релизов');
     } finally {
-      setPanelReleasesLoading(false);
+      if (!signal.aborted) setPanelReleasesLoading(false);
     }
   };
 
-  // Telemt update functions
-  const handleApply = async () => {
-    if (!selectedRelease) return;
-    if (selectedRelease.prerelease || selectedRelease.is_downgrade) {
-      setShowConfirm(true);
-      return;
-    }
-    doApply();
-  };
+  const { status, error, busy: isUpdating, apply } = useUpdateJob('/update', !mtproxylEnabled, fetchReleases);
+  const { status: panelStatus, error: panelError, busy: isPanelUpdating, apply: applyPanel } =
+    useUpdateJob('/panel/update', true, () => { void fetchPanelReleases(); panelUpdate.load(); });
 
-  const doApply = async () => {
+  const doApply = () => {
     setShowConfirm(false);
-    try {
-      await panelApi.post('/update/apply', { version: selectedRelease?.version });
-      startPolling();
-    } catch (e: any) {
-      setError(e.message);
-    }
+    if (selectedRelease) void apply(selectedRelease.version);
   };
-
-  function startPolling() {
-    stopPolling();
-    pollRef.current = setInterval(async () => {
-      try {
-        const s = await panelApi.get<UpdateStatus>('/update/status');
-        setStatus(s);
-        if (s.phase === 'done' || s.phase === 'error') {
-          stopPolling();
-          if (s.phase === 'done') {
-            fetchReleases();
-          }
-        }
-      } catch {
-        // Panel might be restarting, keep polling
-      }
-    }, 1000);
-  }
-
-  function stopPolling() {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }
-
-  // Panel update functions
-  const handlePanelApply = async () => {
-    if (!panelSelectedRelease) return;
-    if (panelSelectedRelease.prerelease || panelSelectedRelease.is_downgrade) {
-      setPanelShowConfirm(true);
-      return;
-    }
-    doPanelApply();
+  const handleApply = () => {
+    if (selectedRelease?.prerelease || selectedRelease?.is_downgrade) setShowConfirm(true);
+    else doApply();
   };
-
-  const doPanelApply = async () => {
+  const doPanelApply = () => {
     setPanelShowConfirm(false);
-    try {
-      await panelApi.post('/panel/update/apply', { version: panelSelectedRelease?.version });
-      startPanelPolling();
-    } catch (e: any) {
-      setPanelError(e.message);
-    }
+    if (panelSelectedRelease) void applyPanel(panelSelectedRelease.version);
   };
-
-  function startPanelPolling() {
-    stopPanelPolling();
-    panelPollRef.current = setInterval(async () => {
-      try {
-        const s = await panelApi.get<UpdateStatus>('/panel/update/status');
-        setPanelStatus(s);
-        if (s.phase === 'done' || s.phase === 'error') {
-          stopPanelPolling();
-          if (s.phase === 'done') {
-            fetchPanelReleases();
-          }
-        }
-      } catch {
-        // Panel might be restarting, keep polling
-      }
-    }, 1000);
-  }
-
-  function stopPanelPolling() {
-    if (panelPollRef.current) {
-      clearInterval(panelPollRef.current);
-      panelPollRef.current = null;
-    }
-  }
+  const handlePanelApply = () => {
+    if (panelSelectedRelease?.prerelease || panelSelectedRelease?.is_downgrade) setPanelShowConfirm(true);
+    else doPanelApply();
+  };
 
   useEffect(() => {
-    fetchReleases();
-    fetchPanelReleases();
-    fetchAutoStatus();
-    return () => {
-      stopPolling();
-      stopPanelPolling();
-    };
-  }, []);
-
-  // MTProxyL manager mode runs telemt in Docker, while this updater assumes a
-  // systemd-managed binary. Rather than ship a flow that would fail, the telemt
-  // sections are hidden and updates are deferred to MTProxyL itself.
-  const { enabled: mtproxylEnabled } = useMtproxyl();
+    void fetchReleases();
+    void fetchPanelReleases();
+    void fetchAutoStatus();
+  }, [mtproxylEnabled]);
 
   const currentStep = status ? PHASE_STEPS.indexOf(status.phase) : -1;
   const panelCurrentStep = panelStatus ? PHASE_STEPS.indexOf(panelStatus.phase) : -1;
@@ -596,8 +566,7 @@ export function UpdatePage() {
 
         {/* Версия движка живёт отдельно от версии скрипта: их обновляют
             независимо, и путать их — терять час на «почему не изменилось». */}
-        <EngineSwitchCard />
-        <MtproxylEngineCard />
+        {!toolsOnly && <><EngineSwitchCard /><MtproxylEngineCard /></>}
 
         {/* Auto-update settings */}
         {autoStatus && (
@@ -730,7 +699,7 @@ export function UpdatePage() {
 
             <ProgressSteps phase={panelStatus.phase} currentStep={panelCurrentStep} />
 
-            {panelStatus.message && (
+            {panelStatus.phase !== 'done' && panelStatus.message && (
               <p className="text-xs text-text-secondary bg-background rounded p-2.5">
                 {panelStatus.message}
               </p>
@@ -756,7 +725,7 @@ export function UpdatePage() {
         )}
 
         {/* Telemt Update Section */}
-        {mtproxylEnabled ? (
+        {toolsOnly ? null : mtproxylEnabled ? (
           <div className="bg-surface rounded-lg p-4 lg:p-5 border border-border">
             <h2 className="text-xs lg:text-sm font-semibold text-text-primary mb-2">Версия Telemt</h2>
             <p className="text-sm text-text-secondary">
@@ -865,7 +834,7 @@ export function UpdatePage() {
 
             <ProgressSteps phase={status.phase} currentStep={currentStep} />
 
-            {status.message && (
+            {status.phase !== 'done' && status.message && (
               <p className="text-xs text-text-secondary bg-background rounded p-2.5">
                 {status.message}
               </p>

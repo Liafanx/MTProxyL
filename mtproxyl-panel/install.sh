@@ -29,14 +29,70 @@ LEGACY_CONFIG_DIR="/opt/etc/mtproxyl-panel"
 say()  { printf '[ИНФО]  %s\n' "$*"; }
 die()  { printf '[ОШИБКА] %s\n' "$*" >&2; exit 1; }
 
-# В Ubuntu 26+ sudo по умолчанию — sudo-rs, и его visudo не принимает
-# wildcard в аргументах команд, на которых держатся здешние правила.
-hint_sudo_rs_wildcards() {
-  say "Если ошибка выше — 'wildcards are not allowed in command arguments':"
-  say "  это sudo-rs (новая реализация sudo в Ubuntu 26+), её visudo пока"
-  say "  не поддерживает символ * в аргументах команд sudoers."
-  say "  Переключитесь на классический sudo и повторите установку:"
-  say "    sudo update-alternatives --set sudo /usr/bin/sudo.ws"
+POLICY_DIR="/usr/lib/mtproxyl-panel"
+
+# sudo-rs не принимает маски в середине аргументов. Точные команды остаются
+# в sudoers, тот же перечень для переменных аргументов проверяет root-обёртка.
+uses_sudo_rs() {
+  [ -n "$1" ] && "$1" -V 2>&1 | grep -q 'visudo-rs'
+}
+
+make_rs_policy() {
+  _policy_type="$1"
+  _policy_src="$2"
+  uses_sudo_rs "$_visudo" || return 0
+  _allow="$TEMP_DIR/$_policy_type.allow"
+  awk -v kind="$_policy_type" -v user="$SYSTEM_USER" '
+    $1==user && $2=="ALL=(root)" && $3=="NOPASSWD:" {
+      if (kind=="logs" && $4 !~ /\/(journalctl|docker)$/) next
+      sub(/^.*NOPASSWD: /,"")
+      print
+    }' "$_policy_src" >"$_allow"
+  [ -s "$_allow" ] || die "Нет правил для $_policy_type"
+  awk '!/NOPASSWD: .*\*/' "$_policy_src" >"$_policy_src.fixed"
+  printf '%s ALL=(root) NOPASSWD: %s/exec\n' "$SYSTEM_USER" "$POLICY_DIR" >>"$_policy_src.fixed"
+  mv -f "$_policy_src.fixed" "$_policy_src"
+
+  cat >"$TEMP_DIR/exec" <<'GATE'
+#!/bin/sh
+set -efu
+# Шаблоны читаются как данные. Сохраняем stdin и исходные границы аргументов.
+[ "$#" -ge 2 ] || exit 1
+request=$1
+shift
+case "$1" in *[[:space:]]*) exit 1 ;; esac
+for policy in /usr/lib/mtproxyl-panel/cli.allow /usr/lib/mtproxyl-panel/logs.allow /usr/lib/mtproxyl-panel/engine.allow; do
+  [ -r "$policy" ] || continue
+  while IFS=' ' read -r program pattern <&3; do
+    case "$request" in
+      /*) [ "$program" = "$request" ] || continue ;;
+      docker|journalctl) [ "${program##*/}" = "$request" ] || continue ;;
+      *) exit 1 ;;
+    esac
+    case "$*" in
+      $pattern) exec "$program" "$@" 3<&- ;;
+    esac
+  done 3<"$policy"
+done
+echo 'not allowed to execute this panel command' >&2
+exit 1
+GATE
+}
+
+# Устанавливаем разрешения только после успешной проверки visudo.
+publish_rs_policy() {
+  _policy_type="$1"
+  _allow="$TEMP_DIR/$_policy_type.allow"
+  [ -s "$_allow" ] || return 0
+  $SUDO install -d -m 0755 "$POLICY_DIR"
+  $SUDO install -m 0600 "$_allow" "$POLICY_DIR/$_policy_type.allow.new.$$"
+  $SUDO mv -f "$POLICY_DIR/$_policy_type.allow.new.$$" "$POLICY_DIR/$_policy_type.allow"
+  $SUDO install -m 0755 "$TEMP_DIR/exec" "$POLICY_DIR/exec.new.$$"
+  $SUDO mv -f "$POLICY_DIR/exec.new.$$" "$POLICY_DIR/exec"
+}
+
+remove_rs_policy() {
+  $SUDO rm -f "$POLICY_DIR/exec" "$POLICY_DIR/logs.allow" "$POLICY_DIR/cli.allow" "$POLICY_DIR/engine.allow"
 }
 
 SUDO=""
@@ -354,6 +410,26 @@ check_deps() {
   fi
 }
 
+# jq уже входит в зависимости MTProxyL. На перенесённом вручную CLI без
+# него WEB выдаёт неполный JSON. Автономная панель от jq не зависит.
+check_bridge_deps() {
+  command -v jq >/dev/null 2>&1 && return 0
+  if [ -f "$CONFIG_FILE" ]; then
+    [ "$(toml_value "$CONFIG_FILE" mtproxyl enabled)" = true ] || return 0
+  else
+    mtproxyl_present || return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    say "Для команд MTProxyL требуется jq. Установка пакета..."
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jq || {
+      $SUDO apt-get update -qq &&
+      $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jq
+    } || die "Не удалось установить jq для MTProxyL. Установите jq и повторите установку панели."
+  else
+    say "Для WEB и других команд MTProxyL установите jq из репозитория системы."
+  fi
+}
+
 # ── Set up directories ──────────────────────────────────────────────────────
 setup_directories() {
   say "Создание каталогов..."
@@ -385,6 +461,15 @@ install_sudoers_dropin() {
 
   [ -n "$_telemt_path" ] || _telemt_path=$(detect_telemt)
   [ -n "$_telemt_service" ] || _telemt_service="telemt"
+
+  case "$_telemt_path" in
+    *[!A-Za-z0-9/._+-]*|'') die "Некорректный путь к движку" ;;
+    /*) ;;
+    *) die "Укажите абсолютный путь к бинарнику движка" ;;
+  esac
+  for _unit_name in "$_telemt_service" "${ENGINE_SERVICE_DETECTED:-telemt}"; do
+    case "$_unit_name" in *[!A-Za-z0-9@._+-]*|-*) die "Некорректное имя службы движка" ;; esac
+  done
 
   _cp=$(command_path cp)
   _mv=$(command_path mv)
@@ -455,12 +540,15 @@ EOF
     printf '%s\n' "$SYSTEM_USER ALL=(root) NOPASSWD: $_tee $_telemt_config" >>"$_tmp"
   fi
 
+  make_rs_policy logs "$_tmp"
   if [ -n "$_visudo" ]; then
-    $SUDO "$_visudo" -cf "$_tmp" >/dev/null || { hint_sudo_rs_wildcards; die "Сгенерированный файл sudoers некорректен"; }
+    $SUDO "$_visudo" -cf "$_tmp" >/dev/null || { die "Сгенерированный файл sudoers некорректен"; }
   fi
 
   $SUDO mkdir -p "$(dirname "$SUDOERS_FILE")"
-  $SUDO install -m 0440 "$_tmp" "$SUDOERS_FILE"
+  publish_rs_policy logs
+  $SUDO install -m 0440 "$_tmp" "$SUDOERS_FILE.new.$$"
+  $SUDO mv -f "$SUDOERS_FILE.new.$$" "$SUDOERS_FILE"
   say "Права sudo установлены: $SUDOERS_FILE"
   install_quiet_sudoers "$_visudo"
 }
@@ -912,12 +1000,15 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot set proxy
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script panel grant
 EOF
 
+  make_rs_policy cli "$_tmp"
   if [ -n "$_visudo" ]; then
-    $SUDO "$_visudo" -cf "$_tmp" >/dev/null || { hint_sudo_rs_wildcards; die "Сгенерированный файл sudoers для MTProxyL некорректен"; }
+    $SUDO "$_visudo" -cf "$_tmp" >/dev/null || { die "Сгенерированный файл sudoers для MTProxyL некорректен"; }
   fi
 
   $SUDO mkdir -p "$(dirname "$MTPROXYL_SUDOERS_FILE")"
-  $SUDO install -m 0440 "$_tmp" "$MTPROXYL_SUDOERS_FILE"
+  publish_rs_policy cli
+  $SUDO install -m 0440 "$_tmp" "$MTPROXYL_SUDOERS_FILE.new.$$"
+  $SUDO mv -f "$MTPROXYL_SUDOERS_FILE.new.$$" "$MTPROXYL_SUDOERS_FILE"
   say "Права sudo для MTProxyL установлены: $MTPROXYL_SUDOERS_FILE"
 }
 
@@ -1098,6 +1189,7 @@ do_install() {
 
   # ── Stage 0: Check dependencies ────────────────────────────────────────
   check_deps
+  check_bridge_deps
 
   # ── Stage 1: Create system user and directories ─────────────────────────
   warn_legacy_install
@@ -1412,13 +1504,11 @@ do_install() {
     fi
 
     TLS_BLOCK=""
-    PANEL_SCHEME="https"
 
     if [ "$PANEL_LOCAL_ONLY" = "true" ]; then
       # По петле трафик машину не покидает, канал даёт ssh — шифровать нечего.
       # Для Selfmask/WEB внешний TLS завершает nginx тем же сертификатом, что и
       # заглушка. В обоих случаях отдельный TLS backend панели не нужен.
-      PANEL_SCHEME="http"
       if [ "$PANEL_BEHIND_SELFMASK" = "true" ]; then
         say "Backend панели будет слушать 127.0.0.1:${PANEL_PORT}"
         say "Внешний HTTPS даст Selfmask/WEB; прямой порт панели останется закрыт"
@@ -1507,7 +1597,6 @@ cert_file = \"$TLS_CERT\"
 key_file = \"$TLS_KEY\""
         ;;
       4)
-        PANEL_SCHEME="http"
         say "ВНИМАНИЕ: пароль и токен сессии будут передаваться открытым текстом"
         ;;
       *)
@@ -1593,8 +1682,9 @@ session_ttl = \"24h\"${TLS_BLOCK}"
     install_mtproxyl_sudoers "$MTPROXYL_SCRIPT" "$MTPROXYL_INSTALL_DIR"
   else
     # Drop stale permissions if the integration was turned off.
-    $SUDO rm -f "$MTPROXYL_SUDOERS_FILE"
+    $SUDO rm -f "$MTPROXYL_SUDOERS_FILE" "$SUDOERS_FILE-engine" "$POLICY_DIR/cli.allow" "$POLICY_DIR/engine.allow"
   fi
+  uses_sudo_rs "$_visudo" || remove_rs_policy
 
   # ── Stage 5: Install service ─────────────────────────────────────────────
   say "Установка systemd-службы..."
@@ -1763,6 +1853,9 @@ do_uninstall() {
     say "Права sudo удалены"
   fi
 
+  remove_rs_policy
+  $SUDO rm -f "$SUDOERS_FILE-engine"
+  $SUDO rm -f "/etc/sudoers.d/$SERVICE_NAME-engine"
   # Leaving this behind would keep granting root commands to a user that is
   # about to be removed.
   if [ -f "$MTPROXYL_SUDOERS_FILE" ]; then
@@ -1907,8 +2000,9 @@ do_grant() {
   if [ "${MTPROXYL_ENABLED:-false}" = "true" ]; then
     install_mtproxyl_sudoers "$MTPROXYL_SCRIPT" "$MTPROXYL_INSTALL_DIR"
   else
-    $SUDO rm -f "$MTPROXYL_SUDOERS_FILE"
+    $SUDO rm -f "$MTPROXYL_SUDOERS_FILE" "$SUDOERS_FILE-engine" "$POLICY_DIR/cli.allow" "$POLICY_DIR/engine.allow"
   fi
+  uses_sudo_rs "$_visudo" || remove_rs_policy
   say "Права sudo обновлены"
 }
 

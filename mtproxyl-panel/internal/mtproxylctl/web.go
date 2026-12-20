@@ -64,6 +64,10 @@ type WebStatus struct {
 
 // WebStatus reports the current WEB proxy configuration.
 func (c *Client) WebStatus(ctx context.Context) (*WebStatus, error) {
+	return c.reads.web.Get(ctx)
+}
+
+func (c *Client) loadWebStatus(ctx context.Context) (*WebStatus, error) {
 	out, err := c.run(ctx, "web", "json")
 	if err != nil {
 		return nil, err
@@ -136,6 +140,10 @@ type WebParam struct {
 
 // WebParams lists what the UI may change.
 func (c *Client) WebParams(ctx context.Context) ([]WebParam, error) {
+	return c.reads.webParams.Get(ctx)
+}
+
+func (c *Client) loadWebParams(ctx context.Context) ([]WebParam, error) {
 	out, err := c.run(ctx, "web", "settable")
 	if err != nil {
 		return nil, err

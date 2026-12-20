@@ -223,15 +223,21 @@ func (u *Updater) Check() (*CheckResult, error) {
 }
 
 func (u *Updater) Apply(version string) error {
+	if err := u.reserveUpdate(); err != nil {
+		return err
+	}
+	go u.applyAsync(version)
+	return nil
+}
+
+func (u *Updater) reserveUpdate() error {
 	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.status.Phase != PhaseIdle && u.status.Phase != PhaseDone && u.status.Phase != PhaseError {
-		u.mu.Unlock()
 		return fmt.Errorf("update already in progress: %s", u.status.Phase)
 	}
-	u.status = Status{Phase: PhaseIdle}
-	u.mu.Unlock()
-
-	go u.applyAsync(version)
+	// Отмечаем старт до запуска горутины: второй запрос сразу получает 409.
+	u.status = Status{Phase: PhaseChecking}
 	return nil
 }
 
