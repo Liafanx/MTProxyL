@@ -876,6 +876,17 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script panel port [0-9]* --guard
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script panel path - --guard
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script panel path /* --guard
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --backup mtproxyl-[0-9]*.tar.gz
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script backup encrypt --stdin
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script backup cat mtproxyl-[0-9]*.tar.gz.enc
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --backup mtproxyl-[0-9]*.tar.gz.enc
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked all mtproxyl-[0-9]*.tar.gz
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked all mtproxyl-[0-9]*.tar.gz.enc
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked users mtproxyl-[0-9]*.tar.gz
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked users mtproxyl-[0-9]*.tar.gz.enc
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked upstreams mtproxyl-[0-9]*.tar.gz
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked upstreams mtproxyl-[0-9]*.tar.gz.enc
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked availability mtproxyl-[0-9]*.tar.gz
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script restore --checked availability mtproxyl-[0-9]*.tar.gz.enc
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update --no-restart
 # Версия движка: список, установка и откат. Откат без аргумента — на
 # предыдущую, с аргументом — на образ, который уже лежит на диске.

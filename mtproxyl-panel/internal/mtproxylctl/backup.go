@@ -22,7 +22,7 @@ type Backup struct {
 // mtproxyl-YYYYMMDD-HHMMSS.tar.gz. The name goes into a sudo-invoked command,
 // so it is validated, not cleaned: anchoring rejects separators, ".." and
 // shell metacharacters outright.
-var backupNameRe = regexp.MustCompile(`^mtproxyl-\d{8}-\d{6}\.tar\.gz$`)
+var backupNameRe = regexp.MustCompile(`^mtproxyl-\d{8}-\d{6}\.tar\.gz(\.enc)?$`)
 
 // ErrInvalidBackupName marks a rejected archive name, so handlers can answer
 // 400 rather than reporting it as a CLI failure.
@@ -57,7 +57,24 @@ func (c *Client) ListBackups(ctx context.Context) ([]Backup, error) {
 
 // CreateBackup archives MTProxyL's settings and returns the new archive's name.
 func (c *Client) CreateBackup(ctx context.Context) (string, error) {
-	out, err := c.run(ctx, "backup")
+	return c.CreateProtectedBackup(ctx, "")
+}
+
+func validBackupPassword(pw string) bool {
+	return len(pw) > 0 && len(pw) <= 512 && !strings.ContainsAny(pw, "\r\n\x00")
+}
+
+func (c *Client) CreateProtectedBackup(ctx context.Context, pw string) (string, error) {
+	var out string
+	var err error
+	if pw != "" {
+		if !validBackupPassword(pw) || len([]rune(pw)) < 8 {
+			return "", errors.New("Укажите пароль от 8 символов")
+		}
+		out, err = c.runWithStdin(ctx, pw+"\n"+pw+"\n", "backup", "encrypt", "--stdin")
+	} else {
+		out, err = c.run(ctx, "backup")
+	}
 	if err != nil {
 		return "", err
 	}
@@ -65,19 +82,62 @@ func (c *Client) CreateBackup(ctx context.Context) (string, error) {
 	// last, so the final non-empty line is the path.
 	path := lastMeaningfulLine(out)
 	name := filepath.Base(strings.TrimSpace(path))
-	if err := ValidateBackupName(name); err != nil {
-		return "", fmt.Errorf("unexpected backup output %q: %w", path, err)
+	if err := ValidateBackupName(name); err != nil || (pw != "" && !strings.HasSuffix(name, ".enc")) {
+		return "", fmt.Errorf("unexpected backup output %q", path)
 	}
 	return name, nil
 }
 
-// RestoreBackup restores an archive by name. Only a name, never a path: it is
-// resolved against MTProxyL's own backup directory.
+type BackupRestore struct {
+	Name     string `json:"name"`
+	Password string `json:"password"`
+	Part     string `json:"part"`
+	Digest   string `json:"digest"`
+}
+
+var backupDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func (r BackupRestore) Validate() error {
+	if err := ValidateBackupName(r.Name); err != nil {
+		return err
+	}
+	switch r.Part {
+	case "", "all", "users", "upstreams", "availability":
+	default:
+		return errors.New("Неизвестный компонент")
+	}
+	if r.Digest != "" && !backupDigestRe.MatchString(r.Digest) {
+		return errors.New("Неверная контрольная сумма")
+	}
+	if strings.HasSuffix(r.Name, ".enc") {
+		if !validBackupPassword(r.Password) {
+			return errors.New("Введите пароль архива")
+		}
+	} else if r.Password != "" {
+		return errors.New("Обычная копия не требует пароля")
+	}
+	if (r.Part != "" || r.Password != "") && r.Digest == "" {
+		return errors.New("Сначала проверьте архив")
+	}
+	return nil
+}
+
 func (c *Client) RestoreBackup(ctx context.Context, name string) (string, error) {
-	if err := ValidateBackupName(name); err != nil {
+	return c.RestoreChecked(ctx, BackupRestore{Name: name})
+}
+
+func (c *Client) RestoreChecked(ctx context.Context, r BackupRestore) (string, error) {
+	if err := r.Validate(); err != nil {
 		return "", err
 	}
-	out, err := c.run(ctx, "restore", filepath.Join(c.cfg.BackupDir(), name))
+	if r.Digest == "" {
+		out, err := c.run(ctx, "restore", filepath.Join(c.cfg.BackupDir(), r.Name))
+		return stripANSI(out), err
+	}
+	if r.Part == "" {
+		r.Part = "all"
+	}
+	out, err := c.runWithStdin(ctx, r.Digest+"\n"+r.Password+"\n", "restore", "--checked", r.Part, r.Name)
 	return stripANSI(out), err
 }
 
@@ -111,6 +171,10 @@ func (c *Client) ReadBackup(ctx context.Context, name string) ([]byte, error) {
 }
 
 type BackupCheck struct {
+	Digest    string   `json:"digest"`
+	Parts     []string `json:"parts"`
+	Members   []string `json:"members"`
+	Missing   []string `json:"missing"`
 	Files     int      `json:"files"`
 	Changes   []string `json:"changes"`
 	Users     *int     `json:"users"`
@@ -118,14 +182,23 @@ type BackupCheck struct {
 	External  bool     `json:"external"`
 }
 
-func (c *Client) VerifyBackup(ctx context.Context, name string) (*BackupCheck, error) {
+func (c *Client) VerifyBackup(ctx context.Context, name, pw string) (*BackupCheck, error) {
 	if err := ValidateBackupName(name); err != nil {
 		return nil, err
 	}
-	out, err := c.run(ctx, "doctor", "--backup", name)
+	var input string
+	if strings.HasSuffix(name, ".enc") {
+		if !validBackupPassword(pw) {
+			return nil, errors.New("Введите пароль архива")
+		}
+		input = pw + "\n"
+	} else if pw != "" {
+		return nil, errors.New("Проверьте тип архива")
+	}
+	out, err := c.runWithStdin(ctx, input, "doctor", "--backup", name)
 	var result BackupCheck
 	if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Files <= 0 || result.Changes == nil {
-		return nil, errors.New("Не удалось проверить архив. Проверьте его целостность, версию MTProxyL (от 1.8.33), Python 3 и права панели.")
+		return nil, errors.New("Не удалось проверить архив. Проверьте пароль, целостность, версию MTProxyL (от 1.8.33), Python 3 и права панели.")
 	}
 	return &result, nil
 }

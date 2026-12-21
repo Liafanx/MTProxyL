@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source lib/doctor.sh
 source lib/backup.sh
+log_error() { echo "$*" >&2; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 INSTALL_DIR=$tmp
@@ -63,7 +64,7 @@ command tar czf "$tmp/$name" -C "$tmp" settings.conf secrets.conf warp/account.j
 echo "PROXY_PORT='8443'" > "$tmp/settings.conf"
 result=$(backup_verify_json "$name")
 jq -e '.changes==["PROXY_PORT"] and .users==1 and .upstreams==null' <<< "$result" >/dev/null
-! grep -Eq 'PRIVATE_USER|443' <<< "$result" || exit 1
+! grep -Eq 'PRIVATE_USER|443' <<< "$(jq 'del(.digest)' <<< "$result")" || exit 1
 grep -q 8443 "$tmp/settings.conf"
 if backup_verify_json "../$name"; then exit 1; fi
 truncate -s -6 "$tmp/$name"

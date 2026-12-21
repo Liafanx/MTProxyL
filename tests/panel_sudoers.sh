@@ -45,6 +45,10 @@ grep -Fq "NOPASSWD: $tmp/cli doctor --json" "$tmp/bridge"
 deny(){
  if "$gate" "$@" >/dev/null 2>&1;then echo "unexpected grant $*" >&2;exit 1;fi
 }
+archive=mtproxyl-20261221-101010.tar.gz.enc
+[ "$("$gate" "$tmp/cli" doctor --backup "$archive")" = "<doctor><--backup><$archive>" ]
+[ "$("$gate" "$tmp/cli" restore --checked users "$archive")" = "<restore><--checked><users><$archive>" ]
+deny "$tmp/cli" restore --checked unknown "$archive"
 deny /usr/bin/id
 deny "$tmp/cli" update
 deny "$tmp/cli" doctor --fix

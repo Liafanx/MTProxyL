@@ -1248,7 +1248,7 @@ show_cli_help() {
     echo -e "  ${BOLD}Донор (AWG):${NC}    donor status|setup <IP|домен>|manual <IP|домен>|host <IP|домен>|finish <ключ>|check|on|off|remove"
     echo -e "  ${BOLD}Свой AWG:${NC}       awg status|scan|import <файл>|list|on <имя|файл> [--replace]|order|timers|off|check|remove <имя>"
     echo -e "  ${BOLD}Выход:${NC}          egress [--json] — через что идёт трафик к Telegram"
-    echo -e "  ${BOLD}Бэкапы:${NC}         backup [--encrypt] | backup verify [имя] | restore <файл>"
+    echo -e "  ${BOLD}Бэкапы:${NC}         backup [--encrypt] | backup verify [имя] | restore [--only users|upstreams|availability] <файл>"
     echo -e "  ${BOLD}API управления:${NC} api status|on|off|key|set"
     echo -e "  ${BOLD}Переезд:${NC}        migrate <[user@]хост[:порт]> [--dry-run] ${DIM}(только менеджер)${NC}"
     echo -e "  ${BOLD}Подкачка:${NC}       swap status|on [МБ]|off"

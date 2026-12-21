@@ -1464,7 +1464,16 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		if !guard(w) || busy(w) {
 			return
 		}
-		name, err := client.CreateBackup(r.Context())
+		var req struct {
+			Password string `json:"password"`
+		}
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.Password == "" {
+				writeError(w, 400, "invalid_password", "Укажите пароль архива")
+				return
+			}
+		}
+		name, err := client.CreateProtectedBackup(r.Context(), req.Password)
 		if err != nil {
 			writeCLIError(w, "mtproxyl_error", err)
 			return
@@ -1472,12 +1481,21 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"name": name}})
 	}))
 
-	mux.Handle("GET /api/mtproxyl/backups/{name}/verify", protected(func(w http.ResponseWriter, r *http.Request) {
+	verifyBackup := protected(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !guard(w) {
 			return
 		}
-		result, err := client.VerifyBackup(r.Context(), r.PathValue("name"))
+		var req struct {
+			Password string `json:"password"`
+		}
+		if r.Method == http.MethodPost {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+				writeError(w, 400, "invalid_request", "Проверьте пароль архива")
+				return
+			}
+		}
+		result, err := client.VerifyBackup(r.Context(), r.PathValue("name"), req.Password)
 		if errors.Is(err, mtproxylctl.ErrInvalidBackupName) {
 			writeError(w, http.StatusBadRequest, "invalid_backup", "Недопустимое имя архива")
 			return
@@ -1487,29 +1505,23 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: result})
-	}))
+	})
+	mux.Handle("GET /api/mtproxyl/backups/{name}/verify", verifyBackup)
+	mux.Handle("POST /api/mtproxyl/backups/{name}/verify", verifyBackup)
 
 	mux.Handle("POST /api/mtproxyl/backups/restore", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return
 		}
-		var req struct {
-			Name string `json:"name"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "Некорректное тело запроса")
+		var req mtproxylctl.BackupRestore
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || req.Validate() != nil {
+			writeError(w, 400, "invalid_backup_name", "Проверьте имя архива, пароль и выбранный раздел")
 			return
 		}
-		// Reject a bad name before starting the job, so the user sees the
-		// validation error directly instead of having to poll for it.
-		if err := mtproxylctl.ValidateBackupName(req.Name); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_backup_name",
-				"Недопустимое имя файла бэкапа")
-			return
-		}
-		name := req.Name
 		started := runner.Start("backup:restore", func(ctx context.Context) (string, error) {
-			return client.RestoreBackup(ctx, name)
+			return client.RestoreChecked(ctx, req)
 		})
 		if !started {
 			writeError(w, http.StatusConflict, "operation_busy",
@@ -2567,7 +2579,12 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasSuffix(name, ".enc") {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		} else {
+			w.Header().Set("Content-Type", "application/gzip")
+		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 		w.Header().Set("Content-Disposition",
 			`attachment; filename="`+filepath.Base(name)+`"`)

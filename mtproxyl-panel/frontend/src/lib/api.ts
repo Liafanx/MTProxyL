@@ -346,6 +346,10 @@ export interface SelfmaskParam {
 }
 
 export interface BackupCheck {
+  parts?: string[];
+  digest?: string;
+  members?: string[];
+  missing?: string[];
   files: number;
   changes: string[];
   users: number | null;
@@ -884,15 +888,20 @@ export const mtproxylApi = {
   webSync: () =>
     request<{ output: string }>(MTPROXYL_BASE, '/web/sync', { method: 'POST' }),
 
-  verifyBackup: (name: string, signal: AbortSignal) =>
-    request<BackupCheck>(MTPROXYL_BASE, `/backups/${encodeURIComponent(name)}/verify`, { signal, cache: 'no-store' }),
+  verifyBackup: (name: string, signal: AbortSignal, password: string) =>
+    request<BackupCheck>(MTPROXYL_BASE, `/backups/${encodeURIComponent(name)}/verify`, {
+      signal, cache: 'no-store',
+      ...(password ? { method: 'POST', body: JSON.stringify({ password }) } : {}),
+    }),
   backups: () => request<MtproxylBackup[]>(MTPROXYL_BASE, '/backups'),
-  createBackup: () =>
-    request<{ name: string }>(MTPROXYL_BASE, '/backups', { method: 'POST' }),
-  restoreBackup: (name: string) =>
+  createBackup: (password = '') =>
+    request<{ name: string }>(MTPROXYL_BASE, '/backups', {
+      method: 'POST', body: password ? JSON.stringify({ password }) : undefined,
+    }),
+  restoreBackup: (name: string, part: string, digest: string | undefined, password: string) =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/backups/restore', {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(digest ? { name, part, digest, password } : { name }),
     }),
   // Plain link rather than fetch: the browser handles the file download.
   downloadUrl: (name: string) =>

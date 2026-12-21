@@ -791,10 +791,12 @@ reload_proxy_config() {
         restart_proxy_container
         return
     fi
-    if [ -n "${_CH_EXPECT:-}" ]; then
+    if [ -n "${_CH_EXPECT:-}" ] || [ "${1:-}" = --strict ]; then
         if is_proxy_running; then
             if engine_is_binary; then systemctl kill -s HUP "$ENGINE_SERVICE" || return 1
             else docker kill -s SIGHUP "$CONTAINER_NAME" >/dev/null || return 1; fi
+        elif [ "${1:-}" = --strict ]; then
+            return 1
         fi
     elif engine_is_binary; then
         binengine_reload

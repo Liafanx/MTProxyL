@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Liafanx/mtproxyl-panel/internal/config"
@@ -68,5 +69,25 @@ func TestReadBackupRejectsBadName(t *testing.T) {
 		if _, err := c.ReadBackup(context.Background(), name); err == nil {
 			t.Errorf("имя %q должно отвергаться", name)
 		}
+	}
+}
+
+func TestRestorePartUsesStdin(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "cli")
+	body := `#!/bin/bash
+[ "$*" = "restore --checked users mtproxyl-20261221-101010.tar.gz.enc" ] || exit 1
+IFS= read -r digest && IFS= read -r pw && [ "${#digest}" = 64 ] && [ "$pw" = "sample password" ]
+`
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := New(config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	r := BackupRestore{Name: "mtproxyl-20261221-101010.tar.gz.enc", Part: "users", Digest: strings.Repeat("a", 64), Password: "sample password"}
+	if _, err := c.RestoreChecked(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	r.Password += "\nextra"
+	if r.Validate() == nil {
+		t.Fatal("accepted newline")
 	}
 }

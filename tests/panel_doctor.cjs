@@ -51,5 +51,33 @@ module.exports = async function doctor(page, width, base, output) {
   await button('Отмена').click();
   assert.equal(verified,1);
   assert.equal(restored,false);
+  const protectedName = name+'.enc';
+  const password = 'sample password';
+  const digest = 'a'.repeat(64);
+  await page.route('**/api/mtproxyl/backups', route => route.fulfill({ json:{ ok:true, data:[{name:protectedName,mtime:1791982800,size:2048}] } }));
+  await page.route(`**/api/mtproxyl/backups/${protectedName}/verify`, route => {
+    assert.equal(route.request().method(),'POST');
+    if (route.request().postDataJSON().password!==password)
+      return route.fulfill({status:502,json:{ok:false,error:{message:'Ошибка проверки'}}});
+    return route.fulfill({json:{ok:true,data:{files:3,changes:['PROXY_PORT'],missing:[],users:3,upstreams:1,external:false,
+      digest,parts:['users','upstreams'],members:['settings.conf','secrets.conf','upstreams.conf']}}});
+  });
+  await page.reload();
+  await page.getByText(protectedName,{exact:true}).waitFor();
+  await button('Проверить и восстановить').click();
+  await page.getByLabel('Пароль архива').fill('incorrect');
+  await button('Проверить архив').click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await button('Восстановить').count(),0);
+  await page.getByLabel('Пароль архива').fill(password);
+  await button('Проверить архив').click();
+  const part = page.getByLabel('Что восстановить');
+  await part.selectOption('users');
+  assert.equal(await part.locator('option').count(),3);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.screenshot({path:`${output}/backup-${width}.png`,fullPage:true});
+  const sent=page.waitForRequest(r=>r.url().endsWith('/backups/restore'));
+  await button('Восстановить').click();
+  assert.deepEqual((await sent).postDataJSON(),{name:protectedName,password,part:'users',digest});
   console.log(`Doctor ${width} OK`);
 };

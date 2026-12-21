@@ -23,10 +23,10 @@ tui_backup_menu() {
             echo ""
             tui_section "Бэкапы"
             echo -e "  ${GREEN}[2]${NC}  Создать бэкап"
-            echo -e "  ${CYAN}[3]${NC}  Восстановить бэкап"
+            echo -e "  ${CYAN}[3]${NC}  Проверить или восстановить бэкап"
             echo -e "  ${CYAN}[4]${NC}  Список бэкапов"
             echo -e "  ${GREEN}[5]${NC}  Зашифрованный бэкап"
-            echo -e "  ${CYAN}[6]${NC}  Восстановить зашифрованный"
+            echo -e "  ${CYAN}[6]${NC}  Зашифрованный архив по пути"
             echo -e "  ${YELLOW}[7]${NC}  Автоочистка"
             echo ""
             tui_section "Миграция и перенос"
@@ -65,7 +65,7 @@ tui_backup_menu() {
                         _backups+=("$_bf")
                         local _sz; _sz=$(du -h "$_bf" 2>/dev/null | awk '{print $1}')
                         echo -e "  ${DIM}[${_idx}]${NC} $(basename "$_bf")  ${DIM}(${_sz})${NC}"
-                    done < <(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz 2>/dev/null)
+                    done < <(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz{,.enc} 2>/dev/null)
                 fi
                 if [ $_idx -eq 0 ]; then
                     log_info "Нет бэкапов"; press_any_key; continue
@@ -80,13 +80,13 @@ tui_backup_menu() {
                 else
                     log_error "Некорректный выбор"
                 fi
-                [ -n "$_file" ] && restore_backup "$_file" || true
+                if [ -n "$_file" ]; then _tui_backup_select "$_file" || true; fi
                 press_any_key ;;
             4) _require_manager_mode && list_backups; press_any_key ;;
             5) _require_manager_mode && { backup_create_encrypted || true; }; press_any_key ;;
             6) _require_manager_mode || { press_any_key; continue; }
                echo -en "  ${BOLD}Файл:${NC} "; local f; read_line f
-               [ -n "$f" ] && backup_restore_encrypted "$f" || true; press_any_key ;;
+               [ -n "$f" ] && _tui_backup_select "$f" true || true; press_any_key ;;
             7) _require_manager_mode || { press_any_key; continue; }
                echo -en "  ${BOLD}Удалить старше дней [${BACKUP_RETENTION_DAYS:-30}]:${NC} "; local d; read_line d
                backup_autoclean "${d:-${BACKUP_RETENTION_DAYS:-30}}" || true; press_any_key ;;
@@ -100,6 +100,34 @@ tui_backup_menu() {
             0|"") return ;;
         esac
     done
+}
+
+_tui_backup_select() {
+    local file=$1 encrypted=${2:-false} data scope rc=0
+    local pass=""
+    if [[ "$file" = *.enc || "$encrypted" = true ]]; then
+        _backup_password "Пароль расшифровки" pass || return 1
+    fi
+    data=$(_backup_process "$file" verify "" "$encrypted" --fd3 3<<< "$pass") || { log_error "Проверьте файл и пароль архива"; return 1; }
+    _backup_summary "$data"
+    echo "  [1] Всё"
+    jq -r '.parts[] | if .=="users" then "  [2] Пользователи и лимиты" elif .=="upstreams" then "  [3] Маршруты" else "  [4] История доступности" end' <<< "$data"
+    echo "  [0] Назад без изменений"
+    case "$(read_choice "Что восстановить" "0")" in
+        1) scope=all ;; 2) scope=users ;; 3) scope=upstreams ;; 4) scope=availability ;; *) return 0 ;;
+    esac
+    if [ "$scope" != all ] && ! jq -e --arg scope "$scope" '.parts|index($scope)!=null' <<< "$data" >/dev/null; then
+        log_error "В архиве нет этого раздела"; return 1
+    fi
+    cli_lock 10 restore || return 1
+    _change_begin restore
+    _SETTINGS_READ_ONLY=1 load_settings
+    _require_manager_mode && _backup_process "$file" "$scope" "$(jq -r .digest <<< "$data")" "$encrypted" --fd3 3<<< "$pass" || rc=$?
+    unset pass
+    _change_end "$rc"
+    cli_unlock
+    load_settings; load_secrets; load_upstreams; load_detect_settings; load_nft_settings
+    return "$rc"
 }
 
 tui_update_menu() {

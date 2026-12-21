@@ -58,6 +58,9 @@ fi
 # Не трогаем stdin, если он нужен команде: `superexpert write` читает конфиг
 # из пайпа, и переоткрытие /dev/tty потеряло бы его.
 _stdin_is_payload="false"
+case "${1:-}:${2:-}" in
+    backup:verify|backup:encrypt|backup:--encrypt|doctor:--backup|restore:--checked) _stdin_is_payload=true ;;
+esac
 if [ "${1:-}" = vless ] && [ "${2:-}" = config ] && [[ "${3:-}" = check || "${3:-}" = write ]]; then
     _stdin_is_payload="true"
 fi
@@ -466,7 +469,7 @@ cli_main() {
             ;;
 
         restore)
-            check_root; load_settings
+            check_root; _SETTINGS_READ_ONLY=1 load_settings
             handle_restore_command "$@"
             ;;
 

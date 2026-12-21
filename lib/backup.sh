@@ -75,7 +75,7 @@ restore_backup() {
         return 1
     fi
 
-    local meta; meta=$(tar xzf "$backup_file" -O backup_meta.txt 2>/dev/null)
+    local meta; meta=$(tar xzf "$backup_file" -O backup_meta.txt 2>/dev/null) || meta=""
     if [ -n "$meta" ]; then
         echo ""
         echo -e "  ${BOLD}Информация о бэкапе:${NC}"
@@ -83,6 +83,7 @@ restore_backup() {
         echo ""
     fi
 
+    log_info "Перед заменой будет создана отдельная копия без пароля."
     local confirm; read_line confirm "  ${YELLOW}Текущая конфигурация будет перезаписана. Продолжить? [y/N]:${NC} "
     [[ "$confirm" =~ ^[yY] ]] || { log_info "Отменено"; return 0; }
 
@@ -137,7 +138,7 @@ restore_backup() {
     load_settings
     load_detect_settings
     availability_history_compact 2>/dev/null || true
-    load_secrets
+    load_secrets && load_upstreams || return 1
     load_nft_settings 2>/dev/null
     if [ "$(shaping_config | jq -r '.enabled' 2>/dev/null)" = true ] && shaping_target_ready; then
         shaping_write_units && shaping_restore && shaping_sync_timer "$(shaping_config)" \
@@ -160,7 +161,7 @@ restore_backup() {
         install_autostart_unit >/dev/null 2>&1 || true
     fi
 
-    log_success "Восстановлено из: $(basename "$backup_file")"
+    log_success "Восстановлено из: ${2:-${backup_file##*/}}"
     echo ""
     echo -e "  ${BOLD}Восстановленные параметры:${NC}"
     [ "${MTPROXYL_MODE:-manager}" = "manager" ] && echo -e "    Движок: $(engine_backend_title)"
@@ -180,7 +181,7 @@ restore_backup() {
         fi
         local yn; read_line yn
         if [[ ! "$yn" =~ ^[nN] ]]; then
-            _backup_apply_restored_runtime || true
+            _backup_apply_restored_runtime || return 1
         else
             if web_is_enabled 2>/dev/null; then
                 log_info "Выполните 'mtproxyl web enable' для применения"
@@ -219,7 +220,7 @@ _backup_apply_restored_runtime() {
 
 list_backups() {
     mkdir -p "$BACKUP_DIR"
-    local files; files=$(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz 2>/dev/null) || true
+    local files; files=$(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz{,.enc} 2>/dev/null) || true
     if [ -z "$files" ]; then
         log_info "Нет бэкапов в ${BACKUP_DIR}"
         return
@@ -240,14 +241,15 @@ list_backups_json() {
     local _first=1 _f _size _mtime
     printf '['
     while IFS= read -r _f; do
-        [ -n "$_f" ] || continue
+        _backup_name "${_f##*/}" && [ -f "$_f" ] && [ ! -L "$_f" ] || continue
+        if [ "${SUDO_USER:-}" = mtproxyl-tgbot ] && [[ "$_f" = *.enc ]]; then continue; fi
         _size=$(stat -c '%s' "$_f" 2>/dev/null || echo 0)
         _mtime=$(stat -c '%Y' "$_f" 2>/dev/null || echo 0)
         [ $_first -eq 1 ] || printf ','
         _first=0
         printf '{"name":"%s","size":%d,"mtime":%d}' \
             "$(json_escape "$(basename "$_f")")" "${_size:-0}" "${_mtime:-0}"
-    done < <(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz 2>/dev/null || true)
+    done < <(ls -1t "${BACKUP_DIR}"/mtproxyl-*.tar.gz{,.enc} 2>/dev/null || true)
     printf ']\n'
 }
 
@@ -267,55 +269,37 @@ backup_autoclean() {
 }
 
 # Зашифрованные бэкапы
-backup_create_encrypted() {
-    check_root
-    command -v openssl &>/dev/null || { log_error "Требуется openssl"; return 1; }
-
-    mkdir -p "$BACKUP_DIR"
-
-    # Создаём бэкап и ловим путь напрямую из вывода
-    local plain
-    plain=$(create_backup 2>/dev/null | tail -1)
-    [ -z "$plain" ] || [ ! -f "$plain" ] && { log_error "Ошибка создания бэкапа"; return 1; }
-
-    local enc="${plain}.enc"
-
-    local pw1 pw2
-    echo -en "  ${BOLD}Пароль шифрования:${NC} "; read -ers pw1; echo ""
-    echo -en "  ${BOLD}Повторите пароль:${NC} "; read -ers pw2; echo ""
-    [ "$pw1" != "$pw2" ] && { log_error "Пароли не совпадают"; rm -f "$plain"; return 1; }
-    [ ${#pw1} -lt 8 ] && { log_error "Пароль: минимум 8 символов"; rm -f "$plain"; return 1; }
-
-    local _rc=0
-    MTPMXPW="$pw1" openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -in "$plain" -out "$enc" -pass env:MTPMXPW 2>/dev/null || _rc=1
-    unset pw1 pw2 MTPMXPW
-    if [ "$_rc" -eq 0 ]; then
-        chmod 600 "$enc"; rm -f "$plain"
-        log_success "Зашифрованный бэкап: ${enc}"
-    else
-        log_error "Шифрование не удалось"; rm -f "$plain" "$enc"; return 1
-    fi
+_backup_password() {
+    local prompt=$1
+    if [ -t 0 ]; then printf '  %s: ' "$prompt" >&2; fi
+    IFS= read -rs "$2" || return 1
+    if [ -t 0 ]; then echo >&2; fi
 }
 
-backup_restore_encrypted() {
-    check_root
-    local file="$1"
-    [ -z "$file" ] && { log_error "Использование: backup restore-encrypted <файл>"; return 1; }
-    [ -f "$file" ] || { log_error "Файл не найден: ${file}"; return 1; }
-    command -v openssl &>/dev/null || { log_error "Требуется openssl"; return 1; }
-
-    local pw
-    echo -en "  ${BOLD}Пароль расшифровки:${NC} "; read -ers pw; echo ""
-    local plain; plain=$(mktemp "${BACKUP_DIR}/.decrypt.XXXXXX.tar.gz")
-    local _rc=0
-    MTPMXPW="$pw" openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -in "$file" -out "$plain" -pass env:MTPMXPW 2>/dev/null || _rc=1
-    unset pw MTPMXPW
-    if [ "$_rc" -eq 0 ]; then
-        restore_backup "$plain"
-        rm -f "$plain"
-    else
-        log_error "Расшифровка не удалась (неверный пароль?)"; rm -f "$plain"; return 1
+backup_create_encrypted() (
+    check_root || return 1
+    umask 077
+    local pw1 pw2 work plain enc
+    _backup_password "Пароль шифрования" pw1 && _backup_password "Повторите пароль" pw2 || return 1
+    [ "$pw1" = "$pw2" ] && [ "${#pw1}" -ge 8 ] || { log_error "Нужны два одинаковых пароля от 8 символов"; return 1; }
+    mkdir -p "$BACKUP_DIR" || return 1
+    work=$(mktemp -d "$BACKUP_DIR/.encrypt.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    plain=$(BACKUP_DIR="$work" create_backup | tail -1) || return 1
+    [ -s "$plain" ] || return 1
+    enc="$BACKUP_DIR/${plain##*/}.enc"
+    if ! openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -in "$plain" -out "$work/out" -pass stdin <<< "$pw1" ||
+       ! mv -nT "$work/out" "$enc" || [ -e "$work/out" ]; then
+        log_error "Не удалось записать зашифрованный бэкап. Проверьте OpenSSL и имя файла."
+        return 1
     fi
+    log_success "Зашифрованный бэкап: $enc"
+    if [ "${1:-}" = --stdin ]; then echo "$enc"; fi
+)
+
+backup_restore_encrypted() {
+    check_root || return 1
+    _backup_process "${1:-}" all "" true
 }
 
 # Миграция
@@ -441,14 +425,14 @@ backup_cat() {
     [[ "$_name" =~ ^mtproxyl-[0-9]{8}-[0-9]{6}\.tar\.gz(\.enc)?$ ]] \
         || { log_error "Недопустимое имя файла" >&2; return 2; }
     local _path="${BACKUP_DIR}/${_name}"
-    [ -f "$_path" ] || { log_error "Бэкап не найден" >&2; return 3; }
+    [ -f "$_path" ] && [ ! -L "$_path" ] || { log_error "Бэкап не найден" >&2; return 3; }
     cat "$_path"
 }
 
 handle_backup_command() {
     _require_manager_mode || return 1
     case "${1:-}" in
-        --encrypt|encrypt) backup_create_encrypted ;;
+        --encrypt|encrypt) backup_create_encrypted "${2:-}" ;;
         restore-encrypted) backup_restore_encrypted "$2" ;;
         autoclean)         backup_autoclean "${2:-${BACKUP_RETENTION_DAYS:-30}}" ;;
         verify)            backup_verify "${2:-}" ;;
@@ -466,61 +450,203 @@ handle_backup_command() {
 
 handle_restore_command() {
     _require_manager_mode || return 1
-    if [ "${1:-}" = "--encrypted" ] && [ -n "${2:-}" ]; then
-        backup_restore_encrypted "$2"
+    local file="${1:-}" scope=all digest="" encrypted=false
+    if [ "$file" = --checked ]; then
+        [ "$#" = 3 ] && _backup_name "$3" || return 2
+        scope=$2
+        file="$BACKUP_DIR/$3"
+        IFS= read -r digest || return 2
+        [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || return 2
     else
-        restore_backup "$1"
+        case "$file" in
+            --only)
+                [ "$#" = 3 ] || { log_error "restore --only users|upstreams|availability <файл>"; return 2; }
+                scope=$2; file=$3
+                case "$scope" in users|upstreams|availability) ;; *) log_error "Неизвестный компонент"; return 2 ;; esac ;;
+            --encrypted) [ "$#" = 2 ] || return 2; encrypted=true; file=$2 ;;
+            *) [ "$#" = 1 ] || { log_error "restore [--only users|upstreams|availability] <файл>"; return 2; } ;;
+        esac
+        if _backup_name "$file" && [ ! -f "$file" ]; then file="$BACKUP_DIR/$file"; fi
+        if [ "$scope" = all ] && [ "$encrypted" = false ] && [[ "$file" != *.enc ]]; then
+            restore_backup "$file"
+            return
+        fi
     fi
+    case "$scope" in all|users|upstreams|availability) ;; *) log_error "Неизвестный компонент"; return 2 ;; esac
+    _backup_process "$file" "$scope" "$digest" "$encrypted"
 }
 
-# Содержимое архива не распаковываем и не исполняем. В ответе только имена известных полей.
+_backup_name() {
+    [[ "$1" =~ ^mtproxyl-[0-9]{8}-[0-9]{6}\.tar\.gz(\.enc)?$ ]]
+}
+
 backup_verify_json() {
-    local name="$1"
-    if ! [[ "$name" =~ ^mtproxyl-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]]; then return 2; fi
-    local file="$BACKUP_DIR/$name"
-    [ -f "$file" ] && [ ! -L "$file" ] || return 3
-    timeout 30 python3 -I - "$file" "$INSTALL_DIR" "$_BACKUP_FILES" "$_BACKUP_DIRS" <<'PY'
-import gzip, json, pathlib, re, sys, tarfile
-archive, root, files, dirs = sys.argv[1:]
-wanted = {"settings.conf", "secrets.conf", "upstreams.conf"}
-entries, seen = {}, set()
+    _backup_name "$1" || return 2
+    _backup_process "$BACKUP_DIR/$1" verify
+}
+
+_backup_process() (
+    local file=$1 scope=$2 expected="${3:-}" work plain pw data digest
+    [ -f "$file" ] && [ ! -L "$file" ] || { log_error "Бэкап не найден"; return 3; }
+    work=$(mktemp -d "$INSTALL_DIR/.restore.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    plain="$work/archive"
+    if [[ "$file" = *.enc || "${4:-}" = true ]]; then
+        if [ "${5:-}" = --fd3 ]; then
+            IFS= read -r pw <&3 || return 1
+        else
+            _backup_password "Пароль расшифровки" pw || return 1
+        fi
+        [ -n "$pw" ] || return 1
+        if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -in "$file" -out "$plain" -pass stdin 2>/dev/null <<< "$pw"; then
+            log_error "Неверный пароль или повреждённый архив"
+            return 1
+        fi
+        unset pw
+    elif [ "$scope" = verify ]; then
+        plain=$file
+    else
+        cp -- "$file" "$plain" || return 1
+    fi
+    data=$(_backup_inspect "$plain" "$work" "$scope") || { log_error "Не удалось проверить состав или целостность архива"; return 1; }
+    if [ "$scope" = verify ]; then printf '%s\n' "$data"; return 0; fi
+    digest=$(jq -er .digest <<< "$data") || return 1
+    if [ -n "$expected" ] && [ "$digest" != "$expected" ]; then
+        log_error "Архив изменился. Повторите проверку."
+        return 1
+    fi
+    if [ "$scope" = all ]; then restore_backup "$plain" "${file##*/}"; return; fi
+    _backup_restore_part "$scope" "$work"
+)
+
+_backup_restore_part() {
+    local scope=$1 work=$2 title confirm f running=false rc=0
+    local -a files=() installed=()
+    case "$scope" in
+        users) title="Пользователи"; files=(secrets.conf)
+            if [ -f "$work/devices.conf" ]; then files+=(devices.conf); fi ;;
+        upstreams) title="Маршруты"; files=(upstreams.conf) ;;
+        availability) title="История доступности"
+            for f in availability/last.json availability/history.jsonl; do
+                if [ -f "$work/$f" ]; then files+=("$f"); fi
+            done ;;
+        *) return 2 ;;
+    esac
+    [ "${#files[@]}" -gt 0 ] || return 1
+    if [ "$scope" != availability ]; then
+        _require_no_superexpert || return 1
+        if is_proxy_running; then running=true; fi
+    fi
+    if [ "$scope" = availability ] && [ -L "$INSTALL_DIR/availability" ]; then return 1; fi
+    for f in "${files[@]}"; do
+        [ -f "$work/$f" ] && [ ! -L "$INSTALL_DIR/$f" ] || { log_error "Компонент недоступен"; return 1; }
+    done
+    log_info "Перед заменой будет создана отдельная копия без пароля."
+    read_line confirm "  Заменить только «$title» данными из копии? [y/N]: "
+    [[ "$confirm" =~ ^[yY] ]] || { log_info "Отменено"; return 0; }
+    create_backup || { log_error "Не удалось сохранить текущее состояние. Восстановление отменено."; return 1; }
+    mkdir -p "$work/old/availability" || return 1
+    if [ "$scope" = availability ] && [ ! -d "$INSTALL_DIR/availability" ]; then mkdir -m 700 "$INSTALL_DIR/availability" || return 1; fi
+    for f in "${files[@]}"; do
+        if [ -e "$INSTALL_DIR/$f" ]; then cp -p -- "$INSTALL_DIR/$f" "$work/old/$f" || return 1; fi
+    done
+    for f in "${files[@]}"; do
+        mv -fT "$work/$f" "$INSTALL_DIR/$f" || { rc=1; break; }
+        installed+=("$f")
+    done
+    if [ "$rc" = 0 ] && [ "$running" = true ]; then
+        load_secrets && load_upstreams && reload_proxy_config --strict || rc=1
+    fi
+    if [ "$rc" != 0 ]; then
+        log_error "Ошибка применения. Возвращаем прежние файлы."
+        for f in "${installed[@]}"; do
+            if [ -f "$work/old/$f" ]; then mv -fT "$work/old/$f" "$INSTALL_DIR/$f" || return 1
+            else rm -f -- "$INSTALL_DIR/$f" || return 1; fi
+        done
+        if [ "$running" = true ]; then
+            load_secrets && load_upstreams && reload_proxy_config --strict || log_error "Проверьте состояние движка через mtproxyl doctor"
+        fi
+        return 1
+    fi
+    log_success "Восстановлен раздел «$title»"
+}
+
+_backup_inspect() {
+    timeout 40 python3 -I - "$1" "$INSTALL_DIR" "$_BACKUP_FILES" "$_BACKUP_DIRS" "$2" "$3" <<'PY'
+import gzip, hashlib, json, pathlib, re, sys, tarfile
+archive, root, files, dirs, work, scope = sys.argv[1:]
+groups = {"users":["secrets.conf","devices.conf"], "upstreams":["upstreams.conf"],
+          "availability":["availability/last.json","availability/history.jsonl"]}
+wanted = {"settings.conf","secrets.conf","upstreams.conf"}
+entries, seen, contents = {}, set(), set()
 try:
-    with gzip.open(archive, "rb") as stream:
-        with tarfile.open(fileobj=stream, mode="r|") as tar:
-            for member in tar:
-                name = member.name.removeprefix("./")
-                if name in ("", ".") and member.isdir():
-                    continue
-                # Старые копии содержат повторную ссылку WARP на тот же файл.
-                if name == "warp/account.json" and name in seen and member.islnk() and member.linkname == name:
-                    continue
-                if ".." in name or name.startswith("/") or name in seen or len(seen) >= 50000:
-                    raise ValueError()
-                seen.add(name)
-                nested = any(name.startswith(d + "/") for d in dirs.split())
-                if member.isdir() and (nested or name in dirs.split() + ["availability","warp","vless"]):
-                    continue
-                if not member.isfile() or not (nested or name in files.split()):
-                    raise ValueError()
-                if name in wanted:
-                    if member.size > 16 * 1024 * 1024:
+    with open(archive,"rb") as src:
+        digest = hashlib.sha256()
+        for block in iter(lambda:src.read(1024*1024),b""):
+            digest.update(block)
+        src.seek(0)
+        with gzip.GzipFile(fileobj=src) as stream:
+            with tarfile.open(fileobj=stream,mode="r|") as tar:
+                for member in tar:
+                    name = member.name.removeprefix("./")
+                    if name in ("", ".") and member.isdir():
+                        continue
+                    if name == "warp/account.json" and name in contents and member.islnk() and member.linkname == name:
+                        continue
+                    if (".." in name or name.startswith("/") or name in seen or len(seen) >= 50000
+                        or re.search(r"[\x00-\x1f\\]",name) or name != str(pathlib.PurePosixPath(name))):
                         raise ValueError()
-                    entries[name] = tar.extractfile(member).read().decode()
-        while stream.read(65536):
-            pass
+                    seen.add(name)
+                    nested = any(name.startswith(d + "/") for d in dirs.split())
+                    if member.isdir() and (nested or name in dirs.split() + ["availability","warp","vless","cache","mtdd","quota-state"]):
+                        continue
+                    if not member.isfile() or not (nested or name in files.split()):
+                        raise ValueError()
+                    contents.add(name)
+                    if name in wanted or name in groups.get(scope,[]):
+                        if member.size > 16 * 1024 * 1024:
+                            raise ValueError()
+                        entries[name] = tar.extractfile(member).read().decode()
+            while stream.read(65536):
+                pass
     def settings(text):
         return dict(re.findall(r"^([A-Z][A-Z_0-9]*)=(.*)$",text,re.M))
-    current = settings((pathlib.Path(root)/"settings.conf").read_text())
+    path = pathlib.Path(root)/"settings.conf"
+    current = settings(path.read_text()) if path.is_file() else {}
     saved = settings(entries["settings.conf"])
-    if not saved or not current:
+    if not saved or (not current and scope != "all"):
         raise ValueError()
     changes = sorted(k for k in current if current[k] != saved.get(k))
     def records(name):
-        if name not in entries:
-            return None
-        return sum(1 for line in entries[name].splitlines() if line.strip() and not line.startswith("#"))
-    print(json.dumps(dict(files=len(seen), changes=changes, users=records("secrets.conf"),
-        upstreams=records("upstreams.conf"), external=saved.get("SELFMASK_CERT_MODE","").strip("'")=="external")))
+        return [s for s in entries[name].splitlines() if s.strip() and not s.lstrip().startswith("#")]
+    def count(name):
+        return len(records(name)) if name in entries else None
+    parts = [key for key,paths in groups.items()
+             if (any(p in contents for p in paths) if key=="availability" else count(paths[0]))]
+    if scope in groups:
+        if scope not in parts:
+            raise ValueError()
+        for name in groups[scope]:
+            if name not in entries: continue
+            rows = records(name)
+            if name=="secrets.conf":
+                if not rows or any(not re.match(r"^[A-Za-z0-9_-]+\|[a-fA-F0-9]{32}(?:\||$)",s) for s in rows):
+                    raise ValueError()
+            if name=="upstreams.conf":
+                if not rows or any(not re.match(r"^[A-Za-z0-9_-]+\|(direct|socks4|socks5|shadowsocks)\|",s) for s in rows):
+                    raise ValueError()
+            if name=="availability/last.json":
+                json.loads(entries[name])
+            if name.endswith(".jsonl"):
+                for row in rows: json.loads(row)
+            dest = pathlib.Path(work)/name
+            dest.parent.mkdir(exist_ok=True)
+            dest.write_text(entries[name])
+            dest.chmod(0o600)
+    print(json.dumps(dict(files=len(contents),changes=changes,missing=sorted(current.keys()-saved.keys()),
+        parts=parts,digest=digest.hexdigest(),members=sorted(contents.intersection(files.split())),
+        users=count("secrets.conf"),upstreams=count("upstreams.conf"),
+        external=saved.get("SELFMASK_CERT_MODE","").strip("'")=="external")))
 except (KeyError, OSError, EOFError, ValueError, tarfile.TarError):
     sys.exit(1)
 PY
@@ -529,14 +655,20 @@ PY
 backup_verify() {
     local name="${1:-}" data
     if [ -z "$name" ]; then
-        name=$(ls -1t "$BACKUP_DIR"/mtproxyl-*.tar.gz 2>/dev/null | sed -n '1p') || name=
+        name=$({ ls -1t "$BACKUP_DIR"/mtproxyl-*.tar.gz{,.enc} 2>/dev/null || :; } | sed -n '1p') || name=
         name=${name##*/}
     fi
-    data=$(backup_verify_json "$name" 2>/dev/null) || {
-        log_error "Нужна читаемая штатная копия .tar.gz в каталоге бэкапов и Python 3. Проверьте имя, целостность и состав архива."
+    data=$(backup_verify_json "$name") || {
+        log_error "Проверьте имя копии, пароль для .enc, целостность архива, Python 3 и OpenSSL."
         return 1
     }
+    _backup_summary "$data"
+}
+
+_backup_summary() {
+    local data=$1
     jq -r '"Архив читается. Записей в архиве \(.files), пользователей \(.users // "нет файла"), маршрутов \(.upstreams // "нет файла").",
+        "Состав — " + (.members|join(", ")), "Для выборочного восстановления — " + (.parts|join(", ")),
         "Отличия от текущих настроек — \(.changes | length)", (.changes[] | "  " + .),
         if .external then "Внешний сертификат и ключ потребуются отдельно." else empty end' <<< "$data"
 }

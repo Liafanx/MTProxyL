@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RotateCcw } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
@@ -14,6 +15,13 @@ function formatDate(unixSeconds: number): string {
   if (!unixSeconds) return '—';
   return new Date(unixSeconds * 1000).toLocaleString('ru-RU');
 }
+
+const labels: Record<string, string> = {
+  all: 'Вся конфигурация',
+  users: 'Пользователи и лимиты',
+  upstreams: 'Маршруты',
+  availability: 'История доступности',
+};
 
 export function BackupsPage() {
   const [backups, setBackups] = useState<MtproxylBackup[]>([]);
@@ -47,41 +55,82 @@ export function BackupsPage() {
     void load();
   }, [load]);
 
+  const [protect, setProtect] = useState(false);
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [part, setPart] = useState('all');
+  const [check, setCheck] = useState<BackupCheck>();
+  const [checkError, setCheckError] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const busy = starting || creating || running;
+  const encrypted = restoreTarget?.name.endsWith('.enc');
+
+  const close = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
+    setProtect(false);
+    setPassword('');
+    setRepeat('');
+    setPart('all');
+    setRestoreTarget(null);
+    setCheck(undefined);
+    setChecking(false);
+    setCheckError('');
+  }, []);
+
+  useEffect(() => {
+    if (!allowed) close();
+    return () => request.current?.abort();
+  }, [allowed, close]);
+
   const createBackup = async () => {
+    if (busy) return;
     setCreating(true);
     try {
-      await mtproxylApi.createBackup();
-      setError(null);
+      await mtproxylApi.createBackup(protect ? password : '');
+      close();
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось создать бэкап');
+      const message = e instanceof Error ? e.message : 'Не удалось создать бэкап';
+      if (protect) setCheckError(message);
+      else setError(message);
     } finally {
       setCreating(false);
     }
   };
 
-  const [check, setCheck] = useState<BackupCheck>();
-  const [checkError, setCheckError] = useState('');
-  useEffect(() => {
-    if (!restoreTarget) return;
+  const verify = async (target: MtproxylBackup) => {
+    if (request.current) return;
     const controller = new AbortController();
-    mtproxylApi.verifyBackup(restoreTarget.name, controller.signal).then(result => {
+    request.current = controller;
+    setChecking(true);
+    setCheckError('');
+    try {
+      const result = await mtproxylApi.verifyBackup(target.name, controller.signal, password);
       if (!controller.signal.aborted) setCheck(result);
-    }).catch(e => {
+    } catch (e) {
       if (!controller.signal.aborted) setCheckError(e instanceof Error ? e.message : 'Ошибка проверки архива');
-    });
-    return () => controller.abort();
-  }, [restoreTarget]);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setChecking(false);
+      }
+    }
+  };
 
   const confirmRestore = async () => {
-    if (!restoreTarget) return;
-    const name = restoreTarget.name;
-    setRestoreTarget(null);
+    if (!restoreTarget || !check || busy || !allowed) return;
+    setStarting(true);
     try {
-      start(await mtproxylApi.restoreBackup(name));
+      start(await mtproxylApi.restoreBackup(restoreTarget.name, part, check.digest, password));
+      close();
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось запустить восстановление');
+      setCheckError(e instanceof Error ? e.message : 'Не удалось запустить восстановление');
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -96,9 +145,12 @@ export function BackupsPage() {
           </p>
         </div>
         {allowed && (
-          <Button onClick={createBackup} disabled={creating || running}>
-            {creating ? 'Создание…' : 'Создать бэкап'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} variant="outline" onClick={() => setProtect(true)}>Создать с паролем</Button>
+            <Button onClick={createBackup} disabled={busy}>
+              {creating ? 'Создание…' : 'Создать бэкап'}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -119,95 +171,94 @@ export function BackupsPage() {
           ) : backups.length === 0 ? (
             <div className="text-sm text-text-secondary">Бэкапов пока нет</div>
           ) : (
-            <div className="overflow-x-auto -mx-4 px-4">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-text-secondary border-b border-border">
-                    <th className="py-2 pr-4 font-medium">Файл</th>
-                    <th className="py-2 pr-4 font-medium whitespace-nowrap">Дата</th>
-                    <th className="py-2 pr-4 font-medium whitespace-nowrap">Размер</th>
-                    <th className="py-2 font-medium text-right">Действия</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {backups.map((b) => (
-                    <tr key={b.name} className="border-b border-border last:border-0">
-                      <td className="py-2 pr-4 font-mono text-xs break-all">{b.name}</td>
-                      <td className="py-2 pr-4 whitespace-nowrap text-text-secondary">
-                        {formatDate(b.mtime)}
-                      </td>
-                      <td className="py-2 pr-4 whitespace-nowrap text-text-secondary">
-                        {formatBytes(b.size)}
-                      </td>
-                      <td className="py-2">
-                        <div className="flex items-center justify-end gap-2">
-                          <a
-                            href={mtproxylApi.downloadUrl(b.name)}
-                            className="inline-flex items-center gap-1.5 px-3 h-8 text-xs rounded-md border border-border text-text-primary hover:bg-surface-hover transition-colors"
-                          >
-                            <Download size={14} />
-                            Скачать
-                          </a>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={running}
-                            onClick={() => { setCheck(undefined); setCheckError(''); setRestoreTarget(b); }}
-                          >
-                            <RotateCcw size={14} className="mr-1.5" />
-                            Проверить и восстановить
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="divide-y divide-border">
+              {backups.map(b => (
+                <li key={b.name} className="py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-mono text-sm break-all">{b.name}</div>
+                    <div className="text-xs text-text-secondary mt-1">
+                      {formatDate(b.mtime)} · {formatBytes(b.size)}{b.name.endsWith('.enc') && ' · С паролем'}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <a href={mtproxylApi.downloadUrl(b.name)} className="inline-flex items-center gap-1.5 px-3 h-9 text-xs rounded-md border border-border hover:bg-surface-hover">
+                      <Download size={14} />Скачать
+                    </a>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+                      setRestoreTarget(b);
+                      if (!b.name.endsWith('.enc')) void verify(b);
+                    }}>
+                      <RotateCcw size={14} className="mr-1.5" />Проверить и восстановить
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>
         </>
       )}
 
-      <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)}>
-        <DialogContent>
+      <Dialog open={allowed && (protect || !!restoreTarget)} onClose={() => { if (!creating && !starting) close(); }}>
+        <DialogContent className="lg:w-[32rem] lg:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Проверка перед восстановлением</DialogTitle>
+            <DialogTitle>{protect ? 'Создать бэкап с паролем' : 'Проверка перед восстановлением'}</DialogTitle>
           </DialogHeader>
-          <div className="py-4 space-y-3 text-sm text-text-secondary">
-            <div role="status" className="space-y-2">
-              {check ? (
-                <>
-                  <p className="text-success">Архив читается. Записей в архиве {check.files}.</p>
-                  <p>Пользователи — {check.users ?? 'нет файла'}, маршруты — {check.upstreams ?? 'нет файла'}.</p>
-                  {check.external && <p className="text-warning">Внешний сертификат и ключ потребуются отдельно.</p>}
-                  <details>
-                    <summary className="cursor-pointer">Изменятся или отсутствуют в копии — {check.changes.length}</summary>
-                    <div className="max-h-32 overflow-auto font-mono text-xs wrap-anywhere mt-2">
-                      {check.changes.map(k => <div key={k}>{k}</div>)}
-                    </div>
-                  </details>
-                  <p>Сравниваем текущие поля settings.conf. Запуск движка не проверяется.</p>
-                </>
-              ) : checkError ? <ErrorAlert message={checkError} /> : 'Проверяем архив без применения…'}
-            </div>
-            <p>
-              Текущая конфигурация будет перезаписана содержимым архива{' '}
-              <span className="font-mono text-text-primary break-all">{restoreTarget?.name}</span>.
-            </p>
-            <p>
-              Перед восстановлением MTProxyL автоматически сохранит текущее состояние отдельным
-              бэкапом, поэтому откат останется возможен.
-            </p>
+          <div className="space-y-3 text-sm text-text-secondary">
+            {restoreTarget && <p className="font-mono break-all">{restoreTarget.name}</p>}
+            {protect && <p>Сохраните пароль отдельно. Без него восстановить копию не получится.</p>}
+            {(protect || encrypted) && !check && (
+              <label className="block">Пароль архива
+                <Input type="password" autoComplete={protect ? 'new-password' : 'off'} disabled={checking || creating}
+                  value={password} onChange={e => setPassword(e.target.value)} />
+              </label>
+            )}
+            {protect && <>
+              <label className="block">Повторите пароль
+                <Input type="password" autoComplete="new-password" value={repeat} disabled={creating} onChange={e => setRepeat(e.target.value)} />
+              </label>
+              <p>{repeat && repeat !== password ? 'Пароли не совпадают.' : 'Минимум 8 символов.'}</p>
+            </>}
+            {checking && <p role="status">Проверяем архив без применения…</p>}
+            {checkError && <ErrorAlert message={checkError} />}
+            {check && <>
+              <p role="status" className="text-success">Архив читается. Файлов — {check.files}.</p>
+              <p>Пользователи — {check.users ?? 'нет файла'}, маршруты — {check.upstreams ?? 'нет файла'}.</p>
+              {check.external && <p className="text-warning">Внешний сертификат и ключ потребуются отдельно.</p>}
+              <details>
+                <summary className="cursor-pointer">Отличия настроек — {check.changes.length}</summary>
+                <div className="max-h-32 overflow-auto font-mono text-xs mt-2">
+                  {check.changes.map(k => <div key={k}>{k}{check.missing?.includes(k) && ' · нет в копии'}</div>)}
+                </div>
+              </details>
+              {check.members && <details>
+                <summary className="cursor-pointer">Основные файлы в копии</summary>
+                <div className="max-h-32 overflow-auto font-mono text-xs mt-2">
+                  {check.members.map(k => <div key={k}>{k}</div>)}
+                </div>
+              </details>}
+              <label className="block text-text-primary">Что восстановить
+                <select className="block w-full mt-1 bg-surface-2 border border-border rounded-lg px-3 py-2"
+                  value={part} disabled={starting} onChange={e => setPart(e.target.value)}>
+                  {['all', ...(check.digest ? check.parts || [] : [])].filter(k => labels[k]).map(k =>
+                    <option key={k} value={k}>{labels[k]}</option>)}
+                </select>
+              </label>
+              <p className="text-warning">{part === 'all' ? 'Файлы из архива заменят текущую конфигурацию. Возможен перезапуск прокси.'
+                : `Раздел «${labels[part]}» будет заменён целиком. Остальные настройки сохранятся.`}</p>
+              <p>Перед заменой MTProxyL сохранит текущую конфигурацию в отдельный бэкап без пароля.</p>
+            </>}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRestoreTarget(null)}>
-              Отмена
-            </Button>
-            <Button variant="danger" disabled={!check && !checkError} onClick={confirmRestore}>
-              {checkError ? 'Восстановить без проверки' : 'Восстановить'}
-            </Button>
+            <Button variant="outline" disabled={creating || starting} onClick={close}>Отмена</Button>
+            {protect ? <Button disabled={busy || Array.from(password).length < 8 || password !== repeat} onClick={createBackup}>
+              {creating ? 'Создание…' : 'Зашифровать'}
+            </Button> : check ? <Button variant="danger" disabled={busy} onClick={confirmRestore}>
+              {starting ? 'Запуск…' : 'Восстановить'}
+            </Button> : <Button disabled={checking || (encrypted && !password)} onClick={() => restoreTarget && verify(restoreTarget)}>
+              Проверить архив
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

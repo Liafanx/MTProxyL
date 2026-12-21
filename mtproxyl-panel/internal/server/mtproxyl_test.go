@@ -590,3 +590,45 @@ esac
 		}
 	}
 }
+
+func TestProtectedBackupRequests(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "cli")
+	body := `#!/bin/bash
+case "$*" in
+  "doctor --backup mtproxyl-20261221-101010.tar.gz.enc")
+    IFS= read -r pw && [ "$pw" = 'sample password' ] || exit 1
+    echo '{"files":2,"users":1,"changes":[],"parts":["users"],"members":["secrets.conf"]}' ;;
+  "backup encrypt --stdin")
+    IFS= read -r pw && IFS= read -r repeat && [ "$pw" = "$repeat" ] || exit 1
+    echo "mtproxyl-20261221-101010.tar.gz.enc" ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	const prefix = "/api/mtproxyl/backups"
+	const verify = prefix + "/mtproxyl-20261221-101010.tar.gz.enc/verify"
+	for _, tc := range []struct {
+		path, body string
+		code       int
+	}{
+		{prefix, `{"password":"sample password"}`, 200},
+		{verify, `{"password":"sample password"}`, 200},
+		{verify, `{"password":"wrong password"}`, 502},
+		{prefix + "/restore", `{"name":"mtproxyl-20261221-101010.tar.gz.enc","part":"users"}`, 400},
+		{prefix + "/restore", `{"name":"mtproxyl-20261221-101010.tar.gz","part":"../../etc"}`, 400},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, "POST", tc.path, tc.body))
+		if rec.Code != tc.code || strings.Contains(rec.Body.String(), "password") {
+			t.Fatalf("%s: %d %s", tc.path, rec.Code, rec.Body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", verify, nil))
+	if rec.Code != 401 {
+		t.Fatalf("anonymous verify: %d", rec.Code)
+	}
+}
