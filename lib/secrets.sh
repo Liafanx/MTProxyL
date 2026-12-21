@@ -87,6 +87,13 @@ save_secrets() {
 
     chmod 600 "$tmp"
     if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_begin secret; fi
+    if [ "${_CH_ACTION:-}" = secret ] && [ -n "${_CH_BEFORE:-}" ]; then
+        if [ -z "${_CH_USERS:-}" ]; then
+            _CH_USERS=$(_change_user_fields "$SECRETS_FILE" "$tmp" 2>/dev/null) || _CH_USERS=null
+        else
+            _CH_USERS=null
+        fi
+    fi
     if ! mv "$tmp" "$SECRETS_FILE"; then
         if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 1 || :; fi
         return 1
@@ -552,8 +559,8 @@ secret_set_limits() {
         SECRETS_EXPIRES[$idx]="$_exp"
     fi
 
-    save_secrets
-    _secret_apply
+    save_secrets || return 1
+    _secret_apply || return 1
     log_success "Лимиты обновлены для '${label}'"
 }
 
@@ -2198,7 +2205,7 @@ handle_secret_command() {
         setlimits)
             check_root
             local l="$1"; shift 2>/dev/null || true
-            secret_set_limits "$l" "${1:-0}" "${2:-0}" "${3:-0}" "${4:-}" ;;
+            secret_set_limits "$l" "${1-0}" "${2-0}" "${3-0}" "${4:-}" ;;
         link)     get_proxy_links "${1:-}"; echo "" ;;
         api-view) secret_api_view_json false "${1:-}" ;;
         clone)    check_root; secret_clone "$1" "$2" ;;

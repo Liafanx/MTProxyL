@@ -58,6 +58,67 @@ print(json.dumps(state,separators=(",",":")))
 PY
 }
 
+# Сравниваем старую базу и подготовленный файл до атомарной замены.
+_change_user_fields() {
+    python3 -I - "$1" "$2" <<'PY'
+import json, pathlib, re, sys
+
+def users(path):
+    result = {}
+    if not pathlib.Path(path).is_file():
+        return result
+    with open(path,"rb") as f:
+        for line in f:
+            if not line.strip() or line.lstrip().startswith(b"#"):
+                continue
+            row = line.rstrip(b"\r\n").split(b"|")
+            if not (2 <= len(row) <= 11 and re.fullmatch(rb"[A-Za-z0-9_-]+",row[0])
+                    and re.fullmatch(rb"[0-9a-fA-F]{32}",row[1]) and row[0] not in result):
+                sys.exit(1)
+            row += [b""] * (11-len(row))
+            rates = row[10].split(b":") if re.fullmatch(rb"[0-9]+:[0-9]+",row[10]) else [b"0",b"0"]
+            result[row[0]] = (len(result)+1, [row[3] or b"true",row[4] or b"0",row[5] or b"0",
+                row[6] or b"0",row[7] or b"0",*rates,row[1],row[8],row[9]])
+    return result
+
+names = ("Доступ","Лимит TCP-соединений","Лимит IP-адресов","Квота трафика, байт",
+         "Срок действия","Скорость ↑, бит/с","Скорость ↓, бит/с","Ключ","Заметка","Рекламная метка")
+def show(i,v):
+    if i == 0:
+        return {b"true":"включён",b"false":"выключен"}.get(v,"")
+    if i == 4:
+        if v == b"0": return "бессрочно"
+        return v.decode() if re.fullmatch(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:Z+.-]{1,30})?",v) else ""
+    if i in (1,2,3,5,6) and re.fullmatch(rb"[0-9]{1,20}",v):
+        return str(int(v)) if int(v) else "без лимита"
+    return ""
+
+old, new = map(users,sys.argv[1:])
+fields = []
+total = 0
+def emit(n,field,before="",after=""):
+    global total
+    total += 1
+    if len(fields) < 100:
+        fields.append(dict(key=f"Пользователь №{n} · {field}",before=before,after=after))
+removed = {row[7]: label for label,(_,row) in old.items() if label not in new}
+for label,(n,row) in new.items():
+    prior = label
+    if label not in old:
+        prior = removed.pop(row[7],None)
+        if prior is None:
+            emit(n,"Добавлен")
+            continue
+        emit(n,"Переименован")
+    for i,(a,b) in enumerate(zip(old[prior][1],row)):
+        if a != b:
+            emit(n,names[i],show(i,a),show(i,b))
+for label in removed.values():
+    emit(old[label][0],"Удалён")
+print(json.dumps(dict(fields=fields,total=total),ensure_ascii=False))
+PY
+}
+
 _change_event() {
     local dir="$INSTALL_DIR/.changes" tmp
     [ -d "$INSTALL_DIR" ] || return 0
@@ -74,7 +135,7 @@ _change_event() {
 }
 
 _change_begin() {
-    _CH_ATTEMPT="" _CH_RESULT=""
+    _CH_ATTEMPT="" _CH_RESULT="" _CH_USERS="" _CH_SOURCE=""
     _CH_ACTION=$1
     _CH_START=$SECONDS
     _CH_BEFORE=$(_change_state 2>/dev/null) || _CH_BEFORE=
@@ -85,14 +146,16 @@ _change_end() {
     local after row status=ok
     [ "$1" = 0 ] || status=error
     after=$(_change_state 2>/dev/null) || return 0
-    row=$(printf '%s\n%s\n' "$_CH_BEFORE" "$after" | jq -cn --arg source "${_CH_SOURCE:-$(_change_source)}" \
+    row=$(printf '%s\n%s\n%s\n' "$_CH_BEFORE" "$after" "${_CH_USERS:-null}" | jq -cn --arg source "${_CH_SOURCE:-$(_change_source)}" \
         --arg key "${_CH_ATTEMPT:-}" --arg action "$_CH_ACTION" --arg status "${_CH_RESULT:-$status}" --argjson seconds "$((SECONDS-_CH_START))" '
         [inputs] | .[0] as $a | .[1] as $b |
+        (if $a["Пользователи"] != $b["Пользователи"] then .[2] else null end) as $users |
         [ (($a|keys)+($b|keys)|unique)[] as $k | select($a[$k] != $b[$k]) |
+          select($k!="Пользователи" or $users==null) |
           {key:$k, before:($a[$k][1]//""), after:($b[$k][1]//"")} ] as $actual |
-        (if $key!="" and ($status=="rollback" or ($status!="ok" and ($actual|length)==0)) then [{key:$key,before:"",after:""}] else $actual end) as $diff |
+        (if $key!="" and ($status=="rollback" or ($status!="ok" and ($actual|length)==0)) then [{key:$key,before:"",after:""}] else (($users.fields//[])+$actual) end) as $diff |
         select(($diff|length)>0 or ($status!="ok" and $status!="error")) |
-        {at:(now|todate),source:$source,action:$action,status:$status,seconds:$seconds,fields:$diff[:100],total:($diff|length)}')
+        {at:(now|todate),source:$source,action:$action,status:$status,seconds:$seconds,fields:$diff[:100],total:(($diff|length)+($users.total//0)-($users.fields|length))}')
     if [ -n "$row" ]; then _change_event "$row" || echo "Не удалось записать журнал изменений" >&2; fi
     _CH_BEFORE="" _CH_RESULT=""
 }

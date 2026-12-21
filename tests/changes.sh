@@ -132,3 +132,42 @@ jq -cn 'range(0;200) | {i:.}' > "$tmp/.changes/history"
 _change_event '{"i":200}'
 jq -se 'length==200 and .[0].i==1 and .[199].i==200' "$tmp/.changes/history" >/dev/null
 echo 'Journal limit OK'
+
+# Два последовательных сохранения из панели и частичное обновление через CLI.
+source lib/secrets.sh
+SECRETS_FILE="$tmp/secrets.conf"
+export VERSION=test
+_secret_apply() { :; }
+parse_human_bytes() { echo "$1"; }
+check_root() { :; }
+_require_manager_mode() { :; }
+_require_no_superexpert() { :; }
+key=$(openssl rand -hex 16)
+printf 'sample|%s|123|true|0|0|1234|0|private_note||\n' "$key" > "$SECRETS_FILE"
+load_secrets
+_change_begin secret
+handle_secret_command setlimits sample 25 '' '' ''
+_change_end 0
+changes_show --json | jq -e '.events[0] | .source=="panel" and .fields==[{key:"Пользователь №1 · Лимит TCP-соединений",before:"без лимита",after:"25"}]' >/dev/null
+_change_begin secret
+handle_secret_command setlimits sample '' 3 '' ''
+_change_end 0
+changes_show --json | jq -e '.events[0].fields==[{key:"Пользователь №1 · Лимит IP-адресов",before:"без лимита",after:"3"}]' >/dev/null
+grep -q '|true|25|3|1234|' "$SECRETS_FILE"
+unset SUDO_USER
+_CH_TUI=1
+secret_set_limits sample 0 4
+changes_show --json | jq -e '.events[0] | .source=="menu" and .total==2 and any(.fields[]; .before=="25" and .after=="без лимита") and any(.fields[]; .before=="3" and .after=="4")' >/dev/null
+if grep -Eq "$key|sample|private_note" "$tmp/.changes/history"; then exit 1; fi
+echo 'User limits OK'
+SECRETS_LABELS[0]=renamed
+SECRETS_RATE[0]=500:1000
+SECRETS_NOTES[0]=hidden_note
+SECRETS_EXPIRES[0]=2027-01-01
+save_secrets
+changes_show --json | jq -e '.events[0] | .total==5 and any(.fields[]; .key|endswith("Переименован")) and any(.fields[]; .after=="1000")' >/dev/null
+if grep -Eq 'renamed|hidden_note' "$tmp/.changes/history"; then exit 1; fi
+echo 'User fields OK'
+load_secrets
+[ "${SECRETS_LABELS[0]}" = renamed ] && [ "${SECRETS_RATE[0]}" = 500:1000 ] || exit 1
+[ "${SECRETS_NOTES[0]}" = hidden_note ] && [ "${SECRETS_EXPIRES[0]}" = 2027-01-01 ] || exit 1
