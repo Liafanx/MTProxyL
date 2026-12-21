@@ -34,7 +34,9 @@ sed -e '/^_cmd=/,$d' -e "s#/usr/lib/mtproxyl-panel#$tmp/policy#g" mtproxyl-panel
 )
 grep -Fq "NOPASSWD: $tmp/cli mode --json" "$tmp/bridge"
 gate="$tmp/policy/exec"
+grep -Fq "NOPASSWD: $tmp/cli doctor --json" "$tmp/bridge"
 [ -x "$gate" ]
+[ "$("$gate" "$tmp/cli" doctor --backup mtproxyl-20261221-100000.tar.gz)" = "<doctor><--backup><mtproxyl-20261221-100000.tar.gz>" ]
 [ "$("$gate" "$tmp/cli" settings set PROXY_LOG_LEVEL verbose)" = '<settings><set><PROXY_LOG_LEVEL><verbose>' ]
 [ "$("$gate" "$tmp/cli" web set WEB_DOMAIN example.org)" = '<web><set><WEB_DOMAIN><example.org>' ]
 [ "$(printf test | "$gate" "$tmp/cli" target-config write)" = '<target-config><write>test' ]
@@ -45,6 +47,7 @@ deny(){
 }
 deny /usr/bin/id
 deny "$tmp/cli" update
+deny "$tmp/cli" doctor --fix
 deny "$tmp/cli" mode manager unexpected
 deny "$tmp/cli" settings set invalid value
 deny journalctl -u other -n 40 --no-pager -o short-iso

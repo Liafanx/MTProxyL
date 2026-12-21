@@ -868,6 +868,8 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script pq-check [A-Za-z0-9]*
 # Обновление самого MTProxyL из панели. --no-restart обязателен: без него
 # скрипт заканчивает работу exec в интерактивное меню.
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update-check
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --json
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --backup mtproxyl-[0-9]*.tar.gz
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update --no-restart
 # Версия движка: список, установка и откат. Откат без аргумента — на
 # предыдущую, с аргументом — на образ, который уже лежит на диске.

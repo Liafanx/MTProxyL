@@ -38,6 +38,7 @@ tui_proxy_menu() {
                 echo -e "  ${RED}[6]${NC}  Удалить контейнер ${DIM}(образ и конфиг сохранятся)${NC}"
             fi
         fi
+        echo -e "  ${CYAN}[7]${NC}  MTProxyL Doctor — проверка сервера"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -48,6 +49,7 @@ tui_proxy_menu() {
             3) restart_target || true; press_any_key ;;
             4) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30 || true; press_any_key ;;
             5) health_check || true; press_any_key ;;
+            7) doctor_run || true; press_any_key ;;
             6)
                 if [ "$_manager" != "true" ]; then
                     log_error "Пункт доступен только в режиме manager"

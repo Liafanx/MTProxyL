@@ -65,6 +65,8 @@ func TestMtproxylRoutesRequireAuth(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/mtproxyl/status",
+		"/api/mtproxyl/doctor",
+		"/api/mtproxyl/backups/mtproxyl-20261221-100000.tar.gz/verify",
 		"/api/mtproxyl/mode",
 		"/api/mtproxyl/selfmask",
 		"/api/mtproxyl/web/haproxy-config",
@@ -531,5 +533,27 @@ func TestActionsAcknowledgeBeforeApplying(t *testing.T) {
 			}
 			t.Fatal("operation did not continue after the response")
 		})
+	}
+}
+
+func TestDoctorOnDemand(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "mtproxyl.sh")
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	for _, tt := range []struct {
+		body   string
+		status int
+	}{
+		{`echo '{"version":"1.8.33","checked_at":"2026-12-21T00:00:00Z","checks":[{"status":"error","title":"Диск","detail":"0%","group":"Система","extra":"private"}]}'`, 200},
+		{`echo '{"checks":[]}'`, 502},
+		{`echo private; exit 1`, 502},
+	} {
+		if err := os.WriteFile(script, []byte("#!/bin/sh\n[ \"$*\" = 'doctor --json' ] || exit 1\n"+tt.body+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, http.MethodGet, "/api/mtproxyl/doctor", ""))
+		if rec.Code != tt.status || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "private") {
+			t.Fatalf("doctor %d %s", rec.Code, rec.Body.String())
+		}
 	}
 }

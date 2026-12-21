@@ -36,7 +36,7 @@ create_backup() {
     echo "version=${VERSION}" > "$meta_tmp"
     echo "date=$(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$meta_tmp"
     echo "hostname=$(hostname 2>/dev/null || echo unknown)" >> "$meta_tmp"
-    cp "$meta_tmp" "${INSTALL_DIR}/backup_meta.txt"
+    cp "$meta_tmp" "${INSTALL_DIR}/backup_meta.txt" || { rm -f "$meta_tmp"; return 1; }
     rm -f "$meta_tmp"
 
     local files=() f
@@ -45,10 +45,16 @@ create_backup() {
     done
     [ -d "$STATS_DIR" ] && files+=("relay_stats")
     [ -d "$GEOBLOCK_CACHE_DIR" ] && files+=("geoblock")
-    [ ! -f "$(_warp_account)" ] || files+=("warp/account.json")
 
-    tar czf "$backup_file" -C "$INSTALL_DIR" --exclude='*.lock' "${files[@]}" 2>/dev/null
-    chmod 600 "$backup_file"
+    local staging
+    staging=$(mktemp "$BACKUP_DIR/.backup.XXXXXXXX") || { rm -f "$INSTALL_DIR/backup_meta.txt"; return 1; }
+    if [ ! -s "$INSTALL_DIR/settings.conf" ] ||
+       ! tar czf "$staging" -C "$INSTALL_DIR" --exclude='*.lock' "${files[@]}" 2>/dev/null ||
+       ! mv -nT "$staging" "$backup_file" || [ -e "$staging" ]; then
+        rm -f "$staging" "$INSTALL_DIR/backup_meta.txt"
+        log_error "Не удалось создать архив. Проверьте settings.conf, права и свободное место." >&2
+        return 1
+    fi
     rm -f "${INSTALL_DIR}/backup_meta.txt"
 
     log_success "Бэкап создан: ${backup_file}"
@@ -89,7 +95,10 @@ restore_backup() {
     # Бэкап текущего состояния перед восстановлением
     log_info "Сохранение текущего состояния..."
     log_info "(создаётся бэкап текущих настроек на случай отката)"
-    create_backup &>/dev/null
+    if [ -f "$INSTALL_DIR/settings.conf" ] && ! create_backup &>/dev/null; then
+        log_error "Не удалось сохранить текущие настройки. Восстановление отменено."
+        return 1
+    fi
 
     # Распаковка
     if [ "${WARP_ENABLED:-false}" = true ]; then _warp_stop_runtime; fi
@@ -350,7 +359,8 @@ migrate_import() {
     [ -z "$file" ] && { log_error "Использование: mtproxyl migrate import <файл>"; return 1; }
     [ -f "$file" ] || { log_error "Файл не найден: ${file}"; return 1; }
 
-    local backup_before="${BACKUP_DIR}/pre-migrate-$(date +%s).tar.gz"
+    local backup_before
+    backup_before="${BACKUP_DIR}/pre-migrate-$(date +%s).tar.gz"
     mkdir -p "$BACKUP_DIR"
     migrate_export "$backup_before" 2>/dev/null
     log_info "Текущее состояние сохранено: ${backup_before}"
@@ -362,7 +372,7 @@ migrate_import() {
         log_error "В архиве ссылки или особые файлы — импорт отменён"; rm -rf "$tmp"; return 1
     fi
 
-    local restored=0 base
+    local restored=0
     for f in settings.conf secrets.conf devices.conf upstreams.conf nft-rules.conf shaping.json expert.conf expert-target.conf tunings.conf \
              superexpert.toml nginx-custom.conf selfmask-manager.conf selfmask-reanimator.conf; do
         [ -f "${tmp}/${f}" ] && { cp "${tmp}/${f}" "${INSTALL_DIR}/$f" && chmod 600 "${INSTALL_DIR}/$f" && restored=$((restored + 1)); }
@@ -441,6 +451,7 @@ handle_backup_command() {
         --encrypt|encrypt) backup_create_encrypted ;;
         restore-encrypted) backup_restore_encrypted "$2" ;;
         autoclean)         backup_autoclean "${2:-${BACKUP_RETENTION_DAYS:-30}}" ;;
+        verify)            backup_verify "${2:-}" ;;
         cat)               backup_cat "${2:-}" ;;
         list)
             if [ "${2:-}" = "--json" ]; then
@@ -460,4 +471,72 @@ handle_restore_command() {
     else
         restore_backup "$1"
     fi
+}
+
+# Содержимое архива не распаковываем и не исполняем. В ответе только имена известных полей.
+backup_verify_json() {
+    local name="$1"
+    if ! [[ "$name" =~ ^mtproxyl-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]]; then return 2; fi
+    local file="$BACKUP_DIR/$name"
+    [ -f "$file" ] && [ ! -L "$file" ] || return 3
+    timeout 30 python3 -I - "$file" "$INSTALL_DIR" "$_BACKUP_FILES" "$_BACKUP_DIRS" <<'PY'
+import gzip, json, pathlib, re, sys, tarfile
+archive, root, files, dirs = sys.argv[1:]
+wanted = {"settings.conf", "secrets.conf", "upstreams.conf"}
+entries, seen = {}, set()
+try:
+    with gzip.open(archive, "rb") as stream:
+        with tarfile.open(fileobj=stream, mode="r|") as tar:
+            for member in tar:
+                name = member.name.removeprefix("./")
+                if name in ("", ".") and member.isdir():
+                    continue
+                # Старые копии содержат повторную ссылку WARP на тот же файл.
+                if name == "warp/account.json" and name in seen and member.islnk() and member.linkname == name:
+                    continue
+                if ".." in name or name.startswith("/") or name in seen or len(seen) >= 50000:
+                    raise ValueError()
+                seen.add(name)
+                nested = any(name.startswith(d + "/") for d in dirs.split())
+                if member.isdir() and (nested or name in dirs.split() + ["availability","warp","vless"]):
+                    continue
+                if not member.isfile() or not (nested or name in files.split()):
+                    raise ValueError()
+                if name in wanted:
+                    if member.size > 16 * 1024 * 1024:
+                        raise ValueError()
+                    entries[name] = tar.extractfile(member).read().decode()
+        while stream.read(65536):
+            pass
+    def settings(text):
+        return dict(re.findall(r"^([A-Z][A-Z_0-9]*)=(.*)$",text,re.M))
+    current = settings((pathlib.Path(root)/"settings.conf").read_text())
+    saved = settings(entries["settings.conf"])
+    if not saved or not current:
+        raise ValueError()
+    changes = sorted(k for k in current if current[k] != saved.get(k))
+    def records(name):
+        if name not in entries:
+            return None
+        return sum(1 for line in entries[name].splitlines() if line.strip() and not line.startswith("#"))
+    print(json.dumps(dict(files=len(seen), changes=changes, users=records("secrets.conf"),
+        upstreams=records("upstreams.conf"), external=saved.get("SELFMASK_CERT_MODE","").strip("'")=="external")))
+except (KeyError, OSError, EOFError, ValueError, tarfile.TarError):
+    sys.exit(1)
+PY
+}
+
+backup_verify() {
+    local name="${1:-}" data
+    if [ -z "$name" ]; then
+        name=$(ls -1t "$BACKUP_DIR"/mtproxyl-*.tar.gz 2>/dev/null | sed -n '1p') || name=
+        name=${name##*/}
+    fi
+    data=$(backup_verify_json "$name" 2>/dev/null) || {
+        log_error "Нужна читаемая штатная копия .tar.gz в каталоге бэкапов и Python 3. Проверьте имя, целостность и состав архива."
+        return 1
+    }
+    jq -r '"Архив читается. Записей в архиве \(.files), пользователей \(.users // "нет файла"), маршрутов \(.upstreams // "нет файла").",
+        "Отличия от текущих настроек — \(.changes | length)", (.changes[] | "  " + .),
+        if .external then "Внешний сертификат и ключ потребуются отдельно." else empty end' <<< "$data"
 }

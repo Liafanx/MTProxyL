@@ -20,7 +20,7 @@ export LC_NUMERIC=C
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 
-VERSION="1.8.32"
+VERSION="1.8.33"
 SCRIPT_NAME="mtproxyl"
 INSTALL_DIR="/opt/mtproxyl"
 CONFIG_DIR="${INSTALL_DIR}/mtproxy"
@@ -78,7 +78,7 @@ fi
 # загружают меню, установщик и генераторы, которые им не нужны.
 _panel_read=0
 case "$#:${1:-}:${2:-}:${3:-}" in
-    2:mode:--json:|2:traffic:--json:|2:stats:--json:|2:egress:--json:|2:target-api:snapshot:|\
+    2:backup:verify:|3:backup:verify:*|3:doctor:--backup:*|1:doctor::|2:doctor:--json:|2:mode:--json:|2:traffic:--json:|2:stats:--json:|2:egress:--json:|2:target-api:snapshot:|\
     2:web:json:|2:web:settable:|2:selfmask:settable:|3:selfmask:status:--json|3:front:status:--json|\
     3:settings:list:--json|3:secret:list:--json|3:shaping:status:--json)
         _panel_read=1
@@ -87,11 +87,12 @@ esac
 
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
-for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
+for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
         if [ "$_panel_read" = 1 ]; then
             case "$_lib" in
-                tui_*|install|install_args|migrate|argsgen|report|backup|release|tgbot|zapret2_lua)
+                backup) [ "$1" = backup ] || [ "${2:-}" = --backup ] || continue ;;
+                tui_*|install|install_args|migrate|argsgen|report|release|tgbot|zapret2_lua)
                     continue ;;
                 donor|awg|warp|vless_parse|vless|egress)
                     [ "$1" = egress ] || continue ;;
@@ -457,13 +458,25 @@ cli_main() {
             ;;
 
         backup)
-            check_root; load_settings; load_secrets; load_upstreams
+            check_root; load_settings
+            if [ "${1:-}" != verify ]; then load_secrets; load_upstreams; fi
             handle_backup_command "$@"
             ;;
 
         restore)
             check_root; load_settings
             handle_restore_command "$@"
+            ;;
+
+        doctor)
+            if [ "$#" = 2 ] && [ "$1" = --backup ]; then
+                check_root; load_settings
+                _require_manager_mode || return 1
+                backup_verify_json "$2"
+                return
+            fi
+            check_root; load_settings; load_secrets; load_detect_settings
+            doctor_run "$@"
             ;;
 
         health)

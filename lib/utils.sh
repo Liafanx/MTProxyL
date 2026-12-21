@@ -860,12 +860,12 @@ _MTPROXYL_LOCK_OWNED=""
 cli_lock_kind() {
     local _c="${1:-}" _s="${2:-}" _a
     case "$_c" in
-        ""|menu|help|--help|-h|version|update-check|status|info|health|metrics|logs|connections|stats|egress|pq-check|report)
+        ""|menu|help|--help|-h|version|update-check|status|info|health|doctor|metrics|logs|connections|stats|egress|pq-check|report)
             echo none; return ;;
     esac
     case "$_c $_s" in
         "awg check"*) echo wait; return ;;
-        "web json"|"web settable"|"selfmask settable") echo none; return ;;
+        "backup verify"|"web json"|"web settable"|"selfmask settable") echo none; return ;;
     esac
     for _a in "$@"; do
         case "$_a" in --json|--tsv|--help) echo none; return ;; esac
@@ -1240,6 +1240,7 @@ show_cli_help() {
     echo -e "  ${BOLD}WEB Proxy:${NC}      web status|enable|disable|mode|set|links|sync | front set"
     echo -e "  ${BOLD}Мониторинг:${NC}     traffic | connections | stats [reset] | metrics [live] | metrics engine [live] | logs | health | info"
     echo -e "  ${BOLD}Дата-центры:${NC}    dc status|threshold|autorestart"
+    echo -e "  ${BOLD}MTProxyL Doctor:${NC} doctor [--json] — проверка сервера без изменения настроек"
     echo -e "  ${BOLD}Для issue:${NC}      report [файл|--stdout] — сводка без IP и ключей"
     echo -e "  ${BOLD}История IP:${NC}     ip-history status|flush|on|off"
     echo -e "  ${BOLD}Доступность:${NC}    availability status|check|details|target|on|off|interval|token"
@@ -1247,7 +1248,7 @@ show_cli_help() {
     echo -e "  ${BOLD}Донор (AWG):${NC}    donor status|setup <IP|домен>|manual <IP|домен>|host <IP|домен>|finish <ключ>|check|on|off|remove"
     echo -e "  ${BOLD}Свой AWG:${NC}       awg status|scan|import <файл>|list|on <имя|файл> [--replace]|order|timers|off|check|remove <имя>"
     echo -e "  ${BOLD}Выход:${NC}          egress [--json] — через что идёт трафик к Telegram"
-    echo -e "  ${BOLD}Бэкапы:${NC}         backup [--encrypt] | restore <файл>"
+    echo -e "  ${BOLD}Бэкапы:${NC}         backup [--encrypt] | backup verify [имя] | restore <файл>"
     echo -e "  ${BOLD}API управления:${NC} api status|on|off|key|set"
     echo -e "  ${BOLD}Переезд:${NC}        migrate <[user@]хост[:порт]> [--dry-run] ${DIM}(только менеджер)${NC}"
     echo -e "  ${BOLD}Подкачка:${NC}       swap status|on [МБ]|off"

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { mtproxylApi, type MtproxylBackup } from '@/lib/api';
+import { mtproxylApi, type MtproxylBackup, type BackupCheck } from '@/lib/api';
 import { useManagerOnly, useMtproxylOperation } from '@/hooks/useMtproxyl';
 import { formatBytes } from '@/lib/utils';
 import { ManagerOnlyNotice } from '@/components/ManagerOnlyNotice';
@@ -59,6 +59,19 @@ export function BackupsPage() {
       setCreating(false);
     }
   };
+
+  const [check, setCheck] = useState<BackupCheck>();
+  const [checkError, setCheckError] = useState('');
+  useEffect(() => {
+    if (!restoreTarget) return;
+    const controller = new AbortController();
+    mtproxylApi.verifyBackup(restoreTarget.name, controller.signal).then(result => {
+      if (!controller.signal.aborted) setCheck(result);
+    }).catch(e => {
+      if (!controller.signal.aborted) setCheckError(e instanceof Error ? e.message : 'Ошибка проверки архива');
+    });
+    return () => controller.abort();
+  }, [restoreTarget]);
 
   const confirmRestore = async () => {
     if (!restoreTarget) return;
@@ -139,10 +152,10 @@ export function BackupsPage() {
                             size="sm"
                             variant="outline"
                             disabled={running}
-                            onClick={() => setRestoreTarget(b)}
+                            onClick={() => { setCheck(undefined); setCheckError(''); setRestoreTarget(b); }}
                           >
                             <RotateCcw size={14} className="mr-1.5" />
-                            Восстановить
+                            Проверить и восстановить
                           </Button>
                         </div>
                       </td>
@@ -160,9 +173,25 @@ export function BackupsPage() {
       <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Восстановление из бэкапа</DialogTitle>
+            <DialogTitle>Проверка перед восстановлением</DialogTitle>
           </DialogHeader>
           <div className="py-4 space-y-3 text-sm text-text-secondary">
+            <div role="status" className="space-y-2">
+              {check ? (
+                <>
+                  <p className="text-success">Архив читается. Записей в архиве {check.files}.</p>
+                  <p>Пользователи — {check.users ?? 'нет файла'}, маршруты — {check.upstreams ?? 'нет файла'}.</p>
+                  {check.external && <p className="text-warning">Внешний сертификат и ключ потребуются отдельно.</p>}
+                  <details>
+                    <summary className="cursor-pointer">Изменятся или отсутствуют в копии — {check.changes.length}</summary>
+                    <div className="max-h-32 overflow-auto font-mono text-xs wrap-anywhere mt-2">
+                      {check.changes.map(k => <div key={k}>{k}</div>)}
+                    </div>
+                  </details>
+                  <p>Сравниваем текущие поля settings.conf. Запуск движка не проверяется.</p>
+                </>
+              ) : checkError ? <ErrorAlert message={checkError} /> : 'Проверяем архив без применения…'}
+            </div>
             <p>
               Текущая конфигурация будет перезаписана содержимым архива{' '}
               <span className="font-mono text-text-primary break-all">{restoreTarget?.name}</span>.
@@ -176,8 +205,8 @@ export function BackupsPage() {
             <Button variant="outline" onClick={() => setRestoreTarget(null)}>
               Отмена
             </Button>
-            <Button variant="danger" onClick={confirmRestore}>
-              Восстановить
+            <Button variant="danger" disabled={!check && !checkError} onClick={confirmRestore}>
+              {checkError ? 'Восстановить без проверки' : 'Восстановить'}
             </Button>
           </DialogFooter>
         </DialogContent>

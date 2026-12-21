@@ -56,6 +56,23 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 	s.registerAwgRoutes(mux, jwtSecret, client, runner)
 	s.registerFrontRoutes(mux, jwtSecret, client, runner)
 
+	mux.Handle("GET /api/mtproxyl/doctor", protected(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !guard(w) {
+			return
+		}
+		report, err := client.Doctor(r.Context())
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				writeError(w, http.StatusGatewayTimeout, "doctor_timeout", "Время проверки истекло. Повторите диагностику.")
+				return
+			}
+			writeError(w, http.StatusBadGateway, "doctor_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: report})
+	}))
+
 	// ── Availability ────────────────────────────────────────────────────────
 	// Mode travels with the probe: several features are manager-only, and the UI
 	// hides them rather than offering buttons guaranteed to fail.
@@ -1416,6 +1433,23 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: map[string]string{"name": name}})
+	}))
+
+	mux.Handle("GET /api/mtproxyl/backups/{name}/verify", protected(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !guard(w) {
+			return
+		}
+		result, err := client.VerifyBackup(r.Context(), r.PathValue("name"))
+		if errors.Is(err, mtproxylctl.ErrInvalidBackupName) {
+			writeError(w, http.StatusBadRequest, "invalid_backup", "Недопустимое имя архива")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "verify_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: result})
 	}))
 
 	mux.Handle("POST /api/mtproxyl/backups/restore", protected(func(w http.ResponseWriter, r *http.Request) {

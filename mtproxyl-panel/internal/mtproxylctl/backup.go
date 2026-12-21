@@ -109,3 +109,23 @@ func (c *Client) ReadBackup(ctx context.Context, name string) ([]byte, error) {
 	}
 	return []byte(out), nil
 }
+
+type BackupCheck struct {
+	Files     int      `json:"files"`
+	Changes   []string `json:"changes"`
+	Users     *int     `json:"users"`
+	Upstreams *int     `json:"upstreams"`
+	External  bool     `json:"external"`
+}
+
+func (c *Client) VerifyBackup(ctx context.Context, name string) (*BackupCheck, error) {
+	if err := ValidateBackupName(name); err != nil {
+		return nil, err
+	}
+	out, err := c.run(ctx, "doctor", "--backup", name)
+	var result BackupCheck
+	if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Files <= 0 || result.Changes == nil {
+		return nil, errors.New("Не удалось проверить архив. Проверьте его целостность, версию MTProxyL (от 1.8.33), Python 3 и права панели.")
+	}
+	return &result, nil
+}

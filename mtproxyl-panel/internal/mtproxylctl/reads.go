@@ -10,6 +10,7 @@ import (
 
 // Один ограниченный набор чтений на экземпляр панели. Аргументы запросов и токены не служат ключами.
 type readState struct {
+	doctor         *SnapCache[*DoctorReport]
 	revision       atomic.Uint64
 	watch          []string
 	users          *SnapCache[[]Secret]
@@ -45,6 +46,8 @@ func newRead[T any](c *Client, load func(context.Context) (T, error), ttl time.D
 
 func (c *Client) initReads() {
 	c.reads.watch = c.files("settings.conf", "detect.conf", "selfmask-manager.conf", "selfmask-reanimator.conf", "expert.conf", "expert-target.conf", "mtproxy/telemt.toml", "mtdd/config.json", "mtdd/tune.json", "version")
+	c.reads.doctor = newRead(c, c.loadDoctor, 0)
+	c.reads.doctor.Keep = func(*DoctorReport) bool { return false }
 	c.reads.mode = newRead(c, c.loadGetMode, 5*time.Second)
 	c.reads.web = newRead(c, c.loadWebStatus, 6*time.Second)
 	c.reads.webParams = newRead(c, c.loadWebParams, 20*time.Second)
@@ -97,6 +100,7 @@ func (c *Client) StateRevision() string {
 }
 
 func (c *Client) invalidateReads() {
+	c.reads.doctor.Invalidate()
 	c.reads.revision.Add(1)
 	c.reads.users.Invalidate()
 	c.reads.mode.Invalidate()
@@ -120,7 +124,7 @@ func observation(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "update-check", "events", "egress", "metrics":
+	case "doctor", "update-check", "events", "egress", "metrics":
 		return true
 	case "stats", "traffic", "mode":
 		return len(args) == 2 && args[1] == "--json"

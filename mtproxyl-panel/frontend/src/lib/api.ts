@@ -345,6 +345,14 @@ export interface SelfmaskParam {
   value: string;
 }
 
+export interface BackupCheck {
+  files: number;
+  changes: string[];
+  users: number | null;
+  upstreams: number | null;
+  external: boolean;
+}
+
 export interface MtproxylBackup {
   name: string;
   size: number;
@@ -724,7 +732,14 @@ export interface MtddEventsDoc {
   capacity?: number;
 }
 
+export interface DoctorReport {
+  version: string;
+  checked_at: string;
+  checks: {group: string; status: "ok" | "warn" | "error" | "info" | "skip"; title: string; detail: string; hint: string}[];
+}
+
 export const mtproxylApi = {
+  doctor: (signal: AbortSignal) => request<DoctorReport>(MTPROXYL_BASE, "/doctor", { signal, cache: "no-store" }),
   status: (signal?: AbortSignal, details = false) =>
     request<MtproxylAvailability>(MTPROXYL_BASE, details ? '/status?include=mode' : '/status', { signal }),
 
@@ -869,6 +884,8 @@ export const mtproxylApi = {
   webSync: () =>
     request<{ output: string }>(MTPROXYL_BASE, '/web/sync', { method: 'POST' }),
 
+  verifyBackup: (name: string, signal: AbortSignal) =>
+    request<BackupCheck>(MTPROXYL_BASE, `/backups/${encodeURIComponent(name)}/verify`, { signal, cache: 'no-store' }),
   backups: () => request<MtproxylBackup[]>(MTPROXYL_BASE, '/backups'),
   createBackup: () =>
     request<{ name: string }>(MTPROXYL_BASE, '/backups', { method: 'POST' }),
