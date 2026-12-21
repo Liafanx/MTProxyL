@@ -1,0 +1,942 @@
+{
+  "options": [
+    {
+      "name": "--mode",
+      "group": "Режим установки",
+      "hint": "manager|reanimator",
+      "description": "по умолчанию manager",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--target",
+      "group": "Режим установки",
+      "hint": "mtdd",
+      "description": "обязателен для reanimator",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--engine",
+      "group": "Движок",
+      "hint": "binary|docker|mtdd",
+      "description": "чем держать telemt: бинарник MTProxyL-Telemt под systemd (по умолчанию) или контейнер. движок mtdd вместо telemt: бинарник из релизов ugDeDe/mtdd под systemd; --ad-tag по желанию",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--engine-version",
+      "group": "Движок",
+      "hint": "<тег>",
+      "description": "версия telemt или mtdd для бинарника (по умолчанию последняя), например 3.5.5",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--engine-url",
+      "group": "Движок",
+      "hint": "<ссылка>",
+      "description": "свой бинарник telemt или архив .tar.gz по https, ставится бинарным движком",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--engine-sha256",
+      "group": "Движок",
+      "hint": "<хеш>",
+      "description": "sha256 файла по ссылке (без него — без проверки)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--service-name",
+      "group": "Движок",
+      "hint": "random|standard",
+      "description": "имя службы и бинарника движка: случайное (по умолчанию) или стандартное для движка",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-channel",
+      "group": "mtdd и медиа",
+      "hint": "main|latest|dev|X.Y.Z",
+      "description": "сборка mtdd (по умолчанию main) У mtdd нет: --engine-url/sha256, --sni-policy, --dc-restart*; скорость --user от 8192 бит/с; свой тег пользователя поддержан",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-user-mbps",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "скачивание медиа на профиль, Мбит/с (все IP вместе)",
+      "aliases": [
+        "--mtdd-media-download-user-mbps"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-total-mbps",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "скачивание медиа на весь сервер, Мбит/с",
+      "aliases": [
+        "--mtdd-media-download-total-mbps"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-burst-kib",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "burst скачивания медиа, КиБ (0 или 16..1048576)",
+      "aliases": [
+        "--mtdd-media-download-burst-kib"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-dcs",
+      "group": "mtdd и медиа",
+      "hint": "СПИСОК",
+      "description": "медиа-DC для скачивания, например -2,-4 (пусто — все)",
+      "aliases": [
+        "--mtdd-media-download-dcs"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-upload-user-mbps",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "отправка медиа на профиль, Мбит/с",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-upload-total-mbps",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "отправка медиа на весь сервер, Мбит/с",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-upload-burst-kib",
+      "group": "mtdd и медиа",
+      "hint": "N",
+      "description": "burst отправки медиа, КиБ (0 или 16..1048576)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-media-upload-dcs",
+      "group": "mtdd и медиа",
+      "hint": "СПИСОК",
+      "description": "медиа-DC для отправки, например -2,-4 0 — без лимита; до 3 знаков после точки/запятой",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-tune",
+      "group": "mtdd и медиа",
+      "hint": "ключ=значение",
+      "description": "параметр каталога expert mtdd; можно повторять числа, true/false, списки через запятую. Доступность ключа зависит от режима и версии mtdd.",
+      "aliases": [],
+      "repeat": true
+    },
+    {
+      "name": "--mtdd-net-opt",
+      "group": "mtdd и медиа",
+      "hint": "yes|no",
+      "description": "настройки ядра, fq и NAPI для mtdd (по умолчанию no)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-own-tls",
+      "group": "mtdd с Selfmask в Manager",
+      "hint": "yes|no",
+      "description": "TLS для Selfmask обрабатывает mtdd (по умолчанию no) нужен MTProto с маскировкой, с WEB — --mtdd-web-direct yes",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-web-direct",
+      "group": "mtdd с WEB в Manager",
+      "hint": "yes|no",
+      "description": "mtdd сам принимает WEB/TLS на 443, --front выбирает заглушку и ACME (по умолчанию nginx). Требует --engine mtdd --web yes",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-http2",
+      "group": "mtdd с WEB в Manager",
+      "hint": "yes|no",
+      "description": "HTTP/2 на встроенном TLS mtdd",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--mtdd-rtc",
+      "group": "mtdd с WEB в Manager",
+      "hint": "off|auto|IP@IP:порт",
+      "description": "WebRTC, до четырёх UDP-адресов через запятую",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--proxy-mode",
+      "group": "Прокси",
+      "hint": "mtproto|web|combined",
+      "description": "обычный MTProto, только WEB или оба транспорта",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--port",
+      "group": "Прокси",
+      "hint": "N",
+      "description": "порт прокси (по умолчанию 443)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--metrics-port",
+      "group": "Прокси",
+      "hint": "N",
+      "description": "порт метрик Prometheus (по умолчанию свободный)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--api-port",
+      "group": "Прокси",
+      "hint": "N",
+      "description": "порт REST API движка (по умолчанию свободный)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--host",
+      "group": "Прокси",
+      "hint": "<ip|домен>",
+      "description": "что подставлять в ссылки (по умолчанию свой IP)",
+      "aliases": [
+        "--ip"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--listen-ip",
+      "group": "Прокси",
+      "hint": "<IPv4>|all",
+      "description": "локальный IPv4 для MTProto, WEB и HTTP-01 (80); all — все IP",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--server-ips",
+      "group": "Прокси",
+      "hint": "all|<ip,ip>",
+      "description": "публичные IPv4 прокси: правила NFT только для них",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--sni",
+      "group": "Прокси",
+      "hint": "<домен>",
+      "description": "FakeTLS домен (по умолчанию autoscout24.ru)",
+      "aliases": [
+        "--domain"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--secret",
+      "group": "Прокси",
+      "hint": "[метка:]<32 hex>",
+      "description": "секрет; можно повторять; без него сгенерируем",
+      "aliases": [],
+      "repeat": true
+    },
+    {
+      "name": "--user",
+      "group": "Прокси",
+      "hint": "метка|ключ|создан|вкл|соед|IP|квота|срок|заметка|метка|скорость",
+      "description": "пользователь с лимитами — строка secrets.conf; можно повторять, вместе с --secret",
+      "aliases": [],
+      "repeat": true
+    },
+    {
+      "name": "--ad-tag",
+      "group": "Прокси",
+      "hint": "<32 hex>",
+      "description": "рекламная метка",
+      "aliases": [
+        "--tag"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--mask",
+      "group": "Прокси",
+      "hint": "on|off",
+      "description": "маскировка трафика (по умолчанию on)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--sni-policy",
+      "group": "Прокси",
+      "hint": "reject_handshake|mask|drop|accept",
+      "description": "reject_handshake (по умолчанию), mask, drop или accept",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--cpus",
+      "group": "Прокси",
+      "hint": "N",
+      "description": "лимит CPU: ядра контейнера либо CPUQuota службы",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--memory",
+      "group": "Прокси",
+      "hint": "512m",
+      "description": "лимит памяти: контейнера либо MemoryMax службы",
+      "aliases": [
+        "--ram"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--dc-restart",
+      "group": "Прокси",
+      "hint": "on|off|N",
+      "description": "перезапуск движка в случае падения DC: при покрытии ниже N% (on — 50%), по умолчанию off",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--dc-restart-cooldown",
+      "group": "Прокси",
+      "hint": "N",
+      "description": "охлаждение после перезапуска, минут (по умолчанию 5)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2",
+      "group": "Zapret2 и лимитер",
+      "hint": "yes|no|v3.1|v6|v5|v4|v3|v2|v1",
+      "description": "Zapret2 MTProto fix (по умолчанию yes, профиль v3.1, fb=0)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-profile",
+      "group": "Zapret2 и лимитер",
+      "hint": "v3.1|v6|v5|v4|v3|v2|v1",
+      "description": "профиль Zapret2 (v3.1 по умолчанию, v5 — безопасный лимитер, v4 — эксп.)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-paws",
+      "group": "Zapret2 и лимитер",
+      "hint": "N|N-M",
+      "description": "объём PAWS для v3.1/v3/v4: байты или K/KB (напр. 3584, 3.5K, 0)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-win",
+      "group": "Zapret2 и лимитер",
+      "hint": "N",
+      "description": "окно SYN+ACK (v1/v2/v3/v3.1/v4)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-ack-win",
+      "group": "Zapret2 и лимитер",
+      "hint": "N",
+      "description": "окно ACK (v1: raw, v4: байты)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-split",
+      "group": "Zapret2 и лимитер",
+      "hint": "N",
+      "description": "длина фрагмента (v1/v2 split, v3/v4/v5 SH_CHOP; в v3.1 по умолчанию 0)",
+      "aliases": [
+        "--zapret2-chop"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-release",
+      "group": "Zapret2 и лимитер",
+      "hint": "N",
+      "description": "порог освобождения окна (v2) или предел SH_LIMIT (v3.1/v4/v5)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-nots",
+      "group": "Zapret2 и лимитер",
+      "hint": "badsum|badack|badseq|datanoack|chop",
+      "description": "метод для без-TS клиентов в v3.1 (по умолчанию badack)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-fb",
+      "group": "Zapret2 и лимитер",
+      "hint": "on|off",
+      "description": "адаптивный fallback SYN-лимитер в v3.1 (по умолчанию off)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-ios",
+      "group": "Zapret2 и лимитер",
+      "hint": "bypass|exclude|split|normal",
+      "description": "режим обработки iOS",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-ios-mss",
+      "group": "Zapret2 и лимитер",
+      "hint": "N",
+      "description": "MSS/фрагмент для iOS (64..1460)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--zapret2-queue-bytes",
+      "group": "Zapret2 и лимитер",
+      "hint": "IN[,OUT]",
+      "description": "бюджет очереди v3.1/v3/v4/v5 в байтах (0..1048576)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--syn-limiter",
+      "group": "Zapret2 и лимитер",
+      "hint": "dec2026|meko|classic|off",
+      "description": "NFT SYN limiter (dec2026 — Smart Limiter December 2026)",
+      "aliases": [
+        "--limiter"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--limiter-action",
+      "group": "Zapret2 и лимитер",
+      "hint": "icmp|reject|drop",
+      "description": "действие для не-iOS в режиме dec2026 / meko",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--meko",
+      "group": "Zapret2 и лимитер",
+      "hint": "yes|no",
+      "description": "базовая сетевая оптимизация (по умолчанию yes)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "manual|fixed|dynamic|off",
+      "description": "off — явно выключить при --force",
+      "aliases": [
+        "--shaping-mode"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-total",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "N",
+      "description": "общий потолок Мбит/с для manual",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-ip",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "N",
+      "description": "Мбит/с на один IPv4 для manual",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-channel",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "N",
+      "description": "ширина канала Мбит/с для fixed/dynamic",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-reserve",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "N",
+      "description": "резерв 0..90% (по умолчанию 10)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-users",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "N",
+      "description": "ожидаемое/минимальное число IP, от 2",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--shaping-exempt-profile",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "ИМЯ",
+      "description": "профиль без персонального лимита; повторяется",
+      "aliases": [],
+      "repeat": true
+    },
+    {
+      "name": "--shaping-exempt-ip",
+      "group": "Шейпинг отдачи по IPv4",
+      "hint": "IPv4/CIDR",
+      "description": "адрес вне общего потолка; повторяется",
+      "aliases": [],
+      "repeat": true
+    },
+    {
+      "name": "--selfmask",
+      "group": "Selfmask",
+      "hint": "<домен>",
+      "description": "включить Selfmask на этом домене",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--selfmask-cert",
+      "group": "Selfmask",
+      "hint": "letsencrypt|selfsigned|external",
+      "description": "",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--selfmask-cert-dir",
+      "group": "Selfmask",
+      "hint": "/path",
+      "description": "для external — каталог fullchain.pem и privkey.pem",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--nginx-worker-connections",
+      "group": "Selfmask",
+      "hint": "N",
+      "description": "соединения одного процесса nginx",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--nginx-worker-rlimit-nofile",
+      "group": "Selfmask",
+      "hint": "N",
+      "description": "лимит открытых файлов процесса nginx",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--selfmask-email",
+      "group": "Selfmask",
+      "hint": "<email>",
+      "description": "почта для Let's Encrypt (необязательна)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--selfmask-template",
+      "group": "Selfmask",
+      "hint": "stub|filemanager|catrunner|mekorunner|mekodoom|<url>|</path>",
+      "description": "",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--selfmask-backend-port",
+      "group": "Selfmask",
+      "hint": "N",
+      "description": "локальный порт заглушки (по умолчанию 8444)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--front",
+      "group": "Selfmask",
+      "hint": "nginx|caddy|haproxy",
+      "description": "чем держать заглушку и TLS Selfmask/WEB (по умолчанию nginx)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web",
+      "group": "WEB Proxy",
+      "hint": "yes|no",
+      "description": "включить WEB Proxy",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-layout",
+      "group": "WEB Proxy",
+      "hint": "shared|split",
+      "description": "один порт с FakeTLS по SNI либо свой порт",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-frontend",
+      "group": "WEB Proxy",
+      "hint": "nginx|haproxy|haproxy-nginx",
+      "description": "встроенный nginx, внешний HAProxy либо HAProxy перед встроенным nginx",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-haproxy-cert",
+      "group": "WEB Proxy",
+      "hint": "ПУТЬ",
+      "description": "PEM сертификат + ключ для фрагмента HAProxy",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-domain",
+      "group": "WEB Proxy",
+      "hint": "<домен>",
+      "description": "по умолчанию web.<домен selfmask>",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-hosts",
+      "group": "WEB Proxy",
+      "hint": "<домены>",
+      "description": "дополнительные домены через запятую (telemt 3.5.15+)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-decoy-resolve",
+      "group": "WEB Proxy",
+      "hint": "never|startup",
+      "description": "never или startup для DNS origin (telemt 3.5.14+)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-carrier",
+      "group": "WEB Proxy",
+      "hint": "https|https-lanes|websocket|websocket-lanes",
+      "description": "",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-carriers",
+      "group": "WEB Proxy",
+      "hint": "https,websocket",
+      "description": "перебор carrier через запятую (telemt 3.5.4+ или mtdd)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-port",
+      "group": "WEB Proxy",
+      "hint": "N",
+      "description": "публичный порт WEB для WEB-only и split",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-dns-check",
+      "group": "WEB Proxy",
+      "hint": "yes|no",
+      "description": "сверять A-запись WEB-домена (no — CDN, балансировщик)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-secret-mode",
+      "group": "WEB Proxy",
+      "hint": "plain|dd",
+      "description": "",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-path",
+      "group": "WEB Proxy",
+      "hint": "<путь>",
+      "description": "WEB под путём, например app/sync (telemt 3.5.8+)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-decoy",
+      "group": "WEB Proxy",
+      "hint": "empty|site|mekodoom|upstream",
+      "description": "пустой ответ, каталог сайта, MEKODOOM или HTTP-origin",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--web-decoy-upstream",
+      "group": "WEB Proxy",
+      "hint": "URL",
+      "description": "приватный HTTP-origin для режима upstream",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--geoip",
+      "group": "Дополнения",
+      "hint": "yes|no",
+      "description": "база GeoIP: страна, город и ASN в истории IP",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--api",
+      "group": "API управления",
+      "hint": "yes|no",
+      "description": "включить mtproxyl-api; ключ выводится в конце",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--api-listen",
+      "group": "API управления",
+      "hint": "АДРЕС:ПОРТ",
+      "description": "где слушать (по умолчанию 127.0.0.1:9190)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--api-allow",
+      "group": "API управления",
+      "hint": "СПИСОК",
+      "description": "разрешённые IP/подсети через запятую",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--api-tls",
+      "group": "API управления",
+      "hint": "off|selfmask",
+      "description": "HTTPS на сертификате Selfmask",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--block-file",
+      "group": "Блокировка IP адресов",
+      "hint": "ПУТЬ",
+      "description": "список заблокированных адресов из файла (# — комментарии)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--block",
+      "group": "Блокировка IP адресов",
+      "hint": "СПИСОК",
+      "description": "заблокированные адреса через запятую",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--block-action",
+      "group": "Блокировка IP адресов",
+      "hint": "drop|reject",
+      "description": "что делать с заблокированными, по умолчанию drop (по умолчанию no)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
+      "name": "--tgbot-token",
+      "group": "Telegram-бот",
+      "hint": "<токен>",
+      "description": "установить Telegram-бота без вопросов",
+      "aliases": [
+        "--bot-token"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--tgbot-admin",
+      "group": "Telegram-бот",
+      "hint": "<id>",
+      "description": "числовой Telegram ID первого администратора; задаётся только вместе с --tgbot-token",
+      "aliases": [
+        "--bot-admin"
+      ],
+      "repeat": false
+    },
+    {
+      "name": "--force",
+      "group": "Прочее",
+      "hint": "",
+      "description": "Разрешить установку поверх существующей конфигурации",
+      "aliases": [
+        "--yes",
+        "-y"
+      ],
+      "repeat": false
+    }
+  ],
+  "tune": [
+    "proxy_host",
+    "proxy_port",
+    "public_host",
+    "public_port",
+    "control_host",
+    "control_port",
+    "allow_remote_control",
+    "api_token_env",
+    "tls_domain",
+    "ad_tag",
+    "users_path",
+    "me_config_path",
+    "me_secret_path",
+    "workers",
+    "max_connections",
+    "max_handshakes",
+    "max_frame_bytes",
+    "connection_queue_bytes",
+    "global_buffer_bytes",
+    "handshake_timeout_seconds",
+    "client_clock_skew_seconds",
+    "idle_timeout_seconds",
+    "shutdown_timeout_seconds",
+    "server_hello_delay_min_ms",
+    "server_hello_delay_max_ms",
+    "server_hello_delay_auto",
+    "s2c_padding_max_bytes",
+    "hello_masking_timeout_ms",
+    "hello_hold_min_ms",
+    "hello_hold_max_ms",
+    "relay_max_age_min_seconds",
+    "relay_max_age_max_seconds",
+    "relay_max_age_idle_seconds",
+    "metadata_refresh_seconds",
+    "fallback_host",
+    "fallback_port",
+    "fallback_proxy_protocol",
+    "masking",
+    "unique_ip_stats_path",
+    "usage_state_path",
+    "direct_fallback_enabled",
+    "direct_fallback_dcs",
+    "me_connections_per_dc",
+    "me_clients_per_writer",
+    "client_keepalive_seconds",
+    "client_ack_timeout_seconds",
+    "media_user_rate_kbps",
+    "media_total_rate_kbps",
+    "device_window_seconds",
+    "watch_ips",
+    "suspects",
+    "fingerprint",
+    "cpu_affinity",
+    "suspect_watch_score",
+    "suspect_ban_score",
+    "suspect_ttl_hours",
+    "api_read_token_env",
+    "control_allow",
+    "metrics_host",
+    "metrics_port",
+    "metrics_token_env",
+    "metrics_allow",
+    "unique_ip_min_bytes",
+    "proxy_protocol",
+    "proxy_protocol_allow",
+    "upstreams",
+    "masking_scope",
+    "me_nat_ip",
+    "me_connections_per_dc_total",
+    "me_ipv6",
+    "me_config_v6_path",
+    "shaping",
+    "web",
+    "modes",
+    "web.enabled",
+    "web.listen",
+    "web.trusted_proxies",
+    "web.hosts",
+    "web.base_path",
+    "web.carriers",
+    "web.http2",
+    "server_hello_split",
+    "hello_pace_burst",
+    "hello_pace_refill_ms",
+    "hello_pace_wait_max_ms",
+    "web.carrier",
+    "web.users",
+    "web.decoy",
+    "web.token_key_path",
+    "web.tls_cert_path",
+    "web.tls_key_path",
+    "web.long_poll_seconds",
+    "web.reconnect_grace_seconds",
+    "web.batch_bytes",
+    "web.max_sessions",
+    "web.max_sessions_per_user",
+    "web.max_streams_per_session",
+    "web.rotate_kib_min",
+    "web.rotate_kib_max",
+    "web.rotate_seconds_min",
+    "web.rotate_seconds_max",
+    "web.pad_bucket_max_bytes",
+    "web.coalesce_ms",
+    "shaping.media_download.user_kbps",
+    "shaping.media_download.total_kbps",
+    "shaping.media_download.burst_kib",
+    "shaping.media_download.dcs",
+    "shaping.media_upload.user_kbps",
+    "shaping.media_upload.total_kbps",
+    "shaping.media_upload.burst_kib",
+    "shaping.media_upload.dcs",
+    "server_hello_chop_bytes",
+    "server_hello_chop_limit_bytes",
+    "web.stall_seconds",
+    "web.stall_rotate_seconds_min",
+    "web.stall_rotate_seconds_max",
+    "web.stripes",
+    "web.stripe_kib_min",
+    "web.stripe_kib_max",
+    "web.stripe_resend_ms",
+    "web.rtc_listen",
+    "web.rtc_public_ip",
+    "web.rtc_delay_seconds",
+    "web.rtc_probe_ms",
+    "web.rtc_standby_seconds",
+    "web.rtc_retry_seconds",
+    "web.rtc_return_seconds",
+    "web.rtc_attempts",
+    "web.rtc_buffer_kib",
+    "web.max_rtc_associations",
+    "web.max_rtc_associations_per_user"
+  ]
+}

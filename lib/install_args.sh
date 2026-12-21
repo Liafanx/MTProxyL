@@ -604,7 +604,7 @@ _install_args_validate() {
 
     if [ -n "$_IA_LISTEN_IP" ]; then
         local _bind_err
-        [ "$_IA_LISTEN_IP" = all ] || { _bind_err=$(_validate_proxy_bind_ip "$_IA_LISTEN_IP") || { log_error "--listen-ip: $_bind_err"; _ok=false; }; }
+        [ "$_IA_LISTEN_IP" = all ] || { _bind_err=$(_validate_proxy_bind_ip "$_IA_LISTEN_IP" "${1:-}") || { log_error "--listen-ip: $_bind_err"; _ok=false; }; }
         if [ "${_IA_MODE:-manager}" = reanimator ]; then
             log_error "--listen-ip доступен в режиме manager: reanimator не управляет listener движка"; _ok=false
         fi
@@ -675,7 +675,10 @@ _install_args_validate() {
     # уронит контейнер уже после установки. Ловим здесь, а не там.
     if [ -n "$_IA_CPUS" ]; then
         local _cores; _cores=$(nproc 2>/dev/null || echo 1)
-        if ! awk -v v="$_IA_CPUS" -v c="$_cores" 'BEGIN{exit !(v+0>0 && v+0<=c+0)}' 2>/dev/null; then
+        if [ "${1:-}" = preview ]; then
+            [[ $_IA_CPUS =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v v="$_IA_CPUS" 'BEGIN{exit !(v>=0.01)}' || {
+                log_error "--cpus: укажите число от 0.01"; _ok=false; }
+        elif ! awk -v v="$_IA_CPUS" -v c="$_cores" 'BEGIN{exit !(v+0>0 && v+0<=c+0)}' 2>/dev/null; then
             log_error "--cpus ${_IA_CPUS}: на этой машине ядер ${_cores}, допустимо от 0.01 до ${_cores}"
             _ok=false
         fi
@@ -700,11 +703,11 @@ _install_args_validate() {
         fi
         _key="${_s##*:}"; _label="${_s%:*}"
         [ "$_label" = "$_s" ] && _label="default"
-        if _owner=$(_secret_key_owner "$_key"); then
+        if [ "${1:-}" != preview ] && _owner=$(_secret_key_owner "$_key"); then
             log_warn "${_label}: ключ уже у '${_owner}' — пропущен"; continue
         fi
         if ! [[ "$_key" =~ ^[0-9a-fA-F]{32}$ ]]; then
-            log_error "--secret '${_s}': ключ — 32 hex-символа, формат «метка:ключ» или просто ключ"; _ok=false
+            log_error "--secret: ключ — 32 hex-символа, формат «метка:ключ» или просто ключ"; _ok=false
         fi
         if [ "${_IA_TARGET:-}" = mtdd ]; then
             :   # своё правило меток у mtdd проверяет _install_args_validate_mtdd
@@ -719,7 +722,7 @@ _install_args_validate() {
     if [ "$_IA_SELFMASK_CERT" = external ]; then
         if [ -z "$_IA_SELFMASK_DOMAIN" ] || [ -z "$_IA_SELFMASK_CERT_DIR" ]; then
             log_error "Для external нужны --selfmask и --selfmask-cert-dir"; _ok=false
-        else
+        elif [ "${1:-}" != preview ]; then
             _selfmask_external_validate "$_IA_SELFMASK_CERT_DIR" "$_IA_SELFMASK_DOMAIN" || _ok=false
         fi
     elif [ -n "$_IA_SELFMASK_CERT_DIR" ]; then

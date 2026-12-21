@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, RotateCcw, Terminal, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/CopyButton';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { mtproxylApi } from '@/lib/api';
+
+const ExpertBuilder = lazy(() => import('./ExpertBuilder'));
 
 const engines = { binary: 'Telemt · systemd', docker: 'Telemt · Docker', mtdd: 'mtdd · systemd' };
 const protocols = { mtproto: 'MTProto', combined: 'MTProto + WEB', web: 'Только WEB' };
@@ -19,6 +21,8 @@ const grid = 'grid min-w-0 gap-4 sm:grid-cols-2';
 type Preview = Awaited<ReturnType<typeof mtproxylApi.buildInstall>>;
 
 export default function BuilderPage() {
+  const [expert, setExpert] = useState(false);
+  const [draft, setDraft] = useState(0);
   const [form, setForm] = useState(defaults);
   const [result, setResult] = useState<Preview>();
   const [error, setError] = useState('');
@@ -60,13 +64,7 @@ export default function BuilderPage() {
         autoComplete="off" spellCheck={false} onChange={e => change({ ...form, [key]: e.target.value.trim() })}/>
     </label>;
   }
-  async function generate(event: FormEvent) {
-    event.preventDefault();
-    if (pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    setError('');
-    setBusy(true);
+  function basicFields() {
     const fields: Record<string, string> = {
       mode: form.mode, engine, 'proxy-mode': proxy, branch: form.branch, fix: form.fix,
     };
@@ -86,6 +84,16 @@ export default function BuilderPage() {
       if (direct) fields['mtdd-web-direct'] = form.direct;
       if (own) fields['mtdd-own-tls'] = form.own;
     }
+    return fields;
+  }
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setError('');
+    setBusy(true);
+    const fields = basicFields();
     try {
       const preview = await mtproxylApi.buildInstall(fields, controller.signal);
       if (!controller.signal.aborted) setResult(preview);
@@ -105,9 +113,18 @@ export default function BuilderPage() {
         <h1 className="text-xl font-semibold">Конструктор установки</h1>
         <p className="mt-1 text-text-secondary">Подготовьте команду для нового сервера. Настройки и ключи этого сервера останутся без изменений.</p>
       </div>
-      <Button variant="outline" type="button" onClick={() => change(defaults)}><RotateCcw size={15}/>Сбросить</Button>
+      <Button variant="outline" type="button" onClick={() => { change(defaults); setDraft(expert ? draft + 1 : 0); }}><RotateCcw size={15}/>Сбросить</Button>
     </div>
-    <div className="grid gap-4 items-start xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Режим конструктора">
+      <Button variant={!expert ? 'default' : 'outline'} aria-pressed={!expert} onClick={() => setExpert(false)}>Простой</Button>
+      <Button variant={expert ? 'default' : 'outline'} aria-pressed={expert} onClick={() => {
+        if (!expert) { change(form); setDraft(draft || 1); setExpert(true); }
+      }}>Экспертный</Button>
+    </div>
+    {draft > 0 && <Suspense fallback={<p>Загружаем параметры…</p>}>
+      <ExpertBuilder key={draft} active={expert} fields={basicFields()}/>
+    </Suspense>}
+    {!expert && <div className="grid gap-4 items-start xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <form className="min-w-0 space-y-4" onSubmit={generate} id="install-builder">
         <section className={card}>
           <h2 className="font-semibold text-base">Сервер и движок</h2>
@@ -180,6 +197,6 @@ export default function BuilderPage() {
           <ul className="text-text-secondary list-disc pl-5 space-y-2">{result.notes.map(note => <li key={note}>{note}</li>)}</ul>
         </>}
       </section>
-    </div>
+    </div>}
   </div>;
 }

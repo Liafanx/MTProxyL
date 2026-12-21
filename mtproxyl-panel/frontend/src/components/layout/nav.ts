@@ -33,8 +33,6 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 // Показываются только при включённом мосте MTProxyL.
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
-  { to: '/builder', icon: WandSparkles, label: 'Конструктор установки' },
-  { to: '/changes', icon: History, label: 'Журнал изменений' },
   { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor' },
   { to: '/availability', icon: Radar, label: 'Доступность из России' },
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
@@ -59,6 +57,8 @@ export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/maintenance', icon: Wrench, label: 'Обслуживание' },
   { to: '/control-api', icon: KeyRound, label: 'API управления' },
   { to: '/tgbot', icon: Bot, label: 'Телеграм-бот' },
+  { to: '/builder', icon: WandSparkles, label: 'Конструктор установки' },
+  { to: '/changes', icon: History, label: 'Журнал изменений' },
   { to: '/addons', icon: Puzzle, label: 'Дополнения' },
 ];
 

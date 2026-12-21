@@ -99,11 +99,7 @@ _builder_render() (
     fi
     [[ $branch != dev ]] || notes+=("Выбрана тестовая ветка dev.")
     local command
-    command=$(printf '%s\n' '(' '  set -e' '  file=$(mktemp)' "  trap 'rm -f -- \"\$file\"' EXIT"
-        printf '  curl -fsSL https://raw.githubusercontent.com/Liafanx/MTProxyL/%s/install.sh -o "$file"\n' "$branch"
-        printf '  bash "$file" --branch %s --' "$branch"
-        printf ' %q' "${args[@]}"
-        printf '\n)') || return 1
+    command=$(_builder_script "$branch" "" no "${args[@]}") || return 1
     if [[ $format == json ]]; then
         jq -cn --arg command "$command" '$ARGS.positional | {command:$command,notes:.}' --args "${notes[@]}"
     else
@@ -112,11 +108,76 @@ _builder_render() (
     fi
 )
 
+_builder_script() {
+    local branch=$1 version=$2 repair=$3
+    shift 3
+    printf '%s\n' '(' '  set -e' '  file=$(mktemp)' "  trap 'rm -f -- \"\$file\"' EXIT"
+    printf '  curl -fsSL https://raw.githubusercontent.com/Liafanx/MTProxyL/%s/install.sh -o "$file"\n' "$branch"
+    printf '  bash "$file" --branch %q' "$branch"
+    [[ -z $version ]] || printf ' --version %q' "$version"
+    [[ $repair != yes ]] || printf ' --forced'
+    printf ' --'
+    printf ' %q' "$@"
+    printf '\n)\n'
+}
+
+_builder_expert() (
+    local branch=main version="" repair=no line key value
+    local -a input=()
+    # shellcheck disable=SC2034
+    local PANEL_SELFMASK_ENABLED=false MTDD_WEB_DIRECT=false
+    if (( !$# )); then
+        echo '  Экспертный режим. По одному параметру в строке, например --port 443.' >&2
+        echo '  Значение после пробела вводите без кавычек. Пустая строка завершает ввод, ? показывает справку.' >&2
+        while IFS= read -r -p '> ' line && [[ -n $line ]]; do
+            if [[ $line == '?' ]]; then install_args_help >&2; continue; fi
+            key=${line%% *}
+            input+=("$key")
+            if [[ $line == *' '* ]]; then
+                value=${line#* }
+                input+=("$value")
+            fi
+        done
+        set -- "${input[@]}"
+    fi
+    while (( $# )); do
+        case "$1" in
+            --branch|-b) branch=${2:-}; shift ;;
+            --branch=*) branch=${1#*=} ;;
+            --version|-v) version=${2:-}; [[ -n $version ]] || { log_error "Нужна версия"; return 1; }; shift ;;
+            --version=*) version=${1#*=}; [[ -n $version ]] || { log_error "Нужна версия"; return 1; } ;;
+            --forced) repair=yes ;;
+            --) shift; break ;;
+            *) break ;;
+        esac
+        shift || { log_error "Нужно значение аргумента загрузчика"; return 1; }
+    done
+    [[ $branch =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && $branch != *..* && $branch != */ && $branch != *//* ]] || {
+        log_error "Проверьте имя ветки"; return 1; }
+    [[ -z $version || $version =~ ^v?[0-9]+(\.[0-9]+){1,3}$ ]] || { log_error "Проверьте версию MTProxyL"; return 1; }
+    (( $# )) || { log_error "Укажите аргументы установки. Справка — mtproxyl builder --expert --help"; return 1; }
+    local rc=0
+    _install_args_parse "$@" || rc=$?
+    [[ $rc != 2 ]] || return 0
+    [[ $rc == 0 ]] || return 1
+    if [[ $_IA_MODE == reanimator ]]; then
+        [[ -z $_IA_MTDD_WEB_DIRECT ]] || { log_error "--mtdd-web-direct доступен только в Manager"; return 1; }
+        _install_args_validate_mtdd preview >&2 || return 1
+    else
+        _install_args_validate preview >&2 || return 1
+    fi
+    [[ $_IA_FORCE != true ]] || echo 'Внимание! Разрешена переустановка поверх действующей конфигурации.' >&2
+    [[ $repair != yes ]] || echo 'Включено восстановление кода загрузчиком.' >&2
+    echo 'Проверьте файлы, адреса и ресурсы на целевом сервере. Команда содержит все введённые значения.' >&2
+    _builder_script "$branch" "$version" "$repair" "$@"
+)
+
 _builder_menu() {
     local mode engine proxy port sni cert=off web front answer host
     local -a opts=()
     echo "  Конструктор новой установки. Текущий сервер не изменится." >&2
-    mode=$(read_choice "режим manager / reanimator" manager)
+    mode=$(read_choice "режим manager / reanimator / expert" manager)
+    if [[ $mode == expert ]]; then _builder_expert; return; fi
     if [[ $mode == reanimator ]]; then
         engine=mtdd
         proxy=mtproto
@@ -168,6 +229,9 @@ handle_builder_command() {
         -h|--help)
             cat <<'HELP'
 mtproxyl builder — мастер новой установки без запуска
+mtproxyl builder --expert [--branch main|dev] [--version X.Y.Z] [--forced] -- <аргументы установки>
+mtproxyl builder --expert --help — все параметры. Без аргументов — построчный ввод.
+--forced восстанавливает код, --force после разделителя разрешает переустановку.
 mtproxyl builder --engine mtdd --sni example.org --selfmask-cert selfsigned --mtdd-own-tls yes
   --branch main|dev   --mode manager|reanimator   --engine binary|docker|mtdd
   --proxy-mode mtproto|web|combined   --port 443   --host IPv4|домен
@@ -178,6 +242,7 @@ mtproxyl builder --engine mtdd --sni example.org --selfmask-cert selfsigned --mt
 Реаниматор ставит только mtdd с MTProto. Для Selfmask используется имя из --sni.
 HELP
             ;;
+        --expert) shift; _builder_expert "$@" ;;
         --json)
             local data
             local -a opts=()

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export INSTALL_DIR=$tmp
-for lib in colors utils settings nft zapret2 mtdd mtdd_mgr secrets web web_hosts binengine install_args builder; do
+for lib in colors utils settings nft zapret2 mtdd mtdd_mgr mtdd_expert expert_catalog expert_mode shaping secrets web web_hosts binengine install_args builder; do
     # shellcheck source=/dev/null
     source "lib/$lib.sh" || [[ $lib == colors ]]
 done
@@ -38,6 +38,31 @@ mapfile -t argv <"$tmp/args"
 [[ ${argv[*]:0:3} == '--branch dev --' ]]
 ( _install_args_parse "${argv[@]:3}"; _install_args_validate
   [[ $_IA_ENGINE_KIND == mtdd && $_IA_MTDD_OWN_TLS == on && $_IA_SELFMASK_DOMAIN == example.org && $_IA_ZAPRET2_PROFILE == v6 ]] )
+# Экспертный режим принимает исходные аргументы без подстановки данных с текущего узла.
+_secret_key_owner() { echo "key" >>"$tmp/unsafe"; return 1; }
+_selfmask_external_validate() { echo "cert" >>"$tmp/unsafe"; return 1; }
+key=$(openssl rand -hex 16)
+dir="/srv/keys with ' quotes and \$(false)"
+args=(--mode manager --engine binary --listen-ip 192.0.2.1 --ip 192.0.2.1 --ram 512m
+      --cpus 64 --selfmask example.org --selfmask-cert external --selfmask-cert-dir "$dir"
+      --secret "first:$key" --secret "second:$(openssl rand -hex 16)"
+      --user "third|$(openssl rand -hex 16)|0|1|0|0|0|0|тест с пробелами||"
+      --shaping manual --shaping-total 80 --shaping-ip 5 --shaping-exempt-profile first
+      --shaping-exempt-ip 192.0.2.0/24 --shaping-exempt-ip 198.51.100.1 --yes)
+cmd=$(handle_builder_command --expert -b dev -v 1.8.32 --forced -- "${args[@]}" 2>"$tmp/notices")
+grep -q 'Разрешена переустановка' "$tmp/notices"
+! grep -q "$key" "$tmp/notices"
+bash -n <<<"$cmd"
+bash <<<"$cmd" >"$tmp/expert"
+printf '%s\n' --branch dev --version 1.8.32 --forced -- "${args[@]}" >"$tmp/expected"
+cmp "$tmp/expected" "$tmp/expert"
+post=$(printf '%s\n' '--engine mtdd' '--mtdd-tune suspects=true' '--mtdd-tune me_connections_per_dc=1' '' |
+       handle_builder_command --expert 2>/dev/null)
+[[ $post == *'--mtdd-tune suspects=true --mtdd-tune me_connections_per_dc=1'* ]]
+for arg in '--branch=../main' '--version=bogus' '--bad-option' '--port=65536' '--listen-ip=bad' '--engine=bad'; do
+    if handle_builder_command --expert "$arg" --mode manager >"$tmp/out" 2>/dev/null; then exit 1; fi
+    [[ ! -s $tmp/out ]]
+done
 unset -f curl
 cli '{"mode":"reanimator","fix":"off"}' | jq -e '.command | contains("--target mtdd --port 443 --zapret2 no --syn-limiter off")' >/dev/null
 cli '{"engine":"docker","port":"5443","proxy-mode":"combined","web-domain":"web.example.org","fix":"dec2026"}' |

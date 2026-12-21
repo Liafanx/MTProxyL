@@ -59,7 +59,7 @@ fi
 # из пайпа, и переоткрытие /dev/tty потеряло бы его.
 _stdin_is_payload="false"
 case "${1:-}:${2:-}" in
-    builder:--json|backup:verify|backup:encrypt|backup:--encrypt|doctor:--backup|restore:--checked) _stdin_is_payload=true ;;
+    builder:--json|builder:--expert|backup:verify|backup:encrypt|backup:--encrypt|doctor:--backup|restore:--checked) _stdin_is_payload=true ;;
 esac
 if [ "${1:-}" = vless ] && [ "${2:-}" = config ] && [[ "${3:-}" = check || "${3:-}" = write ]]; then
     _stdin_is_payload="true"

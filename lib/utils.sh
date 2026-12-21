@@ -1267,6 +1267,7 @@ _validate_proxy_bind_ip() {
     if ! validate_ip_literal "$1" || [[ "$1" = *:* ]] || [ "$1" = 0.0.0.0 ]; then
         echo "Локальный IPv4 либо пусто для всех адресов"; return 1
     fi
+    [ "${2:-}" = preview ] && return 0
     local _addr
     _addr=$(ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}')
     grep -Fxq "$1" <<< "$_addr" && return 0
