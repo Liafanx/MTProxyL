@@ -1421,7 +1421,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--changes')) await require('./panel_changes.cjs')(page,width,base,output);
+        if (process.argv.includes('--builder')) await require('./panel_builder.cjs')(page,width,base,output);
+        else if (process.argv.includes('--changes')) await require('./panel_changes.cjs')(page,width,base,output);
         else if (process.argv.includes('--doctor')) await require('./panel_doctor.cjs')(page,width,base,output);
         else if (process.argv.includes('--workload')) await require('./panel_workload.cjs')(page,state,width,base);
         else if (process.argv.includes('--config-editor')) await require('./panel_config.cjs')(page,width,base);

@@ -59,7 +59,7 @@ fi
 # из пайпа, и переоткрытие /dev/tty потеряло бы его.
 _stdin_is_payload="false"
 case "${1:-}:${2:-}" in
-    backup:verify|backup:encrypt|backup:--encrypt|doctor:--backup|restore:--checked) _stdin_is_payload=true ;;
+    builder:--json|backup:verify|backup:encrypt|backup:--encrypt|doctor:--backup|restore:--checked) _stdin_is_payload=true ;;
 esac
 if [ "${1:-}" = vless ] && [ "${2:-}" = config ] && [[ "${3:-}" = check || "${3:-}" = write ]]; then
     _stdin_is_payload="true"
@@ -90,12 +90,12 @@ esac
 
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
-for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor changes nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
+for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor changes nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen builder; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
         if [ "$_panel_read" = 1 ]; then
             case "$_lib" in
                 backup) [ "$1" = backup ] || [ "${2:-}" = --backup ] || continue ;;
-                tui_*|install|install_args|migrate|argsgen|report|release|tgbot|zapret2_lua)
+                tui_*|install|install_args|migrate|argsgen|builder|report|release|tgbot|zapret2_lua)
                     continue ;;
                 donor|awg|warp|vless_parse|vless|egress)
                     [ "$1" = egress ] || continue ;;
@@ -776,6 +776,7 @@ cli_main() {
             handle_migrate_command "$@"
             ;;
 
+        builder) handle_builder_command "$@" ;;
         install)
             # Без аргументов — прежний мастер; с аргументами ставим молча.
             if [ $# -gt 0 ]; then

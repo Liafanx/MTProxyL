@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const common = ['/', '/users', '/users/short', '/logs', '/panel-settings', '/update'];
 const telemt = ['/runtime', '/security', '/upstreams', '/config'];
 const mtdd = ['/mtdd-ips', '/mtdd-suspects', '/mtdd-events'];
-const bridge = ['/mode', '/changes', '/doctor', '/availability', '/selfmask', '/web', '/traffic', '/shaping', '/nft',
+const bridge = ['/mode', '/builder', '/changes', '/doctor', '/availability', '/selfmask', '/web', '/traffic', '/shaping', '/nft',
   '/geoblock', '/ipblock', '/maintenance', '/control-api', '/tgbot', '/addons'];
 const manager = ['/proxy-settings', '/vless', '/backups', '/routes'];
 const tunnel = ['/warp', '/donor', '/awg'];

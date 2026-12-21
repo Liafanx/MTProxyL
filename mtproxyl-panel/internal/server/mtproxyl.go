@@ -56,6 +56,28 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 	s.registerAwgRoutes(mux, jwtSecret, client, runner)
 	s.registerFrontRoutes(mux, jwtSecret, client, runner)
 
+	mux.Handle("POST /api/mtproxyl/builder", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		var fields map[string]string
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+		if err != nil || json.Unmarshal(body, &fields) != nil || fields == nil {
+			writeError(w, 400, "invalid_request", "Ожидается набор параметров установки")
+			return
+		}
+		preview, err := client.BuildInstall(r.Context(), fields)
+		if errors.Is(err, mtproxylctl.ErrInstallOptions) {
+			writeError(w, 400, "invalid_request", err.Error())
+			return
+		}
+		if err != nil {
+			writeCLIError(w, "builder_failed", err)
+			return
+		}
+		writeJSON(w, 200, jsonResponse{OK: true, Data: preview})
+	}))
 	mux.Handle("GET /api/mtproxyl/changes", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {
 			return

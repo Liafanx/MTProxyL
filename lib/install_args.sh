@@ -663,11 +663,11 @@ _install_args_validate() {
         log_error "--service-name имеет смысл только с --engine binary"
         _ok=false
     fi
-    if [ "$_IA_ENGINE" = "binary" ] && ! command -v systemctl &>/dev/null; then
+    if [ "${1:-}" != preview ] && [ "$_IA_ENGINE" = "binary" ] && ! command -v systemctl &>/dev/null; then
         log_error "--engine binary: движок работает службой systemd, а systemd на этой машине нет"
         _ok=false
     fi
-    if [ "$_IA_ENGINE" = "binary" ] && ! binengine_arch >/dev/null 2>&1; then
+    if [ "${1:-}" != preview ] && [ "$_IA_ENGINE" = "binary" ] && ! binengine_arch >/dev/null 2>&1; then
         log_error "--engine binary: под архитектуру $(uname -m) сборок telemt нет"
         _ok=false
     fi
@@ -1804,11 +1804,11 @@ _install_args_validate_mtdd() {
             log_error "Метка 'mtproxyl-init' занята установкой — выберите другую"; _ok=false
         fi
     done
-    if ! mtdd_unit_exists; then
+    if [ "${1:-}" != preview ] && ! mtdd_unit_exists; then
         [ "$(uname -m)" = "x86_64" ] || { log_error "Сборки mtdd есть только для Linux x86_64, здесь $(uname -m)"; _ok=false; }
         command -v systemctl &>/dev/null || { log_error "mtdd ставится службой systemd, а systemd здесь нет"; _ok=false; }
     fi
-    _install_args_validate || _ok=false
+    _install_args_validate "${1:-}" || _ok=false
     [ "$_ok" = true ]
 }
 
@@ -1827,7 +1827,7 @@ _ia_mtdd_users_file() {
 }
 
 run_installer_args_mtdd() {
-    _install_args_validate_mtdd || { echo ""; log_info "Справка: mtproxyl install --help"; return 1; }
+    _install_args_validate_mtdd install || { echo ""; log_info "Справка: mtproxyl install --help"; return 1; }
     if [ -f "${INSTALL_DIR}/mtproxyl.sh" ] && [ -f "$SETTINGS_FILE" ] && [ "$_IA_FORCE" != "true" ]; then
         log_error "MTProxyL уже установлен — переустановка поверх только с --force"
         return 1

@@ -632,3 +632,43 @@ esac
 		t.Fatalf("anonymous verify: %d", rec.Code)
 	}
 }
+
+func TestInstallBuilder(t *testing.T) {
+	const path = "/api/mtproxyl/builder"
+	script := filepath.Join(t.TempDir(), "cli")
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = builder ] && [ "$2" = --json ] || exit 1
+read -r body
+case "$body" in
+  '{"engine":"mtdd"}') echo '{"command":"example","notes":[]}' ;;
+  '{"port":"0"}') echo 'Неверный порт' >&2; exit 2 ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: script})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", path, nil))
+	if rec.Code != 401 {
+		t.Fatalf("unauthorized: %d", rec.Code)
+	}
+	for _, tc := range []struct {
+		body  string
+		code  int
+		match string
+	}{
+		{`{"engine":"mtdd"}`, 200, `"command":"example"`},
+		{`{"port":"0"}`, 400, "Неверный порт"},
+		{`{} {}`, 400, "invalid_request"},
+		{`{"port":1}`, 400, "invalid_request"},
+		{strings.Repeat(" ", 8192) + "{}", 400, "invalid_request"},
+		{`null`, 400, "invalid_request"},
+	} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, authedRequest(t, "POST", path, tc.body))
+		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.match) || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("expected %d %q, got %d %s", tc.code, tc.match, rec.Code, rec.Body.String())
+		}
+	}
+}

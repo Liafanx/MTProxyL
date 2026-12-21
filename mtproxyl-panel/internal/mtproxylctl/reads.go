@@ -124,7 +124,7 @@ func observation(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "doctor", "update-check", "events", "egress", "metrics":
+	case "builder", "doctor", "update-check", "events", "egress", "metrics":
 		return true
 	case "stats", "traffic", "mode":
 		return len(args) == 2 && args[1] == "--json"

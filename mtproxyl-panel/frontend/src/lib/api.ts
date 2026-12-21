@@ -743,6 +743,10 @@ export interface DoctorReport {
 }
 
 export const mtproxylApi = {
+  buildInstall: (fields: Record<string, string>, signal: AbortSignal) =>
+    send<{ command: string; notes: string[] }>(MTPROXYL_BASE, "/builder", {
+      method: "POST", body: JSON.stringify(fields), signal,
+    }),
   doctor: (signal: AbortSignal) => request<DoctorReport>(MTPROXYL_BASE, "/doctor", { signal, cache: "no-store" }),
   status: (signal?: AbortSignal, details = false) =>
     request<MtproxylAvailability>(MTPROXYL_BASE, details ? '/status?include=mode' : '/status', { signal }),

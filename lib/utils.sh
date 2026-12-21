@@ -860,7 +860,7 @@ _MTPROXYL_LOCK_OWNED=""
 cli_lock_kind() {
     local _c="${1:-}" _s="${2:-}" _a
     case "$_c" in
-        ""|menu|help|--help|-h|version|update-check|status|info|health|doctor|metrics|logs|connections|stats|egress|pq-check|report)
+        ""|menu|help|--help|-h|version|update-check|status|info|health|doctor|builder|metrics|logs|connections|stats|egress|pq-check|report)
             echo none; return ;;
     esac
     case "$_c $_s" in
@@ -1240,6 +1240,7 @@ show_cli_help() {
     echo -e "  ${BOLD}Мониторинг:${NC}     traffic | connections | stats [reset] | metrics [live] | metrics engine [live] | logs | health | info"
     echo -e "  ${BOLD}Дата-центры:${NC}    dc status|threshold|autorestart"
     echo -e "  ${BOLD}Изменения:${NC}      changes [--json | confirm ID | undo ID]"
+    echo -e "  ${BOLD}Конструктор:${NC} builder [--help] — команда новой установки без запуска"
     echo -e "  ${BOLD}MTProxyL Doctor:${NC} doctor [--json] — проверка сервера без изменения настроек"
     echo -e "  ${BOLD}Для issue:${NC}      report [файл|--stdout] — сводка без IP и ключей"
     echo -e "  ${BOLD}История IP:${NC}     ip-history status|flush|on|off"

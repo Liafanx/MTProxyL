@@ -38,6 +38,7 @@ const VlessPage = lazy(() => import('@/pages/VlessPage').then(m => ({ default: m
 const ExpertPage = lazy(() => import('@/pages/ExpertPage').then(m => ({ default: m.ExpertPage })));
 const SuperExpertPage = lazy(() => import('@/pages/SuperExpertPage').then(m => ({ default: m.SuperExpertPage })));
 const AddonsPage = lazy(() => import('@/pages/AddonsPage').then(m => ({ default: m.AddonsPage })));
+const BuilderPage = lazy(() => import("@/pages/BuilderPage"));
 const ChangesPage = lazy(() => import("@/pages/ChangesPage"));
 const DoctorPage = lazy(() => import("@/pages/DoctorPage"));
 const AvailabilityPage = lazy(() => import('@/pages/AvailabilityPage').then(m => ({ default: m.AvailabilityPage })));
@@ -111,6 +112,7 @@ function PanelRoutes() {
           <Route path="/expert" element={<ExpertPage />} />
           <Route path="/superexpert" element={<SuperExpertPage />} />
           <Route path="/addons" element={<AddonsPage />} />
+          <Route path="/builder" element={<BuilderPage />} />
           <Route path="/changes" element={<ChangesPage />} />
           <Route path="/doctor" element={<DoctorPage />} />
           <Route path="/availability" element={<AvailabilityPage />} />

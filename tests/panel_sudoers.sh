@@ -35,7 +35,9 @@ sed -e '/^_cmd=/,$d' -e "s#/usr/lib/mtproxyl-panel#$tmp/policy#g" mtproxyl-panel
 grep -Fq "NOPASSWD: $tmp/cli mode --json" "$tmp/bridge"
 gate="$tmp/policy/exec"
 grep -Fq "NOPASSWD: $tmp/cli doctor --json" "$tmp/bridge"
+grep -Fxq "mtproxyl-panel ALL=(root) NOPASSWD: $tmp/cli builder --json" "$tmp/bridge"
 [ -x "$gate" ]
+[ "$("$gate" "$tmp/cli" builder --json)" = "<builder><--json>" ]
 [ "$("$gate" "$tmp/cli" doctor --backup mtproxyl-20261221-100000.tar.gz)" = "<doctor><--backup><mtproxyl-20261221-100000.tar.gz>" ]
 [ "$("$gate" "$tmp/cli" settings set PROXY_LOG_LEVEL verbose)" = '<settings><set><PROXY_LOG_LEVEL><verbose>' ]
 [ "$("$gate" "$tmp/cli" web set WEB_DOMAIN example.org)" = '<web><set><WEB_DOMAIN><example.org>' ]
@@ -52,6 +54,7 @@ deny "$tmp/cli" restore --checked unknown "$archive"
 deny /usr/bin/id
 deny "$tmp/cli" update
 deny "$tmp/cli" doctor --fix
+deny "$tmp/cli" builder --force
 deny "$tmp/cli" changes expire abcdefabcdefabcdefabcdef
 [ "$("$gate" "$tmp/cli" changes confirm abcdefabcdefabcdefabcdef)" = "<changes><confirm><abcdefabcdefabcdefabcdef>" ]
 [ "$("$gate" "$tmp/cli" panel path /new --guard)" = "<panel><path></new><--guard>" ]

@@ -2,7 +2,9 @@
 # MTProxyL — подменю: обновления и бэкапы
 
 tui_backup_menu() {
+    local builder_item
     while true; do
+        builder_item=12
         clear_screen
         # В менеджере отсюда же уезжают на другой сервер — название об этом.
         if [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
@@ -38,14 +40,19 @@ tui_backup_menu() {
             echo ""
             echo -e "  ${DIM}Бэкапы и миграция работают с конфигом менеджера —${NC}"
             echo -e "  ${DIM}в режиме reanimator недоступны.${NC}"
-            _target_is_mtdd && \
+            builder_item=2
+            if _target_is_mtdd; then
+                builder_item=3
                 echo -e "  ${CYAN}[2]${NC}  Перенос аргументами        ${DIM}(команда для такого же mtdd)${NC}"
+            fi
         fi
         echo ""
+        echo -e "  ${CYAN}[$builder_item]${NC} Конструктор новой установки"
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
+            "$builder_item") handle_builder_command || true; press_any_key ;;
             1) tui_update_menu ;;
             2)
                 if [ "${MTPROXYL_MODE:-manager}" != "manager" ] && _target_is_mtdd; then

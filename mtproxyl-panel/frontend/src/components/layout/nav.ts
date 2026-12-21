@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, Stethoscope, Link2 } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2 } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -33,6 +33,7 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 // Показываются только при включённом мосте MTProxyL.
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
+  { to: '/builder', icon: WandSparkles, label: 'Конструктор установки' },
   { to: '/changes', icon: History, label: 'Журнал изменений' },
   { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor' },
   { to: '/availability', icon: Radar, label: 'Доступность из России' },
@@ -73,7 +74,7 @@ export function engineHasItem(i: NavItem, engineKind: string = 'telemt', mode: s
 }
 
 // Режим «Только инструменты» не привязан к API, пользователям и портам движка.
-const hostRoutes = new Set(['/', '/panel-settings', '/update', '/mode', '/changes', '/nft', '/ipblock', '/geoblock', '/addons']);
+const hostRoutes = new Set(['/', '/panel-settings', '/update', '/mode', '/builder', '/changes', '/nft', '/ipblock', '/geoblock', '/addons']);
 
 export function needsEngine(path: string) {
   return !hostRoutes.has(path);
