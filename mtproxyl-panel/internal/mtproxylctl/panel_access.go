@@ -10,6 +10,7 @@ import (
 )
 
 type PanelAccess struct {
+	Guarded         bool   `json:"guarded"`
 	Installed       bool   `json:"installed"`
 	Listen          string `json:"listen"`
 	Port            int    `json:"port"`
@@ -35,18 +36,25 @@ func (c *Client) PanelAccess(ctx context.Context) (*PanelAccess, error) {
 	return &res, nil
 }
 
-func (c *Client) SetPanelPort(ctx context.Context, port int) (string, error) {
+func accessFlag(guarded []bool) string {
+	if len(guarded) > 0 && guarded[0] {
+		return "--guard"
+	}
+	return "--defer-restart"
+}
+
+func (c *Client) SetPanelPort(ctx context.Context, port int, guarded ...bool) (string, error) {
 	if port < 1 || port > 65535 {
 		return "", fmt.Errorf("Порт должен быть от 1 до 65535")
 	}
-	out, err := c.run(ctx, "panel", "port", strconv.Itoa(port), "--defer-restart")
+	out, err := c.run(ctx, "panel", "port", strconv.Itoa(port), accessFlag(guarded))
 	return stripANSI(out), err
 }
 
-func (c *Client) SetPanelPath(ctx context.Context, rawPath string) (string, error) {
+func (c *Client) SetPanelPath(ctx context.Context, rawPath string, guarded ...bool) (string, error) {
 	p := strings.TrimSpace(rawPath)
 	if p == "" || p == "/" || p == "-" {
-		out, err := c.run(ctx, "panel", "path", "-", "--defer-restart")
+		out, err := c.run(ctx, "panel", "path", "-", accessFlag(guarded))
 		return stripANSI(out), err
 	}
 	if !strings.HasPrefix(p, "/") {
@@ -56,7 +64,7 @@ func (c *Client) SetPanelPath(ctx context.Context, rawPath string) (string, erro
 	if !panelPathRe.MatchString(p) || strings.Contains(p, "..") || strings.Contains(p, "//") {
 		return "", fmt.Errorf("Некорректный путь: используйте латиницу, цифры, / _ . - (например /panel)")
 	}
-	out, err := c.run(ctx, "panel", "path", p, "--defer-restart")
+	out, err := c.run(ctx, "panel", "path", p, accessFlag(guarded))
 	return stripANSI(out), err
 }
 

@@ -635,6 +635,7 @@ _panel_detach_mtproxyl() {
 # Смена пароля администратора: установщик пропускает мастер при готовом
 # конфиге, иначе пароль было бы не поменять.
 _panel_restart_action() {
+    [ "${_CH_STAGING:-}" = 1 ] && return 0
     local _defer="${1:-false}"
     if [ "$_defer" = "true" ]; then
         nohup bash -c "sleep 1; systemctl restart '${PANEL_SERVICE}' &>/dev/null || true" </dev/null >/dev/null 2>&1 &
@@ -694,7 +695,7 @@ panel_access_json() {
     _base=$(_panel_config_value base_path)
     _user=$(_panel_auth_value username)
     [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ] && _sm="true"
-    printf '{"installed":true,"listen":"%s","port":%d,"base_path":"%s","username":"%s","selfmask_enabled":%s}\n' \
+    printf '{"installed":true,"guarded":true,"listen":"%s","port":%d,"base_path":"%s","username":"%s","selfmask_enabled":%s}\n' \
         "$(json_escape "$_listen")" "$_port" "$(json_escape "$_base")" "$(json_escape "$_user")" "$_sm"
 }
 
@@ -811,7 +812,13 @@ panel_port() {
     }
     chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
     if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
-        _panel_selfmask_refresh_nginx 2>/dev/null || log_warn "Не удалось обновить nginx под новый локальный порт панели"
+        if ! _panel_selfmask_refresh_nginx 2>/dev/null; then
+            if [ "${_CH_STAGING:-}" = 1 ]; then
+                log_error "Не удалось обновить nginx. Возвращаем прежний порт панели."
+                return 1
+            fi
+            log_warn "Не удалось обновить nginx под новый локальный порт панели"
+        fi
     else
         case "$_cur_host" in
             127.0.0.1|localhost|::1|"[::1]") ;;
@@ -1296,10 +1303,10 @@ _panel_config_set_access() {
 
     local _tmp; _tmp=$(_mktemp "$PANEL_CONFIG_DIR") || return 1
     if ! awk -v listen="$_listen" -v base="$_base_path" '
-        /^[[:space:]]*listen[[:space:]]*=/ {
+        !section && /^[[:space:]]*listen[[:space:]]*=/ {
             print "listen = \"" listen "\""; found_listen=1; next
         }
-        /^[[:space:]]*base_path[[:space:]]*=/ {
+        !section && /^[[:space:]]*base_path[[:space:]]*=/ {
             if (base != "") print "base_path = \"" base "\""
             handled_base=1; next
         }
@@ -1307,6 +1314,7 @@ _panel_config_set_access() {
             if (base != "") print "base_path = \"" base "\""
             handled_base=1
         }
+        /^[[:space:]]*\[/ { section=1 }
         { print }
         END {
             if (!handled_base && base != "") print "base_path = \"" base "\""
@@ -1317,9 +1325,9 @@ _panel_config_set_access() {
         return 1
     fi
 
-    cat "$_tmp" > "$_cfg"
-    rm -f "$_tmp"
-    chmod 600 "$_cfg" 2>/dev/null || true
+    chmod 600 "$_tmp" && chown --reference="$_cfg" "$_tmp" && mv -fT "$_tmp" "$_cfg" || {
+        rm -f "$_tmp"; return 1
+    }
 }
 
 _panel_selfmask_random_path() {
@@ -1547,14 +1555,17 @@ handle_panel_command() {
         enable|on)   panel_enable ;;
         password)  shift; panel_password "$@" ;;
         user|username) shift; panel_username "$@" ;;
-        port)      shift; panel_port "$@" ;;
-        path)      shift; panel_path "$@" ;;
+        port|path)
+            if [ "${3:-}" = "--guard" ]; then
+                _change_panel_guard "$1" "$2"
+            elif [ "$1" = port ]; then shift; panel_port "$@"
+            else shift; panel_path "$@"; fi ;;
         access)
             if [ "${2:-}" = "--json" ]; then panel_access_json; else panel_show_status; fi ;;
         cert)      panel_issue_cert "${2:-}" "${3:-}" ;;
         selfmask)  handle_panel_selfmask_command "${2:-status}" "${3:-}" ;;
         api-port)
-            if [ -n "${2:-}" ]; then check_root; api_port_set "$2"; else api_port_current; fi ;;
+            if [ -n "${2:-}" ]; then check_root; _change_guard PROXY_API_PORT api_port_set "$2"; else api_port_current; fi ;;
         api-auth)
             check_root
             case "${2:-}" in

@@ -66,6 +66,7 @@ func TestMtproxylRoutesRequireAuth(t *testing.T) {
 	for _, target := range []string{
 		"/api/mtproxyl/status",
 		"/api/mtproxyl/doctor",
+		"/api/mtproxyl/changes",
 		"/api/mtproxyl/backups/mtproxyl-20261221-100000.tar.gz/verify",
 		"/api/mtproxyl/mode",
 		"/api/mtproxyl/selfmask",
@@ -554,6 +555,38 @@ func TestDoctorOnDemand(t *testing.T) {
 		mux.ServeHTTP(rec, authedRequest(t, http.MethodGet, "/api/mtproxyl/doctor", ""))
 		if rec.Code != tt.status || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "private") {
 			t.Fatalf("doctor %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cli")
+	const script = `#!/bin/sh
+case "$*" in
+    "changes --json") echo '{"events":[],"pending":null}' ;;
+    "changes confirm 123456789012345678901234") exit 0 ;;
+    "panel path /new --guard") exit 0 ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	mux := newMtproxylMux(t, config.MtproxylConfig{Enabled: true, ScriptPath: path})
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", "changes", "", 200},
+		{"POST", "changes", `{"action":"expire","id":"123456789012345678901234"}`, 400},
+		{"POST", "changes", `{"action":"undo","id":"wrong"}`, 400},
+		{"POST", "changes", `{"action":"confirm","id":"123456789012345678901234"}`, 200},
+		{"POST", "panel-access", `{"action":"path","base_path":"/new","guarded":true}`, 200},
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, authedRequest(t, tc.method, "/api/mtproxyl/"+tc.path, tc.body))
+		if w.Code != tc.status {
+			t.Errorf("%v got %v %s", tc, w.Code, w.Body.String())
 		}
 	}
 }

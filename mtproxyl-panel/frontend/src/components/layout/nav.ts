@@ -33,6 +33,7 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 // Показываются только при включённом мосте MTProxyL.
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
+  { to: '/changes', icon: History, label: 'Журнал изменений' },
   { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor' },
   { to: '/availability', icon: Radar, label: 'Доступность из России' },
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
@@ -72,7 +73,7 @@ export function engineHasItem(i: NavItem, engineKind: string = 'telemt', mode: s
 }
 
 // Режим «Только инструменты» не привязан к API, пользователям и портам движка.
-const hostRoutes = new Set(['/', '/panel-settings', '/update', '/mode', '/nft', '/ipblock', '/geoblock', '/addons']);
+const hostRoutes = new Set(['/', '/panel-settings', '/update', '/mode', '/changes', '/nft', '/ipblock', '/geoblock', '/addons']);
 
 export function needsEngine(path: string) {
   return !hostRoutes.has(path);

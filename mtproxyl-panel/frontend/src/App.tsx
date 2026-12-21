@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
 import { WsContext, useWsProvider } from '@/hooks/useWebSocket';
 import { ThemeContext, useThemeProvider } from '@/hooks/useTheme';
@@ -38,6 +38,7 @@ const VlessPage = lazy(() => import('@/pages/VlessPage').then(m => ({ default: m
 const ExpertPage = lazy(() => import('@/pages/ExpertPage').then(m => ({ default: m.ExpertPage })));
 const SuperExpertPage = lazy(() => import('@/pages/SuperExpertPage').then(m => ({ default: m.SuperExpertPage })));
 const AddonsPage = lazy(() => import('@/pages/AddonsPage').then(m => ({ default: m.AddonsPage })));
+const ChangesPage = lazy(() => import("@/pages/ChangesPage"));
 const DoctorPage = lazy(() => import("@/pages/DoctorPage"));
 const AvailabilityPage = lazy(() => import('@/pages/AvailabilityPage').then(m => ({ default: m.AvailabilityPage })));
 const WarpPage = lazy(() => import('@/pages/WarpPage').then(m => ({ default: m.WarpPage })));
@@ -47,6 +48,7 @@ const TgbotPage = lazy(() => import('@/pages/TgbotPage').then(m => ({ default: m
 const PanelSettingsPage = lazy(() => import('@/pages/PanelSettingsPage').then(m => ({ default: m.PanelSettingsPage })));
 
 function AuthenticatedApp() {
+  const { pathname } = useLocation();
   const { username, loading } = useAuth();
 
   if (loading) {
@@ -58,7 +60,7 @@ function AuthenticatedApp() {
   }
 
   if (!username) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ changes: pathname === "/changes" }} replace />;
   }
 
   return <Panel key={username} />;
@@ -109,6 +111,7 @@ function PanelRoutes() {
           <Route path="/expert" element={<ExpertPage />} />
           <Route path="/superexpert" element={<SuperExpertPage />} />
           <Route path="/addons" element={<AddonsPage />} />
+          <Route path="/changes" element={<ChangesPage />} />
           <Route path="/doctor" element={<DoctorPage />} />
           <Route path="/availability" element={<AvailabilityPage />} />
           <Route path="/warp" element={<WarpPage />} />

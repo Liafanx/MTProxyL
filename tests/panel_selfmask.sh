@@ -18,6 +18,7 @@ source "$repo/lib/settings.sh"
 source "$repo/lib/config.sh"
 source "$repo/lib/web.sh"
 source "$repo/lib/selfmask.sh"
+source "$repo/lib/front.sh"
 source "$repo/lib/panel.sh"
 
 PANEL_CONFIG_DIR="$test_dir/panel"

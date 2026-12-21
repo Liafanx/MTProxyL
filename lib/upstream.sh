@@ -95,7 +95,12 @@ save_upstreams() {
     done
 
     chmod 600 "$tmp"
-    mv "$tmp" "$UPSTREAMS_FILE"
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_begin upstream; fi
+    if ! mv "$tmp" "$UPSTREAMS_FILE"; then
+        if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 1 || :; fi
+        return 1
+    fi
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 0; fi
 }
 
 load_upstreams() {

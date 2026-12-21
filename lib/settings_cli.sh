@@ -259,7 +259,7 @@ settings_set_param() {
     fi
     local _prev="${!_key:-}"
     printf -v "$_key" '%s' "$_val"
-    save_settings
+    save_settings || return 1
     # mtdd: конфиг проверяет сама сборка (ключ, которого она не знает,
     # например proxy_protocol). Об успехе — после пересборки; не принятое — откатываем.
     local _mtdd_cfg=false
@@ -270,7 +270,7 @@ settings_set_param() {
     # движок открывает сокеты при старте.
     case "$_key" in
         PROXY_METRICS_PORT)
-            generate_telemt_config >/dev/null 2>&1 || true
+            generate_telemt_config >/dev/null || return 1
             log_info "Порт применится после перезапуска: mtproxyl restart"
             ;;
         BACKUP_RETENTION_DAYS|IP_HISTORY_LIMIT|DC_THRESHOLD|DC_RESTART_THRESHOLD|DC_RESTART_COOLDOWN|\
@@ -304,14 +304,15 @@ settings_set_param() {
             if [ "$_mtdd_cfg" = true ]; then
                 if ! mtdd_mgr_config_check; then
                     printf -v "$_key" '%s' "$_prev"
-                    save_settings
+                    save_settings || return 1
+                    if [ -n "${_CH_EXPECT:-}" ]; then _CH_WROTE=0; _CH_RESULT=rollback; fi
                     log_error "${_key} не изменён: mtdd не принял конфиг (прежнее значение: ${_prev:-<пусто>})"
                     return 1
                 fi
                 log_success "${_key} = ${_val:-<пусто>}"
                 reload_proxy_config || { log_warn "Настройка сохранена, но применить её сейчас не удалось — проверьте: mtproxyl status"; return 1; }
             else
-                reload_proxy_config >/dev/null 2>&1 || true
+                reload_proxy_config || return 1
             fi
             ;;
     esac
@@ -567,13 +568,13 @@ api_port_set() {
             log_error "Порт ${_port} занят самим прокси или метриками"; return 1
         fi
         PROXY_API_PORT="$_port"
-        save_settings
-        load_secrets
+        save_settings || return 1
+        load_secrets; load_upstreams
         generate_telemt_config >/dev/null || return 1
         log_success "Порт API: ${_port}"
         if is_proxy_running; then
             log_info "Перезапуск прокси: движок слушает API только с момента старта"
-            restart_target || return 1
+            restart_target && _change_ready "$_port" || return 1
         fi
     fi
     panel_sync_api_port "$_port"
@@ -686,7 +687,7 @@ handle_settings_command() {
                 done
                 echo ""
             fi ;;
-        set)  settings_set_param "${1:-}" "${2:-}" ;;
+        set)  _change_guard "${1:-}" settings_set_param "${1:-}" "${2:-}" ;;
         *)
             echo -e "  ${BOLD}Настройки:${NC}"
             echo -e "    ${GREEN}settings list${NC} [--json]        Показать настройки"

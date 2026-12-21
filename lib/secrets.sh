@@ -86,7 +86,12 @@ save_secrets() {
     fi
 
     chmod 600 "$tmp"
-    mv "$tmp" "$SECRETS_FILE"
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_begin secret; fi
+    if ! mv "$tmp" "$SECRETS_FILE"; then
+        if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 1 || :; fi
+        return 1
+    fi
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 0; fi
 }
 
 # Те же правила, что в цикле load_secrets ниже. Печатает присваивания

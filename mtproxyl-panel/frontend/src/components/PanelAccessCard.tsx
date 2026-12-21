@@ -51,6 +51,13 @@ export function PanelAccessCard({ onError, onNotice }: {
     doneMessage: string,
     targetUrl?: string,
   ) => {
+    const guarded = info.guarded && (payload.action === 'port' || payload.action === 'path');
+    if (guarded && !window.confirm('Панель перезапустится. В течение 120 секунд войдите по новому адресу и подтвердите доступ в журнале изменений. Иначе вернётся прежний адрес. Продолжить?')) return;
+    if (guarded) {
+      payload.guarded = true;
+      targetUrl = new URL('changes', targetUrl || buildNextUrl(null, info.base_path)).toString();
+      doneMessage = 'Откройте журнал изменений по новому адресу и подтвердите доступ за 120 секунд.';
+    }
     setSaving(true);
     try {
       await mtproxylPanelAccessApi.update(payload);
@@ -88,6 +95,7 @@ export function PanelAccessCard({ onError, onNotice }: {
         <p className="text-sm text-text-secondary">
           Порт, директория (base_path), логин и пароль самой веб-панели. После каждого изменения
           панель перезапустится.
+          {info.guarded && ' Для нового порта или пути подтвердите доступ в журнале изменений за 120 секунд, иначе прежний адрес вернётся автоматически.'}
           {info.selfmask_enabled
             ? ' Включён общий путь через Selfmask / WEB: порт относится к локальному backend (127.0.0.1), nginx обновляется автоматически.'
             : ''}

@@ -39,6 +39,7 @@ tui_proxy_menu() {
             fi
         fi
         echo -e "  ${CYAN}[7]${NC}  MTProxyL Doctor — проверка сервера"
+        echo -e "  ${CYAN}[8]${NC}  Журнал изменений"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -49,6 +50,7 @@ tui_proxy_menu() {
             3) restart_target || true; press_any_key ;;
             4) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30 || true; press_any_key ;;
             5) health_check || true; press_any_key ;;
+            8) changes_show; press_any_key ;;
             7) doctor_run || true; press_any_key ;;
             6)
                 if [ "$_manager" != "true" ]; then

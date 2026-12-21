@@ -48,6 +48,9 @@ deny(){
 deny /usr/bin/id
 deny "$tmp/cli" update
 deny "$tmp/cli" doctor --fix
+deny "$tmp/cli" changes expire abcdefabcdefabcdefabcdef
+[ "$("$gate" "$tmp/cli" changes confirm abcdefabcdefabcdefabcdef)" = "<changes><confirm><abcdefabcdefabcdefabcdef>" ]
+[ "$("$gate" "$tmp/cli" panel path /new --guard)" = "<panel><path></new><--guard>" ]
 deny "$tmp/cli" mode manager unexpected
 deny "$tmp/cli" settings set invalid value
 deny journalctl -u other -n 40 --no-pager -o short-iso

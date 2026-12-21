@@ -496,7 +496,12 @@ NFT_EXTRA_${_i}_BURST='${NFT_EXTRA_BURST[$_i]:-1}'
 EOF
     done
     chmod 600 "$_tmp"
-    mv "$_tmp" "$NFT_CONF"
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_begin nft; fi
+    if ! mv "$_tmp" "$NFT_CONF"; then
+        if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 1 || :; fi
+        return 1
+    fi
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 0; fi
 }
 
 load_nft_settings() {

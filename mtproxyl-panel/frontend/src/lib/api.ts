@@ -982,7 +982,22 @@ export const mtproxylApiAuthApi = {
     }),
 };
 
+export interface Changes {
+  pending: { id: string; deadline: number; kind: string } | null;
+  events: {
+    at: string; source: string; action: string; status: string; seconds: number; total: number;
+    fields: {key: string; before: string; after: string}[];
+  }[];
+}
+export const changesApi = {
+  list: (signal: AbortSignal) => request<Changes>(MTPROXYL_BASE, '/changes', {signal, cache: 'no-store'}),
+  resolve: (action: 'undo' | 'confirm', id: string) => request<boolean>(MTPROXYL_BASE, '/changes', {
+    method: 'POST', body: JSON.stringify({action, id}),
+  }),
+};
+
 export interface PanelAccessInfo {
+  guarded?: boolean;
   installed: boolean;
   listen: string;
   port: number;
@@ -995,6 +1010,7 @@ export const mtproxylPanelAccessApi = {
   get: () => request<PanelAccessInfo>(MTPROXYL_BASE, '/panel-access'),
   update: (payload: {
     action: 'port' | 'path' | 'user' | 'password';
+    guarded?: boolean;
     port?: number;
     base_path?: string;
     username?: string;

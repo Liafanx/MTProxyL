@@ -869,6 +869,12 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script pq-check [A-Za-z0-9]*
 # скрипт заканчивает работу exec в интерактивное меню.
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update-check
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --json
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script changes --json
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script changes confirm [a-f0-9]*
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script changes undo [a-f0-9]*
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script panel port [0-9]* --guard
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script panel path - --guard
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script panel path /* --guard
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script doctor --backup mtproxyl-[0-9]*.tar.gz
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script update --no-restart
 # Версия движка: список, установка и откат. Откат без аргумента — на

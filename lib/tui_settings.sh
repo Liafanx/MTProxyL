@@ -83,7 +83,7 @@ tui_settings_menu() {
                 echo -e "  ${DIM}REST API движка (только localhost). Через него работает веб-панель.${NC}"
                 echo -e "  ${DIM}Прокси перезапустится, панель переключится на новый порт сама.${NC}"
                 local _ap; read_line _ap "  ${BOLD}Новый порт API [$(api_port_current)]:${NC} "
-                [ -n "$_ap" ] && { api_port_set "$_ap" || true; }
+                [ -n "$_ap" ] && { _change_menu_apply PROXY_API_PORT api_port_set "$_ap" || true; }
                 press_any_key ;;
             18)
                 echo "  [1] Тихий  [2] Обычный  [3] Подробный  [4] Отладка  [0] Назад"
@@ -98,8 +98,7 @@ tui_settings_menu() {
             1)
                 echo -en "  ${BOLD}Новый порт:${NC} "; local p; read_line p
                 if validate_port "$p"; then
-                    PROXY_PORT="$p"; save_settings; log_success "Порт: ${p}"
-                    is_proxy_running && { load_secrets; restart_proxy_container || true; }
+                    _change_menu_apply PROXY_PORT handle_port_command "$p" || true
                 elif [ -n "$p" ]; then log_error "Некорректный порт"; fi
                 press_any_key ;;
             2)
@@ -169,29 +168,7 @@ tui_settings_menu() {
                         ;;
                 esac
 
-                local _old_domain="${PROXY_DOMAIN}"
-                auto_set_fake_cert_len "$PROXY_DOMAIN" 2>/dev/null || \
-                    log_warn "Не удалось определить TLS cert length для '${PROXY_DOMAIN}', оставляем ${FAKE_CERT_LEN:-2048}"
-                save_settings
-                log_success "Домен: ${PROXY_DOMAIN}"
-
-                if [ "$MASKING_ENABLED" = "true" ]; then
-                    local _cur_mask="${MASKING_HOST:-}"
-                    if [ -z "$_cur_mask" ] || [ "$_cur_mask" = "$_old_domain" ]; then
-                        echo ""
-                        echo -e "  ${YELLOW}Маскировка включена. Mask backend сейчас: ${_cur_mask:-${PROXY_DOMAIN}}:${MASKING_PORT:-443}${NC}"
-                        echo -en "  ${BOLD}Обновить mask backend на ${PROXY_DOMAIN}? [Y/n]:${NC} "
-                        local _mask_yn=""
-                        read_line _mask_yn
-                        if [[ ! "$_mask_yn" =~ ^[nN] ]]; then
-                            MASKING_HOST="$PROXY_DOMAIN"
-                            save_settings
-                            log_success "Mask backend обновлён: ${MASKING_HOST}:${MASKING_PORT:-443}"
-                        fi
-                    fi
-                fi
-
-                is_proxy_running && { load_secrets; restart_proxy_container || true; }
+                _change_menu_apply PROXY_DOMAIN handle_domain_command "$PROXY_DOMAIN" || true
                 press_any_key ;;
             4)
                 echo -en "  ${BOLD}CPU [${PROXY_CPUS:-∞}]:${NC} "; local c; read_line c
@@ -202,8 +179,7 @@ tui_settings_menu() {
                 press_any_key ;;
             6)
                 [ "$MASKING_ENABLED" = "true" ] && MASKING_ENABLED="false" || MASKING_ENABLED="true"
-                save_settings; log_success "Маскировка: ${MASKING_ENABLED}"
-                is_proxy_running && { load_secrets; restart_proxy_container || true; }
+                _change_menu_apply MASKING_ENABLED settings_set_param MASKING_ENABLED "$MASKING_ENABLED" || true
                 press_any_key ;;
             7)
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
@@ -216,8 +192,7 @@ tui_settings_menu() {
                 echo -en "  ${BOLD}Порт [${MASKING_PORT:-443}]:${NC} "; local mp; read_line mp
                 [ -n "$mh" ] && MASKING_HOST="$mh"
                 [ -n "$mp" ] && [[ "$mp" =~ ^[0-9]+$ ]] && MASKING_PORT="$mp"
-                save_settings; log_success "Mask backend: ${MASKING_HOST:-${PROXY_DOMAIN}}:${MASKING_PORT:-443}"
-                is_proxy_running && { load_secrets; restart_proxy_container || true; }
+                _change_menu_apply MASKING_HOST handle_mask_backend "${MASKING_HOST:-$PROXY_DOMAIN}:${MASKING_PORT:-443}" || true
                 press_any_key ;;
             8)
                 echo -en "  ${BOLD}Рекл. метка (32 hex, 'remove'):${NC} "; local at; read_line at
@@ -240,8 +215,7 @@ tui_settings_menu() {
                     3) UNKNOWN_SNI_ACTION="accept" ;;
                     *) UNKNOWN_SNI_ACTION="reject_handshake" ;;
                 esac
-                save_settings; reload_proxy_config 2>/dev/null || true
-                log_success "SNI-политика: ${UNKNOWN_SNI_ACTION}"
+                _change_menu_apply UNKNOWN_SNI_ACTION settings_set_param UNKNOWN_SNI_ACTION "$UNKNOWN_SNI_ACTION" || true
                 press_any_key ;;
             10)
                 [ "$PROXY_PROTOCOL" = "true" ] && PROXY_PROTOCOL="false" || PROXY_PROTOCOL="true"
@@ -255,8 +229,7 @@ tui_settings_menu() {
                         PROXY_PROTOCOL_TRUSTED_CIDRS="$cidrs"
                     fi
                 else PROXY_PROTOCOL_TRUSTED_CIDRS=""; fi
-                save_settings; log_success "PROXY protocol: ${PROXY_PROTOCOL}"
-                is_proxy_running && { load_secrets; restart_proxy_container || true; }
+                _change_menu_apply PROXY_PROTOCOL _tui_protocol_apply "$PROXY_PROTOCOL" "$PROXY_PROTOCOL_TRUSTED_CIDRS" || true
                 press_any_key ;;
             11) tui_selfmask_menu ;;
             12) tui_engine_menu ;;
@@ -319,4 +292,13 @@ tui_settings_menu() {
             0|"") return ;;
         esac
     done
+}
+
+
+_tui_protocol_apply() {
+    PROXY_PROTOCOL=$1
+    PROXY_PROTOCOL_TRUSTED_CIDRS=$2
+    save_settings || return 1
+    if is_proxy_running; then _change_restart || return 1; fi
+    log_success "PROXY protocol: $PROXY_PROTOCOL"
 }

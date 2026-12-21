@@ -56,6 +56,42 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 	s.registerAwgRoutes(mux, jwtSecret, client, runner)
 	s.registerFrontRoutes(mux, jwtSecret, client, runner)
 
+	mux.Handle("GET /api/mtproxyl/changes", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		v, err := client.Changes(r.Context())
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "changes_failed", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: v})
+	}))
+	mux.Handle("POST /api/mtproxyl/changes", protected(func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w) {
+			return
+		}
+		var req struct {
+			Action string `json:"action"`
+			ID     string `json:"id"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			writeError(w, 400, "invalid_request", "Проверьте действие и номер изменения")
+			return
+		}
+		err := client.ResolveChange(r.Context(), req.Action, req.ID)
+		if errors.Is(err, mtproxylctl.ErrChange) {
+			writeError(w, 400, "invalid_request", err.Error())
+			return
+		}
+		if err != nil {
+			writeCLIError(w, "resolve_failed", err)
+			return
+		}
+		writeJSON(w, 200, jsonResponse{OK: true, Data: true})
+	}))
+
 	mux.Handle("GET /api/mtproxyl/doctor", protected(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !guard(w) {
@@ -661,6 +697,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 			return
 		}
 		var req struct {
+			Guarded  bool   `json:"guarded"`
 			Action   string `json:"action"`
 			Port     int    `json:"port"`
 			BasePath string `json:"base_path"`
@@ -677,9 +714,9 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 		)
 		switch req.Action {
 		case "port":
-			out, err = client.SetPanelPort(r.Context(), req.Port)
+			out, err = client.SetPanelPort(r.Context(), req.Port, req.Guarded)
 		case "path":
-			out, err = client.SetPanelPath(r.Context(), req.BasePath)
+			out, err = client.SetPanelPath(r.Context(), req.BasePath, req.Guarded)
 		case "user":
 			out, err = client.SetPanelUser(r.Context(), req.Username)
 		case "password":

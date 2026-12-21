@@ -222,7 +222,7 @@ save_settings() {
     # copy+truncate, и читатель увидел бы файл в середине записи.
     tmp=$(_mktemp "$INSTALL_DIR") || { log_error "Не удалось создать временный файл"; return 1; }
 
-    cat > "$tmp" << SETTINGS_EOF
+    cat > "$tmp" << SETTINGS_EOF || return 1
 # MTProxyL — настройки v${VERSION}
 # Создано: $(date -u '+%Y-%m-%d %H:%M:%S UTC')
 # НЕ РЕДАКТИРУЙТЕ ВРУЧНУЮ — используйте 'mtproxyl' для изменения
@@ -401,11 +401,27 @@ IPBLOCK_LIST='${IPBLOCK_LIST}'
 IPBLOCK_LIST6='${IPBLOCK_LIST6}'
 SETTINGS_EOF
 
-    chmod "$_SETTINGS_FILE_MODE" "$tmp"
-    mv "$tmp" "$SETTINGS_FILE"
+    chmod "$_SETTINGS_FILE_MODE" "$tmp" || return 1
+    local _digest
+    if [ -n "${_CH_EXPECT:-}" ]; then
+        _digest=$(_change_digest "$tmp") || return 1
+        if [ "$(_change_digest "$SETTINGS_FILE")" != "$_CH_EXPECT" ]; then
+            log_error "Настройки изменились параллельно, повторите действие."
+            return 1
+        fi
+    fi
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_begin settings; fi
+    if ! mv "$tmp" "$SETTINGS_FILE"; then
+        if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end 1 || :; fi
+        return 1
+    fi
+    if [ -n "${_CH_EXPECT:-}" ]; then _CH_EXPECT=$_digest; _CH_WROTE=1; fi
 
-    save_selfmask_settings
-    save_panel_selfmask_settings
+    local _save_rc=0
+    save_selfmask_settings || _save_rc=1
+    save_panel_selfmask_settings || _save_rc=1
+    if [ "${_CH_TUI:-}" = 1 ]; then _change_menu_end "$_save_rc" || :; fi
+    return "$_save_rc"
 }
 
 # ── Selfmask: отдельный набор настроек на каждый режим ─────────

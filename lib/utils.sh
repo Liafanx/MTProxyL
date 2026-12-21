@@ -1021,8 +1021,13 @@ handle_port_command() {
     check_root
     if validate_port "$new_port"; then
         local _port_before="${PROXY_PORT}"
+        if [ "$new_port" != "$_port_before" ] && ! is_port_available "$new_port" "${PROXY_BIND_IP:-}"; then
+            log_error "Порт $new_port занят или недоступен. Настройки не изменены."
+            return 1
+        fi
         PROXY_PORT="$new_port"
-        save_settings
+        save_settings || return 1
+        if is_proxy_running; then _change_restart "$new_port" || return 1; fi
         log_success "Порт: ${PROXY_PORT}"
         # Правила гео-блокировки прибиты к порту: после смены они остались
         # бы висеть на старом и не защищали новый.
@@ -1058,10 +1063,6 @@ handle_port_command() {
                     && log_success "SYN-лимитер переприменён" \
                     || log_warn "SYN-лимитер переприменить не удалось: mtproxyl nft apply"
             fi
-        fi
-        if is_proxy_running; then
-            load_secrets
-            restart_proxy_container || true
         fi
     else
         log_error "Некорректный порт: ${new_port} (допустимо 1..65535)"
@@ -1117,7 +1118,7 @@ handle_domain_command() {
         PROXY_DOMAIN="$new_domain"
         auto_set_fake_cert_len "$PROXY_DOMAIN" 2>/dev/null || \
             log_warn "Не удалось определить TLS cert length для '${PROXY_DOMAIN}', оставляем ${FAKE_CERT_LEN:-2048}"
-        save_settings
+        save_settings || return 1
         log_success "Домен: ${PROXY_DOMAIN}"
         # Предложить обновить mask backend
         if [ "$MASKING_ENABLED" = "true" ] && [ "$PROXY_DOMAIN" != "$_old_domain" ]; then
@@ -1126,14 +1127,13 @@ handle_domain_command() {
                 local _mask_yn; read_line _mask_yn "  ${BOLD}Обновить mask backend на ${PROXY_DOMAIN}? [Y/n]:${NC} "
                 if [[ ! "$_mask_yn" =~ ^[nN] ]]; then
                     MASKING_HOST="$PROXY_DOMAIN"
-                    save_settings
+                    save_settings || return 1
                     log_success "Mask backend: ${MASKING_HOST}:${MASKING_PORT:-443}"
                 fi
             fi
         fi
         if is_proxy_running; then
-            load_secrets
-            restart_proxy_container || true
+            _change_restart || return 1
         fi
     else
         log_error "Некорректный домен: ${new_domain}"
@@ -1174,11 +1174,10 @@ handle_mask_backend() {
     fi
     auto_set_fake_cert_len "${MASKING_HOST:-${PROXY_DOMAIN}}" 2>/dev/null || \
         log_warn "Не удалось определить TLS cert length для '${MASKING_HOST:-${PROXY_DOMAIN}}'"
-    save_settings
+    save_settings || return 1
     log_success "Mask backend: ${MASKING_HOST:-${PROXY_DOMAIN}}:${MASKING_PORT:-443}"
     if is_proxy_running; then
-        load_secrets
-        restart_proxy_container || true
+        _change_restart || return 1
     fi
 }
 
@@ -1240,6 +1239,7 @@ show_cli_help() {
     echo -e "  ${BOLD}WEB Proxy:${NC}      web status|enable|disable|mode|set|links|sync | front set"
     echo -e "  ${BOLD}Мониторинг:${NC}     traffic | connections | stats [reset] | metrics [live] | metrics engine [live] | logs | health | info"
     echo -e "  ${BOLD}Дата-центры:${NC}    dc status|threshold|autorestart"
+    echo -e "  ${BOLD}Изменения:${NC}      changes [--json | confirm ID | undo ID]"
     echo -e "  ${BOLD}MTProxyL Doctor:${NC} doctor [--json] — проверка сервера без изменения настроек"
     echo -e "  ${BOLD}Для issue:${NC}      report [файл|--stdout] — сводка без IP и ключей"
     echo -e "  ${BOLD}История IP:${NC}     ip-history status|flush|on|off"

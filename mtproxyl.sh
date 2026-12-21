@@ -87,7 +87,7 @@ esac
 
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
-for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
+for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor changes nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
         if [ "$_panel_read" = 1 ]; then
             case "$_lib" in
@@ -113,11 +113,13 @@ declare -a _TEMP_FILES=()
 # до нас не доходит. Поэтому в имени файла лежит PID, и подчищаем по нему —
 # чужие процессы и параллельные запуски не затрагиваются.
 _cleanup() {
+    local rc=$?
     local f
     for f in "${_TEMP_FILES[@]}"; do
         rm -f "$f" 2>/dev/null
     done
     [ "${BASHPID:-$$}" = "$$" ] || return 0
+    if [ -n "${_CH_BEFORE:-}" ]; then _change_end "$rc"; fi
     for f in "${TMPDIR:-/tmp}" "$INSTALL_DIR" "$CONFIG_DIR"; do
         [ -n "$f" ] || continue
         rm -f "${f}/.mtproxyl.$$."* 2>/dev/null
@@ -205,8 +207,8 @@ cli_main() {
             ;;
 
         port)
-            load_settings; load_secrets
-            handle_port_command "$@"
+            load_settings; load_secrets; load_upstreams
+            if [ -n "${1:-}" ]; then _change_guard PROXY_PORT handle_port_command "$@"; else handle_port_command "$@"; fi
             ;;
 
         ip)
@@ -222,12 +224,12 @@ cli_main() {
 
         domain)
             load_settings; load_secrets; load_upstreams
-            handle_domain_command "$@"
+            if [ -n "${1:-}" ]; then _change_guard PROXY_DOMAIN handle_domain_command "$@"; else handle_domain_command "$@"; fi
             ;;
 
         mask-backend)
             load_settings; load_secrets; load_upstreams
-            handle_mask_backend "$@"
+            if [ -n "${1:-}" ]; then _change_guard MASKING_HOST handle_mask_backend "$@"; else handle_mask_backend "$@"; fi
             ;;
 
         settings)
@@ -466,6 +468,15 @@ cli_main() {
         restore)
             check_root; load_settings
             handle_restore_command "$@"
+            ;;
+
+        changes)
+            check_root
+            case "${1:-}" in
+                ""|--json) changes_show "${1:-}" ;;
+                confirm|expire|undo) _SETTINGS_READ_ONLY=1 load_settings; _change_panel_resolve "$1" "${2:-}" ;;
+                *) log_error "changes [--json | confirm ID | undo ID]"; return 1 ;;
+            esac
             ;;
 
         doctor)
@@ -815,11 +826,17 @@ main() {
     local _lk; _lk=$(cli_lock_kind "$@")
     # Запуск юнитом systemd (родитель — PID 1) не ждёт: юнит часто стартует
     # команда, которая сама держит замок, — получилось бы взаимное ожидание.
-    [ "$PPID" = 1 ] && [ "$_lk" = wait ] && _lk=none
+    [ "${1:-}" != changes ] && [ "$PPID" = 1 ] && [ "$_lk" = wait ] && _lk=none
     case "$_lk" in
         wait) cli_lock "${MTPROXYL_LOCK_WAIT:-300}" "$*" || exit 1 ;;
         # Тик таймера при занятом замке пропускаем: следующий придёт сам.
         tick) cli_lock 2 "$*" 2>/dev/null || exit 0 ;;
+    esac
+    case "${1:-}" in
+        ""|menu) _CH_TUI=1 ;;
+        changes) ;;
+        settings|secret|upstream|port|domain|ip|ips|mask-backend|engine|mode|panel|web|selfmask|expert|superexpert|restore|nft|zapret2|block|geoblock|shaping|vless|api|dc|availability|warp|awg|donor|front|tgbot|mtdd|migrate)
+            if [ "$_lk" = wait ]; then _change_begin "$1"; fi ;;
     esac
     cli_main "$@"
 }

@@ -119,6 +119,12 @@ export function SettingsPage() {
 
   const save = exclusive(async () => {
     if (!dirty.length || loading || reloading) return;
+    const risky = dirty.filter(k => ['PROXY_PORT', 'PROXY_API_PORT', 'PROXY_DOMAIN', 'PROXY_BIND_IP', 'PROXY_PROTOCOL'].includes(k));
+    if (risky.length && !window.confirm([
+      'Изменения могут прервать соединения. Проверьте настройки перед применением.',
+      ...risky.map(k => k + ' — ' + (byKey.get(k)?.value || 'авто') + ' → ' + (edits[k] || 'авто')),
+      'Настройки применяются по очереди. При ошибке предыдущие успешные изменения сохранятся.',
+    ].join('\n'))) return;
     setNotice(null);
     try {
       // Последовательно: смена порта перезапускает контейнер, и параллельные

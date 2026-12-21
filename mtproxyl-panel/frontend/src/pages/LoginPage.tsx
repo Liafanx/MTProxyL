@@ -1,6 +1,6 @@
 import { useRef, useState, FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,7 @@ import { brandingApi } from '@/lib/api';
 import { useBranding } from '@/hooks/useBranding';
 
 export function LoginPage() {
+  const location = useLocation();
   const { username, login } = useAuth();
   const sending = useRef(false);
   const [user, setUser] = useState('');
@@ -23,7 +24,7 @@ export function LoginPage() {
     : '';
 
   if (username) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={location.state?.changes ? "/changes" : "/"} replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
