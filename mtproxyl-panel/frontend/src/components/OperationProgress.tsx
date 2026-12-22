@@ -63,6 +63,11 @@ const OPERATION_LABELS: Record<string, string> = {
   'geoblock:mode:whitelist': 'Включение доступа только выбранным странам',
   'geoblock:reapply': 'Переприменение блокировки стран',
   'tgbot:install': 'Установка телеграм-бота',
+  'certs:check': 'Проверка продления сертификатов (dry-run)',
+  'certs:apply': 'Применение сертификатов в службы',
+  'certs:renew': "Продление сертификатов Let's Encrypt",
+  'certs:renew-force': "Принудительный перевыпуск Let's Encrypt",
+  'certs:repair-renew': 'Обновление deploy-hook и автопродления',
 };
 
 function label(name?: string): string {

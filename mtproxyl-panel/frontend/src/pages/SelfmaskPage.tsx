@@ -1,6 +1,7 @@
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -181,13 +182,18 @@ export function SelfmaskPage() {
 
   return (
     <div className="p-4 lg:p-6 space-y-4">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
         <h1 className="text-xl font-semibold text-text-primary">Selfmask</h1>
         {target && !loading && !(visibleParams.some(p => p.key === target)) && <p role="status" className="text-sm text-text-secondary wrap-anywhere">Параметр {target} недоступен при текущих настройках.</p>}
         <p className="text-sm text-text-secondary mt-1">
           Свой HTTPS-сайт-заглушка на том же порту: при проверке домена извне отдаётся настоящий
           сайт, а клиенты Telegram продолжают получать MTProto.
         </p>
+        </div>
+        <Link to="/certs" className="text-xs font-medium text-accent hover:underline shrink-0 pt-1">
+          Обслуживание сертификатов →
+        </Link>
       </div>
 
       {error && <ErrorAlert message={error} onRetry={load} />}

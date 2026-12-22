@@ -2413,7 +2413,7 @@ _selfmask_show_links_tail() {
 # Выполняется после любого успешного продления — хоть по certbot.timer,
 # хоть по cron. В --deploy-hook нашей cron-строки его держать нельзя: на
 # системе со штатным таймером та строка не добавляется вовсе.
-SELFMASK_DEPLOY_HOOK="/etc/letsencrypt/renewal-hooks/deploy/mtproxyl-selfmask.sh"
+SELFMASK_DEPLOY_HOOK="${SELFMASK_DEPLOY_HOOK:-/etc/letsencrypt/renewal-hooks/deploy/mtproxyl-selfmask.sh}"
 
 _selfmask_install_deploy_hook() {
     mkdir -p "$(dirname "$SELFMASK_DEPLOY_HOOK")"
@@ -2421,53 +2421,12 @@ _selfmask_install_deploy_hook() {
 #!/bin/bash
 # MTProxyL — обновление служб после продления сертификата Let's Encrypt.
 # Ставится автоматически (lib/selfmask.sh), правки будут перезаписаны.
+# MTPROXYL_DEPLOY_HOOK_REV=2
 
-# certbot зовёт хук на каждый домен отдельно — сверяем, что продлили наш.
-_domain=\$(basename "\${RENEWED_LINEAGE:-}" 2>/dev/null)
-[ -n "\$_domain" ] || exit 0
+[ -n "\${RENEWED_LINEAGE:-}" ] || exit 0
+[ -x "${INSTALL_DIR}/mtproxyl.sh" ] || exit 0
 
-if [ -n "\${RENEWED_LINEAGE:-}" ]; then
-    ${INSTALL_DIR}/mtproxyl.sh web sync-direct-cert "\$RENEWED_LINEAGE" >/dev/null 2>&1 || true
-fi
-
-# Реаниматор держит настройки selfmask отдельно от менеджера. Через source,
-# а не grep: значения в одинарных кавычках.
-_ours=""
-for _f in "${INSTALL_DIR}/selfmask-reanimator.conf" "${INSTALL_DIR}/settings.conf"; do
-    [ -r "\$_f" ] || continue
-    SELFMASK_DOMAIN=""
-    # shellcheck source=/dev/null
-    . "\$_f" 2>/dev/null || continue
-    [ -n "\$SELFMASK_DOMAIN" ] && { _ours="\$SELFMASK_DOMAIN"; break; }
-done
-# Заглушка selfmask: подхватывает новый сертификат без обрыва соединений.
-# Только на своём домене — чужое продление её не касается.
-if [ -n "\$_ours" ] && [ "\$_domain" = "\$_ours" ]; then
-    for _u in ${SELFMASK_PQ_SERVICE} ${FRONT_CADDY_SERVICE} ${FRONT_HAPROXY_SERVICE}; do
-        systemctl is-active --quiet "\$_u" && systemctl reload "\$_u" 2>/dev/null
-    done
-    # API на HTTPS держит свою копию сертификата.
-    systemctl is-active --quiet ${API_SERVICE:-mtproxyl-api.service} && ${INSTALL_DIR}/mtproxyl.sh api sync-cert >/dev/null 2>&1
-fi
-
-# У панели своя копия сертификата: /etc/letsencrypt её пользователю не
-# читается. Домен панели может отличаться — сверяем с самой копией.
-_panel_cfg="/etc/mtproxyl-panel/config.toml"
-_panel_certs="/var/lib/mtproxyl-panel/certs"
-_panel_is_ours=""
-if [ -f "\$_panel_certs/panel.crt" ]; then
-    openssl x509 -in "\$_panel_certs/panel.crt" -noout -text 2>/dev/null \\
-        | grep -oE 'DNS:[^,[:space:]]+' | cut -d: -f2 | grep -Fxq "\$_domain" \\
-        && _panel_is_ours="yes"
-fi
-if [ -n "\$_panel_is_ours" ] && [ -f "\$_panel_cfg" ] && grep -q "^cert_file *= *\"\$_panel_certs/panel.crt\"" "\$_panel_cfg" 2>/dev/null; then
-    install -o mtproxyl-panel -g mtproxyl-panel -m 0644 \\
-        "\${RENEWED_LINEAGE}/fullchain.pem" "\$_panel_certs/panel.crt" 2>/dev/null || exit 0
-    install -o mtproxyl-panel -g mtproxyl-panel -m 0600 \\
-        "\${RENEWED_LINEAGE}/privkey.pem" "\$_panel_certs/panel.key" 2>/dev/null || exit 0
-    # Панель читает сертификат один раз при старте, reload она не умеет.
-    systemctl restart mtproxyl-panel 2>/dev/null || true
-fi
+exec "${INSTALL_DIR}/mtproxyl.sh" certs apply --from-hook "\$RENEWED_LINEAGE" >/dev/null 2>&1
 HOOKEOF
     chmod 700 "$SELFMASK_DEPLOY_HOOK"
 }

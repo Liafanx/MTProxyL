@@ -25,6 +25,7 @@ type readState struct {
 	stats          *SnapCache[*StatsOverview]
 	egress         *SnapCache[*Egress]
 	front          *SnapCache[*FrontStatus]
+	certs          *SnapCache[*CertsStatus]
 	shaping        *SnapCache[ShapingStatus]
 	availability   *SnapCache[*AvailabilityState]
 }
@@ -58,6 +59,7 @@ func (c *Client) initReads() {
 	c.reads.stats = newRead(c, c.loadStats, 2*time.Second)
 	c.reads.egress = newRead(c, c.loadGetEgress, 5*time.Second)
 	c.reads.front = newRead(c, c.loadFrontStatus, 6*time.Second)
+	c.reads.certs = newRead(c, c.loadCertsStatus, 10*time.Second)
 	c.reads.shaping = newRead(c, c.loadShapingStatus, 5*time.Second)
 	c.reads.availability = newRead(c, c.loadAvailabilityStatus, 5*time.Second)
 	c.reads.availability.Watch = append(c.files("availability/last.json"), c.reads.watch...)
@@ -113,6 +115,7 @@ func (c *Client) invalidateReads() {
 	c.reads.stats.Invalidate()
 	c.reads.egress.Invalidate()
 	c.reads.front.Invalidate()
+	c.reads.certs.Invalidate()
 	c.reads.shaping.Invalidate()
 	c.reads.availability.Invalidate()
 }

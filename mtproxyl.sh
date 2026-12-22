@@ -83,14 +83,14 @@ _panel_read=0
 case "$#:${1:-}:${2:-}:${3:-}" in
     2:backup:verify:|3:backup:verify:*|3:doctor:--backup:*|1:doctor::|2:doctor:--json:|2:mode:--json:|2:traffic:--json:|2:stats:--json:|2:egress:--json:|2:target-api:snapshot:|\
     2:web:json:|2:web:settable:|2:selfmask:settable:|3:selfmask:status:--json|3:front:status:--json|\
-    3:settings:list:--json|3:secret:list:--json|3:shaping:status:--json)
+    3:settings:list:--json|3:secret:list:--json|3:shaping:status:--json|3:certs:status:--json)
         _panel_read=1
         _SETTINGS_READ_ONLY=1 ;;
 esac
 
 # Загрузка библиотек
 LIB_DIR="${INSTALL_DIR}/lib"
-for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor changes nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen builder; do
+for _lib in colors utils settings detect mtdd mtdd_mgr mtdd_web mtdd_dash mtdd_expert mtdd_net secrets config docker binengine engine traffic stats availability dc warp donor awg vless_parse vless egress geoblock geoip upstream backup release report doctor changes nft zapret2 zapret2_lua ipblock shaping selfmask front api web web_hosts panel certs tgbot tui_main tui_proxy tui_secrets tui_links tui_settings tui_security tui_traffic tui_engine tui_backup tui_expert tui_nft tui_ipblock tui_selfmask tui_web tui_addons tui_tgbot tui_warp tui_donor tui_awg tui_vless tui_detect expert_catalog expert_mode settings_cli install install_args migrate argsgen builder; do
     if [ -f "${LIB_DIR}/${_lib}.sh" ]; then
         if [ "$_panel_read" = 1 ]; then
             case "$_lib" in
@@ -748,6 +748,11 @@ cli_main() {
             handle_selfmask_command "$@"
             ;;
 
+        certs)
+            load_settings; load_detect_settings
+            handle_certs_command "$@"
+            ;;
+
         front)
             load_settings; load_secrets; load_detect_settings; load_nft_settings
             handle_front_command "$@"
@@ -852,7 +857,7 @@ main() {
     case "${1:-}" in
         ""|menu) _CH_TUI=1 ;;
         changes) ;;
-        settings|secret|upstream|port|domain|ip|ips|mask-backend|engine|mode|panel|web|selfmask|expert|superexpert|restore|nft|zapret2|block|geoblock|shaping|vless|api|dc|availability|warp|awg|donor|front|tgbot|mtdd|migrate)
+        settings|secret|upstream|port|domain|ip|ips|mask-backend|engine|mode|panel|web|selfmask|certs|expert|superexpert|restore|nft|zapret2|block|geoblock|shaping|vless|api|dc|availability|warp|awg|donor|front|tgbot|mtdd|migrate)
             if [ "$_lk" = wait ]; then _change_begin "$1"; fi ;;
     esac
     cli_main "$@"

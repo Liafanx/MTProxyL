@@ -54,6 +54,7 @@
     - [Внешний сертификат Selfmask и лимиты nginx](#selfmask-external)
     - [Прямой WEB/TLS на mtdd](#mtdd-web-direct)
   - [Selfmask](#cli-selfmask)
+  - [Обслуживание сертификатов](#cli-certs)
   - [Веб-панель](#cli-panel)
   - [Телеграм-бот](#cli-tgbot)
   - [PQ проверка](#cli-pqcheck)
@@ -2377,6 +2378,25 @@ HTTP-ответ. Заглушка на локальном порту и вход
 проверьте доступ извне. Если обе проверки не проходят, сравните ошибки, порт
 и адрес привязки с текущими настройками. Повторить проверку без переустановки
 можно командой `mtproxyl selfmask verify`.
+
+<a id="cli-certs"></a>
+
+### Обслуживание сертификатов
+
+Модуль `lib/certs.sh` собирает состояние всех TLS-сертификатов узла (Selfmask, WEB Proxy, копии `mtdd own_tls` и прямого WEB TLS, HTTPS веб-панели и `mtproxyl-api`), сверяет пары ключ/сертификат, SAN, сроки действия и фактический сертификат на живом порту.
+
+```bash
+mtproxyl certs status          # Сводка по сертификатам, автопродлению и deploy-hook
+mtproxyl certs status --json   # Машинный вывод для веб-панели
+mtproxyl certs check           # Проверка состояния и certbot renew --dry-run
+mtproxyl certs apply           # Применить сертификаты с диска во все службы
+mtproxyl certs renew           # Продлить сертификаты Let's Encrypt и применить
+mtproxyl certs renew --force   # Принудительно перевыпустить (расходует лимиты LE)
+mtproxyl certs repair-renew    # Обновить deploy-hook (rev 2) и расписание certbot
+mtproxyl certs menu            # Интерактивное меню (также Selfmask → [11])
+```
+
+Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата).
 
 **Без мастера** — параметры задаются по отдельности и применяются одной
 командой. Так работает веб-панель, и так же можно настраивать из скриптов:
@@ -5194,7 +5214,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 /opt/mtproxyl/
 ├── mtproxyl.sh                  # Главный скрипт + CLI dispatcher
 ├── version                      # Номер установленной версии
-├── lib/                         # 74 модуля (список синхронен в mtproxyl.sh и install.sh)
+├── lib/                         # 75 модулей (список синхронен в mtproxyl.sh и install.sh)
 │   ├── colors.sh                # UI: цвета, символы
 │   ├── utils.sh                 # Утилиты, валидация, блокировки CLI
 │   ├── settings.sh              # Настройки (settings.conf)
@@ -5235,6 +5255,7 @@ selfmask, гео-блокировка, бэкапы) работают как о�
 │   ├── ipblock.sh               # Блокировка IP адресов и подсетей (nftables)
 │   ├── shaping.sh               # Ограничение скорости клиентов по IPv4 (tc)
 │   ├── selfmask.sh              # Selfmask, сертификаты (включая внешние PEM) и лимиты nginx
+│   ├── certs.sh                 # Обслуживание TLS-сертификатов, автопродление и deploy-hook
 │   ├── front.sh                 # Держатель заглушки Selfmask/WEB (nginx, Caddy, HAProxy)
 │   ├── api.sh                   # Внешний HTTP API управления (mtproxyl-api)
 │   ├── web.sh                   # WEB Proxy: listener, vhost, фронтенд, ссылки

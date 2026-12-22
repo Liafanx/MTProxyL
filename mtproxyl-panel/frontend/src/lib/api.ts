@@ -892,6 +892,24 @@ export const mtproxylApi = {
   webSync: () =>
     request<{ output: string }>(MTPROXYL_BASE, '/web/sync', { method: 'POST' }),
 
+  certs: (refresh = false) =>
+    request<{ supported: boolean; status?: CertsStatus }>(
+      MTPROXYL_BASE,
+      refresh ? '/certs?refresh=1' : '/certs',
+      { cache: 'no-store' },
+    ),
+  certsCheck: () =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/certs/check', { method: 'POST' }),
+  certsApply: () =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/certs/apply', { method: 'POST' }),
+  certsRenew: (force = false) =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/certs/renew', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+  certsRepairRenew: () =>
+    request<MtproxylOperation>(MTPROXYL_BASE, '/certs/repair-renew', { method: 'POST' }),
+
   verifyBackup: (name: string, signal: AbortSignal, password: string) =>
     request<BackupCheck>(MTPROXYL_BASE, `/backups/${encodeURIComponent(name)}/verify`, {
       signal, cache: 'no-store',
@@ -956,6 +974,59 @@ export const mtproxylFrontApi = {
 };
 
 export type WebFrontendChoice = 'nginx' | 'caddy' | 'haproxy' | 'external' | 'external-nginx';
+
+export interface CertInfo {
+  id: string;
+  role: string;
+  title: string;
+  domain: string;
+  domains: string[];
+  mode: string;
+  cert_path: string;
+  exists: boolean;
+  key_matches: boolean | null;
+  san_ok: boolean;
+  issuer: string;
+  not_before: string;
+  not_after: string;
+  days_left: number | null;
+  fingerprint: string;
+  live_port: number;
+  live_check: 'match' | 'mismatch' | 'unreachable' | 'skip';
+  source_synced: boolean | null;
+  status: 'ok' | 'warn' | 'urgent' | 'expired' | 'error';
+  problems: string[];
+}
+
+export interface CertRenewalStatus {
+  certbot_installed: boolean;
+  renewal_configs: number;
+  scheduler: string;
+  scheduler_active: boolean;
+  next_run: string;
+  deploy_hook_path: string;
+  deploy_hook_exists: boolean;
+  deploy_hook_current: boolean;
+  port80_status: 'free' | 'managed' | 'busy';
+  port80_holder: string;
+  letsencrypt_needed: boolean;
+}
+
+export interface CertsSummary {
+  total: number;
+  ok: number;
+  warn: number;
+  urgent: number;
+  error: number;
+  min_days_left: number | null;
+  needs_attention: boolean;
+}
+
+export interface CertsStatus {
+  certs: CertInfo[];
+  renewal: CertRenewalStatus;
+  summary: CertsSummary;
+}
 
 /** Внешний API управления MTProxyL (mtproxyl-api). */
 export interface ControlApiStatus {

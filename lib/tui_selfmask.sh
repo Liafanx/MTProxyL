@@ -90,6 +90,7 @@ tui_selfmask_menu() {
         if mtdd_mgr_active && mtdd_supports own_tls; then
             echo -e "  ${CYAN}[10]${NC} Свой TLS mtdd ($(mtdd_own_tls_command status))"
         fi
+        echo -e "  ${CYAN}[11]${NC} Обслуживание сертификатов (сроки, продление, хук)" 
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
@@ -118,6 +119,7 @@ tui_selfmask_menu() {
             9) selfmask_remove_pq_nginx; press_any_key ;;
             10) if mtdd_own_tls_active; then mtdd_own_tls_command off; else mtdd_own_tls_command on; fi
                 press_any_key ;;
+            11) tui_certs_menu ;;
             0|"") return ;;
         esac
     done

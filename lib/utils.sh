@@ -865,7 +865,7 @@ cli_lock_kind() {
     esac
     case "$_c $_s" in
         "awg check"*) echo wait; return ;;
-        "backup verify"|"web json"|"web settable"|"selfmask settable") echo none; return ;;
+        "backup verify"|"web json"|"web settable"|"selfmask settable"|"certs menu") echo none; return ;;
     esac
     for _a in "$@"; do
         case "$_a" in --json|--tsv|--help) echo none; return ;; esac
@@ -1231,6 +1231,7 @@ show_cli_help() {
     echo -e "  ${BOLD}Супер эксперт:${NC}  superexpert status|on|off|edit|show|write"
     echo -e "  ${BOLD}NFT:${NC}            nft apply|remove|service|drop|preset|smart|zapret2|zapret2-stop|zapret2-rm|zapret2-wscale"
     echo -e "  ${BOLD}Selfmask:${NC}       selfmask status|setup|apply|set|settable|verify|disable|menu"
+    echo -e "  ${BOLD}Сертификаты:${NC}    certs status [--json]|check|renew [--force]|apply|repair-renew|menu"
     echo -e "  ${BOLD}Веб-панель:${NC}     panel status|install|restart|password|uninstall"
     echo -e "  ${BOLD}Телеграм-бот:${NC}   tgbot status|install|setup|start|stop|restart|logs|uninstall"
     echo -e "  ${BOLD}PQ проверка:${NC}    pq-check [домен[:порт]]"

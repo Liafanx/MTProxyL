@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2 } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2, ShieldCheck } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -38,6 +38,7 @@ export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
   { to: '/selfmask', icon: Globe, label: 'Selfmask' },
   { to: '/web', icon: Globe2, label: 'WEB Proxy' },
+  { to: '/certs', icon: ShieldCheck, label: 'Сертификаты' },
   { to: '/traffic', icon: Gauge, label: 'Трафик', primary: true },
   { to: '/mtdd-ips', icon: Fingerprint, label: 'Уникальные IP (mtdd)', mtddOnly: true },
   { to: '/mtdd-suspects', icon: ScanSearch, label: 'Подозрительные адреса (mtdd)', mtddOnly: true },
