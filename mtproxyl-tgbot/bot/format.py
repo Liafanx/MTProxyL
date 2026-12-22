@@ -363,6 +363,7 @@ def settings_text(cfg, manager: bool) -> str:
         f" · проверка каждые {cfg.interval('limits')} мин",
         f"Выход к Telegram — смена и сбой: <b>{flag('egress')}</b>",
         f"Скоро кончится квота или срок: <b>{flag('limits_soon')}</b>",
+        f"Сертификаты и автопродление: <b>{flag('certs')}</b> · каждые {cfg.interval('certs')} мин",
         f"Отчёт за неделю (пн, 10:00): <b>{flag('weekly')}</b>",
     ]
     if manager:

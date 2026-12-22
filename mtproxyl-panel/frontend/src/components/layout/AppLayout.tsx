@@ -1,3 +1,4 @@
+import { NotificationBell } from '@/components/NotificationBell';
 import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { Sidebar, BottomNav } from './Sidebar';
@@ -92,9 +93,10 @@ export function AppLayout() {
           >
             <Menu size={20} />
           </button>
-          <span className="text-[15px] font-bold text-text truncate" title={branding.panel_name}>
+          <span className="text-[15px] font-bold text-text truncate flex-1" title={branding.panel_name}>
             {branding.panel_name}
           </span>
+          <NotificationBell />
         </div>
 
         {mismatch}

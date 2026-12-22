@@ -910,6 +910,22 @@ export const mtproxylApi = {
   certsRepairRenew: () =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/certs/repair-renew', { method: 'POST' }),
 
+  notifications: (refresh = false) =>
+    request<NotificationsResponse>(
+      MTPROXYL_BASE,
+      refresh ? '/notifications?refresh=1' : '/notifications',
+      { cache: 'no-store' },
+    ),
+  ackNotification: (payload: {
+    id?: string;
+    all?: boolean;
+    action: 'read' | 'unread' | 'dismiss' | 'restore';
+  }) =>
+    request<NotificationsResponse>(MTPROXYL_BASE, '/notifications/ack', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   verifyBackup: (name: string, signal: AbortSignal, password: string) =>
     request<BackupCheck>(MTPROXYL_BASE, `/backups/${encodeURIComponent(name)}/verify`, {
       signal, cache: 'no-store',
@@ -1026,6 +1042,27 @@ export interface CertsStatus {
   certs: CertInfo[];
   renewal: CertRenewalStatus;
   summary: CertsSummary;
+}
+
+export interface NotificationItem {
+  id: string;
+  category: 'proxy' | 'certs' | 'availability' | 'limits' | 'update' | string;
+  severity: 'error' | 'warn' | 'info';
+  title: string;
+  message: string;
+  link?: string;
+  fingerprint: string;
+  read: boolean;
+  dismissed: boolean;
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[];
+  unread: number;
+  active: number;
+  dismissed: number;
+  max_severity: 'error' | 'warn' | 'info' | 'none';
+  checked_at: string;
 }
 
 /** Внешний API управления MTProxyL (mtproxyl-api). */

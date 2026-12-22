@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2, ShieldCheck } from 'lucide-react';
+import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2, ShieldCheck, Bell } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -34,6 +34,7 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
   { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
   { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor' },
+  { to: '/notifications', icon: Bell, label: 'Уведомления' },
   { to: '/availability', icon: Radar, label: 'Доступность из России' },
   { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
   { to: '/selfmask', icon: Globe, label: 'Selfmask' },

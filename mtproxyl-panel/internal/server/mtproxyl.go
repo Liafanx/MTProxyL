@@ -56,6 +56,7 @@ func (s *Server) registerMtproxylRoutes(mux *http.ServeMux, jwtSecret []byte) {
 	s.registerAwgRoutes(mux, jwtSecret, client, runner)
 	s.registerFrontRoutes(mux, jwtSecret, client, runner)
 	s.registerCertRoutes(mux, jwtSecret, client, runner)
+	s.registerNotificationRoutes(mux, jwtSecret, client)
 
 	mux.Handle("POST /api/mtproxyl/builder", protected(func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w) {

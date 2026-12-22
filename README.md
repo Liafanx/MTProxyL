@@ -2396,7 +2396,7 @@ mtproxyl certs repair-renew    # Обновить deploy-hook (rev 2) и рас�
 mtproxyl certs menu            # Интерактивное меню (также Selfmask → [11])
 ```
 
-Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата).
+Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата). Предупреждения по сертификатам отображаются в центре уведомлений веб-панели (`/notifications`) и отправляются через `mtproxyl-tgbot` (`notify.certs`, период `intervals.certs`).
 
 **Без мастера** — параметры задаются по отдельности и применяются одной
 командой. Так работает веб-панель, и так же можно настраивать из скриптов:

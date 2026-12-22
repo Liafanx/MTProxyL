@@ -29,6 +29,7 @@ DEFAULT_NOTIFY = {
     "limits": True,
     "egress": True,
     "limits_soon": True,
+    "certs": True,
     "weekly": True,
 }
 DEFAULT_INTERVALS = {
@@ -36,6 +37,7 @@ DEFAULT_INTERVALS = {
     "dc": 15,
     "proxy": 5,
     "limits": 60,
+    "certs": 360,
 }
 DEFAULT_AUTOBACKUP = {
     "enabled": False,

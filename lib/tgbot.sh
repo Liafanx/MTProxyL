@@ -272,6 +272,7 @@ Defaults:${TGBOT_USER} env_keep += "MTPROXYL_ASSUME_YES"
 
 # Состояние и управление прокси
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} status --json
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} certs status --json
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} mode --json
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} traffic --json
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} start
@@ -372,7 +373,7 @@ _tgbot_write_config() {
 {
   "token": "${_token}",
   "admins": [${_admin}],
-  "notify": {"availability": true, "proxy": true, "backup": true, "limits": true},
+  "notify": {"availability": true, "proxy": true, "backup": true, "limits": true, "certs": true},
   "intervals": {"availability": 15, "proxy": 5, "limits": 60},
   "autobackup": {"enabled": false, "time": "05:30", "send_file": true}
 }
@@ -555,13 +556,13 @@ tgbot_set_param() {
 
     local _expr=""
     case "$_key" in
-        notify.availability|notify.dc|notify.dc_zero|notify.proxy|notify.limits|notify.backup|notify.egress|notify.limits_soon|notify.weekly)
+        notify.availability|notify.dc|notify.dc_zero|notify.proxy|notify.limits|notify.backup|notify.egress|notify.limits_soon|notify.certs|notify.weekly)
             case "$_val" in
                 true|false) ;;
                 *) log_error "Ожидается true или false"; return 1 ;;
             esac
             _expr=".${_key} = ${_val}" ;;
-        intervals.availability|intervals.dc|intervals.proxy|intervals.limits)
+        intervals.availability|intervals.dc|intervals.proxy|intervals.limits|intervals.certs)
             [[ "$_val" =~ ^[0-9]+$ ]] && [ "$_val" -ge 1 ] && [ "$_val" -le 1440 ] || {
                 log_error "Ожидается число от 1 до 1440"; return 1; }
             _expr=".${_key} = ${_val}" ;;

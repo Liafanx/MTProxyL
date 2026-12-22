@@ -9,6 +9,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme, THEMES, THEME_LABELS, isTheme } from '@/hooks/useTheme';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
 import { useBranding } from '@/hooks/useBranding';
+import { NotificationBell } from '@/components/NotificationBell';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -54,6 +55,7 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
           >
             {branding.panel_name}
           </div>
+          <NotificationBell />
           <button
             onClick={onClose}
             className="lg:hidden tap-target flex items-center justify-center rounded-lg text-text-muted hover:bg-surface-2 hover:text-text"

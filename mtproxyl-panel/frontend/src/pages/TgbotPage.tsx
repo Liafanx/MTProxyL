@@ -17,6 +17,8 @@ const NOTIFY_LABELS: Array<[string, string]> = [
   ['proxy', 'Прокси упал или поднялся'],
   ['limits', 'Лимиты пользователей'],
   ['limits_soon', 'Скоро кончится квота (80%) или срок (3 дня)'],
+  ['certs', 'Сертификаты (сроки, живой порт, deploy-hook)'],
+  ['egress', 'Смена выхода к Telegram'],
   ['weekly', 'Отчёт за неделю, понедельник 10:00'],
   ['backup', 'Итог автобэкапа'],
 ];
@@ -25,6 +27,7 @@ const INTERVAL_LABELS: Array<[string, string]> = [
   ['availability', 'Доступность'],
   ['proxy', 'Прокси'],
   ['limits', 'Лимиты'],
+  ['certs', 'Сертификаты'],
 ];
 
 /**

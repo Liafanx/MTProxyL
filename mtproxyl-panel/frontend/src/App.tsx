@@ -42,6 +42,7 @@ const BuilderPage = lazy(() => import("@/pages/BuilderPage"));
 const ChangesPage = lazy(() => import("@/pages/ChangesPage"));
 const DoctorPage = lazy(() => import("@/pages/DoctorPage"));
 const CertsPage = lazy(() => import("@/pages/CertsPage"));
+const NotificationsPage = lazy(() => import("@/pages/NotificationsPage"));
 const AvailabilityPage = lazy(() => import('@/pages/AvailabilityPage').then(m => ({ default: m.AvailabilityPage })));
 const WarpPage = lazy(() => import('@/pages/WarpPage').then(m => ({ default: m.WarpPage })));
 const DonorPage = lazy(() => import('@/pages/DonorPage').then(m => ({ default: m.DonorPage })));
@@ -99,6 +100,7 @@ function PanelRoutes() {
           <Route path="/selfmask" element={<SelfmaskPage />} />
           <Route path="/web" element={<WebPage />} />
           <Route path="/certs" element={<CertsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/control-api" element={<ControlApiPage />} />
           <Route path="/backups" element={<BackupsPage />} />
           <Route path="/nft" element={<NftPage />} />

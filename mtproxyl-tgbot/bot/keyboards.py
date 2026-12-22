@@ -206,6 +206,7 @@ def settings_menu(cfg, manager: bool) -> InlineKeyboardMarkup:
         ("limits", "Лимиты"),
         ("egress", "Выход к Telegram"),
         ("limits_soon", "Скоро лимит"),
+        ("certs", "Сертификаты"),
         ("weekly", "Отчёт за неделю"),
     ):
         mark = "🔔" if cfg.notify.get(key, True) else "🔕"
@@ -215,7 +216,7 @@ def settings_menu(cfg, manager: bool) -> InlineKeyboardMarkup:
         kb.button(text=f"{mark} Бэкапы", callback_data="s:toggle:backup")
     kb.button(text="⏱ Периоды проверок", callback_data="s:intervals")
     kb.button(text="⬅️ Меню", callback_data="m:root")
-    kb.adjust(2, 2, 2, 2, 1, 1, 1)
+    kb.adjust(2, 2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
 
@@ -225,8 +226,9 @@ def intervals_menu(cfg) -> InlineKeyboardMarkup:
     kb.button(text=f"Доступность: {cfg.interval('availability')} мин", callback_data="s:int:availability")
     kb.button(text=f"Прокси: {cfg.interval('proxy')} мин", callback_data="s:int:proxy")
     kb.button(text=f"Лимиты: {cfg.interval('limits')} мин", callback_data="s:int:limits")
+    kb.button(text=f"Сертификаты: {cfg.interval('certs')} мин", callback_data="s:int:certs")
     kb.button(text="⬅️ Назад", callback_data="s:show")
-    kb.adjust(1, 1, 1, 1)
+    kb.adjust(1, 1, 1, 1, 1, 1)
     return kb.as_markup()
 
 

@@ -28,6 +28,7 @@ add('/users','data_quota_bytes','Квота трафика пользовате�
 add('/users','expiration_rfc3339','Срок действия пользователя','Дата окончания доступа');
 add('/builder','templates','Шаблоны конфигураций','Сохранить или загрузить параметры установки','','пресеты');
 add('/certs','certs','Обслуживание сертификатов',"Сроки действия, продление Let's Encrypt, deploy-hook и применение",'','certbot ssl tls renew auto-renew сертификат');
+add('/notifications','notifications','Центр уведомлений','Актуальные предупреждения по прокси, сертификатам, доступности, срокам доступа и обновлениям','','алерты alerts колокольчик события');
 add('/builder','--branch','--branch','Ветка MTProxyL для установки');
 add('/builder','--version','--version','Версия MTProxyL');
 add('/builder','--forced','--forced','Восстановить код загрузчиком');

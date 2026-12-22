@@ -559,6 +559,67 @@ async def check_autobackup(bot: Bot, state: dict) -> None:
             log.warning("не удалось отправить бэкап %s: %s", admin, exc)
 
 
+# ── Сертификаты ──────────────────────────────────────────────────────────────
+
+async def check_certs(bot: Bot, state: dict) -> None:
+    try:
+        report = await cli.certs_status()
+    except CliError as exc:
+        log.debug("сертификаты недоступны: %s", exc)
+        return
+
+    issues: list[tuple[str, str]] = []
+    for cert in report.get("certs") or []:
+        st = cert.get("status") or "ok"
+        if st == "ok":
+            continue
+        title = cert.get("title") or cert.get("id") or "TLS"
+        domain = cert.get("domain") or ""
+        days = cert.get("days_left")
+        probs = cert.get("problems") or []
+        detail = "; ".join(probs) if probs else f"статус {st}"
+        if days is not None and f"{days} дн." not in detail:
+            detail = f"{detail} (осталось {days} дн.)"
+        key = f"cert:{cert.get('id')}:{st}:{days}:{cert.get('live_check')}:{detail}"
+        line = f"• <b>{esc(title)}</b>" + (f" (<code>{esc(domain)}</code>)" if domain else "") + f" — {esc(detail)}"
+        issues.append((key, line))
+
+    ren = report.get("renewal") or {}
+    if ren.get("letsencrypt_needed"):
+        rparts: list[str] = []
+        if not ren.get("certbot_installed"):
+            rparts.append("certbot не установлен")
+        elif not ren.get("scheduler_active"):
+            rparts.append("расписание автопродления не активно")
+        if not ren.get("deploy_hook_current"):
+            rparts.append("deploy-hook устарел" if ren.get("deploy_hook_exists") else "deploy-hook отсутствует")
+        if rparts:
+            msg = ", ".join(rparts)
+            issues.append((f"renewal:{msg}", f"• <b>Автопродление</b> — {esc(msg)}"))
+
+    sig = sorted(k for k, _ in issues)
+    prev = state.get("certs_issues")
+    if prev is None:
+        state["certs_issues"] = sig
+        if not sig:
+            return
+    elif prev == sig:
+        return
+    else:
+        state["certs_issues"] = sig
+
+    if sig:
+        _count(state, "certs_issue")
+        body = "\n".join(line for _, line in issues)
+        await broadcast(
+            bot,
+            f"⚠️ <b>Проблемы с сертификатами</b>\n\n{body}\n\n"
+            "Проверить и применить: <code>mtproxyl certs status</code> / раздел «Сертификаты» в панели.",
+        )
+    else:
+        await broadcast(bot, "🟢 <b>Все сертификаты снова в порядке</b>")
+
+
 # ── Цикл ─────────────────────────────────────────────────────────────────────
 
 async def run(bot: Bot) -> None:
@@ -587,6 +648,9 @@ async def run(bot: Bot) -> None:
             if cfg.notify_on("limits_soon") and _due(state, "limits_soon", cfg.interval("limits")):
                 _mark(state, "limits_soon")
                 await check_limits_soon(bot, state)
+            if cfg.notify_on("certs") and _due(state, "certs", cfg.interval("certs")):
+                _mark(state, "certs")
+                await check_certs(bot, state)
             if cfg.notify_on("weekly"):
                 await check_weekly(bot, state)
             await check_autobackup(bot, state)

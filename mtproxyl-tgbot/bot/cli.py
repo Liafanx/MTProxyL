@@ -271,3 +271,8 @@ async def settings_set(key: str, value: str) -> str:
 async def settings_list() -> list[dict]:
     data = await run_json("settings", "list", "--json", timeout=30)
     return data if isinstance(data, list) else []
+
+
+async def certs_status() -> dict:
+    data = await run_json("certs", "status", "--json", timeout=30)
+    return data if isinstance(data, dict) else {}

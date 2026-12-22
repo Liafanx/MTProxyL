@@ -171,6 +171,7 @@ async function mock(page) {
       }
       data.operation = state.routeOperation ?? state.engineOperation ?? state.vlessOperation ?? { phase: 'idle' };
     }
+    else if (url.pathname.endsWith('/mtproxyl/notifications')) data = { items: [], unread: 0, active: 0, dismissed: 0, max_severity: 'none', checked_at: '2026-12-22T08:00:00Z' };
     else if (url.pathname.endsWith('/mtproxyl/engine/kind/plan')) data = {
       from:state.engineKind, to:url.searchParams.get('kind'), blockers:state.engineBlockers,
       mtdd_channel:state.engineKind==='telemt'?'main':undefined, changes:['Смена carrier на websocket'],
@@ -1439,6 +1440,7 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--changes')) await require('./panel_changes.cjs')(page,width,base,output);
         else if (process.argv.includes('--doctor')) await require('./panel_doctor.cjs')(page,width,base,output);
         else if (process.argv.includes('--certs')) await require('./panel_certs.cjs')(page,width,base,output);
+        else if (process.argv.includes('--notifications')) await require('./panel_notifications.cjs')(page,width,base,output);
         else if (process.argv.includes('--workload')) await require('./panel_workload.cjs')(page,state,width,base);
         else if (process.argv.includes('--config-editor')) await require('./panel_config.cjs')(page,width,base);
         else if (process.argv.includes('--availability-guards')) await require('./panel_availability.cjs')(page,width,base);

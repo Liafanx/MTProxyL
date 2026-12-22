@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme, THEMES, THEME_LABELS, isTheme } from '@/hooks/useTheme';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
 import { useBranding } from '@/hooks/useBranding';
+import { NotificationBell } from '@/components/NotificationBell';
 import { useKeyboardInset } from '@/hooks/useKeyboardInset';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { panelItems, isNavItemActive, mtproxylItems, primaryItems, type NavItem } from './nav';
@@ -49,7 +50,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <aside className="sticky top-0 z-30 hidden h-dvh w-16 shrink-0 flex-col items-center border-r border-border bg-surface py-3 min-[600px]:flex min-[1180px]:hidden">
         <BrandMark compact />
-        <nav className="mt-4 flex flex-col gap-2" aria-label="Основные разделы">
+        <div className="mt-2"><NotificationBell /></div>
+        <nav className="mt-3 flex flex-col gap-2" aria-label="Основные разделы">
           {primary.map((item) => (
             <RailLink key={item.to} item={item} active={isNavItemActive(item.to, pathname)} />
           ))}
@@ -81,6 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface px-4 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] min-[600px]:hidden">
           <BrandMark compact />
           <PanelTitle />
+          <NotificationBell />
         </div>
         <main id="panel-content" tabIndex={-1} className="min-w-0 flex-1 pb-[76px] min-[600px]:pb-0">{children}</main>
         <nav
@@ -150,12 +153,13 @@ function FullSidebar({ panelItems, mtproxylItems: mtItems }: { panelItems: NavIt
     <aside className="sticky top-0 z-30 hidden h-dvh w-[276px] shrink-0 flex-col border-r border-border bg-surface px-3 py-4 min-[1180px]:flex">
       <div className="flex items-center gap-2.5 px-2.5 pb-4">
         <BrandMark />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div title={branding.panel_name} className="truncate text-sm font-bold text-text">{branding.panel_name}</div>
           {enabled && mode && <div className="mt-0.5 text-meta text-text-muted">
             {engineKind === 'mtdd' ? 'mtdd' : 'Telemt'} · {mode === 'manager' ? 'Manager' : 'Reanimator'}
           </div>}
         </div>
+        <NotificationBell />
       </div>
       <SectionList panel={panelItems} bridge={mtItems} />
       <SidebarFooter />
