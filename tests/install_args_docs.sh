@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash tests/parameter_catalog.sh
 python3 -I tests/builder_catalog.py --check
 python3 -I - <<'PYTHON'
 import re

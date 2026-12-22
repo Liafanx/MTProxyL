@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -7,15 +7,23 @@ interface CollapsibleSectionProps {
   description?: string;
   badge?: React.ReactNode;
   defaultOpen?: boolean;
+  reveal?: string;
   onOpen?: () => void;
   children: React.ReactNode;
 }
 
-export function CollapsibleSection({ title, description, badge, defaultOpen = true, onOpen, children }: CollapsibleSectionProps) {
+export function CollapsibleSection({ title, description, badge, defaultOpen = true, onOpen, reveal, children }: CollapsibleSectionProps) {
   const [open, setOpen] = useState(defaultOpen);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    if (!open) { onOpen?.(); setOpen(true); }
+    button.current?.scrollIntoView({block:'center'});
+  }, [reveal]);
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-surface">
       <button
+        ref={button}
         type="button"
         onClick={() => {
           if (!open) onOpen?.();

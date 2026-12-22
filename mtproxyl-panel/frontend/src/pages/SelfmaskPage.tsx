@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StatusRow } from '@/components/ui/status-row';
@@ -28,6 +29,7 @@ export function SelfmaskPage() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { target, mark } = useParameterTarget();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [verifyOutput, setVerifyOutput] = useState<string | null>(null);
@@ -181,6 +183,7 @@ export function SelfmaskPage() {
     <div className="p-4 lg:p-6 space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Selfmask</h1>
+        {target && !loading && !(visibleParams.some(p => p.key === target)) && <p role="status" className="text-sm text-text-secondary wrap-anywhere">Параметр {target} недоступен при текущих настройках.</p>}
         <p className="text-sm text-text-secondary mt-1">
           Свой HTTPS-сайт-заглушка на том же порту: при проверке домена извне отдаётся настоящий
           сайт, а клиенты Telegram продолжают получать MTProto.
@@ -255,7 +258,7 @@ export function SelfmaskPage() {
                 <div className="space-y-3">
                   {visibleParams.map((p) => (
                     <div
-                      key={p.key}
+                      key={p.key} {...mark(p.key)}
                       className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4"
                     >
                       <div className="sm:w-1/2 min-w-0">

@@ -431,3 +431,9 @@ main :is(h2, h3, label, [role="alert"]) {
 :where(button, select, input, textarea):disabled {
   cursor: not-allowed;
 }
+
+[data-param-target] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}

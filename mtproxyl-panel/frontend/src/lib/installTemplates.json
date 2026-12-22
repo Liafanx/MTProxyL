@@ -1,0 +1,8 @@
+[
+  {"id":"telemt","name":"Telemt · MTProto","fields":{"--mode":"manager","--engine":"binary","--proxy-mode":"mtproto","--port":"443","--zapret2":"v3.1","--syn-limiter":"off"}},
+  {"id":"mtdd-selfmask","name":"mtdd · Selfmask и свой TLS","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"mtproto","--port":"443","--sni":"proxy.example.org","--mask":"on","--selfmask":"proxy.example.org","--selfmask-cert":"selfsigned","--mtdd-own-tls":"yes","--front":"nginx"}},
+  {"id":"mtdd-external","name":"mtdd · Внешний сертификат","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"mtproto","--port":"443","--sni":"proxy.example.org","--mask":"on","--selfmask":"proxy.example.org","--selfmask-cert":"external","--selfmask-cert-dir":"/srv/certs/proxy.example.org","--front":"nginx","--mtdd-own-tls":"yes","--nginx-worker-connections":"16384","--nginx-worker-rlimit-nofile":"65535"}},
+  {"id":"web","name":"mtdd · Только WEB","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"web","--web-domain":"web.example.org","--web-layout":"shared","--mtdd-web-direct":"yes","--front":"nginx"}},
+  {"id":"combined","name":"Telemt · MTProto и WEB на разных портах","fields":{"--mode":"manager","--engine":"binary","--proxy-mode":"combined","--port":"5443","--sni":"proxy.example.org","--web-domain":"web.example.org","--web-layout":"split","--front":"nginx"}},
+  {"id":"reanimator","name":"Реаниматор · mtdd","fields":{"--mode":"reanimator","--target":"mtdd","--mtdd-channel":"main","--port":"443"}}
+]

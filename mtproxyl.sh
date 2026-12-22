@@ -776,6 +776,7 @@ cli_main() {
             handle_migrate_command "$@"
             ;;
 
+        search) parameter_search "$@" ;;
         builder) handle_builder_command "$@" ;;
         install)
             # Без аргументов — прежний мастер; с аргументами ставим молча.

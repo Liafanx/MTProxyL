@@ -1,0 +1,74 @@
+const assert = require('node:assert/strict');
+
+module.exports = async function templates(page,width,base,output) {
+  page.setDefaultTimeout(9000);
+  const apiWrites = [];
+  page.on('request', r => {
+    if (r.url().includes('/api/mtproxyl/') && r.method() !== 'GET') apiWrites.push(r.url());
+  });
+  const button = name => page.getByRole('button',{name,exact:true}).filter({visible:true}).first();
+  const field = name => page.getByLabel(name,{exact:true}).filter({visible:true}).first();
+  const search = async text => {
+    if (width < 1180) await page.getByRole('button',{name:/^(Ещё разделы|Открыть меню)$/}).filter({visible:true}).first().click();
+    const box = field('Поиск разделов');
+    await box.fill(text);
+    return page.locator('nav[aria-label="Параметры"] a:visible');
+  };
+  await page.goto(base+'/builder');
+  await button('Простой').waitFor();
+  const results = await search('worker_connections');
+  await results.first().waitFor();
+  assert.match(await results.first().innerText(),/nginx-worker-connections/);
+  await page.screenshot({path:output+'/parameter-search-'+width+'.png'});
+  await results.first().click();
+  await field('--nginx-worker-connections').waitFor();
+  await field('--nginx-worker-connections').fill('32768');
+  await button('Шаблоны конфигураций').click();
+  const menu = field('Выбор шаблона');
+  await menu.selectOption({label:'mtdd · Внешний сертификат'});
+  await button('Загрузить в черновик').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await field('--nginx-worker-connections').inputValue(),'32768');
+  await button('Загрузить в черновик').click();
+  await button('Заменить черновик').click();
+  await page.getByText(/Черновик загружен/).waitFor();
+  assert.equal(await field('--nginx-worker-connections').inputValue(),'16384');
+  assert.equal(await field('--selfmask-cert').inputValue(),'external');
+  assert.equal(await page.locator('main pre').count(),0);
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:output+'/templates-'+width+'.png'});
+  await field('Только заполненные').uncheck();
+  await field('Поиск аргументов').fill('--secret');
+  const secret=require('node:crypto').randomBytes(16).toString('hex');
+  await field('--secret 1').fill('test:'+secret);
+  await field('Название шаблона').fill('Мой сервер');
+  await button('Сохранить шаблон').click();
+  await page.getByText(/Шаблон сохранён/).waitFor();
+  assert.ok(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes(secret));
+  await page.reload();
+  await button('Шаблоны конфигураций').click();
+  await menu.selectOption({label:'Мой сервер'});
+  await button('Загрузить в черновик').click();
+  await button('Заменить черновик').click();
+  await page.getByText(/Черновик загружен/).waitFor();
+  assert.equal(await field('--selfmask-cert').inputValue(),'external');
+  await button('Удалить шаблон').click();
+  await button('Удалить').click();
+  await page.getByText(/Шаблон удалён/).waitFor();
+  await (await search('PROXY_PORT')).first().click();
+  await page.locator('[data-param-target="PROXY_PORT"]').waitFor();
+  await (await search('WEB_DOMAIN')).first().click();
+  await page.locator('[data-param-target="WEB_DOMAIN"]').waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), true);
+  if (process.argv.includes('--mtdd')) {
+    await page.getByText('web.long_poll_seconds',{exact:true}).first().waitFor();
+    await (await search('web.long_poll_seconds')).first().click();
+    await page.locator('[data-param-target="web.web.long_poll_seconds"]').waitFor();
+  }
+  await (await search('globalping socks')).first().click();
+  await page.locator('[data-param-target="AVAILABILITY_SOCKS"]').waitFor();
+  await (await search('лимит IP')).filter({hasText:'Лимит IP пользователя'}).first().click();
+  await page.locator('[data-param-target="max_unique_ips"]').waitFor();
+  assert.deepEqual(apiWrites,[]);
+  console.log('templates',width,'OK');
+};

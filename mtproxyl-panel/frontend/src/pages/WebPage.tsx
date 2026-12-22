@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { MtddWebTLSCard } from '@/components/MtddWebTLSCard';
 import { lazy, useCallback, useEffect, useState } from 'react';
@@ -57,6 +58,7 @@ export function WebPage() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { target, mark } = useParameterTarget();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [links, setLinks] = useState<string | null>(null);
@@ -253,6 +255,7 @@ export function WebPage() {
     <div className="p-4 lg:p-6 space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-text-primary">WEB Proxy</h1>
+        {target && !loading && !(visibleParams.some(p => p.key === target)) && <p role="status" className="text-sm text-text-secondary wrap-anywhere">Параметр {target} недоступен при текущих настройках.</p>}
         <p className="text-sm text-text-secondary mt-1">
           {engineKind === 'mtdd'
             ? 'WEB Proxy mtdd поддерживает HTTPS и WebSocket. Дополнительные транспорты зависят от сборки. TLS завершает выбранный frontend либо сам mtdd с собственной PEM-парой.'
@@ -499,7 +502,7 @@ export function WebPage() {
                     в экспертном разделе web.retry_jitter (telemt 3.5.16+).
                   </p>}
                   {visibleParams.map((p) => (
-                    <div key={p.key} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                    <div key={p.key} {...mark(p.key)} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                       <div className="min-w-0">
                         <div className="text-sm text-text-primary">
                           {p.key === 'WEB_FRONTEND' && status.mtdd_direct_enabled ? 'Сервер заглушки' : p.desc}

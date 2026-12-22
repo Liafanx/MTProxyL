@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -66,6 +67,7 @@ export function SettingsPage() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { target, mark } = useParameterTarget();
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   useEffect(() => {
@@ -155,6 +157,7 @@ export function SettingsPage() {
     <div className="p-4 lg:p-6 space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Настройки прокси</h1>
+        {target && !loading && !(byKey.has(target)) && <p role="status" className="text-sm text-text-secondary wrap-anywhere">Параметр {target} недоступен при текущих настройках.</p>}
         <p className="text-sm text-text-secondary mt-1">
           {isMtdd
             ? 'MTProxyL сохранит изменения в конфигурации mtdd. Таймауты, буферы и middle proxy доступны в разделе «Экспертные параметры».'
@@ -196,7 +199,7 @@ export function SettingsPage() {
                           const p = byKey.get(key)!;
                           return (
                             <div
-                              key={key}
+                              key={key} {...mark(key)}
                               className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4"
                             >
                               <div className="sm:w-1/2 min-w-0">
@@ -237,7 +240,7 @@ export function SettingsPage() {
                       <div className="space-y-3">
                         {rest.map((p) => (
                           <div
-                            key={p.key}
+                            key={p.key} {...mark(p.key)}
                             className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4"
                           >
                             <div className="sm:w-1/2 min-w-0">

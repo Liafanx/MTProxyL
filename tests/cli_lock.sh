@@ -9,7 +9,7 @@ MTPROXYL_LOCK_DIR="$t/lock"
 fail() { echo "FAIL: $*"; exit 1; }
 kind() { [ "$(cli_lock_kind "$@")" = "$K" ] || fail "$* → $(cli_lock_kind "$@"), ждали $K"; }
 
-K=none; kind; kind builder --json; kind status --json; kind secret list; kind secret link a; kind awg status --json
+K=none; kind; kind builder --json; kind search port; kind status --json; kind secret list; kind secret link a; kind awg status --json
 kind web json; kind web settable; kind selfmask settable
 kind update --list; kind traffic; kind block hits --tsv; kind dc status --json
 K=wait; kind secret add a; kind settings set x 1; kind update; kind update --version 1.7.17

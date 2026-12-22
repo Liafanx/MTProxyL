@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { MAINTENANCE_KEYS } from './settingsKeys';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,6 +39,7 @@ export function MaintenancePage() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { target, mark } = useParameterTarget();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { allowed: isManager } = useManagerOnly();
@@ -107,6 +109,7 @@ export function MaintenancePage() {
     <div className="p-4 lg:p-6 space-y-4">
       <div>
         <h1 className="text-xl font-semibold text-text-primary">Обслуживание</h1>
+        {target && !loading && !(params.some(p => p.key === target)) && <p role="status" className="text-sm text-text-secondary wrap-anywhere">Параметр {target} недоступен при текущих настройках.</p>}
         <p className="text-sm text-text-secondary mt-1">
           Настройки самого MTProxyL: в конфиг движка они не попадают. Глубина истории IP
           и перезапуск при падении DC работают в обоих режимах, хранение бэкапов — только
@@ -132,7 +135,7 @@ export function MaintenancePage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {shown.map((p) => (
-              <div key={p.key} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+              <div key={p.key} {...mark(p.key)} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
                 <div className="sm:w-1/2 min-w-0">
                   <div className="text-sm text-text-primary">{p.description}</div>
                   <div className="text-xs text-text-secondary font-mono truncate">{p.key}</div>
@@ -161,7 +164,7 @@ export function MaintenancePage() {
               до часа. Остановленный прокси не запускается.
             </p>
             {restartParams.map((p) => (
-              <div key={p.key} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+              <div key={p.key} {...mark(p.key)} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
                 <div className="sm:w-1/2 min-w-0">
                   <div className="text-sm text-text-primary">{p.description}</div>
                   <div className="text-xs text-text-secondary font-mono truncate">{p.key}</div>

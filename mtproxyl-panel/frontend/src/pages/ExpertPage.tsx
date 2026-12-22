@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, RotateCcw, Search, Zap } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
@@ -27,7 +28,7 @@ function matches(p: ExpertParam, q: string): boolean {
   if (!q) return true;
   const needle = q.toLowerCase();
   return (
-    p.key.toLowerCase().includes(needle) ||
+    (p.section + '.' + p.key).toLowerCase().includes(needle) ||
     p.section.toLowerCase().includes(needle) ||
     p.description.toLowerCase().includes(needle)
   );
@@ -40,8 +41,12 @@ export function ExpertPage({ sectionPrefix = '' }: { sectionPrefix?: string } = 
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [search, setSearch] = useState('');
+  const { target, mark, navigationKey } = useParameterTarget();
+  const [search, setSearch] = useState(sectionPrefix ? '' : target);
   const [onlyOverridden, setOnlyOverridden] = useState(false);
+  useEffect(() => {
+    if (!sectionPrefix) { setSearch(target); setOnlyOverridden(false); }
+  }, [navigationKey, sectionPrefix, target]);
   // Пока конфигом владеет пользователь, MTProxyL отклоняет expert set/clear:
   // его правки всё равно были бы затёрты файлом супер эксперта.
   const [superExpert, setSuperExpert] = useState<SuperExpertStatus | null>(null);
@@ -234,14 +239,14 @@ export function ExpertPage({ sectionPrefix = '' }: { sectionPrefix?: string } = 
             <div className="space-y-3">
               {sections.map(([section, list]) => (
                 <CollapsibleSection
-                  key={section}
+                  key={section + ':' + Boolean(search) + ':' + navigationKey}
                   title={section}
                   badge={String(list.length)}
                   defaultOpen={Boolean(sectionPrefix) || Boolean(search) || onlyOverridden}
                 >
                   <div className="space-y-4">
                     {list.map((p) => (
-                      <div key={idOf(p)} className="flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
+                      <div key={idOf(p)} {...mark(idOf(p))} className="flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
                         <div className="lg:w-1/2 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-mono text-text-primary">{p.key}</span>

@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, ExternalLink, Target, Activity } from 'lucide-react';
@@ -300,6 +301,7 @@ function AutoCheckToggle({
   const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
 
+  const {mark} = useParameterTarget();
   const toggle = exclusive(async () => {
     const next = !enabled;
     setError(null);
@@ -312,7 +314,7 @@ function AutoCheckToggle({
   });
 
   return (
-    <div className="flex items-center justify-between gap-3 bg-surface border border-border rounded-lg p-3 flex-wrap">
+    <div {...mark('AVAILABILITY_ENABLED')} className="flex items-center justify-between gap-3 bg-surface border border-border rounded-lg p-3 flex-wrap">
       <div className="text-sm">
         <span className="text-text-primary">Автопроверка</span>
         <span className={cn('ml-2 font-medium', enabled ? 'text-success' : 'text-text-secondary')}>
@@ -380,6 +382,7 @@ function ParamsForm({
   autoCheck: boolean;
   onSaved: () => void;
 }) {
+  const { target, mark } = useParameterTarget();
   const [params, setParams] = useState<MtproxylSetting[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const {pending: saving, exclusive} = useActionLock();
@@ -427,12 +430,12 @@ function ParamsForm({
   });
 
   return (
-    <CollapsibleSection title="Параметры проверки" defaultOpen={false} onOpen={load}>
+    <CollapsibleSection title="Параметры проверки" reveal={PARAM_KEYS.includes(target) ? target : ''} defaultOpen={false} onOpen={load}>
       {loading && <p role="status">Загрузка настроек…</p>}
       {!loading && !error && !params.length && <p>Параметры недоступны</p>}
       <div className="space-y-3">
         {params.map((p) => (
-          <div key={p.key} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+          <div key={p.key} {...mark(p.key)} className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
             <div className="sm:w-1/2 min-w-0">
               <div className="text-sm text-text-primary">{p.description}</div>
               <div className="text-xs text-text-secondary font-mono wrap-anywhere">{p.key}</div>
@@ -476,6 +479,7 @@ function ParamsForm({
 }
 
 function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: () => void }) {
+  const {target, mark} = useParameterTarget();
   const [value, setValue] = useState(address);
   const {pending: saving, exclusive} = useActionLock();
   const [error, setError] = useState<string | null>(null);
@@ -497,7 +501,7 @@ function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: (
 
   return (
     <CollapsibleSection
-      title="SOCKS5 для Globalping"
+      title="SOCKS5 для Globalping" reveal={target === 'AVAILABILITY_SOCKS' ? target : ''}
       defaultOpen={false}
       badge={<Badge variant={address ? 'success' : 'outline'}>{address ? 'включён' : 'выключен'}</Badge>}
     >
@@ -505,7 +509,7 @@ function GlobalpingSocksForm({ address, onSaved }: { address: string; onSaved: (
         Через локальный SOCKS5 идут только запросы к API Globalping и разрешение его имени.
         Если SOCKS5 недоступен, проверка завершится с ошибкой. Трафик клиентов не меняется.
       </p>
-      <label htmlFor="globalping-socks" className="text-sm font-medium">Адрес SOCKS5 на сервере</label>
+      <label {...mark('AVAILABILITY_SOCKS')} htmlFor="globalping-socks" className="text-sm font-medium">Адрес SOCKS5 на сервере</label>
       <div className="flex flex-wrap gap-2 mt-1">
         <Input
           id="globalping-socks"
@@ -609,6 +613,7 @@ function TokenForm({ hasToken, onSaved }: { hasToken: boolean; onSaved: () => vo
  * подсказке при этом стоит то, что подставится.
  */
 function TargetForm({ onSaved }: { onSaved: () => void }) {
+  const {target, mark} = useParameterTarget();
   const [data, setData] = useState<AvailabilityTargetResponse | null>(null);
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
@@ -676,7 +681,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
 
   return (
     <CollapsibleSection
-      title="Что проверять"
+      title="Что проверять" reveal={/^AVAILABILITY_(HOST|PORT|SNI)$/.test(target) ? target : ''}
       onOpen={load}
       defaultOpen={false}
       badge={
@@ -691,7 +696,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
       </p>
       {resolved?.error && <ErrorAlert message={resolved.error} />}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label className="flex flex-col gap-1">
+        <label {...mark('AVAILABILITY_HOST')} className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Адрес или домен</span>
           <Input
             disabled={saving || !data}
@@ -701,7 +706,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
             spellCheck={false}
           />
         </label>
-        <label className="flex flex-col gap-1">
+        <label {...mark('AVAILABILITY_PORT')} className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Порт</span>
           <Input
             disabled={saving || !data}
@@ -711,7 +716,7 @@ function TargetForm({ onSaved }: { onSaved: () => void }) {
             inputMode="numeric"
           />
         </label>
-        <label className="flex flex-col gap-1">
+        <label {...mark('AVAILABILITY_SNI')} className="flex flex-col gap-1">
           <span className="text-xs text-text-secondary">Fake SNI</span>
           <Input
             disabled={saving || !data}

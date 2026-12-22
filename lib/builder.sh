@@ -176,7 +176,16 @@ _builder_menu() {
     local mode engine proxy port sni cert=off web front answer host
     local -a opts=()
     echo "  Конструктор новой установки. Текущий сервер не изменится." >&2
-    mode=$(read_choice "режим manager / reanimator / expert" manager)
+    mode=$(read_choice "режим manager / reanimator / expert / template / search" manager)
+    if [[ $mode == search ]]; then
+        parameter_search "$(read_choice "слово или ключ")"
+        return
+    fi
+    if [[ $mode == template ]]; then
+        handle_builder_command --templates >&2
+        _builder_template "$(read_choice "имя шаблона" telemt)"
+        return
+    fi
     if [[ $mode == expert ]]; then _builder_expert; return; fi
     if [[ $mode == reanimator ]]; then
         engine=mtdd
@@ -229,6 +238,8 @@ handle_builder_command() {
         -h|--help)
             cat <<'HELP'
 mtproxyl builder — мастер новой установки без запуска
+mtproxyl builder --templates — список шаблонов
+mtproxyl builder --template telemt --port 5443 — шаблон с заменой параметров
 mtproxyl builder --expert [--branch main|dev] [--version X.Y.Z] [--forced] -- <аргументы установки>
 mtproxyl builder --expert --help — все параметры. Без аргументов — построчный ввод.
 --forced восстанавливает код, --force после разделителя разрешает переустановку.
@@ -242,6 +253,8 @@ mtproxyl builder --engine mtdd --sni example.org --selfmask-cert selfsigned --mt
 Реаниматор ставит только mtdd с MTProto. Для Selfmask используется имя из --sni.
 HELP
             ;;
+        --templates) _builder_templates | jq -r '.[] | .id + "\t" + .name' ;;
+        --template) shift; _builder_template "$@" ;;
         --expert) shift; _builder_expert "$@" ;;
         --json)
             local data
@@ -260,4 +273,102 @@ HELP
         '') _builder_menu ;;
         *) _builder_render text "$@" ;;
     esac
+}
+
+# Общие заготовки для CLI и панели. В них нет данных текущей установки.
+_builder_templates() {
+    cat <<'JSON'
+[
+  {"id":"telemt","name":"Telemt · MTProto","fields":{"--mode":"manager","--engine":"binary","--proxy-mode":"mtproto","--port":"443","--zapret2":"v3.1","--syn-limiter":"off"}},
+  {"id":"mtdd-selfmask","name":"mtdd · Selfmask и свой TLS","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"mtproto","--port":"443","--sni":"proxy.example.org","--mask":"on","--selfmask":"proxy.example.org","--selfmask-cert":"selfsigned","--mtdd-own-tls":"yes","--front":"nginx"}},
+  {"id":"mtdd-external","name":"mtdd · Внешний сертификат","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"mtproto","--port":"443","--sni":"proxy.example.org","--mask":"on","--selfmask":"proxy.example.org","--selfmask-cert":"external","--selfmask-cert-dir":"/srv/certs/proxy.example.org","--front":"nginx","--mtdd-own-tls":"yes","--nginx-worker-connections":"16384","--nginx-worker-rlimit-nofile":"65535"}},
+  {"id":"web","name":"mtdd · Только WEB","fields":{"--mode":"manager","--engine":"mtdd","--proxy-mode":"web","--web-domain":"web.example.org","--web-layout":"shared","--mtdd-web-direct":"yes","--front":"nginx"}},
+  {"id":"combined","name":"Telemt · MTProto и WEB на разных портах","fields":{"--mode":"manager","--engine":"binary","--proxy-mode":"combined","--port":"5443","--sni":"proxy.example.org","--web-domain":"web.example.org","--web-layout":"split","--front":"nginx"}},
+  {"id":"reanimator","name":"Реаниматор · mtdd","fields":{"--mode":"reanimator","--target":"mtdd","--mtdd-channel":"main","--port":"443"}}
+]
+JSON
+}
+
+_builder_template() {
+    local id=${1:-} data i arg key
+    local -a args defaults=() loader=() install=()
+    data=$(_builder_templates | jq -er --arg id "$id" '.[] | select(.id==$id) | .fields | to_entries[] | .key,.value') || {
+        log_error 'Выберите шаблон из mtproxyl builder --templates'; return 1; }
+    mapfile -t args <<< "$data"
+    shift
+    echo 'Перед установкой замените демонстрационные домены example.org и пути на свои.' >&2
+    while (( $# )); do
+        case "$1" in
+            --branch|-b|--version|-v)
+                (( $# >= 2 )) || { log_error "Нужно значение для $1"; return 1; }
+                loader+=("$1" "$2"); shift ;;
+            --branch=*|--version=*|--forced) loader+=("$1") ;;
+            *) install+=("$1") ;;
+        esac
+        shift
+    done
+    for ((i=0; i<${#args[@]}; i+=2)); do
+        for arg in "${install[@]}"; do
+            key=${arg%%=*}
+            [[ $key != --domain ]] || key=--sni
+            if [[ $key == "${args[i]}" ]]; then continue 2; fi
+        done
+        defaults+=("${args[i]}" "${args[i+1]}")
+    done
+    _builder_expert "${loader[@]}" -- "${defaults[@]}" "${install[@]}"
+}
+
+# Статические описания. Ни значения настроек, ни база пользователей не нужны.
+_parameter_rows() {
+    local group row section key desc rest
+    for group in settings selfmask web nft telemt mtdd; do
+        case $group in
+            settings) set -- "${_SETTINGS_SETTABLE[@]}" ;;
+            selfmask) set -- "${_SELFMASK_SETTABLE[@]}" ;;
+            web) set -- "${_WEB_SETTABLE[@]}" ;;
+            nft) set -- "${_NFT_SETTABLE[@]}" ;;
+            telemt) set -- "${_EXPERT_CATALOG[@]}" ;;
+            mtdd) set -- "${_MTDD_CATALOG[@]}" ;;
+        esac
+        for row; do
+            section=''
+            if [[ $group == telemt || $group == mtdd ]]; then
+                IFS='|' read -r section key _ _ _ _ _ desc <<< "$row"
+            else
+                key=${row%%|*}
+                rest=${row#*|}
+                desc=${rest#*|}
+            fi
+            printf '%s\t%s\t%s\t%s\n' "$group" "$section" "$key" "$desc"
+        done
+    done
+}
+
+parameter_search() {
+    local text group row hit word found=0
+    local -a words
+    if [[ -z ${1:-} || $1 == --help || $1 == -h ]]; then
+        echo 'mtproxyl search <слово или ключ> — поиск по настройкам обоих движков и аргументам установки'
+        return 0
+    fi
+    read -ra words <<< "$*"
+    while IFS= read -r row; do
+        group=${row%%$'\t'*}
+        row=${row#*$'\t'}
+        text=${row,,}
+        text="${group,,} ${text//[-_.]/ }"
+        hit=yes
+        for word in "${words[@]}"; do
+            word=${word,,}
+            [[ $text == *"${word//[-_.]/ }"* ]] || { hit=no; break; }
+        done
+        [[ $hit == yes ]] || continue
+        printf '[%s] %s\n' "$group" "${row//$'\t'/ }"
+        found=1
+    done < <(_parameter_rows
+        printf 'install\t--branch Ветка MTProxyL\ninstall\t--version Версия MTProxyL\ninstall\t--forced Восстановить код загрузчиком\n'
+        install_args_help | awk '/^    --/{print "install\t" substr($0,5)}'
+        printf 'users\tdata_quota_bytes\tКвота трафика пользователя\nusers\texpiration_rfc3339\tСрок действия пользователя\n'
+        printf 'users\tmax_unique_ips\tЛимит IP пользователя\nusers\tmax_tcp_conns\tЛимит TCP пользователя\n')
+    [[ $found == 1 ]] || echo 'Параметры не найдены'
 }

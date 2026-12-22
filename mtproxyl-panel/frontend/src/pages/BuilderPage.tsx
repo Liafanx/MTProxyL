@@ -1,3 +1,5 @@
+import { useNavigate } from 'react-router-dom';
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Download, RotateCcw, Terminal, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -21,8 +23,13 @@ const grid = 'grid min-w-0 gap-4 sm:grid-cols-2';
 type Preview = Awaited<ReturnType<typeof mtproxylApi.buildInstall>>;
 
 export default function BuilderPage() {
+  const navigate = useNavigate();
+  const {target,navigationKey} = useParameterTarget();
   const [expert, setExpert] = useState(false);
   const [draft, setDraft] = useState(0);
+  useEffect(() => {
+    if (target) { setExpert(true); setDraft(previous => previous || 1); }
+  }, [target,navigationKey]);
   const [form, setForm] = useState(defaults);
   const [result, setResult] = useState<Preview>();
   const [error, setError] = useState('');
@@ -120,6 +127,7 @@ export default function BuilderPage() {
       <Button variant={expert ? 'default' : 'outline'} aria-pressed={expert} onClick={() => {
         if (!expert) { change(form); setDraft(draft || 1); setExpert(true); }
       }}>Экспертный</Button>
+      {!expert && <Button variant="outline" onClick={() => navigate('?param=templates')}>Шаблоны</Button>}
     </div>
     {draft > 0 && <Suspense fallback={<p>Загружаем параметры…</p>}>
       <ExpertBuilder key={draft} active={expert} fields={basicFields()}/>

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export INSTALL_DIR=$tmp
-for lib in colors utils settings nft zapret2 mtdd mtdd_mgr mtdd_expert expert_catalog expert_mode shaping secrets web web_hosts binengine install_args builder; do
+for lib in colors utils settings settings_cli selfmask nft zapret2 mtdd mtdd_mgr mtdd_expert expert_catalog expert_mode shaping secrets web web_hosts binengine install_args builder; do
     # shellcheck source=/dev/null
     source "lib/$lib.sh" || [[ $lib == colors ]]
 done
@@ -64,6 +64,20 @@ for arg in '--branch=../main' '--version=bogus' '--bad-option' '--port=65536' '-
     [[ ! -s $tmp/out ]]
 done
 unset -f curl
+for id in telemt mtdd-selfmask mtdd-external web combined reanimator; do
+    handle_builder_command --template "$id" >"$tmp/template" 2>"$tmp/notices"
+    grep -q -- '--mode ' "$tmp/template"
+    bash -n "$tmp/template"
+done
+if handle_builder_command --template unknown 2>/dev/null; then exit 1; fi
+if handle_builder_command --template telemt --port 0 2>/dev/null; then exit 1; fi
+cmd=$(handle_builder_command --template telemt --port 5443 --branch dev 2>/dev/null)
+[[ $cmd == *'--branch dev '* && $cmd == *'--port 5443'* && $cmd != *'--port 443'* ]]
+cmd=$(handle_builder_command --template combined --domain=sni.example.org 2>/dev/null)
+[[ $cmd == *'--domain=sni.example.org'* && $cmd != *'--sni '* ]]
+[[ $(parameter_search worker_connections) == *'--nginx-worker-connections'* ]]
+[[ $(parameter_search лимит IP) == *max_unique_ips* ]]
+[[ $(parameter_search PROXY_PORT) == *'[settings]'* ]]
 cli '{"mode":"reanimator","fix":"off"}' | jq -e '.command | contains("--target mtdd --port 443 --zapret2 no --syn-limiter off")' >/dev/null
 cli '{"engine":"docker","port":"5443","proxy-mode":"combined","web-domain":"web.example.org","fix":"dec2026"}' |
     jq -e '.command | contains("--web-layout split") and contains("--zapret2 no --syn-limiter dec2026")' >/dev/null

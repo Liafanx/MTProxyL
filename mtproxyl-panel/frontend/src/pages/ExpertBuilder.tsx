@@ -1,3 +1,6 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
+import { useAuth } from '@/hooks/useAuth';
+import { ConfigTemplates } from '@/components/ConfigTemplates';
 import { useEffect, useState } from 'react';
 import { Download, Plus, Terminal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,6 +13,10 @@ const input = 'w-full min-w-0 rounded-lg bg-surface-2 border border-border min-h
 const groups = [...new Set(options.map(o => o.group))];
 
 export default function ExpertBuilder({ fields, active }: { fields: Record<string,string>; active: boolean }) {
+  const {username} = useAuth();
+  const storageKey = JSON.stringify(['mtproxyl-templates-v1',location.pathname,username]);
+  const {target, mark, navigationKey} = useParameterTarget();
+  const [templates,setTemplates] = useState(false);
   const [values,setValues] = useState<Draft>(() => fromBasic(fields));
   const [aliases,setAliases] = useState<Record<string,string>>({});
   const [query,setQuery] = useState('');
@@ -37,6 +44,13 @@ export default function ExpertBuilder({ fields, active }: { fields: Record<strin
     setFilled(false);
     setQuery('');
   }
+  useEffect(() => {
+    if (!active || !target) return;
+    setTemplates(target === 'templates');
+    if (options.some(o => o.name === target)) {
+      setQuery(target); setFilled(false);
+    }
+  },[active,target,navigationKey]);
   const enabled = (name: string) => values[name]?.some(Boolean);
   const chosen = options.filter(o => enabled(o.name));
   const secret = chosen.some(o => sensitive(o.name));
@@ -54,7 +68,7 @@ export default function ExpertBuilder({ fields, active }: { fields: Record<strin
     const rows = values[name] || [''];
     const variants = suggestions(option);
     const flag = aliases[name] || name;
-    return <div key={name} className="space-y-2 py-3 min-w-0">
+    return <div key={name} {...mark(name)} className="space-y-2 py-3 min-w-0">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         {option.aliases.length ? <select aria-label={'Имя ' + name} value={flag}
           className="max-w-full rounded-lg bg-surface-2 min-h-9 px-2 font-mono text-sm"
@@ -91,6 +105,12 @@ export default function ExpertBuilder({ fields, active }: { fields: Record<strin
   if (!active) return null;
   return <div className="grid gap-4 items-start xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
     <div className="min-w-0 space-y-3">
+      <section {...mark('templates')} className={card}>
+        <button className="flex items-center justify-between w-full font-semibold text-base min-h-9" aria-expanded={templates}
+          onClick={() => setTemplates(!templates)}>Шаблоны конфигураций <span aria-hidden="true">{templates ? '−' : '+'}</span></button>
+        {templates && username && <ConfigTemplates key={storageKey} storageKey={storageKey} draft={values}
+          apply={next => { reset(next); setFilled(true); }}/>}
+      </section>
       <section className={card}>
         <div className="flex flex-wrap gap-2 items-center justify-between">
           <h2 className="font-semibold text-base">Аргументы установки</h2>
@@ -127,11 +147,11 @@ export default function ExpertBuilder({ fields, active }: { fields: Record<strin
       <section className={card}>
         <h2 className="font-semibold text-base flex gap-2 items-center"><Terminal size={18}/>Команда установки</h2>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1">Ветка<input aria-label="Ветка" className={input} list="branches" placeholder="main" value={values['--branch']?.[0] || ''} onChange={e => update('--branch',[e.target.value])}/></label>
+          <label {...mark('--branch')} className="space-y-1">Ветка<input aria-label="Ветка" className={input} list="branches" placeholder="main" value={values['--branch']?.[0] || ''} onChange={e => update('--branch',[e.target.value])}/></label>
           <datalist id="branches"><option value="main"/><option value="dev"/></datalist>
-          <label className="space-y-1">Версия MTProxyL<input aria-label="Версия MTProxyL" className={input} placeholder="Последняя" value={values['--version']?.[0] || ''} onChange={e => update('--version',[e.target.value])}/></label>
+          <label {...mark('--version')} className="space-y-1">Версия MTProxyL<input aria-label="Версия MTProxyL" className={input} placeholder="Последняя" value={values['--version']?.[0] || ''} onChange={e => update('--version',[e.target.value])}/></label>
         </div>
-        <label className="flex gap-2 items-center min-h-10"><input type="checkbox" checked={!!enabled('--forced')} onChange={e => update('--forced',[e.target.checked ? 'yes' : ''])}/>Восстановить код загрузчиком (--forced)</label>
+        <label {...mark('--forced')} className="flex gap-2 items-center min-h-10"><input type="checkbox" checked={!!enabled('--forced')} onChange={e => update('--forced',[e.target.checked ? 'yes' : ''])}/>Восстановить код загрузчиком (--forced)</label>
         <p className="text-text-secondary">Задано параметров — {chosen.length}. Полная проверка значений и совместимости выполняется при установке на целевом сервере.</p>
         {enabled('--force') && <p className="text-warning">Разрешена переустановка поверх действующей конфигурации.</p>}
         {secret && <p className="text-warning">Команда и файл содержат введённые секреты. При вставке в терминал они могут попасть в историю.</p>}

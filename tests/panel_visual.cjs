@@ -380,7 +380,7 @@ async function mock(page) {
         state.socksPosts.push(body);
         state.globalpingSocks = body.value;
         data = { output: 'OK' };
-      } else if (process.argv.includes('--listen-ip')) {
+      } else if (process.argv.includes('--listen-ip') || process.argv.includes('--templates')) {
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON();
           state.bindPosts.push(body); state.bindIp = body.value;
@@ -1421,7 +1421,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--builder')) await require('./panel_builder.cjs')(page,width,base,output);
+        if (process.argv.includes('--templates')) await require('./panel_templates.cjs')(page,width,base,output);
+        else if (process.argv.includes('--builder')) await require('./panel_builder.cjs')(page,width,base,output);
         else if (process.argv.includes('--changes')) await require('./panel_changes.cjs')(page,width,base,output);
         else if (process.argv.includes('--doctor')) await require('./panel_doctor.cjs')(page,width,base,output);
         else if (process.argv.includes('--workload')) await require('./panel_workload.cjs')(page,state,width,base);

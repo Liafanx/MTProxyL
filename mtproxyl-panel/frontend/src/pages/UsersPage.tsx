@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead } from '@/hooks/usePageRequests';
 import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { Header } from '@/components/layout/Header';
@@ -139,6 +140,7 @@ export function UsersPage() {
   }, [users, mtproxylUsers]);
   const { quotaByUser, supported: quotaSupported, refresh: refreshQuota } = useQuota(10000);
 
+  const { target, mark } = useParameterTarget();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -573,6 +575,8 @@ export function UsersPage() {
       <Header title="Пользователи" refreshing={loading || refreshing} onRefresh={refresh} />
 
       <div className="p-4 lg:p-6 space-y-4">
+        {['max_unique_ips','max_tcp_conns','data_quota_bytes','expiration_rfc3339'].includes(target) &&
+          <p {...mark(target)} className="text-sm p-3 bg-surface rounded-lg">Выберите пользователя и откройте редактирование. Лимиты IP и TCP, квота и срок действия задаются отдельно для каждого пользователя.</p>}
         {storedError && <ErrorAlert message={storedError.message} onRetry={refreshStored} />}
         {error && <ErrorAlert message={error.message} onRetry={refresh} />}
         {webError && <ErrorAlert message={`Не удалось проверить ссылки WEB. ${webError.message}`} onRetry={refreshWeb} />}

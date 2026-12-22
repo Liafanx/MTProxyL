@@ -1,3 +1,4 @@
+import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -50,6 +51,7 @@ function activeLimiter(status: NftStatus): LimiterMode {
 }
 
 export function NftPage() {
+  const {target} = useParameterTarget();
   const [status, setStatus] = useState<NftStatus | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -344,7 +346,7 @@ export function NftPage() {
               </p>
 
               <div className="space-y-3">
-                <CollapsibleSection
+                <CollapsibleSection reveal={target && groupOf(target) === 'Smart-режим (By-MEKO)' ? target : ''}
                   title={`Smart-режим (By-MEKO)${active === 'smart' ? ' · активен' : ''}`}
                   defaultOpen={active === 'smart'}
                 >
@@ -376,7 +378,7 @@ export function NftPage() {
                   </div>
                 </CollapsibleSection>
 
-                <CollapsibleSection title="Classic-лимитер" defaultOpen={false}>
+                <CollapsibleSection reveal={target && groupOf(target) === 'Classic-режим' ? target : ''} title="Classic-лимитер" defaultOpen={false}>
                   <div className="space-y-3">
                     <p className="text-xs text-text-secondary">
                       Один лимит на всех: 1 SYN в секунду с адреса. Работает, но iOS после выхода из
@@ -405,7 +407,7 @@ export function NftPage() {
                   </div>
                 </CollapsibleSection>
 
-                <CollapsibleSection
+                <CollapsibleSection reveal={target && groupOf(target) === 'iOS Fix v1 (keepalive)' ? target : ''}
                   title={`iOS Fix v1 — keepalive${status.ios_fix_v1.enabled ? ' · включён' : ''}`}
                   defaultOpen={false}
                 >
@@ -430,7 +432,7 @@ export function NftPage() {
                   </div>
                 </CollapsibleSection>
 
-                <CollapsibleSection
+                <CollapsibleSection reveal={target && groupOf(target) === 'iOS Fix v2 (MSS + редирект)' ? target : ''}
                   title={`iOS Fix v2 — MSS и редирект${status.ios_fix_v2.enabled ? ' · включён' : ''}`}
                   defaultOpen={false}
                 >
@@ -582,11 +584,12 @@ interface ParamRowsProps {
 }
 
 function ParamRows({ params, edits, setEdits }: ParamRowsProps) {
+  const {mark} = useParameterTarget();
   if (!params || params.length === 0) return null;
   return (
     <div className="space-y-3">
       {params.map((p) => (
-        <div key={p.key} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+        <div key={p.key} {...mark(p.key)} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
           <div className="sm:w-1/2 min-w-0">
             <div className="text-sm text-text-primary">{p.description}</div>
             <div className="text-xs text-text-secondary font-mono truncate">{p.key}</div>
@@ -603,9 +606,10 @@ function ParamRows({ params, edits, setEdits }: ParamRowsProps) {
 }
 
 function ParamSection({ title, params, edits, setEdits }: ParamRowsProps & { title: string }) {
+  const {target} = useParameterTarget();
   if (!params || params.length === 0) return null;
   return (
-    <CollapsibleSection title={title} defaultOpen={false}>
+    <CollapsibleSection reveal={params.some(p => p.key === target) ? target : ''} title={title} defaultOpen={false}>
       <ParamRows params={params} edits={edits} setEdits={setEdits} />
     </CollapsibleSection>
   );
