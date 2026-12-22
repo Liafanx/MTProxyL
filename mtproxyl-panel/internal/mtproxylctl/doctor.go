@@ -30,7 +30,7 @@ func (c *Client) loadDoctor(ctx context.Context) (*DoctorReport, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("Не удалось запустить Doctor. Проверьте версию MTProxyL (от 1.8.33), права панели и наличие jq.")
+		return nil, errors.New("Не удалось запустить Doctor. Проверьте версию MTProxyL (от 1.9.0), права панели и наличие jq.")
 	}
 	var report DoctorReport
 	invalid := errors.New("Некорректный отчёт Doctor. Проверьте mtproxyl doctor --json на сервере.")

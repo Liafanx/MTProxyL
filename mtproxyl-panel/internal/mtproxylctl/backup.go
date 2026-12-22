@@ -198,7 +198,7 @@ func (c *Client) VerifyBackup(ctx context.Context, name, pw string) (*BackupChec
 	out, err := c.runWithStdin(ctx, input, "doctor", "--backup", name)
 	var result BackupCheck
 	if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Files <= 0 || result.Changes == nil {
-		return nil, errors.New("Не удалось проверить архив. Проверьте пароль, целостность, версию MTProxyL (от 1.8.33), Python 3 и права панели.")
+		return nil, errors.New("Не удалось проверить архив. Проверьте пароль, целостность, версию MTProxyL (от 1.9.0), Python 3 и права панели.")
 	}
 	return &result, nil
 }

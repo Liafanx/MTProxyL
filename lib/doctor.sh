@@ -235,7 +235,7 @@ _doctor_panel() {
     else
         _doctor_row Панель warn Служба "Остановлена" "Проверьте журнал mtproxyl-panel, если панель нужна."
     fi
-    _doctor_version Панель "$(panel_version 2>/dev/null)" 1.4.25
+    _doctor_version Панель "$(panel_version 2>/dev/null)" 1.5.0
     if [ "${SUDO_USER:-}" = mtproxyl-panel ] && [ "${1:-}" = --json ]; then
         _doctor_row Панель ok "Запуск CLI" "Команда Doctor выполнена через sudo"
     elif [ -f /usr/lib/mtproxyl-panel/exec ]; then

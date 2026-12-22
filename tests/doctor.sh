@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 INSTALL_DIR=$tmp
 BACKUP_DIR=$tmp
-VERSION=1.8.33
+VERSION=1.9.0
 tar() { if [ "${fail_tar:-false}" = true ]; then return 1; fi; command tar "$@"; }
 PROXY_PORT=443
 TELEMT_MIN_VERSION=3.5.13

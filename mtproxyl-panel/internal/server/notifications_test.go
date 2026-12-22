@@ -36,7 +36,7 @@ case "$1:$2:$3" in
     echo '[{"label":"alice","enabled":true,"expires":"` + soon + `"}]'
     ;;
   update-check::)
-    echo '{"current":"1.8.32","latest":"1.8.33","update_available":true}'
+    echo '{"current":"1.8.32","latest":"1.9.0","update_available":true}'
     ;;
   *)
     echo '{}'

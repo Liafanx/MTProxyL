@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 module.exports = async function doctor(page, width, base, output) {
   let calls = 0;
   const data = {
-    version: '1.8.33', checked_at: '2026-12-21T12:00:00Z',
+    version: '1.9.0', checked_at: '2026-12-21T12:00:00Z',
     checks: [
       {group:'Система', status:'warn', title:'Диск MTProxyL', detail:'Свободно 5%', hint:'Проверьте размер журналов и старых копий.'},
       {group:'Прокси', status:'ok', title:'Движок', detail:'Работает'},

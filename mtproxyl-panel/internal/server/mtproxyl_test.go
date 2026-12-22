@@ -544,7 +544,7 @@ func TestDoctorOnDemand(t *testing.T) {
 		body   string
 		status int
 	}{
-		{`echo '{"version":"1.8.33","checked_at":"2026-12-21T00:00:00Z","checks":[{"status":"error","title":"Диск","detail":"0%","group":"Система","extra":"private"}]}'`, 200},
+		{`echo '{"version":"1.9.0","checked_at":"2026-12-21T00:00:00Z","checks":[{"status":"error","title":"Диск","detail":"0%","group":"Система","extra":"private"}]}'`, 200},
 		{`echo '{"checks":[]}'`, 502},
 		{`echo private; exit 1`, 502},
 	} {
