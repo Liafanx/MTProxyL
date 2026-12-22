@@ -22,6 +22,7 @@ ENGINE_SERVICE_NAME=""
 MTDD_SERVICE_NAME=""
 PROXY_PORT=443
 PROXY_BIND_IP=""
+PROXY_IPV6="auto"
 # Какие клиентские транспорты поднимает менеджер: обычный MTProto, WEB или оба.
 # Для старых settings.conf значение выводится из WEB_ENABLED при загрузке.
 PROXY_MODE="mtproto"
@@ -244,6 +245,7 @@ MTDD_SERVICE_NAME='${MTDD_SERVICE_NAME}'
 PROXY_MODE='${PROXY_MODE}'
 PROXY_PORT='${PROXY_PORT}'
 PROXY_BIND_IP='${PROXY_BIND_IP}'
+PROXY_IPV6='${PROXY_IPV6:-auto}'
 PROXY_METRICS_PORT='${PROXY_METRICS_PORT}'
 PROXY_API_PORT='${PROXY_API_PORT}'
 PROXY_DOMAIN='${PROXY_DOMAIN}'
@@ -623,7 +625,7 @@ load_settings() {
             case "$key" in
                 MTPROXYL_MODE|ENGINE_BACKEND|ENGINE_KIND|ENGINE_VERSION|ENGINE_CUSTOM_URL|ENGINE_CUSTOM_SHA256|\
                 ENGINE_SERVICE_NAMING|ENGINE_SERVICE_NAME|MTDD_SERVICE_NAME|\
-                PROXY_MODE|PROXY_PORT|PROXY_BIND_IP|PROXY_METRICS_PORT|PROXY_API_PORT|PROXY_DOMAIN|PROXY_CONCURRENCY|\
+                PROXY_MODE|PROXY_PORT|PROXY_BIND_IP|PROXY_IPV6|PROXY_METRICS_PORT|PROXY_API_PORT|PROXY_DOMAIN|PROXY_CONCURRENCY|\
                 PROXY_CPUS|PROXY_MEMORY|CUSTOM_IP|SERVER_IPS|FAKE_CERT_LEN|\
                 PROXY_PROTOCOL|PROXY_PROTOCOL_TRUSTED_CIDRS|\
                 AD_TAG|GEOBLOCK_MODE|BLOCKLIST_COUNTRIES|\
@@ -689,6 +691,7 @@ load_settings() {
     [[ "$MTDD_SERVICE_NAME" =~ ^[a-z][a-z0-9-]{2,31}$ ]] || MTDD_SERVICE_NAME=""
     declare -F binengine_apply_names >/dev/null && binengine_apply_names
     declare -F mtdd_mgr_ctx >/dev/null && mtdd_mgr_ctx
+    case "${PROXY_IPV6:-auto}" in auto|true|false) ;; *) log_error "Некорректный PROXY_IPV6"; return 1 ;; esac
     if [ -n "${PROXY_BIND_IP:-}" ] && { ! validate_ip_literal "$PROXY_BIND_IP" || [[ "$PROXY_BIND_IP" = *:* ]] || [ "$PROXY_BIND_IP" = 0.0.0.0 ]; }; then
         log_error "Некорректный PROXY_BIND_IP в settings.conf"
         return 1

@@ -211,9 +211,11 @@ shaping_tc_add_entry() {
     else
         classid=a11:30
     fi
+    local proto=ip pref=1000
+    if [[ "$ip" == *:* ]]; then proto=ipv6; pref=1001; fi
     for port in "$@"; do
         handle=$(printf '0x%x' "$((minor * 8 + idx))")
-        tc filter add dev "$iface" parent a11: protocol ip pref 1000 handle "$handle" flower \
+        tc filter add dev "$iface" parent a11: protocol "$proto" pref "$pref" handle "$handle" flower \
             ip_proto tcp src_port "$port" dst_ip "$ip" classid "$classid" || return 1
         idx=$((idx + 1))
     done
@@ -224,7 +226,8 @@ shaping_tc_del_entry() {
     shift 3
     for port in "$@"; do
         handle=$(printf '0x%x' "$((minor * 8 + idx))")
-        tc filter del dev "$iface" parent a11: protocol ip pref 1000 handle "$handle" flower || return 1
+        tc filter del dev "$iface" parent a11: protocol ip pref 1000 handle "$handle" flower 2>/dev/null \
+            || tc filter del dev "$iface" parent a11: protocol ipv6 pref 1001 handle "$handle" flower || return 1
         idx=$((idx + 1))
     done
     if [ "$exempt" != true ]; then
@@ -292,7 +295,8 @@ shaping_tc_apply() {
     done
     for port in "${ports[@]}"; do
         while IFS= read -r cidr; do
-            if ! tc filter add dev "$iface" parent a11: protocol ip pref "$priority" flower \
+            local _cproto=ip; [[ "$cidr" == *:* ]] && _cproto=ipv6
+            if ! tc filter add dev "$iface" parent a11: protocol "$_cproto" pref "$priority" flower \
                     ip_proto tcp src_port "$port" dst_ip "$cidr" classid a11:20; then
                 shaping_restore_original_qdisc "$iface" "$original"; return 1
             fi
@@ -309,6 +313,10 @@ shaping_tc_apply() {
         if ! tc filter add dev "$iface" parent a11: protocol ip pref 10000 flower \
                 ip_proto tcp src_port "$port" classid a11:40; then
             shaping_restore_original_qdisc "$iface" "$original"; return 1
+        fi
+        if [ "${PROXY_IPV6:-auto}" = true ]; then
+            tc filter add dev "$iface" parent a11: protocol ipv6 pref 10001 flower \
+                ip_proto tcp src_port "$port" classid a11:40 >/dev/null 2>&1 || true
         fi
     done
     new_state=$(printf '%s\n' "$entries" | jq -c --arg interface "$iface" --arg original_kind "$original" \

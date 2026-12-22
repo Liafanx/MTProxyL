@@ -509,7 +509,7 @@ EOF
     if [ "$_shared" = true ]; then
         cat <<EOF
 	layer4 {
-		${PROXY_BIND_IP:-}:${_pub} {
+		$(if [ "${PROXY_IPV6:-auto}" = false ]; then printf "%s" "${PROXY_BIND_IP:-0.0.0.0}"; else printf "%s" "${PROXY_BIND_IP:-}"; fi):${_pub} {
 			@web tls sni ${_FC_WEB_DOMAINS:-$_FC_WEB_DOMAIN}
 			route @web {
 				proxy {
@@ -533,7 +533,7 @@ EOF
         cat << EOF
 
 http://:80 {
-$( [ -z "${PROXY_BIND_IP:-}" ] || printf '\tbind %s\n' "$PROXY_BIND_IP")
+$( _front_caddy_public_bind )
 	handle /.well-known/acme-challenge/* {
 		root * ${SELFMASK_SITE_DIR}
 		file_server
@@ -587,7 +587,7 @@ EOF
         local _addr _bind
         if [ "$_direct" = "true" ]; then
             _addr="${WEB_PUBLIC_PORT:-443}"; _bind=""
-            [ -z "${PROXY_BIND_IP:-}" ] || _bind="	bind ${PROXY_BIND_IP}"
+            _bind=$(_front_caddy_public_bind)
         else
             _addr="$_web_port"; _bind="	bind 127.0.0.1"
         fi
@@ -639,14 +639,23 @@ EOF
 
 # ── Генератор haproxy.cfg ─────────────────────────────────────
 
+_front_caddy_public_bind() {
+    if [ -n "${PROXY_BIND_IP:-}" ] && [ "${PROXY_IPV6:-auto}" = true ] && web_nginx_ipv6_available 2>/dev/null; then
+        printf '\tbind %s [::]\n' "$PROXY_BIND_IP"
+    elif [ -n "${PROXY_BIND_IP:-}" ] || [ "${PROXY_IPV6:-auto}" = false ]; then
+        printf '\tbind %s\n' "${PROXY_BIND_IP:-0.0.0.0}"
+    fi
+}
+
 _front_haproxy_binds() {
     local _port="$1" _extra="${2:-}"
     if [ -n "${PROXY_BIND_IP:-}" ]; then
         echo "    bind $(proxy_listen_endpoint "$_port") ${_extra}"
-        return 0
+        [ "${PROXY_IPV6:-auto}" = true ] || return 0
+    else
+        echo "    bind :${_port} ${_extra}"
     fi
-    echo "    bind :${_port} ${_extra}"
-    web_nginx_ipv6_available 2>/dev/null && echo "    bind :::${_port} v6only ${_extra}"
+    if web_nginx_ipv6_available 2>/dev/null; then echo "    bind :::${_port} v6only ${_extra}"; fi
 }
 
 _front_haproxy_resp_headers() {
@@ -920,7 +929,7 @@ front_start_acme() {
 }
 
 http://:80 {
-$( [ -z "${PROXY_BIND_IP:-}" ] || printf '\tbind %s\n' "$PROXY_BIND_IP")
+$( _front_caddy_public_bind )
 	root * ${SELFMASK_SITE_DIR}
 	file_server
 }

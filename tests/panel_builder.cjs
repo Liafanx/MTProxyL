@@ -28,6 +28,7 @@ module.exports = async function builder(page, width, base, output) {
   await field('Тип прокси').selectOption('combined');
   await field('Домен FakeTLS (SNI)').fill('proxy.example.org');
   await field('Домен WEB').fill('web.example.org');
+  await field('Поддержка IPv6').selectOption('yes');
   await field('Selfmask на домене SNI').selectOption('selfsigned');
   await field('Прямой WEB/TLS на mtdd').selectOption('yes');
   await field('Свой TLS mtdd для Selfmask').selectOption('yes');

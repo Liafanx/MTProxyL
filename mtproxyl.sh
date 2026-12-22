@@ -235,6 +235,18 @@ cli_main() {
             if [ -n "${1:-}" ]; then _change_guard MASKING_HOST handle_mask_backend "$@"; else handle_mask_backend "$@"; fi
             ;;
 
+        ipv6)
+            load_settings
+            case "${1:-status}" in
+                status) echo "Поддержка IPv6: $(proxy_ipv6_label) (PROXY_IPV6=${PROXY_IPV6:-auto})" ;;
+                on|yes|true|off|no|false|auto)
+                    load_secrets; load_upstreams
+                    proxy_ipv6_set "$1"
+                    ;;
+                *) log_error "Использование: mtproxyl ipv6 [status|on|off|auto]"; exit 1 ;;
+            esac
+            ;;
+
         settings)
             load_settings; load_secrets; load_upstreams
             handle_settings_command "$@"

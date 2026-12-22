@@ -249,6 +249,9 @@ _argsgen_build() {
             && _a+=(--service-name "$ENGINE_SERVICE_NAMING")
     fi
     [ "$_mtdd" = false ] && [ "${_AG_ON[proxy_mode]}" = "yes" ] && _a+=(--proxy-mode "${_AG_VAL[proxy_mode]}")
+    if [ "$_mtdd" = false ]; then
+        case "${PROXY_IPV6:-auto}" in true) _a+=(--ipv6 yes) ;; false) _a+=(--ipv6 no) ;; esac
+    fi
     [ "${_AG_ON[port]}" = "yes" ] && _a+=(--port "${_AG_VAL[port]}")
     if [ "$_mtdd" = false ] && [ "${_AG_ON[ports]}" = "yes" ]; then
         _a+=(--metrics-port "${PROXY_METRICS_PORT:-9090}" --api-port "${PROXY_API_PORT:-9091}")

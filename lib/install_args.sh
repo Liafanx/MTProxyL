@@ -19,6 +19,7 @@ _IA_PROXY_MODE=""
 _IA_HOST=""; _IA_SNI=""; _IA_AD_TAG=""
 _IA_SERVER_IPS=""
 _IA_LISTEN_IP=""
+_IA_IPV6=""
 _IA_MASK=""; _IA_SNI_POLICY=""
 _IA_CPUS=""; _IA_MEMORY=""
 _IA_SECRETS=()
@@ -120,6 +121,7 @@ install_args_help() {
     --metrics-port N           порт метрик Prometheus (по умолчанию свободный)
     --api-port N               порт REST API движка (по умолчанию свободный)
     --host <ip|домен>          что подставлять в ссылки (по умолчанию свой IP)
+    --ipv6 yes|no|auto        принимать подключения IPv6 вместе с IPv4 (Manager)
     --listen-ip <IPv4>|all   локальный IPv4 для MTProto, WEB и HTTP-01 (80); all — все IP
     --server-ips all|<ip,ip>   публичные IPv4 прокси: правила NFT только для них
     --sni <домен>              FakeTLS домен (по умолчанию autoscout24.ru)
@@ -341,6 +343,13 @@ _install_args_parse() {
             --api-port)      _IA_API_PORT="$_v" ;;
             --host|--ip)     _IA_HOST="$_v" ;;
             --server-ips)    _IA_SERVER_IPS="$_v" ;;
+            --ipv6)
+                case "${_v,,}" in
+                    yes|true|on) _IA_IPV6=true ;;
+                    no|false|off) _IA_IPV6=false ;;
+                    auto) _IA_IPV6=auto ;;
+                    *) log_error "--ipv6: yes, no или auto"; return 1 ;;
+                esac ;;
             --listen-ip)     _IA_LISTEN_IP="$_v" ;;
             --sni|--domain)  _IA_SNI="$_v" ;;
             --ad-tag|--tag)  _IA_AD_TAG="$_v" ;;
@@ -602,6 +611,14 @@ _install_args_validate() {
         validate_port "$_p" || { log_error "Порт '${_p}': 1..65535"; _ok=false; }
     done
 
+    if [ "${_IA_IPV6:-}" = true ]; then
+        if [ "${_IA_ENGINE_KIND:-}" = mtdd ] && [[ "${_IA_LISTEN_IP:-all}" != all ]]; then
+            log_error "mtdd с IPv6 требует --listen-ip all"; _ok=false
+        fi
+        if [ "${1:-}" != preview ]; then
+            proxy_ipv6_check true "${_IA_ENGINE_KIND:-telemt}" "" || _ok=false
+        fi
+    fi
     if [ -n "$_IA_LISTEN_IP" ]; then
         local _bind_err
         [ "$_IA_LISTEN_IP" = all ] || { _bind_err=$(_validate_proxy_bind_ip "$_IA_LISTEN_IP" "${1:-}") || { log_error "--listen-ip: $_bind_err"; _ok=false; }; }
@@ -1197,6 +1214,7 @@ run_installer_args() {
         *) echo ""; log_info "Справка: mtproxyl install --help"; return 1 ;;
     esac
     if [ "$_IA_MODE" = "reanimator" ]; then
+        [ -z "${_IA_IPV6:-}" ] || { log_error "--ipv6 доступен только в Manager"; return 1; }
         [ -z "$_IA_MTDD_WEB_DIRECT" ] || { log_error '--mtdd-web-direct доступен только в Manager'; return 1; }
         run_installer_args_mtdd
         return
@@ -1274,6 +1292,7 @@ run_installer_args() {
     fi
 
     PROXY_PORT="${_IA_PORT:-${PROXY_PORT:-443}}"
+    [ -z "${_IA_IPV6:-}" ] || PROXY_IPV6="$_IA_IPV6"
     case "$_IA_LISTEN_IP" in
         all) PROXY_BIND_IP="" ;;
         "") [ -f "$SETTINGS_FILE" ] || PROXY_BIND_IP="" ;;

@@ -47,12 +47,24 @@ zapret2_find_free_queue() {
 }
 
 # На nftables 1.0.2 без counter проверка проходит, а рабочее правило не разбирается.
+zapret2_ipv6_enabled() {
+    [ "${PROXY_IPV6:-auto}" = true ] && grep -q '[[:xdigit:]]' /proc/net/if_inet6 2>/dev/null
+}
+
 _ZAPRET2_JHASH_QUEUE_OK=""
+_ZAPRET2_JHASH_QUEUE_V6=""
 zapret2_jhash_queue_supported() {
-    [ -n "$_ZAPRET2_JHASH_QUEUE_OK" ] && { [ "$_ZAPRET2_JHASH_QUEUE_OK" = 1 ]; return; }
+    local _v6=""; zapret2_ipv6_enabled && _v6=1
+    [ -n "$_ZAPRET2_JHASH_QUEUE_OK" ] && [ "$_ZAPRET2_JHASH_QUEUE_V6" = "$_v6" ] && { [ "$_ZAPRET2_JHASH_QUEUE_OK" = 1 ]; return; }
     local _probe='add table ip _z2_jhash_probe
 add chain ip _z2_jhash_probe prerouting { type filter hook prerouting priority mangle; policy accept; }
 add rule ip _z2_jhash_probe prerouting tcp dport 443 counter queue flags bypass to jhash ip saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }'
+    if [ -n "$_v6" ]; then
+        _probe+=$'\nadd table ip6 _z2_jhash_probe
+add chain ip6 _z2_jhash_probe prerouting { type filter hook prerouting priority mangle; policy accept; }
+add rule ip6 _z2_jhash_probe prerouting tcp dport 443 counter queue flags bypass to jhash ip6 saddr mod 2 seed 0x5a7e1234 map { 0 : 200, 1 : 201 }'
+    fi
+    _ZAPRET2_JHASH_QUEUE_V6="$_v6"
     if unshare -n nft -f - <<< "$_probe" >/dev/null 2>&1; then
         _ZAPRET2_JHASH_QUEUE_OK=1
         return 0
@@ -147,7 +159,7 @@ zapret2_v31_bytes_match() {
 
 # Одиночная очередь или IP-sticky jhash с общим seed для всех потоков одного клиента.
 _zapret2_jhash_queue_expr() {
-    local _direction="$1" _queue="$2"
+    local _direction="$1" _queue="$2" _fam="${3:-ip}"
     if [[ "$_queue" != *-* ]]; then
         printf 'queue num %s bypass' "$_queue"
         return 0
@@ -158,46 +170,42 @@ _zapret2_jhash_queue_expr() {
     for ((_i = 0; _i < _cnt; _i++)); do
         _map="${_map:+${_map}, }${_i} : $(( _first + _i ))"
     done
-    printf 'queue flags bypass to jhash ip %s mod %s seed 0x5a7e1234 map { %s }' "$_hfield" "$_cnt" "$_map"
+    printf 'queue flags bypass to jhash %s %s mod %s seed 0x5a7e1234 map { %s }' "$_fam" "$_hfield" "$_cnt" "$_map"
 }
 
 # Служебные флаги не ограничиваем бюджетом: nfqws2 должен видеть закрытие потока.
 _zapret2_v3_queue_rules() {
-    local _table="$1" _chain="$2" _base="$3" _direction="$4" _bytes="$5" _queue="$6"
+    local _table="$1" _chain="$2" _base="$3" _direction="$4" _bytes="$5" _queue="$6" _fam="${7:-ip}"
     local _qact
-    _qact=$(_zapret2_jhash_queue_expr "$_direction" "$_queue")
-    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) != 0 counter ${_qact}" || return 1
-    nft "add rule ip $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter ${_qact}"
+    _qact=$(_zapret2_jhash_queue_expr "$_direction" "$_queue" "$_fam")
+    nft "add rule $_fam $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) != 0 counter ${_qact}" || return 1
+    nft "add rule $_fam $_table $_chain ${_base}ct direction $_direction tcp flags & (syn | fin | rst) == 0 ${_bytes:+$_bytes }counter ${_qact}"
 }
 
-# Правила v3.1 для точного детектирования fake_acked по ct state invalid (DSCP 0x3f):
-# 1) Для валидных пакетов сбрасываем DSCP 0x3f -> cs0 (исключает спуфинг / коллизии).
-# 2) Входящие ct state invalid ACK (без SYN/FIN/RST) в пределах 200/s помечаем DSCP 0x3f и шлём в ту же очередь nfqws2.
-# 3) Все ct state invalid (включая сверх 200/s, с флагами SYN/FIN/RST или прошедшие мимо Lua) дропаем в mangle + 1.
-# В host-режиме prerouting уже существует (create_pre=false); в Docker bridge создаём prerouting отдельно (create_pre=true).
+# Правила v3.1 для точного детектирования fake_acked по ct state invalid (DSCP 0x3f, ip и ip6).
 _zapret2_v31_invalid_rules() {
-    local _table="$1" _fwmark="$2" _daddr="$3" _port="$4" _queue="$5" _create_pre="${6:-false}"
+    local _table="$1" _fwmark="$2" _daddr="$3" _port="$4" _queue="$5" _create_pre="${6:-false}" _fam="${7:-ip}"
     if [ "${ZAPRET2_V31_FB:-0}" = 1 ]; then
         local _qact
-        _qact=$(_zapret2_jhash_queue_expr original "$_queue")
+        _qact=$(_zapret2_jhash_queue_expr original "$_queue" "$_fam")
         if [ "$_create_pre" = "true" ]; then
-            nft "add chain ip $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+            nft "add chain $_fam $_table prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
             if declare -F iface_accept >/dev/null 2>&1; then
-                iface_accept prerouting iifname || return 1
+                iface_accept prerouting iifname "$_fam" || return 1
             else
-                _zapret2_iface_accept "$_table" prerouting iifname || return 1
+                _zapret2_iface_accept "$_table" prerouting iifname "$_fam" || return 1
             fi
         fi
-        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ip dscp 0x3f ct state != invalid ip dscp set 0" || return 1
-        nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ct state invalid tcp flags & (fin | syn | rst | ack) == ack limit rate 200/second ip dscp set 0x3f counter ${_qact}" || return 1
+        nft "add rule $_fam $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port $_fam dscp 0x3f ct state != invalid $_fam dscp set 0" || return 1
+        nft "add rule $_fam $_table prerouting meta mark and $_fwmark == 0x00000000 ${_daddr}tcp dport $_port ct state invalid tcp flags & (fin | syn | rst | ack) == ack limit rate 200/second $_fam dscp set 0x3f counter ${_qact}" || return 1
     fi
-    nft "add chain ip $_table prerouting_invalid { type filter hook prerouting priority mangle + 1; policy accept; }" || return 1
+    nft "add chain $_fam $_table prerouting_invalid { type filter hook prerouting priority mangle + 1; policy accept; }" || return 1
     if declare -F iface_accept >/dev/null 2>&1; then
-        iface_accept prerouting_invalid iifname || return 1
+        iface_accept prerouting_invalid iifname "$_fam" || return 1
     else
-        _zapret2_iface_accept "$_table" prerouting_invalid iifname || return 1
+        _zapret2_iface_accept "$_table" prerouting_invalid iifname "$_fam" || return 1
     fi
-    nft "add rule ip $_table prerouting_invalid ${_daddr}tcp dport $_port ct state invalid counter drop"
+    nft "add rule $_fam $_table prerouting_invalid ${_daddr}tcp dport $_port ct state invalid counter drop"
 }
 
 # Очереди для nft: «200» или «200-203».
@@ -1151,6 +1159,7 @@ _zapret2_set_profile() (
     fi
     if [ "$_updated" = true ] && [ "$_reload" = true ] && [ "$_running" = false ]; then
         nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+        nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
     fi
     if [ "$_updated" = true ] && { [ "$_running" = false ] ||
         { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; } &&
@@ -1195,6 +1204,7 @@ _zapret2_set_profile() (
         if [ "$_running" = true ] &&
             ! { systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE"; }; then
             nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+            nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
             log_error "Прежний профиль восстановлен. Службу Zapret2 запустить не удалось"
             return 1
         fi
@@ -1561,6 +1571,8 @@ WORKERS
 
 zapret2_nft_profile_current() {
     [ -s "$ZAPRET2_START_SCRIPT" ] || return 1
+    local _v6_want=false; zapret2_ipv6_enabled && _v6_want=true
+    grep -qxF "IPV6=${_v6_want}" "$ZAPRET2_START_SCRIPT" || return 1
     if [ "$1" = v6 ]; then
         grep -qxF "V6_RULES_REV=$ZAPRET2_V6_RULES_REV" "$ZAPRET2_START_SCRIPT" &&
             grep -qxF "QNUM=\"$(zapret2_queue_spec)\"" "$ZAPRET2_START_SCRIPT" || return 1
@@ -1629,6 +1641,7 @@ _zapret2_v4_rules() {
         fi
     fi
     nft delete table ip "$TABLE" 2>/dev/null || true
+    nft delete table ip6 "$TABLE" 2>/dev/null || true
     nft add table ip "$TABLE" || return 1
     nft "add chain ip $TABLE predefrag { type filter hook output priority -401; policy accept; }" || return 1
     nft "add rule ip $TABLE predefrag meta mark $COMBINED_MARK counter accept" || return 1
@@ -1674,6 +1687,41 @@ _zapret2_v4_rules() {
         nft "add rule ip $TABLE $_in_chain ${_in_base}$V4_IN_MATCH counter accept" || return 1
     fi
     nft "add rule ip $TABLE $_in_chain meta mark and $FWMARK == 0x00000000 ${_in_base}counter ${_q_in}" || return 1
+    if [ "${IPV6:-false}" = true ] && [ "$IS_BRIDGE" != true ]; then
+        local _q_out6 _q_in6
+        _q_out6=$(_zapret2_jhash_queue_expr reply "$QNUM" ip6)
+        _q_in6=$(_zapret2_jhash_queue_expr original "$QNUM" ip6)
+        nft add table ip6 "$TABLE" || return 1
+        nft "add chain ip6 $TABLE predefrag { type filter hook output priority -401; policy accept; }" || return 1
+        nft "add rule ip6 $TABLE predefrag meta mark $COMBINED_MARK counter accept" || return 1
+        nft "add rule ip6 $TABLE predefrag meta mark and $FWMARK != 0x00000000 counter notrack" || return 1
+        nft "add chain ip6 $TABLE output { type route hook output priority mangle; policy accept; }" || return 1
+        nft "add rule ip6 $TABLE output meta mark and $COMBINED_MARK == $COMBINED_MARK ct mark set $CT_MARK counter accept" || return 1
+        nft "add chain ip6 $TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }" || return 1
+        iface_accept postrouting iifname ip6 || return 1
+        iface_accept postrouting oifname ip6 || return 1
+        if [ "$IOS_MODE" = bypass ] || [ "$IOS_MODE" = exclude ]; then
+            nft "add rule ip6 $TABLE postrouting tcp sport $PORT ct mark and $IOS_MARK != 0 counter accept comment \"mtproxyl v4 ios reply\"" || return 1
+        fi
+        nft "add rule ip6 $TABLE postrouting $BYPASS_MATCH ct mark $CT_MARK counter accept" || return 1
+        if [ -n "$V4_OUT_MATCH" ]; then
+            nft "add rule ip6 $TABLE postrouting tcp sport $PORT $V4_OUT_MATCH counter accept" || return 1
+        fi
+        nft "add rule ip6 $TABLE postrouting meta mark and $FWMARK == 0x00000000 tcp sport $PORT counter ${_q_out6}" || return 1
+        nft "add chain ip6 $TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }" || return 1
+        iface_accept prerouting iifname ip6 || return 1
+        iface_accept prerouting oifname ip6 || return 1
+        nft "add rule ip6 $TABLE prerouting tcp dport $PORT ct state invalid counter drop" || return 1
+        if [ "$IOS_MODE" = bypass ] || [ "$IOS_MODE" = exclude ]; then
+            nft "add rule ip6 $TABLE prerouting tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set ct mark or $IOS_MARK" || return 1
+            nft "add rule ip6 $TABLE prerouting tcp dport $PORT ct mark and $IOS_MARK != 0 counter accept comment \"mtproxyl v4 ios original\"" || return 1
+        fi
+        nft "add rule ip6 $TABLE prerouting $BYPASS_MATCH ct mark $CT_MARK counter accept" || return 1
+        if [ -n "$V4_IN_MATCH" ]; then
+            nft "add rule ip6 $TABLE prerouting tcp dport $PORT $V4_IN_MATCH counter accept" || return 1
+        fi
+        nft "add rule ip6 $TABLE prerouting meta mark and $FWMARK == 0x00000000 tcp dport $PORT counter ${_q_in6}" || return 1
+    fi
 }
 
 zapret2_v4_bytes_match() {
@@ -1696,6 +1744,7 @@ _zapret2_v6_rules() {
     _q_out=$(_zapret2_jhash_queue_expr reply "$QNUM")
 
     nft delete table ip "$TABLE" 2>/dev/null || true
+    nft delete table ip6 "$TABLE" 2>/dev/null || true
     nft add table ip "$TABLE" || return 1
     nft "add chain ip $TABLE predefrag { type filter hook output priority -401; policy accept; }" || return 1
     nft "add rule ip $TABLE predefrag meta mark and $FWMARK != 0x00000000 counter notrack" || return 1
@@ -1719,6 +1768,15 @@ _zapret2_v6_rules() {
     else
         iface_accept postrouting oifname || return 1
         nft "add rule ip $TABLE postrouting meta mark and $FWMARK == 0x00000000 ${SADDR}tcp sport $PORT ${_synack} counter ${_q_out}" || return 1
+        if [ "${IPV6:-false}" = true ]; then
+            local _q_out6; _q_out6=$(_zapret2_jhash_queue_expr reply "$QNUM" ip6)
+            nft add table ip6 "$TABLE" || return 1
+            nft "add chain ip6 $TABLE predefrag { type filter hook output priority -401; policy accept; }" || return 1
+            nft "add rule ip6 $TABLE predefrag meta mark and $FWMARK != 0x00000000 counter notrack" || return 1
+            nft "add chain ip6 $TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }" || return 1
+            iface_accept postrouting oifname ip6 || return 1
+            nft "add rule ip6 $TABLE postrouting meta mark and $FWMARK == 0x00000000 tcp sport $PORT ${_synack} counter ${_q_out6}" || return 1
+        fi
     fi
 }
 
@@ -1733,13 +1791,14 @@ zapret2_v6_worker_port() {
 zapret2_v6_apply_nft() (
     local TABLE="$ZAPRET2_NFT_TABLE" PORT QNUM FWMARK="$ZAPRET2_FWMARK"
     local IS_BRIDGE=false IS_PRECISE=false CONTAINER="${DETECTED_CONTAINER:-}"
-    local SADDR DADDR V6_WORKER_PORT
+    local IPV6=false SADDR DADDR V6_WORKER_PORT
+    zapret2_ipv6_enabled && IPV6=true
     PORT=$(zapret2_nft_port_spec); QNUM=$(zapret2_queue_spec)
     V6_WORKER_PORT=$(zapret2_v6_worker_port)
     SADDR=$(zapret2_ip_match saddr); DADDR=$(zapret2_ip_match daddr)
     zapret2_is_bridge_target && IS_BRIDGE=true
     [ "${DETECT_BRIDGE_STRATEGY:-simple}" != precise ] || IS_PRECISE=true
-    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2"; }
+    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2" "${3:-ip}"; }
     _zapret2_v6_rules
 )
 
@@ -1748,7 +1807,8 @@ zapret2_v5_apply_nft() (
     local CT_MARK="0x00040000" COMBINED_MARK BYPASS_MATCH="$ZAPRET2_BYPASS_MATCH"
     local IOS_MODE="$ZAPRET2_V5_IOS" IOS_MARK=0x00080000 IOS_FP SYN_MATCH
     local IS_BRIDGE=false IS_PRECISE=false CONTAINER="${DETECTED_CONTAINER:-}"
-    local SADDR DADDR V4_IN_MATCH V4_OUT_MATCH
+    local IPV6=false SADDR DADDR V4_IN_MATCH V4_OUT_MATCH
+    zapret2_ipv6_enabled && IPV6=true
     printf -v COMBINED_MARK '0x%08x' "$(( FWMARK | CT_MARK ))"
     PORT=$(zapret2_nft_port_spec); QNUM=$(zapret2_queue_spec)
     IOS_FP=$(zapret2_ios_fingerprint)
@@ -1757,7 +1817,7 @@ zapret2_v5_apply_nft() (
     V4_IN_MATCH=$(zapret2_v5_bytes_match original); V4_OUT_MATCH=$(zapret2_v5_bytes_match reply)
     zapret2_is_bridge_target && IS_BRIDGE=true
     [ "${DETECT_BRIDGE_STRATEGY:-simple}" != precise ] || IS_PRECISE=true
-    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2"; }
+    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2" "${3:-ip}"; }
     _zapret2_v4_rules
 )
 
@@ -1766,7 +1826,8 @@ zapret2_v4_apply_nft() (
     local CT_MARK="0x00040000" COMBINED_MARK BYPASS_MATCH="$ZAPRET2_BYPASS_MATCH"
     local IOS_MODE="$ZAPRET2_V4_IOS" IOS_MARK=0x00080000 IOS_FP SYN_MATCH
     local IS_BRIDGE=false IS_PRECISE=false CONTAINER="${DETECTED_CONTAINER:-}"
-    local SADDR DADDR V4_IN_MATCH V4_OUT_MATCH
+    local IPV6=false SADDR DADDR V4_IN_MATCH V4_OUT_MATCH
+    zapret2_ipv6_enabled && IPV6=true
     printf -v COMBINED_MARK '0x%08x' "$(( FWMARK | CT_MARK ))"
     PORT=$(zapret2_nft_port_spec); QNUM=$(zapret2_queue_spec)
     IOS_FP=$(zapret2_ios_fingerprint)
@@ -1775,7 +1836,7 @@ zapret2_v4_apply_nft() (
     V4_IN_MATCH=$(zapret2_v4_bytes_match original); V4_OUT_MATCH=$(zapret2_v4_bytes_match reply)
     zapret2_is_bridge_target && IS_BRIDGE=true
     [ "${DETECT_BRIDGE_STRATEGY:-simple}" != precise ] || IS_PRECISE=true
-    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2"; }
+    iface_accept() { _zapret2_iface_accept "$TABLE" "$1" "$2" "${3:-ip}"; }
     _zapret2_v4_rules
 )
 
@@ -1783,7 +1844,7 @@ zapret2_write_nft_script() {
     local _nft_script="$1"
     local _ct_mark="0x00040000"
     local _ios_mark="0x00080000" _ios_fp
-    local _pre_ios="" _post_ios="" _fwd_ios=""
+    local _pre_ios="" _post_ios="" _fwd_ios="" _pre_ios6="" _post_ios6=""
     _ios_fp=$(zapret2_ios_fingerprint)
     # В v3 и v3.1 обработка общая для всех клиентов: отдельные правила iOS не нужны.
     if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ] && [ "$ZAPRET2_PROFILE" != v6 ]; then
@@ -1793,6 +1854,10 @@ zapret2_write_nft_script() {
                     'nft "add rule ip $TABLE prerouting ${DADDR}tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
                     'nft "add rule ip $TABLE prerouting ct mark $IOS_MARK counter accept"')
                 _post_ios='nft "add rule ip $TABLE postrouting ct mark $IOS_MARK counter accept"'
+                _pre_ios6=$(printf '%s\n' \
+                    'nft "add rule ip6 $TABLE prerouting tcp dport $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
+                    'nft "add rule ip6 $TABLE prerouting ct mark $IOS_MARK counter accept"')
+                _post_ios6='nft "add rule ip6 $TABLE postrouting ct mark $IOS_MARK counter accept"'
                 _fwd_ios=$(printf '%s\n' \
                     'nft "add rule ip $TABLE forward ${DADDR_MATCH}meta l4proto tcp ct direction original ct original proto-dst $PORT $SYN_MATCH $IOS_FP counter ct mark set $IOS_MARK"' \
                     'nft "add rule ip $TABLE forward ${DADDR_MATCH}ct mark $IOS_MARK counter accept"' \
@@ -1827,6 +1892,7 @@ PORT="$(zapret2_nft_port_spec)"
 BRIDGE_PRE_PORT="$(if [ "$_is_bridge" = "true" ]; then zapret2_v3_bridge_nft_port_spec; else zapret2_nft_port_spec; fi)"
 QNUM="$(zapret2_queue_spec)"
 PROFILE=${ZAPRET2_PROFILE}
+IPV6=$(zapret2_ipv6_enabled && echo true || echo false)
 V3_RULES_REV=${ZAPRET2_V3_RULES_REV}
 V31_RULES_REV=${ZAPRET2_V31_RULES_REV}
 ZAPRET2_V31_FB=${ZAPRET2_V31_FB}
@@ -1866,11 +1932,11 @@ EXCLUDE_IFACES="${ZAPRET2_EXCLUDE_IFACES}"
 
 # accept для исключённых интерфейсов — первым правилом цепочки.
 iface_accept() {
-    local _chain="\$1" _dir="\$2" _if
+    local _chain="\$1" _dir="\$2" _fam="\${3:-ip}" _if
     [ -n "\$EXCLUDE_IFACES" ] || return 0
     for _if in \$EXCLUDE_IFACES; do
         [ -n "\$_if" ] || continue
-        nft "add rule ip \$TABLE \$_chain \$_dir \"\$_if\" counter accept"
+        nft "add rule \$_fam \$TABLE \$_chain \$_dir \"\$_if\" counter accept"
     done
 }
 
@@ -1909,6 +1975,7 @@ if [ "\$PROFILE" = v4 ] || [ "\$PROFILE" = v5 ]; then
 fi
 
 nft delete table ip "\$TABLE" 2>/dev/null || true
+nft delete table ip6 "\$TABLE" 2>/dev/null || true
 nft add table ip "\$TABLE"
 
 nft "add chain ip \$TABLE predefrag { type filter hook output priority -401; policy accept; }"
@@ -1997,6 +2064,41 @@ ${_pre_ios}
         [ -z "\$LIMIT_MATCH" ] || nft "add rule ip \$TABLE prerouting \$LIMIT_MATCH counter accept"
         nft "add rule ip \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 \${DADDR}tcp dport \$PORT counter queue num \$QNUM bypass"
     fi
+    if [ "\$IPV6" = true ]; then
+        nft add table ip6 "\$TABLE"
+        nft "add chain ip6 \$TABLE predefrag { type filter hook output priority -401; policy accept; }"
+        if [ "\$PROFILE" = v1 ]; then
+            nft "add rule ip6 \$TABLE predefrag meta mark \$COMBINED_MARK counter accept"
+            nft "add chain ip6 \$TABLE output { type route hook output priority mangle; policy accept; }"
+            nft "add rule ip6 \$TABLE output meta mark and \$COMBINED_MARK == \$COMBINED_MARK ct mark set \$CT_MARK counter accept"
+        fi
+        nft "add rule ip6 \$TABLE predefrag meta mark and \$FWMARK != 0x00000000 counter notrack"
+        nft "add chain ip6 \$TABLE postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
+        iface_accept postrouting oifname ip6
+${_post_ios6}
+        if [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; then
+            _zapret2_v3_queue_rules "\$TABLE" postrouting "meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT " reply "\$V3_OUT_MATCH" "\$QNUM" ip6
+        else
+            [ "\$PROFILE" != v1 ] || nft "add rule ip6 \$TABLE postrouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
+            [ -z "\$LIMIT_MATCH" ] || nft "add rule ip6 \$TABLE postrouting \$LIMIT_MATCH counter accept"
+            nft "add rule ip6 \$TABLE postrouting meta mark and \$FWMARK == 0x00000000 tcp sport \$PORT counter queue num \$QNUM bypass"
+        fi
+        nft "add chain ip6 \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
+        { [ "\$PROFILE" = v3 ] || [ "\$PROFILE" = v3.1 ]; } || nft "add rule ip6 \$TABLE prerouting tcp dport \$PORT ct state invalid counter drop"
+        iface_accept prerouting iifname ip6
+${_pre_ios6}
+        if [ "\$PROFILE" = v3.1 ]; then
+            _zapret2_v31_invalid_rules "\$TABLE" "\$FWMARK" "" "\$PORT" "\$QNUM" false ip6
+            _zapret2_v3_queue_rules "\$TABLE" prerouting "meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM" ip6
+        elif [ "\$PROFILE" = v3 ]; then
+            nft "add rule ip6 \$TABLE prerouting tcp dport \$PORT ct state invalid counter drop"
+            _zapret2_v3_queue_rules "\$TABLE" prerouting "meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT " original "\$V3_IN_MATCH" "\$QNUM" ip6
+        else
+            [ "\$PROFILE" != v1 ] || nft "add rule ip6 \$TABLE prerouting \$BYPASS_MATCH ct mark \$CT_MARK counter accept"
+            [ -z "\$LIMIT_MATCH" ] || nft "add rule ip6 \$TABLE prerouting \$LIMIT_MATCH counter accept"
+            nft "add rule ip6 \$TABLE prerouting meta mark and \$FWMARK == 0x00000000 tcp dport \$PORT counter queue num \$QNUM bypass"
+        fi
+    fi
 fi
 
 # Потолку нужен учёт пакетов conntrack; новые ядра включают его сами.
@@ -2033,6 +2135,7 @@ Wants=${_unit_wants}
 Type=simple
 ExecStart=$_nft_script
 ExecStopPost=-/usr/sbin/nft delete table ip ${ZAPRET2_NFT_TABLE}
+ExecStopPost=-/usr/sbin/nft delete table ip6 ${ZAPRET2_NFT_TABLE}
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=2
@@ -2357,11 +2460,11 @@ zapret2_remove_sysctl() {
 # первыми в цепочке: до них трафик туннеля успевал попасть в очередь, и
 # nfqws2 корёжил чужой HTTPS вместе с нашим.
 _zapret2_iface_accept() {
-    local _table="$1" _chain="$2" _dir="$3" _if
+    local _table="$1" _chain="$2" _dir="$3" _fam="${4:-ip}" _if
     [ -n "${ZAPRET2_EXCLUDE_IFACES:-}" ] || return 0
     for _if in $ZAPRET2_EXCLUDE_IFACES; do
         [ -n "$_if" ] || continue
-        nft "add rule ip $_table $_chain $_dir \"$_if\" counter accept"
+        nft "add rule $_fam $_table $_chain $_dir \"$_if\" counter accept"
     done
 }
 
@@ -2421,6 +2524,7 @@ _zapret2_apply_nft_now() {
     if [ "$ZAPRET2_PROFILE" = v5 ]; then zapret2_v5_apply_nft; return; fi
     if [ "$ZAPRET2_PROFILE" = v4 ]; then zapret2_v4_apply_nft; return; fi
     nft delete table ip "$_table" 2>/dev/null || true
+    nft delete table ip6 "$_table" 2>/dev/null || true
     nft add table ip "$_table"
 
     nft "add chain ip $_table predefrag { type filter hook output priority -401; policy accept; }"
@@ -2556,6 +2660,47 @@ _zapret2_apply_nft_now() {
         nft "add rule ip $_table prerouting meta mark and $_fwmark == 0x00000000 ${_da}tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
     fi
 
+    if zapret2_ipv6_enabled; then
+        nft add table ip6 "$_table"
+        nft "add chain ip6 $_table predefrag { type filter hook output priority -401; policy accept; }"
+        if [ "$ZAPRET2_PROFILE" = v1 ]; then
+            nft "add rule ip6 $_table predefrag meta mark ${_combined_mark} counter accept"
+            nft "add chain ip6 $_table output { type route hook output priority mangle; policy accept; }"
+            nft "add rule ip6 $_table output meta mark and ${_combined_mark} == ${_combined_mark} ct mark set ${_ct_mark} counter accept"
+        fi
+        nft "add rule ip6 $_table predefrag meta mark and $_fwmark != 0x00000000 counter notrack"
+        nft "add chain ip6 $_table postrouting { type filter hook postrouting priority srcnat + 1; policy accept; }"
+        _zapret2_iface_accept "$_table" postrouting oifname ip6
+        if [ "$_is_v3x" != true ] && { [ "$ZAPRET2_IOS" = bypass ] || [ "$ZAPRET2_IOS" = exclude ]; }; then
+            nft "add rule ip6 $_table postrouting ct mark ${_ios_mark} counter accept"
+        fi
+        if [ "$_is_v3x" = true ]; then
+            _zapret2_v3_queue_rules "$_table" postrouting "meta mark and $_fwmark == 0x00000000 tcp sport ${_port} " reply "$_out_m" "$(zapret2_queue_spec)" ip6 || return 1
+        else
+            [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip6 $_table postrouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
+            [ -z "$(zapret2_limit_match)" ] || nft "add rule ip6 $_table postrouting $(zapret2_limit_match) counter accept"
+            nft "add rule ip6 $_table postrouting meta mark and $_fwmark == 0x00000000 tcp sport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+        fi
+        nft "add chain ip6 $_table prerouting { type filter hook prerouting priority mangle; policy accept; }"
+        [ "$_is_v3x" = true ] || nft "add rule ip6 $_table prerouting tcp dport ${_port} ct state invalid counter drop"
+        _zapret2_iface_accept "$_table" prerouting iifname ip6
+        if [ "$_is_v3x" != true ] && { [ "$ZAPRET2_IOS" = bypass ] || [ "$ZAPRET2_IOS" = exclude ]; }; then
+            nft "add rule ip6 $_table prerouting tcp dport ${_port} ${_syn_match} ${_ios_fp} counter ct mark set ${_ios_mark}"
+            nft "add rule ip6 $_table prerouting ct mark ${_ios_mark} counter accept"
+        fi
+        if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
+            _zapret2_v31_invalid_rules "$_table" "$_fwmark" "" "$_port" "$(zapret2_queue_spec)" false ip6 || return 1
+            _zapret2_v3_queue_rules "$_table" prerouting "meta mark and $_fwmark == 0x00000000 tcp dport ${_port} " original "$_in_m" "$(zapret2_queue_spec)" ip6 || return 1
+        elif [ "$ZAPRET2_PROFILE" = v3 ]; then
+            nft "add rule ip6 $_table prerouting tcp dport ${_port} ct state invalid counter drop" || return 1
+            _zapret2_v3_queue_rules "$_table" prerouting "meta mark and $_fwmark == 0x00000000 tcp dport ${_port} " original "$_in_m" "$(zapret2_queue_spec)" ip6 || return 1
+        else
+            [ "$ZAPRET2_PROFILE" != v1 ] || nft "add rule ip6 $_table prerouting ${ZAPRET2_BYPASS_MATCH} ct mark ${_ct_mark} counter accept"
+            [ -z "$(zapret2_limit_match)" ] || nft "add rule ip6 $_table prerouting $(zapret2_limit_match) counter accept"
+            nft "add rule ip6 $_table prerouting meta mark and $_fwmark == 0x00000000 tcp dport ${_port} counter queue num $(zapret2_queue_spec) bypass"
+        fi
+    fi
+
     local _ip_note=" ip=все"
     [ -n "$_sa" ] && _ip_note=" ip=${ZAPRET2_FILTER_IP}"
     local _if_note=""
@@ -2563,8 +2708,26 @@ _zapret2_apply_nft_now() {
     log_success "NFT таблица ${_table} применена (порты=${_port} qnum=$(zapret2_queue_spec)${_ip_note}${_if_note})"
 }
 
+zapret2_reapply_network() {
+    [ "${ZAPRET2_APPLIED:-false}" = true ] || return 0
+    local _tmp
+    _tmp=$(mktemp "${ZAPRET2_START_SCRIPT}.XXXXXX") || return 1
+    if ! zapret2_write_nft_script "$_tmp" || ! zapret2_replace_start_script "$_tmp"; then
+        rm -f "$_tmp"; return 1
+    fi
+    rm -f "$_tmp"
+    zapret2_write_service 2>/dev/null || true
+    if systemctl is-active --quiet "$ZAPRET2_SERVICE" 2>/dev/null; then
+        systemctl restart "$ZAPRET2_SERVICE" && sleep 1 && systemctl is-active --quiet "$ZAPRET2_SERVICE" || return 1
+        log_success "Zapret2: правила обновлены"
+    else
+        nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+    fi
+}
+
 zapret2_remove_nft() {
     nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+    nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
     log_success "NFT таблица ${ZAPRET2_NFT_TABLE} удалена"
 }
 
@@ -2597,6 +2760,7 @@ _zapret2_stop() {
     systemctl stop "$ZAPRET2_SERVICE" 2>/dev/null || true
     systemctl disable "$ZAPRET2_SERVICE" 2>/dev/null || true
     nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+    nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
     ZAPRET2_SERVICE_ENABLED="false"
     save_nft_settings 2>/dev/null || true
     log_success "zapret2 остановлен"
@@ -2608,6 +2772,7 @@ zapret2_cleanup_failed_install() {
 
 
     nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+    nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
     if ! zapret2_have_instances; then
         zapret2_remove_sysctl
         zapret2_wscale_opt_remove
@@ -2665,6 +2830,7 @@ _zapret2_start_existing() {
         log_success "zapret2 запущен"
     else
         nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+        nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
         ZAPRET2_APPLIED="false"
         ZAPRET2_SERVICE_ENABLED="false"
         save_nft_settings
@@ -2723,6 +2889,7 @@ _zapret2_update_config() {
         log_success "Конфигурация обновлена, zapret2 перезапущен"
     else
         nft delete table ip "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
+        nft delete table ip6 "${ZAPRET2_NFT_TABLE}" 2>/dev/null || true
         log_error "zapret2 не запустился после обновления"
         journalctl -u "$ZAPRET2_SERVICE" -n 10 --no-pager 2>/dev/null || true
         return 1
@@ -3356,6 +3523,7 @@ zapret2_instance_stop() {
     if [ -f "${ZAPRET2_UNIT_DIR:-/etc/systemd/system}/$_unit" ]; then systemctl stop "$_unit" || return 1; fi
     if systemctl is-enabled "$_unit" &>/dev/null; then systemctl disable "$_unit" >/dev/null || return 1; fi
     if nft list table ip "MTProtoL_$_port" &>/dev/null; then nft delete table ip "MTProtoL_$_port" || return 1; fi
+    if nft list table ip6 "MTProtoL_$_port" &>/dev/null; then nft delete table ip6 "MTProtoL_$_port" || return 1; fi
 }
 
 zapret2_instance_remove() {

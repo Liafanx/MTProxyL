@@ -1018,6 +1018,10 @@ mtdd_rtc_nft_refresh() {
     } | nft -f -
 }
 
+nft_ipv6_enabled() {
+    [ "${PROXY_IPV6:-auto}" = true ] && grep -q '[[:xdigit:]]' /proc/net/if_inet6 2>/dev/null
+}
+
 generate_nft_script() {
     local _ip="${PROXY_BIND_IP:-}"
     if [ -n "$_ip" ]; then
@@ -1085,9 +1089,9 @@ FORWARDEOF
         for _chain in "${_limiter_chains[@]}"; do
             _match=$(nft_limiter_match "$_chain" "$_ip_match" "$_port")
             if [ "$NFT_MODE" = smart ]; then
-                _generate_smart_rules "$_chain" "$_match" "$_timeout"
+                _generate_smart_rules "$_chain" "$_match" "$_timeout" "$_port"
             else
-                _generate_classic_rules "$_chain" "$_match" "$_timeout"
+                _generate_classic_rules "$_chain" "$_match" "$_timeout" "$_port"
             fi
         done
     fi
@@ -1127,6 +1131,8 @@ FORWARDEOF
             esac
         fi
 
+        local _extra_action6="$_extra_action"
+        [ "$_extra_action6" != "reject with icmp type host-unreachable" ] || _extra_action6="reject with icmpv6 type addr-unreachable"
         for _chain in "${_limiter_chains[@]}"; do
             _match=$(nft_limiter_match "$_chain" "$_extra_ip_match" "$_eport")
             local _meter_suffix=""
@@ -1134,6 +1140,12 @@ FORWARDEOF
             cat >> "$NFT_SCRIPT_FILE" << EXTRAEOF
 nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn meter mtproxyl_syn_extra_${_i}${_meter_suffix} { ip saddr timeout ${_timeout} limit rate over ${_erate} burst ${_eburst} packets } counter ${_extra_action} comment \\"mtproxyl_extra_${_i}\\""
 EXTRAEOF
+            if nft_ipv6_enabled && [ -z "$_extra_ip_match" ]; then
+                local _match6; _match6=$(nft_limiter_match "$_chain" "" "$_eport")
+                cat >> "$NFT_SCRIPT_FILE" << EXTRA6EOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn meter mtproxyl_syn_extra_${_i}_v6${_meter_suffix} { ip6 saddr timeout ${_timeout} limit rate over ${_erate} burst ${_eburst} packets } counter ${_extra_action6} comment \\"mtproxyl_extra_${_i}_v6\\""
+EXTRA6EOF
+            fi
         done
     done
 
@@ -1150,6 +1162,12 @@ IOS2EOF
 nft "add rule inet \$IOS2_TABLE mangle_pre ${_ip_match}tcp dport ${_ios2_ext} tcp flags & (syn | rst) == syn tcp option maxseg size set ${_ios2_mss} counter comment \\"mtproxyl_ios2_mss\\""
 nft "add rule inet \$IOS2_TABLE nat_pre ${_ip_match}tcp dport ${_ios2_ext} counter redirect to :${_ios2_target} comment \\"mtproxyl_ios2_redirect\\""
 IOS2IPEOF
+            if nft_ipv6_enabled; then
+                cat >> "$NFT_SCRIPT_FILE" << IOS2IP6EOF
+nft "add rule inet \$IOS2_TABLE mangle_pre meta nfproto ipv6 tcp dport ${_ios2_ext} tcp flags & (syn | rst) == syn tcp option maxseg size set ${_ios2_mss} counter comment \\"mtproxyl_ios2_mss6\\""
+nft "add rule inet \$IOS2_TABLE nat_pre meta nfproto ipv6 tcp dport ${_ios2_ext} counter redirect to :${_ios2_target} comment \\"mtproxyl_ios2_redirect6\\""
+IOS2IP6EOF
+            fi
         else
             cat >> "$NFT_SCRIPT_FILE" << IOS2NIPEOF
 nft "add rule inet \$IOS2_TABLE mangle_pre tcp dport ${_ios2_ext} tcp flags & (syn | rst) == syn tcp option maxseg size set ${_ios2_mss} counter comment \\"mtproxyl_ios2_mss\\""
@@ -1178,7 +1196,7 @@ nft_limiter_match() {
 
 # ── Генерация Classic правил ──────────────────────────────────
 _generate_classic_rules() {
-    local _chain="$1" _match="$2" _timeout="$3" _meter_suffix=""
+    local _chain="$1" _match="$2" _timeout="$3" _port="${4:-}" _meter_suffix=""
     [ "$_chain" != forward ] || _meter_suffix=_forward
     local _rate="${NFT_RATE:-1/second}"
     local _burst="${NFT_BURST:-1}"
@@ -1186,11 +1204,17 @@ _generate_classic_rules() {
     cat >> "$NFT_SCRIPT_FILE" << CLASSICEOF
 nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn meter mtproxyl_syn_main${_meter_suffix} { ip saddr timeout ${_timeout} limit rate over ${_rate} burst ${_burst} packets } counter drop comment \\"mtproxyl_main\\""
 CLASSICEOF
+    if nft_ipv6_enabled && [ -n "$_port" ]; then
+        local _match6; _match6=$(nft_limiter_match "$_chain" "" "$_port")
+        cat >> "$NFT_SCRIPT_FILE" << CLASSIC6EOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn meter mtproxyl_syn_main6${_meter_suffix} { ip6 saddr timeout ${_timeout} limit rate over ${_rate} burst ${_burst} packets } counter drop comment \\"mtproxyl_main6\\""
+CLASSIC6EOF
+    fi
 }
 
 # ── Генерация Smart правил (By-MEKO) ─────────────────────────
 _generate_smart_rules() {
-    local _chain="$1" _match="$2" _timeout="$3" _meter_suffix=""
+    local _chain="$1" _match="$2" _timeout="$3" _port="${4:-}" _meter_suffix=""
     [ "$_chain" != forward ] || _meter_suffix=_forward
     local _ios_rate="${NFT_IOS_RATE:-15/second}"
     local _ios_burst="${NFT_IOS_BURST:-30}"
@@ -1243,6 +1267,37 @@ SMART4EOF
         cat >> "$NFT_SCRIPT_FILE" << SMART3NOLIMEOF
 nft "add rule inet \$TABLE $_chain $_match tcp flags & (syn | ack) == syn counter accept comment \\"mtproxyl_smart_other_accept\\""
 SMART3NOLIMEOF
+    fi
+
+    if nft_ipv6_enabled && [ -n "$_port" ]; then
+        local _match6 _ios_match6 _other_action_cmd6="$_other_action_cmd"
+        _match6=$(nft_limiter_match "$_chain" "" "$_port")
+        [ "$_other_action_cmd6" != "reject with icmp type host-unreachable" ] || _other_action_cmd6="reject with icmpv6 type addr-unreachable"
+        if [ "$_ios_detect" = "ttl" ]; then
+            _ios_match6="ip6 hoplimit < 65 meta length 84"
+        else
+            _ios_match6="$_ios_match"
+        fi
+        if [ "$_ios_limit" = "true" ]; then
+            cat >> "$NFT_SCRIPT_FILE" << SMART1V6EOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn ${_ios_match6} meter mtproxyl_ios6${_meter_suffix} { ip6 saddr timeout ${_timeout} limit rate ${_ios_rate} burst ${_ios_burst} packets } counter accept comment \\"mtproxyl_smart_ios_accept6\\""
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn ${_ios_match6} counter reject with tcp reset comment \\"mtproxyl_smart_ios_reject6\\""
+SMART1V6EOF
+        else
+            cat >> "$NFT_SCRIPT_FILE" << SMART1V6NOLIMEOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn ${_ios_match6} counter accept comment \\"mtproxyl_smart_ios_accept6\\""
+SMART1V6NOLIMEOF
+        fi
+        if [ "$_other_limit" = "true" ]; then
+            cat >> "$NFT_SCRIPT_FILE" << SMART3V6EOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn meter mtproxyl_other6${_meter_suffix} { ip6 saddr timeout ${_timeout} limit rate ${_other_rate} burst ${_other_burst} packets } counter accept comment \\"mtproxyl_smart_other_accept6\\""
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn counter ${_other_action_cmd6} comment \\"mtproxyl_smart_other_reject6\\""
+SMART3V6EOF
+        else
+            cat >> "$NFT_SCRIPT_FILE" << SMART3V6NOLIMEOF
+nft "add rule inet \$TABLE $_chain meta nfproto ipv6 $_match6 tcp flags & (syn | ack) == syn counter accept comment \\"mtproxyl_smart_other_accept6\\""
+SMART3V6NOLIMEOF
+        fi
     fi
 }
 
@@ -1315,6 +1370,128 @@ DEC2026IOSEOF
     cat >> "$NFT_SCRIPT_FILE" << DEC2026MARKEOF
 nft "add rule inet \$TABLE prerouting meta nfproto ipv4 ${_ip_match}tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn meta mark set meta mark | 0x20000000 counter accept comment \\"mtproxyl_dec2026_mark_other${_sfx}\\""
 DEC2026MARKEOF
+
+    if nft_ipv6_enabled && { [ "$_tag" = main ] || [ -z "$_ip_match" ]; }; then
+        local _ios_match6="$_ios_match"
+        [ "$_ios_detect" != "ttl" ] || _ios_match6="ip6 hoplimit < 65 meta length 84"
+        case "$_ios_mode" in
+            bypass_mss)
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026IOS6EOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv6 tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn ${_ios_match6} tcp option maxseg size set ${_ios_mss} counter accept comment \\"mtproxyl_dec2026_ios_mss6${_sfx}\\""
+DEC2026IOS6EOF
+                ;;
+            bypass)
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026IOS6EOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv6 tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn ${_ios_match6} counter accept comment \\"mtproxyl_dec2026_ios_bypass6${_sfx}\\""
+DEC2026IOS6EOF
+                ;;
+        esac
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026MARK6EOF
+nft "add rule inet \$TABLE prerouting meta nfproto ipv6 tcp dport ${_port} tcp flags & (fin | syn | rst | ack) == syn meta mark set meta mark | 0x20000000 counter accept comment \\"mtproxyl_dec2026_mark_other6${_sfx}\\""
+DEC2026MARK6EOF
+    fi
+}
+
+_dec2026_emit_syn_lim() {
+    local _chain="$1" _pfx="$2" _type="$3" _sa="$4" _act="$5" _csfx="$6"
+    local _B="$7" _BW="$8" _W="$9" _IRM="${10}" _M="${11}" _IR="${12}" _use_mid="${13}"
+    local _k _n _j _upd _del
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026SETEOF
+nft "add set inet \$TABLE ${_pfx}_cool { type ${_type}; size 65536; flags dynamic, timeout; }"
+DEC2026SETEOF
+    if [ "$_B" -ge 2 ]; then
+        for ((_k = 1; _k <= _B; _k++)); do
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026BEOF
+nft "add set inet \$TABLE ${_pfx}_b${_k} { type ${_type}; size 65536; flags dynamic, timeout; }"
+DEC2026BEOF
+        done
+    fi
+    if [ "$_use_mid" -eq 1 ]; then
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026MIDEOF
+nft "add set inet \$TABLE ${_pfx}_mid { type ${_type}; size 65536; flags dynamic, timeout; }"
+DEC2026MIDEOF
+        if [ "$_M" -ge 2 ]; then
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026MWEOF
+nft "add set inet \$TABLE ${_pfx}_mw { type ${_type}; size 65536; flags dynamic, timeout; }"
+DEC2026MWEOF
+        fi
+    fi
+    cat >> "$NFT_SCRIPT_FILE" << DEC2026CHEOF
+nft "add chain inet \$TABLE ${_chain}"
+nft "add rule inet \$TABLE ${_chain} meta l4proto tcp ${_sa} @${_pfx}_cool counter ${_act} comment \\"mtproxyl_dec2026_reject${_csfx}\\""
+DEC2026CHEOF
+    if [ "$_B" -eq 1 ]; then
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026B1EOF
+nft "add rule inet \$TABLE ${_chain} add @${_pfx}_cool { ${_sa} timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_burst1${_csfx}\\""
+DEC2026B1EOF
+    elif [ "$_use_mid" -eq 0 ]; then
+        _upd=""
+        for ((_n = 1; _n <= _B; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026P1EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_B} ${_upd}add @${_pfx}_cool { ${_sa} timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced${_csfx}\\""
+DEC2026P1EOF
+        _upd=""
+        for ((_n = 1; _n <= _B - 1; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026P2EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b$((_B - 1)) ${_upd}add @${_pfx}_b${_B} { ${_sa} timeout ${_IR}ms } add @${_pfx}_cool { ${_sa} timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}${_csfx}\\""
+DEC2026P2EOF
+        for ((_k = _B - 2; _k >= 1; _k--)); do
+            _upd=""
+            for ((_n = 1; _n <= _k; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026P3EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_k} ${_upd}add @${_pfx}_b$((_k + 1)) { ${_sa} timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))${_csfx}\\""
+DEC2026P3EOF
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026P4EOF
+nft "add rule inet \$TABLE ${_chain} add @${_pfx}_b1 { ${_sa} timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst1${_csfx}\\""
+DEC2026P4EOF
+    else
+        local _K=$((_B - _M))
+        _upd=""
+        for ((_n = 1; _n <= _B; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M1EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_B} ${_sa} @${_pfx}_mid ${_upd}update @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } add @${_pfx}_cool { ${_sa} timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced${_csfx}\\""
+DEC2026M1EOF
+        for ((_j = _B; _j >= _K + 1; _j--)); do
+            if [ "$_M" -eq 1 ]; then
+                _upd=""
+                for ((_n = 1; _n <= _B; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2AEOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_j} ${_sa} != @${_pfx}_mid ${_upd}add @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } add @${_pfx}_cool { ${_sa} timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}${_csfx}\\""
+DEC2026M2AEOF
+            else
+                _upd=""
+                for ((_n = 1; _n <= _K + 1; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+                _del=""
+                for ((_n = _K + 2; _n <= _j; _n++)); do _del+="delete @${_pfx}_b${_n} { ${_sa} } "; done
+                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2BEOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_j} ${_sa} != @${_pfx}_mid ${_upd}${_del}add @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } add @${_pfx}_mw { ${_sa} timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}${_csfx}\\""
+DEC2026M2BEOF
+            fi
+        done
+        if [ "$_M" -ge 2 ]; then
+            _upd=""
+            for ((_n = 1; _n <= _B - 1; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026M3EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b$((_B - 1)) ${_sa} @${_pfx}_mw ${_upd}add @${_pfx}_b${_B} { ${_sa} timeout ${_IR}ms } update @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } delete @${_pfx}_mw { ${_sa} } add @${_pfx}_cool { ${_sa} timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_b${_M}${_csfx}\\""
+DEC2026M3EOF
+        fi
+        _upd=""
+        for ((_n = 1; _n <= _B - 1; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M4EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b$((_B - 1)) ${_upd}add @${_pfx}_b${_B} { ${_sa} timeout ${_IR}ms } update @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } add @${_pfx}_cool { ${_sa} timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}${_csfx}\\""
+DEC2026M4EOF
+        for ((_k = _B - 2; _k >= 1; _k--)); do
+            _upd=""
+            for ((_n = 1; _n <= _k; _n++)); do _upd+="update @${_pfx}_b${_n} { ${_sa} timeout ${_IR}ms } "; done
+            cat >> "$NFT_SCRIPT_FILE" << DEC2026M5EOF
+nft "add rule inet \$TABLE ${_chain} ${_sa} @${_pfx}_b${_k} ${_upd}add @${_pfx}_b$((_k + 1)) { ${_sa} timeout ${_IR}ms } update @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))${_csfx}\\""
+DEC2026M5EOF
+        done
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026M6EOF
+nft "add rule inet \$TABLE ${_chain} add @${_pfx}_b1 { ${_sa} timeout ${_IR}ms } update @${_pfx}_mid { ${_sa} timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst1${_csfx}\\""
+DEC2026M6EOF
+    fi
 }
 
 # ── Генерация Smart Limiter December 2026 (6-set state machine) ─
@@ -1341,149 +1518,20 @@ _generate_smart_dec2026_rules() {
     fi
 
     # Динамические наборы и цепочки (prerouting до DNAT, input+forward для host и Docker bridge)
-    cat >> "$NFT_SCRIPT_FILE" << DEC2026SETEOF
-nft "add set inet \$TABLE syn_cool { type ipv4_addr; size 65536; flags dynamic, timeout; }"
-DEC2026SETEOF
+    _dec2026_emit_syn_lim syn_lim syn ipv4_addr "ip saddr" "$_action_cmd" "" \
+        "$_B" "$_BW" "$_W" "$_IRM" "$_M" "$_IR" "$_use_mid"
 
-    local _k _n _j _upd _del
-    if [ "$_B" -ge 2 ]; then
-        for ((_k = 1; _k <= _B; _k++)); do
-            cat >> "$NFT_SCRIPT_FILE" << DEC2026BEOF
-nft "add set inet \$TABLE syn_b${_k} { type ipv4_addr; size 65536; flags dynamic, timeout; }"
-DEC2026BEOF
-        done
-    fi
-    if [ "$_use_mid" -eq 1 ]; then
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026MIDEOF
-nft "add set inet \$TABLE syn_mid { type ipv4_addr; size 65536; flags dynamic, timeout; }"
-DEC2026MIDEOF
-        if [ "$_M" -ge 2 ]; then
-            cat >> "$NFT_SCRIPT_FILE" << DEC2026MWEOF
-nft "add set inet \$TABLE syn_mw { type ipv4_addr; size 65536; flags dynamic, timeout; }"
-DEC2026MWEOF
-        fi
+    if nft_ipv6_enabled; then
+        local _action_cmd6="$_action_cmd"
+        [ "$_action_cmd6" != "reject with icmp type host-unreachable" ] || _action_cmd6="reject with icmpv6 type addr-unreachable"
+        _dec2026_emit_syn_lim syn_lim6 syn6 ipv6_addr "ip6 saddr" "$_action_cmd6" "_v6" \
+            "$_B" "$_BW" "$_W" "$_IRM" "$_M" "$_IR" "$_use_mid"
     fi
 
     cat >> "$NFT_SCRIPT_FILE" << DEC2026CHAINEOF
-nft "add chain inet \$TABLE syn_lim"
 nft "add chain inet \$TABLE prerouting { type filter hook prerouting priority mangle; policy accept; }"
 nft "add chain inet \$TABLE forward { type filter hook forward priority 0; policy accept; }"
 DEC2026CHAINEOF
-
-    # Правило 1: активный cooldown (meta l4proto tcp обязателен для reject with tcp reset в table inet)
-    cat >> "$NFT_SCRIPT_FILE" << DEC2026R1EOF
-nft "add rule inet \$TABLE syn_lim meta l4proto tcp ip saddr @syn_cool counter ${_action_cmd} comment \\"mtproxyl_dec2026_reject\\""
-DEC2026R1EOF
-
-    if [ "$_B" -eq 1 ]; then
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026B1EOF
-nft "add rule inet \$TABLE syn_lim add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
-DEC2026B1EOF
-    elif [ "$_use_mid" -eq 0 ]; then
-        # Случай 2: BURST >= 2, без промежуточного сброса
-        _upd=""
-        for ((_n = 1; _n <= _B; _n++)); do
-            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-        done
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026P1EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_B} ${_upd}add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced\\""
-DEC2026P1EOF
-
-        _upd=""
-        for ((_n = 1; _n <= _B - 1; _n++)); do
-            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-        done
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026P2EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } add @syn_cool { ip saddr timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}\\""
-DEC2026P2EOF
-
-        for ((_k = _B - 2; _k >= 1; _k--)); do
-            _upd=""
-            for ((_n = 1; _n <= _k; _n++)); do
-                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-            done
-            cat >> "$NFT_SCRIPT_FILE" << DEC2026PKEOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_k} ${_upd}add @syn_b$((_k + 1)) { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))\\""
-DEC2026PKEOF
-        done
-
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026PFEOF
-nft "add rule inet \$TABLE syn_lim add @syn_b1 { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
-DEC2026PFEOF
-    else
-        # Случай 3: BURST >= 2, ступенчатый сброс (K = B - M)
-        local _K=$((_B - _M))
-
-        # 2. Установившийся paced-режим
-        _upd=""
-        for ((_n = 1; _n <= _B; _n++)); do
-            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-        done
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026M1EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_B} ip saddr @syn_mid ${_upd}update @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_paced\\""
-DEC2026M1EOF
-
-        # 3. Промежуточный сброс при истечении @syn_mid (j = B .. K+1)
-        for ((_j = _B; _j >= _K + 1; _j--)); do
-            if [ "$_M" -eq 1 ]; then
-                _upd=""
-                for ((_n = 1; _n <= _B; _n++)); do
-                    _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-                done
-                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2AEOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_j} ip saddr != @syn_mid ${_upd}add @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}\\""
-DEC2026M2AEOF
-            else
-                _upd=""
-                for ((_n = 1; _n <= _K + 1; _n++)); do
-                    _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-                done
-                _del=""
-                for ((_n = _K + 2; _n <= _j; _n++)); do
-                    _del+="delete @syn_b${_n} { ip saddr } "
-                done
-                cat >> "$NFT_SCRIPT_FILE" << DEC2026M2BEOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_j} ip saddr != @syn_mid ${_upd}${_del}add @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_mw { ip saddr timeout ${_IR}ms } counter accept comment \\"mtproxyl_dec2026_mid_from_b${_j}\\""
-DEC2026M2BEOF
-            fi
-        done
-
-        # 4. Последний пакет всплеска после mid-reset (M >= 2)
-        if [ "$_M" -ge 2 ]; then
-            _upd=""
-            for ((_n = 1; _n <= _B - 1; _n++)); do
-                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-            done
-            cat >> "$NFT_SCRIPT_FILE" << DEC2026M3EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ip saddr @syn_mw ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } delete @syn_mw { ip saddr } add @syn_cool { ip saddr timeout ${_W}ms } counter accept comment \\"mtproxyl_dec2026_mid_b${_M}\\""
-DEC2026M3EOF
-        fi
-
-        # 5. Последний пакет первичного burst
-        _upd=""
-        for ((_n = 1; _n <= _B - 1; _n++)); do
-            _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-        done
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026M4EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b$((_B - 1)) ${_upd}add @syn_b${_B} { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } add @syn_cool { ip saddr timeout ${_BW}ms } counter accept comment \\"mtproxyl_dec2026_burst${_B}\\""
-DEC2026M4EOF
-
-        # 6. Промежуточные шаги первичного burst (k = B-2 .. 1)
-        for ((_k = _B - 2; _k >= 1; _k--)); do
-            _upd=""
-            for ((_n = 1; _n <= _k; _n++)); do
-                _upd+="update @syn_b${_n} { ip saddr timeout ${_IR}ms } "
-            done
-            cat >> "$NFT_SCRIPT_FILE" << DEC2026M5EOF
-nft "add rule inet \$TABLE syn_lim ip saddr @syn_b${_k} ${_upd}add @syn_b$((_k + 1)) { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst$((_k + 1))\\""
-DEC2026M5EOF
-        done
-
-        # 7. Первый SYN нового IP (или после > IDLE_RESET_MS тишины)
-        cat >> "$NFT_SCRIPT_FILE" << DEC2026M6EOF
-nft "add rule inet \$TABLE syn_lim add @syn_b1 { ip saddr timeout ${_IR}ms } update @syn_mid { ip saddr timeout ${_IRM}ms } counter accept comment \\"mtproxyl_dec2026_burst1\\""
-DEC2026M6EOF
-    fi
 
     # Prerouting + переходы из input и forward
     _dec2026_emit_prerouting_rules "$_ip_match" "$_port" "main"
@@ -1491,6 +1539,12 @@ DEC2026M6EOF
 nft "add rule inet \$TABLE input meta nfproto ipv4 meta mark & 0x20000000 != 0 jump syn_lim comment \\"mtproxyl_dec2026_in\\""
 nft "add rule inet \$TABLE forward meta nfproto ipv4 meta mark & 0x20000000 != 0 jump syn_lim comment \\"mtproxyl_dec2026_fwd\\""
 DEC2026JMPEOF
+    if nft_ipv6_enabled; then
+        cat >> "$NFT_SCRIPT_FILE" << DEC2026JMP6EOF
+nft "add rule inet \$TABLE input meta nfproto ipv6 meta mark & 0x20000000 != 0 jump syn_lim6 comment \\"mtproxyl_dec2026_in6\\""
+nft "add rule inet \$TABLE forward meta nfproto ipv6 meta mark & 0x20000000 != 0 jump syn_lim6 comment \\"mtproxyl_dec2026_fwd6\\""
+DEC2026JMP6EOF
+    fi
 }
 
 # ── Применение / удаление правил ──────────────────────────────

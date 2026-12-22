@@ -9,7 +9,7 @@ _builder_render() (
     shift
     while (( $# )); do
         case "$1" in
-            --branch|--mode|--engine|--proxy-mode|--port|--host|--sni|--selfmask-cert|--selfmask-template|--front|--web-domain|--web-decoy|--mtdd-channel|--mtdd-net-opt|--mtdd-own-tls|--mtdd-web-direct|--fix) ;;
+            --branch|--mode|--engine|--proxy-mode|--port|--host|--ipv6|--sni|--selfmask-cert|--selfmask-template|--front|--web-domain|--web-decoy|--mtdd-channel|--mtdd-net-opt|--mtdd-own-tls|--mtdd-web-direct|--fix) ;;
             *) log_error "Неизвестный параметр конструктора. См. mtproxyl builder --help"; return 1 ;;
         esac
         key=${1#--}
@@ -70,6 +70,11 @@ _builder_render() (
     if [[ -v cfg[selfmask-template] ]]; then
         [[ -v cfg[selfmask-cert] && ${cfg[selfmask-template]} =~ ^(stub|filemanager|catrunner|mekorunner|mekodoom)$ ]] || { log_error "Проверьте шаблон и включите Selfmask"; return 1; }
         args+=(--selfmask-template "${cfg[selfmask-template]}")
+    fi
+    if [[ -v cfg[ipv6] && ${cfg[ipv6]} != auto ]]; then
+        [[ $mode == manager ]] || { log_error "--ipv6 доступен только в Manager"; return 1; }
+        [[ ${cfg[ipv6]} == yes || ${cfg[ipv6]} == no ]] || { log_error "--ipv6: yes, no или auto"; return 1; }
+        args+=(--ipv6 "${cfg[ipv6]}")
     fi
     for key in host front mtdd-channel mtdd-net-opt mtdd-own-tls mtdd-web-direct; do
         [[ -v "cfg[$key]" ]] || continue
@@ -161,6 +166,7 @@ _builder_expert() (
     [[ $rc != 2 ]] || return 0
     [[ $rc == 0 ]] || return 1
     if [[ $_IA_MODE == reanimator ]]; then
+        [ -z "${_IA_IPV6:-}" ] || { log_error "--ipv6 доступен только в Manager"; return 1; }
         [[ -z $_IA_MTDD_WEB_DIRECT ]] || { log_error "--mtdd-web-direct доступен только в Manager"; return 1; }
         _install_args_validate_mtdd preview >&2 || return 1
     else
@@ -196,6 +202,10 @@ _builder_menu() {
     fi
     host=$(read_choice "адрес в ссылках (Enter — автоматически)")
     [[ -z $host ]] || opts+=(--host "$host")
+    if [[ $mode == manager ]]; then
+        answer=$(read_choice "поддержка IPv6 auto / yes / no" auto)
+        [[ $answer == auto ]] || opts+=(--ipv6 "$answer")
+    fi
     if [[ $proxy != web ]]; then
         port=$(read_choice "порт MTProto" 443)
         opts+=(--port "$port")

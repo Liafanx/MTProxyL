@@ -1223,7 +1223,7 @@ show_cli_help() {
     echo ""
     echo -e "  ${BOLD}Прокси:${NC}         start | stop | restart | status [--json]"
     echo -e "  ${BOLD}Секреты:${NC}        secret add|remove|list|rotate|enable|disable|limits|setlimits|setrate|adtag|note|link|qr|clone|rename|export|import"
-    echo -e "  ${BOLD}Настройки:${NC}      port | ip | ips | domain | mask-backend | config | settings list|set"
+    echo -e "  ${BOLD}Настройки:${NC}      port | ip | ips | ipv6 | domain | mask-backend | config | settings list|set"
     echo -e "  ${BOLD}Движок:${NC}         engine status|list|update|rollback|rebuild|backend|kind | tune list|set|clear"
     echo -e "  ${BOLD}Сеть mtdd:${NC}      engine net-opt on|off|status ${DIM}(sysctl, fq и NAPI, по умолчанию выключено)${NC}"
     echo -e "  ${BOLD}Скорость:${NC}       shaping status|set|off|exempt"
@@ -1273,6 +1273,30 @@ _validate_proxy_bind_ip() {
     _addr=$(ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}')
     grep -Fxq "$1" <<< "$_addr" && return 0
     echo "IPv4 $1 не назначен интерфейсу сервера"; return 1
+}
+
+proxy_ipv6_addresses() {
+    ip -6 -o addr show scope global 2>/dev/null | awk '!/ tentative | dadfailed / {split($4,a,"/");print a[1]}'
+}
+
+proxy_ipv6_label() {
+    case "${1:-${PROXY_IPV6:-auto}}" in
+        true)  echo "включена" ;;
+        false) echo "выключена" ;;
+        *)     echo "авто" ;;
+    esac
+}
+
+proxy_ipv6_check() {
+    [ "$1" = true ] || return 0
+    if ! grep -q '[[:xdigit:]]' /proc/net/if_inet6 2>/dev/null; then
+        log_error "IPv6 отключён в системе"; return 1
+    fi
+    if [ "$2" = mtdd ] && [ "${4:-public}" != front ]; then
+        if [ -n "$3" ] || [ "$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null)" != 0 ]; then
+            log_error "Для IPv4 и IPv6 на mtdd нужны все IPv4 и net.ipv6.bindv6only=0"; return 1
+        fi
+    fi
 }
 
 proxy_listen_endpoint() {

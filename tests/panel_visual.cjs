@@ -53,7 +53,7 @@ async function mock(page) {
   webDirect: false, webFront: 'nginx', webActions: [],
   engineKind: 'telemt', engineMode: 'manager', engineBlockers: [], engineSwitchPosts: [], engineOperation: null, engineVersionsUnavailable: false, engineVersionPosts: [],
   adTagOverride: null, brandingWait: null, statsWait: null, failBranding: false, writes: [], sockets: [], hold: new Set(), upstreamAddress: '203.0.113.17:1080',
-    bindIp: '', bindPosts: [], globalpingSocks: '', socksPosts: [],
+    bindIp: '', ipv6: 'auto', bindPosts: [], globalpingSocks: '', socksPosts: [],
     theme: { theme: 'light', colors: {}, configured: true }, imported: false, panelCheckFails: false,
     warpPatches: [], warp: { enabled: false, mode: 'upstream', proto: 'awg', endpoint: '', location: '', exclude: 'DME',
       mtu: 1280, installed: true, version: '0.16.1-mtproxyl.1', socks_active: false, redirect_active: false, iface_active: false, nft_applied: false,
@@ -383,11 +383,13 @@ async function mock(page) {
       } else if (process.argv.includes('--listen-ip') || process.argv.includes('--templates')) {
         if (route.request().method() === 'POST') {
           const body = route.request().postDataJSON();
-          state.bindPosts.push(body); state.bindIp = body.value;
-          data = { output: 'IPv4 сохранён' };
+          state.bindPosts.push(body);
+          if (body.key === 'PROXY_IPV6') { state.ipv6 = body.value; data = { output: 'IPv6 сохранён' }; }
+          else { state.bindIp = body.value; data = { output: 'IPv4 сохранён' }; }
         } else data = [
           { key: 'PROXY_PORT', validator: 'range:1:65535', description: 'Порт прокси', value: '443', supported: true },
           { key: 'PROXY_BIND_IP', validator: 'custom:_validate_proxy_bind_ip', description: 'Локальный IPv4 для MTProto, WEB и сертификата (80/443); пусто — все IP', value: state.bindIp, supported: true },
+          { key: 'PROXY_IPV6', validator: 'enum:auto,true,false', description: 'Поддержка IPv6: true — вкл, false — выкл, auto — по умолчанию (включает IPv6 для движка, фронтенда и фиксов)', value: state.ipv6, supported: true },
         ];
       } else data = [];
     }
@@ -1078,6 +1080,8 @@ async function checkMtdd(page, state, width) {
 }
 
 async function checkListenIp(page, state, width) {
+  const onDialog = (d) => d.accept();
+  page.on('dialog', onDialog);
   await page.goto(`${base}/proxy-settings`);
   const row = page.getByText('PROXY_BIND_IP', { exact: true }).locator('../..');
   await row.getByRole('textbox').waitFor();
@@ -1102,7 +1106,16 @@ async function checkListenIp(page, state, width) {
   await page.getByRole('button', {name: /Сохранить/}).click();
   await page.getByText(/Сохранено настроек: 1/).waitFor();
   assert.deepEqual(state.bindPosts.at(-1), {key:'PROXY_BIND_IP',value:''});
-  console.log(`panel listen IP ${width}: ok`);
+  const v6row = page.getByText('PROXY_IPV6', { exact: true }).locator('../..');
+  await v6row.getByRole('combobox').selectOption('true');
+  await page.getByText(/Zapret2 и SYN-лимитер перезапустятся/).waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `ipv6 setting overflow ${width}`);
+  await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByText(/Сохранено настроек: 1/).waitFor();
+  assert.deepEqual(state.bindPosts.at(-1), {key:'PROXY_IPV6',value:'true'});
+  await page.screenshot({path: path.join(output, `ipv6-settings-${width}.png`), fullPage:true});
+  page.off('dialog', onDialog);
+  console.log(`panel listen IP + IPv6 ${width}: ok`);
 }
 
 async function checkMtddDirect(page, width) {

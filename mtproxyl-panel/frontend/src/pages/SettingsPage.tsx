@@ -19,7 +19,7 @@ const GROUPS: { title: string; description: string; keys: string[] }[] = [
   {
     title: 'Подключение',
     description: 'Куда подключаются клиенты и какой адрес попадает в ссылки.',
-    keys: ['PROXY_PORT', 'PROXY_BIND_IP', 'CUSTOM_IP', 'PROXY_DOMAIN', 'AD_TAG'],
+    keys: ['PROXY_PORT', 'PROXY_BIND_IP', 'PROXY_IPV6', 'CUSTOM_IP', 'PROXY_DOMAIN', 'AD_TAG'],
   },
   {
     title: 'Маскировка',
@@ -53,6 +53,7 @@ const GROUPED_KEYS = new Set([...GROUPS.flatMap((g) => g.keys), ...MAINTENANCE_K
 /** Ключи, смена которых рвёт активные соединения или требует действий от вас. */
 const WARNINGS: Record<string, string> = {
   PROXY_BIND_IP: 'Прокси и WEB перезапустятся. DNS доменов должен вести на выбранный IPv4; порты 80/443 должны быть свободны на нём. При ошибке вернётся прежний адрес.',
+  PROXY_IPV6: 'Прокси, фронтенд, Zapret2 и SYN-лимитер перезапустятся с обновлёнными правилами. Для mtdd без общего фронтенда нужны все IPv4 и net.ipv6.bindv6only=0.',
   PROXY_PORT: 'Прокси перезапустится, ссылки изменятся, правила гео-блокировки переедут на новый порт.',
   PROXY_DOMAIN: 'Ссылки изменятся — старые перестанут работать.',
   PROXY_METRICS_PORT: 'Применится только после перезапуска прокси.',
@@ -121,7 +122,7 @@ export function SettingsPage() {
 
   const save = exclusive(async () => {
     if (!dirty.length || loading || reloading) return;
-    const risky = dirty.filter(k => ['PROXY_PORT', 'PROXY_API_PORT', 'PROXY_DOMAIN', 'PROXY_BIND_IP', 'PROXY_PROTOCOL'].includes(k));
+    const risky = dirty.filter(k => ['PROXY_PORT', 'PROXY_API_PORT', 'PROXY_DOMAIN', 'PROXY_BIND_IP', 'PROXY_IPV6', 'PROXY_PROTOCOL'].includes(k));
     if (risky.length && !window.confirm([
       'Изменения могут прервать соединения. Проверьте настройки перед применением.',
       ...risky.map(k => k + ' — ' + (byKey.get(k)?.value || 'авто') + ' → ' + (edits[k] || 'авто')),

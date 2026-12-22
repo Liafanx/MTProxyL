@@ -251,6 +251,15 @@ _web_doh_ipv4() {
 }
 
 web_domain_ips() {
+    if [ "${PROXY_IPV6:-auto}" = true ]; then
+        local _host; _host=$(web_domain) || return 1
+        { _web_domain_ipv4 || :; getent ahostsv6 "$_host" 2>/dev/null | awk '$1 ~ /:/ && $1 !~ /[.]/ {print $1}'; } | awk 'NF && !seen[$0]++'
+    else
+        _web_domain_ipv4
+    fi
+}
+
+_web_domain_ipv4() {
     local _d _ips _resolver; _d=$(web_domain) || return 1
     [ -n "$_d" ] || return 1
     if command -v curl >/dev/null 2>&1 && _ips=$(_web_doh_ipv4 "$_d"); then
@@ -300,6 +309,7 @@ web_public_ip() {
 
 web_public_addr() {
     local _ip; _ip=$(web_public_ip_cached) || return 1
+    [[ $_ip != *:* ]] || _ip="[$_ip]"
     printf '%s:%s\n' "$_ip" "$(web_public_port)"
 }
 
@@ -309,7 +319,7 @@ web_public_addr() {
 _WEB_IP_CACHE="${INSTALL_DIR}/.web-public-ip"
 web_public_ip_cached() {
     local _key _t _k _ip
-    _key="$(web_domain 2>/dev/null)|${CUSTOM_IP:-}|${WEB_DNS_CHECK:-}|${SERVER_IPS:-}|${PROXY_BIND_IP:-}"
+    _key="${PROXY_IPV6:-auto}|$(web_domain 2>/dev/null)|${CUSTOM_IP:-}|${WEB_DNS_CHECK:-}|${SERVER_IPS:-}|${PROXY_BIND_IP:-}"
     if IFS=' ' read -r _t _k _ip 2>/dev/null < "$_WEB_IP_CACHE" \
        && [ "$_k" = "$_key" ] && [[ "$_t" =~ ^[0-9]+$ ]] \
        && [ $(( ${EPOCHSECONDS:-0} - _t )) -ge 0 ] && [ $(( ${EPOCHSECONDS:-0} - _t )) -lt 600 ] \
@@ -555,6 +565,7 @@ web_sections_toml() {
 # WEB, а всё остальное — движку. proxy_protocol нужен обеим веткам, иначе
 # бэкенды увидят вместо клиента loopback.
 web_nginx_ipv6_available() {
+    [ "${PROXY_IPV6:-auto}" != false ] || return 1
     # procfs сообщает размер 0 даже при наличии адресов.
     [ -r /proc/net/if_inet6 ] && grep -q '[[:xdigit:]]' /proc/net/if_inet6
 }
@@ -562,7 +573,7 @@ web_nginx_ipv6_available() {
 web_nginx_public_listen() {
     local _port="$1" _suffix="${2:+ $2}"
     printf 'listen %s%s;\n' "$(proxy_listen_endpoint "$_port")" "$_suffix"
-    if [ -z "${PROXY_BIND_IP:-}" ] && web_nginx_ipv6_available; then
+    if { [ -z "${PROXY_BIND_IP:-}" ] || [ "${PROXY_IPV6:-auto}" = true ]; } && web_nginx_ipv6_available; then
         printf '        listen [::]:%s%s;\n' "$_port" "$_suffix"
     fi
 }
@@ -1829,18 +1840,21 @@ web_preflight_problems() {
         # Любой из выбранных адресов сервера годится.
         _sips=$( { printf '%s\n' "$_sip"; server_ips; } | sed '/^$/d' | awk '!s[$0]++')
         [ -n "${PROXY_BIND_IP:-}" ] && _sips="$PROXY_BIND_IP"
+        if [ "${PROXY_IPV6:-auto}" = true ]; then
+            _sips=$( { printf '%s\n' "$_sips"; proxy_ipv6_addresses; } | sed '/^$/d')
+        fi
         if [ -z "$_dips" ]; then
             if web_dns_must_point_to_this_server; then
-                _p+="у домена ${_d} нет A-записи — заведите её у регистратора на ${_sip:-IP этого сервера}"$'\n'
+                _p+="у домена ${_d} нет подходящей записи DNS — заведите её у регистратора на ${_sip:-IP этого сервера}"$'\n'
             else
-                _p+="у домена ${_d} нет A-записи — заведите её на публичный адрес HAProxy"$'\n'
+                _p+="у домена ${_d} нет подходящей записи DNS — заведите её на публичный адрес HAProxy"$'\n'
             fi
-        elif web_dns_must_point_to_this_server && [ -z "$_sip" ]; then
+        elif web_dns_must_point_to_this_server && [ -z "$_sips" ]; then
             _p+="не удалось определить публичный адрес сервера — задайте его: mtproxyl ip set <IP>"$'\n'
         elif web_dns_must_point_to_this_server && ! grep -Fxq -f <(printf '%s\n' "$_sips") <<< "$_dips"; then
             _dip_label=$(paste -sd, <<< "$_dips")
             _sip=$(paste -sd, <<< "$_sips" | sed 's/,/, /g')
-            _p+="публичная A-запись ${_d} ведёт на ${_dip_label}, а сервер — ${_sip}: исправьте её у регистратора на адрес сервера (если домен за прокси CDN, отключите проксирование)"$'\n'
+            _p+="публичная запись DNS ${_d} ведёт на ${_dip_label}, а сервер — ${_sip}: исправьте её у регистратора на адрес сервера (если домен за прокси CDN, отключите проксирование)"$'\n'
         fi
     fi
     case "${WEB_DECOY_MODE:-empty}" in

@@ -11,6 +11,7 @@ _SETTINGS_SETTABLE=(
     "NGINX_ACCESS_LOG|bool|Журнал запросов nginx Selfmask и WEB (/var/log/mtproxyl-nginx/access.log)"
     "PROXY_PORT|range:1:65535|Порт прокси"
     "PROXY_BIND_IP|custom:_validate_proxy_bind_ip|Локальный IPv4 для MTProto, WEB и сертификата (80/443); пусто — все IP"
+    "PROXY_IPV6|enum:auto,true,false|Поддержка IPv6: true — вкл, false — выкл, auto — по умолчанию (включает IPv6 для движка, фронтенда и фиксов)"
     "PROXY_DOMAIN|custom:_validate_settings_domain|Домен FakeTLS (SNI)"
     "CUSTOM_IP|custom:_validate_settings_ip|IP или домен для ссылок (пусто — автоопределение)"
     "SERVER_IPS|custom:_validate_server_ips|Публичные IPv4 прокси: all — все с интерфейсов, список через запятую или пусто — один адрес"
@@ -210,6 +211,10 @@ settings_set_param() {
             ;;
         PROXY_BIND_IP)
             proxy_bind_ip_set "$_val"
+            return $?
+            ;;
+        PROXY_IPV6)
+            proxy_ipv6_set "$_val"
             return $?
             ;;
         PROXY_PORT)
@@ -413,6 +418,85 @@ proxy_bind_ip_set() {
     fi
     log_success "IPv4 MTProto, WEB и HTTP-01: ${PROXY_BIND_IP:-все IP}"
     web_frontend_has_haproxy && log_info "Примените обновлённый фрагмент: mtproxyl web haproxy-config"
+    return 0
+}
+
+proxy_ipv6_set() {
+    local _raw="${1:-}" _new _old="${PROXY_IPV6:-auto}"
+    case "${_raw,,}" in
+        true|yes|on)  _new=true ;;
+        false|no|off) _new=false ;;
+        auto)         _new=auto ;;
+        *) log_error "PROXY_IPV6: true (on/yes), false (off/no) или auto"; return 1 ;;
+    esac
+    _require_manager_mode && _require_no_superexpert || return 1
+    check_root
+    [ "$_old" != "$_new" ] || { log_info "Поддержка IPv6 уже: $(proxy_ipv6_label "$_new")"; return 0; }
+    local _kind="telemt" _scope=public
+    mtdd_mgr_active && _kind="mtdd"
+    if [ "$_kind" = mtdd ] && web_is_enabled 2>/dev/null && [ "${MTDD_WEB_DIRECT:-false}" != true ]        && { ! web_layout_is_split 2>/dev/null || [ "${PROXY_MODE:-mtproto}" = web ]; }; then
+        _scope=front
+    fi
+    proxy_ipv6_check "$_new" "$_kind" "${PROXY_BIND_IP:-}" "$_scope" || return 1
+    if [ "$_kind" != mtdd ] && [ "$_new" != auto ]; then
+        local _nv6; _nv6=$(get_expert_override_value network ipv6 2>/dev/null) || _nv6=""
+        if [ -n "$_nv6" ] && [ "$_nv6" != "$_new" ]; then
+            log_error "Конфликт с экспертным параметром network.ipv6=${_nv6}. Сбросьте его или выберите auto"
+            return 1
+        fi
+    fi
+    local _running=false _front=false _managed=false
+    is_proxy_running && _running=true
+    if { [ "${SELFMASK_ENABLED:-false}" = true ] || web_is_enabled 2>/dev/null; } && web_uses_managed_nginx 2>/dev/null; then
+        _managed=true
+        front_is_active 2>/dev/null && _front=true
+    fi
+    load_secrets
+    load_upstreams
+    PROXY_IPV6="$_new"
+    if mtdd_mgr_active && ! mtdd_mgr_config_check; then
+        PROXY_IPV6="$_old"
+        return 1
+    fi
+    if [ "$_front" = true ] && ! front_stop; then PROXY_IPV6="$_old"; return 1; fi
+    local _ok=true
+    if [ "$_running" = true ] && ! stop_proxy_container; then _ok=false; fi
+    if [ "$_ok" = true ]; then
+        save_settings && generate_telemt_config || _ok=false
+    fi
+    if [ "$_ok" = true ] && [ "$_running" = true ]; then restart_proxy_container || _ok=false; fi
+    if [ "$_ok" = true ] && [ "$_managed" = true ]; then
+        _selfmask_configure_nginx || _ok=false
+        [ "$_front" = true ] || front_stop || _ok=false
+    fi
+    if [ "$_ok" != true ]; then
+        [ "$_managed" = true ] && front_stop >/dev/null 2>&1 || true
+        [ "$_running" = true ] && stop_proxy_container >/dev/null 2>&1 || true
+        PROXY_IPV6="$_old"
+        save_settings
+        local _restored=true
+        generate_telemt_config || _restored=false
+        if [ "$_running" = true ]; then restart_proxy_container || _restored=false; fi
+        if [ "$_managed" = true ]; then
+            _selfmask_configure_nginx || _restored=false
+            [ "$_front" = true ] || front_stop || _restored=false
+        fi
+        log_error "IPv6 не изменён: восстановлено $(proxy_ipv6_label "$_old")"
+        [ "$_restored" = true ] || log_error "Не удалось восстановить службу — проверьте mtproxyl status"
+        return 1
+    fi
+    load_nft_settings 2>/dev/null || true
+    if [ "${NFT_ENABLED:-false}" = true ]; then
+        apply_nft_rules >/dev/null 2>&1 && log_success "SYN-лимитер: правила обновлены"             || log_warn "SYN-лимитер: не удалось обновить правила — mtproxyl nft apply"
+    fi
+    if [ "${ZAPRET2_APPLIED:-false}" = true ] && declare -F zapret2_reapply_network >/dev/null; then
+        zapret2_reapply_network || log_warn "Zapret2: не удалось обновить правила — проверьте mtproxyl nft zapret2 status"
+    fi
+    if [ "${NGINX_CUSTOM_ENABLED:-false}" = true ] && { [ "${SELFMASK_ENABLED:-false}" = true ] || web_is_enabled 2>/dev/null; }; then
+        log_warn "Включён свой конфиг фронтенда — обновите listen [::] в нём вручную"
+    fi
+    web_frontend_has_haproxy 2>/dev/null && log_info "Примените обновлённый фрагмент: mtproxyl web haproxy-config"
+    log_success "Поддержка IPv6: $(proxy_ipv6_label "$PROXY_IPV6")"
     return 0
 }
 

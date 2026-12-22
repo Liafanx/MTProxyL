@@ -227,6 +227,14 @@
       "repeat": false
     },
     {
+      "name": "--ipv6",
+      "group": "Прокси",
+      "hint": "yes|no|auto",
+      "description": "принимать подключения IPv6 вместе с IPv4 (Manager)",
+      "aliases": [],
+      "repeat": false
+    },
+    {
       "name": "--listen-ip",
       "group": "Прокси",
       "hint": "<IPv4>|all",

@@ -28,6 +28,7 @@ tui_settings_menu() {
             echo -e "  ${BOLD}Порт:${NC}              ${PROXY_PORT}"
         fi
         echo -e "  ${BOLD}Слушать IPv4:${NC}      ${PROXY_BIND_IP:-все IP}"
+        echo -e "  ${BOLD}Поддержка IPv6:${NC}    $(proxy_ipv6_label)"
         echo -e "  ${BOLD}IP/домен сервера:${NC}  ${CUSTOM_IP:-$(get_public_ip 2>/dev/null) ${DIM}(авто)${NC}}"
         echo -e "  ${BOLD}Домен(SNI):${NC}        ${PROXY_DOMAIN}$([ "${PROXY_MODE:-mtproto}" = "web" ] && echo " ${DIM}(резерв)${NC}")"
         echo -e "  ${BOLD}CPU / Память:${NC}      ${PROXY_CPUS:-без лимита} / ${PROXY_MEMORY:-без лимита}"
@@ -44,6 +45,7 @@ tui_settings_menu() {
         echo -e "  ${CYAN}[3]${NC}  Изменить домен (SNI)        ${DIM}(${PROXY_DOMAIN})${NC}"
         echo -e "  ${CYAN}[4]${NC}  Ресурсы (CPU / RAM)"
         echo -e "  ${CYAN}[5]${NC}  IPv4 привязка               ${DIM}(${PROXY_BIND_IP:-все IP})${NC}"
+        echo -e "  ${CYAN}[19]${NC} Поддержка IPv6              ${DIM}($(proxy_ipv6_label))${NC}"
         echo ""
         tui_section "Маскировка и SNI"
         echo -e "  ${CYAN}[6]${NC}  Маскировка вкл/выкл         ${DIM}(${MASKING_ENABLED})${NC}"
@@ -77,6 +79,17 @@ tui_settings_menu() {
                 echo "  Локальный IPv4 сервера. Enter — оставить, all — слушать все IP."
                 local _bind; read_line _bind "  IPv4 [${PROXY_BIND_IP:-all}]: "
                 case "$_bind" in "") ;; all) settings_set_param PROXY_BIND_IP "" ;; *) settings_set_param PROXY_BIND_IP "$_bind" ;; esac
+                press_any_key ;;
+            19)
+                echo ""
+                echo -e "  ${DIM}Включает IPv6 для движка, фронтенда, Zapret2 и SYN-лимитера.${NC}"
+                echo -e "  ${DIM}[1] Включить (true)  [2] Выключить (false)  [3] Авто (auto)  [0] Назад${NC}"
+                local _v6c; _v6c=$(read_choice "выбор" "0")
+                case "$_v6c" in
+                    1) settings_set_param PROXY_IPV6 true ;;
+                    2) settings_set_param PROXY_IPV6 false ;;
+                    3) settings_set_param PROXY_IPV6 auto ;;
+                esac
                 press_any_key ;;
             17)
                 echo ""

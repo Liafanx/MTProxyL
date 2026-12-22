@@ -483,6 +483,15 @@ proxy_protocol = ${PROXY_PROTOCOL:-false}
 "
     fi
 
+    if [ "${PROXY_IPV6:-auto}" = true ] && mtproto_is_enabled && { ! web_is_enabled || web_layout_is_split; } && [ -n "$web_listeners" ]; then
+        web_listeners+="
+[[server.listeners]]
+ip = \"::\"
+port = ${port}
+transport = \"mtproxy\"
+proxy_protocol = ${PROXY_PROTOCOL:-false}
+"
+    fi
     local _quota_state; _quota_state=$(_quota_state_toml) || return 1
     local tmp; tmp=$(_mktemp "$CONFIG_DIR") || return 1
 
@@ -509,6 +518,7 @@ show = [$(get_enabled_labels_quoted)]
 $(_h=$(proxy_public_host) && printf 'public_host = "%s"\n' "$_h")
 $(_lp=$(web_link_public_port) && printf 'public_port = %s\n' "$_lp")
 
+$(case "${PROXY_IPV6:-auto}" in true|false) printf '[network]\nipv6 = %s\n' "$PROXY_IPV6" ;; esac)
 [server]
 port = ${port}
 listen_addr_ipv4 = "0.0.0.0"
@@ -724,6 +734,13 @@ TOML_EOF
     fi
 
     # Expert overrides
+    if [ "${PROXY_IPV6:-auto}" != auto ]; then
+        local _network_v6
+        _network_v6=$(get_expert_override_value network ipv6 2>/dev/null) || _network_v6=""
+        if [ -n "$_network_v6" ] && [ "$_network_v6" != "$PROXY_IPV6" ]; then
+            rm -f "$tmp"; log_error "Конфликт network.ipv6. Сбросьте экспертный параметр или выберите IPv6 auto"; return 1
+        fi
+    fi
     _apply_expert_overrides "$tmp" || { rm -f "$tmp"; return 1; }
 
     chmod 644 "$tmp"

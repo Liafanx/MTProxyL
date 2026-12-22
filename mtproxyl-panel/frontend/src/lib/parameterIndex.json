@@ -5,6 +5,7 @@
 ["settings","","NGINX_ACCESS_LOG","Журнал запросов nginx Selfmask и WEB (/var/log/mtproxyl-nginx/access.log)"],
 ["settings","","PROXY_PORT","Порт прокси"],
 ["settings","","PROXY_BIND_IP","Локальный IPv4 для MTProto, WEB и сертификата (80/443); пусто — все IP"],
+["settings","","PROXY_IPV6","Поддержка IPv6: true — вкл, false — выкл, auto — по умолчанию (включает IPv6 для движка, фронтенда и фиксов)"],
 ["settings","","PROXY_DOMAIN","Домен FakeTLS (SNI)"],
 ["settings","","CUSTOM_IP","IP или домен для ссылок (пусто — автоопределение)"],
 ["settings","","SERVER_IPS","Публичные IPv4 прокси: all — все с интерфейсов, список через запятую или пусто — один адрес"],

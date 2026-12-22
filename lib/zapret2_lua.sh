@@ -1519,8 +1519,9 @@ function paws(ctx, desync)
 
 	-- Детектор fake_acked: пакет с DSCP 0x3f гарантированно имеет ct state invalid (для valid DSCP 0x3f сброшен в prerouting).
 	-- Никогда не пропускаем такой пакет в основную логику (fb_mark_ok / closed_at / stash) — сразу VERDICT_DROP.
-	local is_ct_invalid = not desync.outgoing and dis.ip and dis.ip.ip_tos
-			and bitand(dis.ip.ip_tos, 0xfc) == 0xfc
+	local is_ct_invalid = not desync.outgoing and (
+			(dis.ip and dis.ip.ip_tos and bitand(dis.ip.ip_tos, 0xfc) == 0xfc)
+			or (dis.ip6 and dis.ip6.ip6_flow and bitand(dis.ip6.ip6_flow, 0x0fc00000) == 0x0fc00000))
 	if is_ct_invalid then
 		local bucket = state.paws_has_ts and "ts" or "nots"
 		if nots_fb_enabled and fa_next_mode(state.paws_effmode, nots_mode, bucket)
@@ -1532,7 +1533,7 @@ function paws(ctx, desync)
 				if not state.paws_fake_acked then
 					state.paws_fake_acked = true
 					local now = clock_getfloattime() * 1000
-					local ip = state.fb_ip or ntop(dis.ip.ip_src)
+					local ip = state.fb_ip or (dis.ip and ntop(dis.ip.ip_src)) or (dis.ip6 and ntop(dis.ip6.ip6_src))
 					local ip_st = state.fb_ip_st or (ip and fb_get_ip(ip, now))
 					if ip_st and ip then
 						fa_escalate(ip_st, ip, now, nots_fb_ttl_ms, bucket, nots_mode, state.paws_effmode,

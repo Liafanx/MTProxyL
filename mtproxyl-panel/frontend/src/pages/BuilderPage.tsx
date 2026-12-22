@@ -14,7 +14,7 @@ const protocols = { mtproto: 'MTProto', combined: 'MTProto + WEB', web: 'Тол�
 const defaults = {
   mode: 'manager', engine: 'binary', proxy: 'mtproto', port: '443', host: '', sni: '',
   cert: 'off', template: 'stub', web: '', decoy: 'empty', front: 'nginx',
-  channel: 'main', net: 'no', direct: 'no', own: 'no', fix: 'v3.1', branch: 'main',
+  channel: 'main', net: 'no', direct: 'no', own: 'no', fix: 'v3.1', ipv6: 'auto', branch: 'main',
 };
 const yesNo = { no: 'Нет', yes: 'Да' };
 const control = 'w-full min-w-0 rounded-lg bg-surface-2 border border-border min-h-11 px-3 text-text-primary focus-visible:outline-2 focus-visible:outline-focus-ring';
@@ -76,6 +76,7 @@ export default function BuilderPage() {
       mode: form.mode, engine, 'proxy-mode': proxy, branch: form.branch, fix: form.fix,
     };
     if (form.host) fields.host = form.host;
+    if (!reanimator && form.ipv6 !== 'auto') fields.ipv6 = form.ipv6;
     if (mt) fields.port = form.port;
     if (mt && form.sni) fields.sni = form.sni;
     if (mask) fields['selfmask-cert'] = form.cert;
@@ -166,6 +167,7 @@ export default function BuilderPage() {
               v3: 'Zapret2 v3', v2: 'Zapret2 v2', v1: 'Zapret2 v1', dec2026: 'Smart Limiter December 2026',
               meko: 'Smart Limiter Meko', classic: 'Classic Limiter', off: 'Без профиля',
             })}
+            {!reanimator && select('ipv6', 'Поддержка IPv6', { auto: 'Авто (по умолчанию)', yes: 'Включить (IPv4 + IPv6)', no: 'Выключить (только IPv4)' })}
             {engine === 'mtdd' && select('channel', 'Канал mtdd', { main: 'main', dev: 'dev' })}
             {engine === 'mtdd' && select('net', 'Оптимизация сети mtdd', yesNo)}
             {direct && select('direct', 'Прямой WEB/TLS на mtdd', yesNo)}
@@ -181,6 +183,7 @@ export default function BuilderPage() {
             ['Движок', engines[engine as keyof typeof engines]],
             ['MTProto', mt ? 'TCP ' + (form.port || '—') : 'Отключён'],
             ['WEB', web ? 'TCP 443' : 'Отключён'],
+            ['IPv6', reanimator ? 'Только Manager' : ({ auto: 'Авто', yes: 'Включена', no: 'Выключена' }[form.ipv6] || form.ipv6)],
             ['Ветка', form.branch],
           ].map(([label, value]) => <div key={label} className="flex justify-between gap-2">
             <dt className="text-text-secondary">{label}</dt><dd className="text-right">{value}</dd>

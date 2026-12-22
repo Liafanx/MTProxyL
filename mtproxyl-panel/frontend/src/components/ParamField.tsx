@@ -49,7 +49,7 @@ export function ParamField({
       <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={selectClass}>
         {options.map((o) => (
           <option key={o} value={o}>
-            {({ silent: 'Тихий', normal: 'Обычный', verbose: 'Подробный', debug: 'Отладка' } as Record<string, string>)[o] || o}
+            {(param.key === 'PROXY_IPV6' ? { auto: 'Авто (по умолчанию)', true: 'Включено', false: 'Выключено' } : { silent: 'Тихий', normal: 'Обычный', verbose: 'Подробный', debug: 'Отладка' } as Record<string, string>)[o] || o}
           </option>
         ))}
       </select>

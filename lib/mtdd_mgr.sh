@@ -184,7 +184,16 @@ _mtdd_mgr_render() {
         fi
         _own_dir="$MTDD_MGR_DIR/own-tls/current"
     fi
-    MG_OWN_DIR="$_own_dir" MG_PORT="${PROXY_PORT:-443}" MG_BIND="${PROXY_BIND_IP:-0.0.0.0}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
+    local _mg_bind="${PROXY_BIND_IP:-0.0.0.0}"
+    local _mtdd_pub_scope=public
+    if [ "${WEB_ENABLED:-false}" = true ] && [ "$_web_direct" != true ] && { [ "$_web_split" != true ] || [ "${PROXY_MODE:-mtproto}" = web ]; }; then
+        _mtdd_pub_scope=front
+    fi
+    if [ "${PROXY_IPV6:-auto}" = true ]; then
+        proxy_ipv6_check true mtdd "${PROXY_BIND_IP:-}" "$_mtdd_pub_scope" || return 1
+        [ "$_mtdd_pub_scope" != public ] || _mg_bind="::"
+    fi
+    MG_OWN_DIR="$_own_dir" MG_PORT="${PROXY_PORT:-443}" MG_BIND="$_mg_bind" MG_IPV6="${PROXY_IPV6:-auto}" MG_PUB="$_pub" MG_LINK_PORT="$(proxy_link_port 2>/dev/null)" \
     MG_API_PORT="${PROXY_API_PORT:-9091}" MG_METRICS_PORT="${PROXY_METRICS_PORT:-9090}" \
     MG_DOMAIN="$_dom" MG_TAG="${AD_TAG:-}" MG_MASK="${MASKING_ENABLED:-true}" \
     MG_FB_HOST="$_fb_host" MG_FB_PORT="$_fb_port" MG_STATE="$MTDD_MGR_STATE" MG_USAGE="$_usage" \
@@ -238,6 +247,8 @@ except (OSError, StopIteration, ValueError):
 if ram:
     c["global_buffer_bytes"] = max(64 << 20, min(ram // 4, 1 << 30))
 c["me_connections_per_dc"] = 16
+if e.get("MG_IPV6") == "false":
+    c["me_ipv6"] = "off"
 managed = set(e["MG_MANAGED"].split())
 try:
     with open(sys.argv[2]) as f:
@@ -316,7 +327,7 @@ if e["MG_WEB_ENABLED"] == "true":
         c["proxy_protocol"] = e["MG_PROXY_MODE"] != "web" or bool(web.get("tls_cert_path"))
         if c["proxy_protocol"]:
             c["proxy_protocol_allow"] = ["127.0.0.1/32", "::1/128"]
-    if c.get("proxy_protocol") and e["MG_WEB_SPLIT"] == "true" and e["MG_BIND"] != "0.0.0.0":
+    if c.get("proxy_protocol") and e["MG_WEB_SPLIT"] == "true" and e["MG_BIND"] not in ("0.0.0.0", "::"):
         trusted = c.setdefault("proxy_protocol_allow", ["127.0.0.1/32", "::1/128"])
         own = e["MG_BIND"] + "/32"
         if own not in trusted:

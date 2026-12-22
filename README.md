@@ -623,6 +623,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 | `--port` | 1–65535 | `443` | Порт обычного MTProto. В режиме `web` сохраняется как резерв для будущего переключения в `combined`. |
 | `--server-ips` | `all` или IPv4 через запятую | все IP | Публичные адреса для правил NFT. Адрес привязки служб задаётся отдельно. |
 | `--listen-ip` | локальный IPv4 или `all` | все IP | Manager: адрес MTProto, WEB и HTTP-01 сертификатов в telemt и mtdd. На установленном прокси: `PROXY_BIND_IP`. |
+| `--ipv6` | `yes`, `no`, `auto` | `auto` | Manager: поддержка IPv6 вместе с IPv4 для движка (telemt и mtdd), фронтенда, Zapret2 и SYN-лимитера. Для mtdd без общего фронтенда WEB требует `--listen-ip all` и `net.ipv6.bindv6only=0`. На установленном прокси: `PROXY_IPV6` или `mtproxyl ipv6`. |
 | `--metrics-port` | 1–65535 | первый свободный от 9090 | Prometheus-эндпоинт, только на localhost. |
 | `--api-port` | 1–65535 | первый свободный от 9091 | REST API движка — через него работает веб-панель. Не должен совпадать с портом прокси и метрик. |
 | `--host`, `--ip` | домен или IPv4 | свой публичный адрес | Что подставлять в ссылки `tg://proxy?server=…`. Домен имеет смысл переносить между серверами, IP — нет: он привязан к машине. |
@@ -1992,6 +1993,26 @@ mtproxyl settings set PROXY_PORT 443   # Изменить (значение пр
 > доменное имя в обычных ссылках.
 
 <a id="multi-ip"></a>
+#### Поддержка IPv6
+
+В Manager можно явно включить или выключить поддержку IPv6 (`PROXY_IPV6`: `true`, `false` или `auto` для сохранения поведения старых установок):
+
+```bash
+# При установке аргументами:
+mtproxyl install --mode manager --engine binary --ipv6 yes --host proxy.example.org
+# На установленном прокси:
+mtproxyl ipv6 on          # включить (или: mtproxyl settings set PROXY_IPV6 true)
+mtproxyl ipv6 off         # выключить (только IPv4)
+mtproxyl ipv6 status      # текущий режим
+```
+
+Настройка также доступна в меню «Настройки → [19] Поддержка IPv6», в панели «Настройки → Подключение» и в конструкторе установки.
+
+- **Telemt** слушает IPv4 и IPv6 раздельными сокетами (`[network] ipv6 = true/false`, при необходимости добавляет `[[server.listeners]]` на `::`).
+- **mtdd** использует единый dual-stack сокет `::` (требуется `PROXY_BIND_IP=''` и `net.ipv6.bindv6only=0`, кроме режима общего фронтенда WEB); при `PROXY_IPV6=false` выставляется `me_ipv6 = "off"`.
+- **Фронтенд (nginx, Caddy, HAProxy) и DNS-проверки WEB/Selfmask** учитывают AAAA-записи и `[::]` при включённом IPv6, и отключают IPv6-слушатели при `PROXY_IPV6=false`.
+- **Сетевые фиксы и защита**: при `PROXY_IPV6=true` Zapret2 (v1–v6, включая `ip6 dscp` и Lua v3.1) создаёт параллельную таблицу `ip6`, Smart Limiter December 2026 / Smart / Basic добавляют IPv6-наборы и правила в `table inet` (с `icmpv6 addr-unreachable` и `ip6 hoplimit < 65 meta length 84`), шейпер `tc flower` поддерживает `ipv6`, а блокировка IP уже работает с `ip6`. Гео-блокировка на базе `ipset`/`iptables` остаётся только для IPv4.
+
 #### Несколько публичных IP
 
 В Manager можно выбрать один локальный **IPv4** для обоих движков (telemt и

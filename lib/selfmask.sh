@@ -268,6 +268,7 @@ _selfmask_real_public_ip() {
 # Каждый печатаем отдельным printf: источники не гарантируют перевод строки,
 # и без этого адреса склеиваются в одну строку.
 _selfmask_own_addresses() {
+    if [ "${PROXY_IPV6:-auto}" = true ]; then proxy_ipv6_addresses; fi
     if [ -n "${PROXY_BIND_IP:-}" ]; then printf '%s\n' "$PROXY_BIND_IP"; return 0; fi
     local _pub="${1:-}" _ip
     [ -n "$_pub" ] && printf '%s\n' "$_pub"
@@ -282,23 +283,27 @@ _selfmask_check_dns() {
     local _domain="$1"
     local _a; _a=$(getent ahostsv4 "$_domain" 2>/dev/null | awk '{print $1}' | sort -u)
 
+    if [ "${PROXY_IPV6:-auto}" = true ]; then
+        _a=$( { printf '%s\n' "$_a"; getent ahostsv6 "$_domain" 2>/dev/null | awk '$1 ~ /:/ && $1 !~ /[.]/ {print $1}'; } | sed '/^$/d' | sort -u)
+    fi
     if [ -z "$_a" ]; then
-        log_warn "A-запись ${_domain} не найдена"
+        log_warn "Нет подходящей записи DNS для ${_domain}"
         log_info "Домен должен резолвиться в адрес этого сервера, иначе Let's Encrypt откажет"
         return 2
     fi
-    log_info "A-запись ${_domain}: $(echo "$_a" | tr '\n' ' ')"
+    log_info "DNS ${_domain}: $(echo "$_a" | tr '\n' ' ')"
 
     local _pub; _pub=$(_selfmask_real_public_ip)
+    local _own _ip
+    _own=$(_selfmask_own_addresses "$_pub" | grep -v '^[[:space:]]*$' | sort -u)
     if [ -n "$_pub" ]; then
         log_info "Внешний IP сервера: ${_pub}"
+    elif [ -n "$_own" ]; then
+        log_info "Адреса сервера: $(echo "$_own" | tr '\n' ' ')"
     else
         log_warn "Не удалось узнать внешний IP сервера — сверить не с чем"
         return 2
     fi
-
-    local _own _ip
-    _own=$(_selfmask_own_addresses "$_pub" | grep -v '^[[:space:]]*$' | sort -u)
     while IFS= read -r _ip; do
         [ -n "$_ip" ] || continue
         if printf '%s\n' "$_own" | grep -qxF "$_ip"; then
@@ -1629,17 +1634,21 @@ _selfmask_explain_cert_error() {
 _selfmask_cert_bind_dns() {
     [ -n "${PROXY_BIND_IP:-}" ] || return 0
     web_dns_check_disabled 2>/dev/null && return 0
-    python3 -I - "$PROXY_BIND_IP" "$@" <<'PY'
+    local _v6=""
+    if [ "${PROXY_IPV6:-auto}" = true ]; then _v6=$(proxy_ipv6_addresses | paste -sd, -); fi
+    python3 -I - "$PROXY_BIND_IP" "$_v6" "$@" <<'PY'
 import socket, sys
 expected = sys.argv[1]
-for domain in sys.argv[2:]:
+allowed = {expected} | {x for x in sys.argv[2].split(",") if x}
+for domain in sys.argv[3:]:
     try:
         answers = {r[4][0] for r in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM)}
     except socket.gaierror:
         answers = set()
-    if answers != {expected}:
-        print(f"HTTP-01: A-запись {domain} должна вести только на {expected}; "
-              "уберите AAAA и другие A-записи либо настройте передачу challenge через CDN "
+    if not answers or not answers.issubset(allowed):
+        extra = " или IPv6 этого сервера" if len(allowed) > 1 else ""
+        print(f"HTTP-01: DNS {domain} должен вести только на {expected}{extra}; "
+              "уберите лишние A/AAAA либо настройте передачу challenge через CDN "
               "и WEB_DNS_CHECK=false.", file=sys.stderr)
         sys.exit(1)
 PY
