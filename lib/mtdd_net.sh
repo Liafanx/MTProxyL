@@ -240,6 +240,25 @@ def show_status():
             row(key, record)
     for key, record in sorted(state['qdiscs'].items()):
         print(f"    tc {key}: {record['old']['kind']} → fq")
+    cc_path = proc / 'sys/net/ipv4/tcp_congestion_control'
+    cc_val = cc_path.read_text().strip() if cc_path.exists() else ''
+    if cc_val == 'bbr' and shutil.which('tc'):
+        devs = set(forced_ifaces.split(',')) if forced_ifaces else set()
+        if not devs and shutil.which('ip'):
+            for fam in ('-4', '-6'):
+                try:
+                    for r in json.loads(subprocess.check_output(['ip', fam, '-j', 'route', 'show', 'default'], text=True)):
+                        if r.get('dev'): devs.add(r['dev'])
+                except Exception:
+                    pass
+        for dev in sorted(devs):
+            try:
+                live = qdiscs(dev)
+            except Exception:
+                continue
+            bad = [f"{p}={row.get('kind','?')}" for p, row in sorted(live.items()) if row.get('kind') != 'fq']
+            if bad:
+                print(f"  ! Внимание ({dev}): при BBR активен не fq ({', '.join(bad[:4])}); перепримените профиль")
     previous = None
     for key, record in sorted(state['interfaces'].items()):
         dev, knob = key.split('/', 1)

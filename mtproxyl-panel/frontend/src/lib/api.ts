@@ -570,6 +570,23 @@ export interface MtddSuspectsStatus {
   shadow_banned: number;
   by_matches: Record<string, number>;
   suspects: MtddSuspect[];
+  revoked?: MtddRevokedStats;
+}
+
+export interface MtddRevokedEntry {
+  name: string;
+  reason: 'deleted' | 'rotated' | 'disabled' | string;
+  revision: number;
+  attempts: number;
+  last_attempt_at: string;
+  revoked_at: string | null;
+}
+
+export interface MtddRevokedStats {
+  available: boolean;
+  attempts_total: Record<string, number>;
+  total: number;
+  secrets: MtddRevokedEntry[];
 }
 
 export type MtddSuspectsAction =

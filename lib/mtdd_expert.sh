@@ -141,6 +141,19 @@ declare -a _MTDD_CATALOG=(
 "web|web.rtc_buffer_kib|u64|1024|✘|range:64:16384|64..16384 (dev)|Буфер WebRTC DataChannel, КиБ"
 "web|web.max_rtc_associations|u64|256|✘|range:1:65536|1..65536 (dev)|Максимум WebRTC-ассоциаций на сервер"
 "web|web.max_rtc_associations_per_user|u64|8|✘|range:1:65536|1..65536 (dev)|Максимум WebRTC-ассоциаций на пользователя"
+"buffers|reactor_backend|string|epoll|✘|enum:epoll,io_uring,auto|epoll / io_uring / auto|Бэкенд реактора: epoll по умолчанию, io_uring (гибридный) или auto с откатом на epoll"
+"buffers|worker_cpus|string|пусто|✘|custom:_mtdd_valid_worker_cpus|например 16,4-5|Явный список CPU для реакторов (требует cpu_affinity=true и workers по числу CPU)"
+"buffers|accept_steering|string|hash|✘|enum:hash,cpu,numa|hash / cpu / numa|Выбор реактора для нового соединения: hash (ядро), cpu (ближайший к прерыванию) или numa"
+"middle_proxy|me_wait_limit|u64|128|✘|range:1:1000000|1..1000000|Максимум клиентов в ожидании одного ещё не готового ME-соединения"
+"middle_proxy|me_stall_reserve|bool|false|✘|bool|true / false|Разрешить попытку открыть резервный ME writer при зависании единственного"
+"middle_proxy|me_media_spare|bool|false|✘|bool|true / false|Заранее открывать второй ME writer в медиа-DC при устойчивой нагрузке"
+"middle_proxy|me_output_progress|bool|false|✘|bool|true / false|Дополнительное расширение медиа-очереди при записи ≥32 КиБ за 50 мс"
+"suspects|hello_throttle_scan_interval_ms|u64|1000|✘|range:0:3600000|0..3600000 (мс)|Интервал полной проверки секретов для троттлированного адреса (помогает клиентам за CGNAT); 0 — никогда"
+"suspects|revoked_secrets_retention_days|u64|30|✘|range:0:3650|0..3650 (дней)|Сколько дней помнить отозванные секреты (users.json.revoked), чтобы не считать их подбором; 0 — не хранить"
+"web|web.idle_grace_seconds|u64|0|✘|range:0:86400|0 или > reconnect_grace_seconds|Вторая фаза ожидания WEB v2: освобождает потоки и слоты, сохраняя оболочку сессии для быстрого возврата"
+"web|web.queue_high_water_bytes|u64|0|✘|range:0:68719476736|0..64 ГиБ|Общий порог очередей WEB для приёма новых сессий и WebRTC; 0 — выключен"
+"web|web.tls_session_tickets|bool|true|✘|bool|true / false|Билеты возобновления TLS 1.3 на собственном TLS-входе WEB"
+"web|web.node_id|u64|авто|✘|range:1:65535|1..65535|Номер узла в кластере WEB за общим балансировщиком (вместе с web.token_key_path)"
 )
 
 # Порядок и подписи разделов в меню.
@@ -167,6 +180,33 @@ _mtdd_valid_json() {
 _mtdd_valid_text() {
     [[ "$1" != *$'\n'* && "$1" != *$'\r'* ]] || echo "Значение должно занимать одну строку"
 }
+_mtdd_valid_worker_cpus() {
+    [ -z "$1" ] && return 0
+    [[ "$1" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || { echo "Номера и диапазоны CPU через запятую без пробелов, например 16,4-5"; return 1; }
+    python3 -I -c '
+import sys
+seen = set()
+for tok in sys.argv[1].split(","):
+    if "-" in tok:
+        a, b = map(int, tok.split("-", 1))
+        if a >= b or b > 4095:
+            print(f"Некорректный диапазон CPU: {tok}")
+            sys.exit(1)
+        rng = range(a, b + 1)
+    else:
+        a = int(tok)
+        if a > 4095:
+            print(f"Некорректный номер CPU: {tok}")
+            sys.exit(1)
+        rng = (a,)
+    for c in rng:
+        if c in seen:
+            print(f"Повтор CPU: {c}")
+            sys.exit(1)
+        seen.add(c)
+' "$1"
+}
+
 _mtdd_valid_unsigned() {
     [[ "$1" =~ ^[0-9]+$ ]] || echo "Введите неотрицательное целое число"
 }

@@ -245,6 +245,54 @@ export function MtddSuspectsPage() {
         </Card>
       )}
 
+      {data?.revoked?.available && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
+              <span>Отозванные секреты</span>
+              <span className="text-xs font-normal text-text-secondary">
+                удалённые: {data.revoked.attempts_total?.deleted ?? 0} · сменённые: {data.revoked.attempts_total?.rotated ?? 0} · выключенные: {data.revoked.attempts_total?.disabled ?? 0}
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p className="text-xs text-text-secondary">
+              Подключения с удалёнными, старыми после ротации или отключёнными ключами не считаются подбором и не попадают в таблицу выше.
+            </p>
+            {data.revoked.secrets.length === 0 ? (
+              <p className="text-text-secondary text-sm">Попыток входа с отозванными секретами нет.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border text-xs text-text-secondary">
+                      <th className="py-2 pr-3 font-medium">Пользователь</th>
+                      <th className="py-2 pr-3 font-medium">Причина</th>
+                      <th className="py-2 pr-3 font-medium">Попытки</th>
+                      <th className="py-2 pr-3 font-medium">Последняя</th>
+                      <th className="py-2 font-medium">Отозван</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.revoked.secrets.map((r, idx) => (
+                      <tr key={`${r.name}-${r.revision}-${idx}`} className="border-b border-border/50">
+                        <td className="py-1.5 pr-3 font-medium">{r.name || '—'}</td>
+                        <td className="py-1.5 pr-3 text-xs">
+                          {r.reason === 'deleted' ? 'удалён' : r.reason === 'rotated' ? 'сменён ключ' : r.reason === 'disabled' ? 'выключен' : r.reason}
+                        </td>
+                        <td className="py-1.5 pr-3 tabular-nums">{r.attempts}</td>
+                        <td className="py-1.5 pr-3">{ago(r.last_attempt_at)}</td>
+                        <td className="py-1.5 text-xs text-text-secondary">{r.revoked_at ? r.revoked_at.slice(0, 10) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <ConfirmDialog
         open={confirmBlock}
         onClose={() => setConfirmBlock(false)}

@@ -405,6 +405,8 @@ generate_mtdd_config() {
             *)  rm -f "$_cand"; log_error "mtdd не принял конфиг: ${_why}"
                 if [ -z "${AD_TAG:-}" ] && grep -qi 'ad_tag' <<< "$_why"; then
                     log_info "Эта сборка mtdd требует рекламный тег. Обновите сборку (mtproxyl engine update main) или задайте тег: mtproxyl settings set AD_TAG <32 hex>"
+                elif grep -qE 'unknown (configuration|web) option:' <<< "$_why"; then
+                    log_info "Эта сборка mtdd не поддерживает указанный параметр. Обновите mtdd (mtproxyl engine update) или сбросьте параметр через mtproxyl tune clear"
                 fi
                 return 1 ;;
         esac

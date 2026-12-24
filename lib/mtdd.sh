@@ -1630,19 +1630,69 @@ mtdd_suspects_status_json() {
     jq -e 'type == "object"' "$_tmp" >/dev/null 2>&1 || { _ok=false; echo '{}' > "$_tmp"; }
     local _conf; _conf=$(jq -c '{suspects, fingerprint, suspect_ban_score, suspect_watch_score, proxy_protocol}' "$_cfg" 2>/dev/null) || _conf='{}'
     local _blocked; _blocked=$(mtdd_suspects_blocked | wc -l | tr -d ' ')
-    jq -nc --slurpfile ls "$_tmp" --argjson c "$_conf" --argjson ok "$_ok" --arg err "$_err" \
+    local _rtmp _rok=false
+    _rtmp=$(mktemp "${TMPDIR:-/tmp}/mtproxyl-rev.XXXXXX") || { rm -f "$_tmp"; return 1; }
+    if _mtdd_call GET "/v1/stats/revoked?limit=200" > "$_rtmp" 2>/dev/null && jq -e 'type == "object" and has("secrets")' "$_rtmp" >/dev/null 2>&1; then
+        _rok=true
+    else
+        echo '{}' > "$_rtmp"
+    fi
+    jq -nc --slurpfile ls "$_tmp" --slurpfile rv "$_rtmp" --argjson c "$_conf" --argjson ok "$_ok" --argjson rok "$_rok" --arg err "$_err" \
         --argjson blocked "${_blocked:-0}" --arg ipb "${IPBLOCK_ENABLED:-false}" '
-        $ls[0] as $l |
+        $ls[0] as $l | $rv[0] as $r |
         {available: $ok, error: (if $ok then "" else $err end),
          enabled: ($c.suspects == true), fingerprint: ($c.fingerprint == true),
          ban_score: ($c.suspect_ban_score // 0), watch_score: ($c.suspect_watch_score // 60),
          proxy_protocol: ($c.proxy_protocol == true),
          blocked: $blocked, ipblock_enabled: ($ipb == "true"),
          total: ($l.total // 0), watched: ($l.watched // 0), shadow_banned: ($l.shadow_banned // 0),
-         by_matches: ($l.by_matches // {}), suspects: ($l.suspects // [])}'
+         by_matches: ($l.by_matches // {}), suspects: ($l.suspects // []),
+         revoked: {available: $rok, attempts_total: ($r.attempts_total // {}), total: ($r.total // 0), secrets: ($r.secrets // [])}}'
     local _rc=$?
-    rm -f "$_tmp"
+    rm -f "$_tmp" "$_rtmp"
     return $_rc
+}
+
+mtdd_revoked_list() {
+    local _json
+    _json=$(_mtdd_call GET "/v1/stats/revoked?limit=200") || {
+        case "$MTDD_LAST_ERROR" in
+            *"не знает маршрут"*) log_warn "Эта сборка mtdd не поддерживает /v1/stats/revoked (обновите mtdd)" ;;
+            *) _mtdd_fail "Статистика отозванных секретов не получена" ;;
+        esac
+        return 1
+    }
+    echo ""
+    draw_header "ОТОЗВАННЫЕ СЕКРЕТЫ (MTDD)"
+    MTDD_REV_JSON="$_json" python3 -I - <<'PYEOF'
+import datetime, json, os
+data = json.loads(os.environ.get("MTDD_REV_JSON") or "{}")
+totals = data.get("attempts_total") or {}
+rows = data.get("secrets") or []
+print()
+print("  Попыток с запуска: удалённые={} · сменённые={} · выключенные={} · всего записей: {}".format(
+    totals.get("deleted", 0), totals.get("rotated", 0), totals.get("disabled", 0), data.get("total", 0)))
+if not rows:
+    print("  Попыток входа со старыми или удалёнными секретами нет")
+    raise SystemExit(0)
+reasons = {"deleted": "удалён", "rotated": "сменён ключ", "disabled": "выключен"}
+def ago(text):
+    if not text: return "—"
+    try: then = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except Exception: return text
+    sec = max(0, int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds()))
+    for div, unit in ((86400, "д"), (3600, "ч"), (60, "мин")):
+        if sec >= div: return f"{sec // div} {unit}"
+    return f"{sec} с"
+print()
+print("  {:<22} {:<13} {:>8} {:>9}  {}".format("Пользователь", "Причина", "Попытки", "Был", "Отозван"))
+for r in rows:
+    rev = (r.get("revoked_at") or "")[:10] or "—"
+    print("  {:<22} {:<13} {:>8} {:>9}  {}".format(
+        str(r.get("name") or "?")[:22], reasons.get(r.get("reason", ""), r.get("reason", "")),
+        r.get("attempts", 0), ago(r.get("last_attempt_at", "")), rev))
+PYEOF
+    echo ""
 }
 
 # Прежняя версия держала отдельную таблицу inet mtproxyl_suspects — убираем.
@@ -1658,6 +1708,7 @@ handle_suspects_command() {
         ''|list|[0-9]) [[ "$_sub" =~ ^[0-9]$ ]] && set -- list "$_sub"
                   mtdd_suspects_list "${2:-0}" ;;
         json)     _mtdd_call GET "/v1/suspects?limit=100000" || _mtdd_fail "Список не получен" ;;
+        revoked)  if [ "${2:-}" = --json ]; then _mtdd_call GET "/v1/stats/revoked?limit=200" || _mtdd_fail "Статистика отозванных секретов не получена"; else mtdd_revoked_list; fi ;;
         status)   [ "${2:-}" = --json ] || { log_error "Использование: suspects status --json"; return 1; }
                   mtdd_suspects_status_json ;;
         block)    check_root; mtdd_suspects_block "${2:-60}" ;;
@@ -1676,7 +1727,8 @@ handle_suspects_command() {
             echo -e "    ${GREEN}suspects on|off${NC}               Учёт (ключ suspects)"
             echo -e "    ${GREEN}suspects ban${NC} <score|0>         Теневой бан mtdd: такие уходят на маскировку"
             echo -e "    ${GREEN}suspects block${NC} [score]         В «Блокировку IP» адреса со score ≥ (по умолч. 60)"
-            echo -e "    ${GREEN}suspects unblock${NC}              Убрать из «Блокировки IP» только эти записи" ;;
+            echo -e "    ${GREEN}suspects unblock${NC}              Убрать из «Блокировки IP» только эти записи"
+            echo -e "    ${GREEN}suspects revoked${NC} [--json]     Попытки входа с удалёнными/сменёнными секретами" ;;
     esac
 }
 

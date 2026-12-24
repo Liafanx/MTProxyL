@@ -1,3 +1,8 @@
+# MTProxyL-Panel 1.5.1
+
+- Поддержка новых возможностей `mtdd` (`dev` / `1.0.4+` / `1.1.0+`): в экспертных параметрах, поиске и конструкторе (`--mtdd-tune`) добавлены 13 новых ключей (`reactor_backend`, `worker_cpus`, `accept_steering`, параметры пула ME, `revoked_secrets_retention_days`, `hello_throttle_scan_interval_ms`, `web.idle_grace_seconds`, `web.queue_high_water_bytes`, `web.tls_session_tickets`, `web.node_id`).
+- На странице «Подозрительные адреса (mtdd)» добавлен блок «Отозванные секреты» (`/v1/stats/revoked`) для отслеживания клиентов со старыми, удалёнными или отключёнными ключами.
+
 # MTProxyL-Panel 1.5.0
 
 - Добавлен центр уведомлений (`/notifications`) и колокольчик в шапке панели: предупреждения по движку, сертификатам, доступности из России, срокам доступа пользователей и обновлениям с фильтрами и пометкой прочитанных/скрытых. В настройках Telegram-бота добавлены переключатели уведомлений о сертификатах (`notify.certs`, `intervals.certs`) и смене выхода (`notify.egress`).

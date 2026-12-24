@@ -945,6 +945,19 @@
     "web.rtc_attempts",
     "web.rtc_buffer_kib",
     "web.max_rtc_associations",
-    "web.max_rtc_associations_per_user"
+    "web.max_rtc_associations_per_user",
+    "reactor_backend",
+    "worker_cpus",
+    "accept_steering",
+    "me_wait_limit",
+    "me_stall_reserve",
+    "me_media_spare",
+    "me_output_progress",
+    "hello_throttle_scan_interval_ms",
+    "revoked_secrets_retention_days",
+    "web.idle_grace_seconds",
+    "web.queue_high_water_bytes",
+    "web.tls_session_tickets",
+    "web.node_id"
   ]
 }

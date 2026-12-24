@@ -117,11 +117,36 @@ _doctor_engine() {
             _doctor_row Прокси warn Пользователи "Нет включённых пользователей" "Проверьте список пользователей и сроки доступа."
         fi
     fi
+    if declare -F engine_is_mtdd >/dev/null && engine_is_mtdd && declare -F _mtdd_call >/dev/null && is_proxy_running 2>/dev/null; then
+        _doctor_mtdd_runtime
+    fi
     if mtproto_is_enabled; then
         if web_is_enabled && web_frontend_has_haproxy && ! web_layout_is_split; then
             _doctor_row Прокси skip "Вход TCP" "Управляется внешним HAProxy"
         else
             _doctor_listener Прокси "$entry"
+        fi
+    fi
+}
+
+_doctor_mtdd_runtime() {
+    local rjson sjson
+    if rjson=$(_mtdd_call GET "/v1/ready/dns" 2>/dev/null) && jq -e 'type=="object" and has("workers")' <<< "$rjson" >/dev/null 2>&1; then
+        local ready workers stale
+        read -r ready workers stale <<< "$(jq -r '[(.ready // false), (.workers // 0), (.stale_workers // 0)] | @tsv' <<< "$rjson")"
+        if [ "$ready" = true ] && [ "${stale:-0}" -eq 0 ]; then
+            _doctor_row Прокси ok "Реакторы mtdd" "Все ${workers} реакторов отвечают"
+        else
+            _doctor_row Прокси warn "Реакторы mtdd" "ready=${ready}, устаревших heartbeat: ${stale:-0} из ${workers:-0}" "Проверьте загрузку CPU и журнал службы mtdd."
+        fi
+    fi
+    if sjson=$(_mtdd_call GET "/v1/status" 2>/dev/null) && jq -e 'type=="object" and (has("quota_checkpoint_failures") or has("metadata_refresh_failures") or has("metadata_ipv6_failures"))' <<< "$sjson" >/dev/null 2>&1; then
+        local qf mf m6
+        read -r qf mf m6 <<< "$(jq -r '[(.quota_checkpoint_failures // 0), (.metadata_refresh_failures // 0), (.metadata_ipv6_failures // 0)] | @tsv' <<< "$sjson")"
+        if (( qf > 0 || mf > 0 || m6 > 0 )); then
+            _doctor_row Прокси warn "Служебные счётчики mtdd" "ошибок квот: ${qf}, метаданных: ${mf}, IPv6 метаданных: ${m6}" "Проверьте права на каталог состояния mtdd и доступ к серверам конфигурации Telegram."
+        else
+            _doctor_row Прокси ok "Служебные счётчики mtdd" "Сбоев квот и обновления метаданных нет"
         fi
     fi
 }
