@@ -154,4 +154,39 @@ jq -nc '{status:"success",proto:"awg",filter:"ARN",nodes:[
 WARP_LOCATION=AMS
 [[ -z "$(_warp_scan_candidates)" ]]
 
+# Machine-readable warpscout scan -json (schema warpscout-v1, 0.17.0+/0.19.0).
+cat > "$test_dir/report.json" <<'JSON'
+{
+  "$schema": "https://raw.githubusercontent.com/vernette/warpscout/master/schema/warpscout-v1.schema.json",
+  "version": 1,
+  "proto": "awg31",
+  "total": 2,
+  "working_count": 2,
+  "best": "188.114.98.140:2408",
+  "picks": [],
+  "working": [
+    {"endpoint":"188.114.98.140:2408","ip":"188.114.98.140","port":2408,"seen_as":"RU","node":"DME","node_city":"Moscow","node_country":"RU","ping_ms":1.2,"tun_ping_ms":12.4,"loss_pct":0,"speed_mbps":null,"measured":true,"torn":false},
+    {"endpoint":"8.47.69.95:2408","ip":"8.47.69.95","port":2408,"seen_as":"SE","node":"ARN","node_city":"Stockholm","node_country":"SE","ping_ms":19.6,"tun_ping_ms":24.3,"loss_pct":0,"speed_mbps":null,"measured":true,"torn":false},
+    {"endpoint":"8.47.69.95:2408","ip":"8.47.69.95","port":2408,"seen_as":"SE","node":"ARN","node_city":"Stockholm","node_country":"SE","ping_ms":20.1,"tun_ping_ms":25.0,"loss_pct":0,"speed_mbps":null,"measured":true,"torn":false}
+  ],
+  "torn": []
+}
+JSON
+WARP_MODE=upstream WARP_PROTO=awg31 WARP_LOCATION="" WARP_ENDPOINT=""
+unset WARP_EXCLUDE
+_warp_report_to_json "$test_dir/report.json" quick | jq -e '
+    .status == "success" and
+    (.nodes | length) == 1 and
+    .best_endpoint == "8.47.69.95:2408" and
+    .nodes[0].node == "ARN" and
+    .nodes[0].ping == "20ms" and
+    .nodes[0].tunnel_ping == "24ms" and
+    .nodes[0].loss == "0%" and
+    .nodes[0].region == "SE" and
+    .nodes[0].location == "Stockholm, SE" and
+    (.excluded | length) == 1 and
+    .excluded[0].node == "DME" and
+    .excluded[0].ping == "1.2ms"
+' >/dev/null
+
 echo 'warp selection: ok'

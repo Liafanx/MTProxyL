@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 env:
-  SOURCE_REF: v0.17.0
-  BUILD_VERSION: 0.17.0-mtproxyl.1
+  SOURCE_REF: v0.19.0
+  BUILD_VERSION: 0.19.0-mtproxyl.1
 
 jobs:
   build:
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -eu
           HELP="$(./warpscout scan -h 2>&1 || true)$(./warpscout socks -h 2>&1 || true)"
-          for flag in best conf endpoint country node table-off no-dns plain tun-ping port tunnel-mtu; do
+          for flag in best conf endpoint country node table-off no-dns plain tun-ping port tunnel-mtu json; do
             echo "$HELP" | grep -q -- "-${flag}" || { echo "Нет ключа -${flag}"; exit 1; }
           done
           test "$(./warpscout version)" = "$BUILD_VERSION"

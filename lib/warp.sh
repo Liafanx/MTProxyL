@@ -2,7 +2,7 @@
 # MTProxyL — маршрут до Telegram через Cloudflare WARP (warpscout).
 # Вариант A — SOCKS5 + redsocks, вариант B — интерфейс WireGuard.
 
-WARPSCOUT_VERSION="0.17.0"
+WARPSCOUT_VERSION="0.19.0"
 WARPSCOUT_BUILD="${WARPSCOUT_VERSION}-mtproxyl.1"
 WARPSCOUT_UPSTREAM_REPO="vernette/warpscout"
 
@@ -174,7 +174,13 @@ _warp_bin_supports_mtu() {
     grep -q -- '-tunnel-mtu' <<< "$_help"
 }
 
-# AmneziaWG 3.1 (warpscout -p awg31) появился в warpscout 0.17.0.
+# Поддержка машинного вывода scan -json (схема warpscout-v1, с 0.17.0).
+_warp_bin_supports_json() {
+    local _b="${1:-$(_warp_bin)}"
+    [ -x "$_b" ] && "$_b" scan -h 2>&1 | grep -q -- '-json\b'
+}
+
+# AmneziaWG 3.1 (warpscout -p awg31) появился в warpscout 0.17.0, а в 0.18.0 получил дефолтные padding и random-trailers.
 _warp_bin_supports_awg31() {
     local _help; _help=$("${1:-$(_warp_bin)}" socks -h 2>&1)
     grep -q -- 'awg31' <<< "$_help"
@@ -355,8 +361,31 @@ warp_scan_best() {
 
 _warp_scan_file() { echo "$(_warp_dir)/last-scan.json"; }
 
-# Читаем все рабочие адреса; старые отчёты могут содержать только сводку узлов.
+# Читаем все рабочие адреса: предпочитаем машинный JSON (warpscout scan -json),
+# текстовый отчёт поддерживается как резерв для старых бинарников и тестов.
 _warp_report_to_json() {
+    if jq -e 'type=="object" and (.working|type=="array") and (.picks|type=="array")' "$1" >/dev/null 2>&1; then
+        jq -c --arg proto "$(_warp_proto)" --arg filter "$(_warp_scan_filter)"             --arg depth "${2:-quick}" --argjson ts "$(date +%s)" '
+            def fmt_ms:
+                if . == null then ""
+                elif . >= 10 then "\(round)ms"
+                else "\((. * 10 | round) / 10)ms"
+                end;
+            (if (.working | length) > 0 then .working else .picks end)
+            | map(select((.endpoint // "") != "") | {
+                node: (.node // ""),
+                endpoint: .endpoint,
+                ping: (.ping_ms | fmt_ms),
+                region: (.seen_as // ""),
+                location: ([.node_city, .node_country] | map(select(. != null and . != "")) | join(", ")),
+                tunnel_ping: (.tun_ping_ms | fmt_ms),
+                loss: (if .loss_pct != null then "\(.loss_pct | round)%" else "" end)
+            })
+            | reduce .[] as $r ({seen:{},rows:[]}; if .seen[$r.endpoint] then . else .seen[$r.endpoint]=true | .rows+=[$r] end)
+            | .rows
+            | {scanned_at:$ts,proto:$proto,filter:$filter,depth:$depth,nodes:.,excluded:[],status:"success"}' "$1"             | jq -c --arg ex "$(_warp_excluded)" "$_WARP_SPLIT_JQ"
+        return
+    fi
     LC_ALL=C awk '
         function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
         function field(start, stop) {
@@ -371,7 +400,7 @@ _warp_report_to_json() {
             tun=index($0,"TUN PING"); loss=index($0,"LOSS")
             speed=index($0,"SPEED"); region=index($0,"SEEN AS")
             nodecol=index($0,"NODE")
-            place=index($0,"NODE LOCATION"); header=1; next
+            place=index($0,"NODE LOCATION"); if (!place) place=index($0,"LOCATION"); header=1; next
         }
         section && header {
             if ($0 ~ /^[ \t]*$/ || $0 ~ /^#/) {section=0; next}
@@ -450,7 +479,11 @@ warp_scan_collect() (
     local _timeout=180
     [ "$_depth" = deep ] && _timeout=420
     [ -n "$_target" ] && _timeout=45
-    timeout --foreground -k 5 "$_timeout" "$(_warp_bin)" scan "${_args[@]}" -o "$_report" > "$(_warp_dir)/last-scan.log" 2>&1 || _rc=$?
+    if _warp_bin_supports_json; then
+        timeout --foreground -k 5 "$_timeout" "$(_warp_bin)" scan "${_args[@]}" -json > "$_report" 2> "$(_warp_dir)/last-scan.log" || _rc=$?
+    else
+        timeout --foreground -k 5 "$_timeout" "$(_warp_bin)" scan "${_args[@]}" -o "$_report" > "$(_warp_dir)/last-scan.log" 2>&1 || _rc=$?
+    fi
     if [ "$_rc" -ne 0 ] || ! _warp_report_to_json "$_report" "$_depth" > "$_json"; then
         jq -nc --argjson ts "$(date +%s)" --arg error "Разведка завершилась с ошибкой (код $_rc); см. журнал операции" \
             --arg depth "$_depth" --arg proto "$(_warp_proto)" --arg filter "$(_warp_scan_filter)" \
