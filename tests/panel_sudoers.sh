@@ -109,10 +109,28 @@ if grep -Fq "cp -f $tmp/panel-1.5.1 " "$tmp/panel"; then
  echo "unexpected legacy cp -f rule for 1.5.1" >&2; exit 1
 fi
 
-# Панель 1.5.0 при root-запуске grant получает переходное правило cp -f для самообновления.
+# Текстовый скрипт (не ELF) никогда не получает переходное правило cp -f.
 (
  # shellcheck source=/dev/null
  source "$tmp/lib"
+ SUDO=""
+ PATH="$tmp/bin:$PATH"
+ PANEL_BINARY_PATH="$tmp/panel-1.5.0"
+ SUDOERS_FILE="$tmp/panel-nonelf"
+ MTPROXYL_ENABLED=true
+ install_sudoers_dropin /usr/local/bin/telemt demo
+ panel_is_elf "$(readlink -f /bin/sh)"
+)
+if grep -Fq "cp -f $tmp/panel-1.5.0 " "$tmp/panel-nonelf"; then
+ echo "legacy cp -f granted for non-ELF script" >&2; exit 1
+fi
+
+# ELF-панель 1.5.0 получает переходное правило cp -f и при root-запуске, и при вызове из панели
+# (mtproxyl update --no-restart из UI и RefreshSudoers после отката на 1.5.0).
+(
+ # shellcheck source=/dev/null
+ source "$tmp/lib"
+ panel_is_elf() { [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ]; }
  SUDO=""
  SUDO_USER=""
  PATH="$tmp/bin:$PATH"
@@ -120,34 +138,26 @@ fi
  SUDOERS_FILE="$tmp/panel-legacy"
  MTPROXYL_ENABLED=true
  install_sudoers_dropin /usr/local/bin/telemt demo
+ SUDO_USER="mtproxyl-panel"
+ SUDOERS_FILE="$tmp/panel-from-panel"
+ install_sudoers_dropin /usr/local/bin/telemt demo
 )
 grep -Fq "cp --remove-destination -f $tmp/panel-1.5.0 " "$tmp/panel-legacy"
 grep -Fq "cp -f $tmp/panel-1.5.0 " "$tmp/panel-legacy"
 grep -Fq "cp -f /usr/local/bin/telemt " "$tmp/panel-legacy"
+grep -Fq "cp -f $tmp/panel-1.5.0 " "$tmp/panel-from-panel"
 
-# Вызов grant от самой панели (RefreshSudoers / SUDO_USER=mtproxyl-panel) никогда не выдаёт legacy cp -f.
+# После перехода на 1.5.1 / 1.10.0 или современную source-сборку правило cp -f снимается.
 (
  # shellcheck source=/dev/null
  source "$tmp/lib"
+ panel_is_elf() { [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ]; }
  SUDO=""
  SUDO_USER="mtproxyl-panel"
  PATH="$tmp/bin:$PATH"
- PANEL_BINARY_PATH="$tmp/panel-1.5.0"
- SUDOERS_FILE="$tmp/panel-from-panel"
- MTPROXYL_ENABLED=true
+ PANEL_BINARY_PATH="$tmp/panel-1.5.1"
+ SUDOERS_FILE="$tmp/panel-151"
  install_sudoers_dropin /usr/local/bin/telemt demo
-)
-if grep -Fq "cp -f $tmp/panel-1.5.0 " "$tmp/panel-from-panel"; then
- echo "legacy cp -f granted when SUDO_USER=mtproxyl-panel" >&2; exit 1
-fi
-
-# Числовое сравнение версий (1.10.0 >= 1.5.1) и source-сборки.
-(
- # shellcheck source=/dev/null
- source "$tmp/lib"
- SUDO=""
- SUDO_USER=""
- PATH="$tmp/bin:$PATH"
  PANEL_BINARY_PATH="$tmp/panel-1.10.0"
  SUDOERS_FILE="$tmp/panel-110"
  install_sudoers_dropin /usr/local/bin/telemt demo
@@ -158,6 +168,9 @@ fi
  SUDOERS_FILE="$tmp/panel-src-new.s"
  install_sudoers_dropin /usr/local/bin/telemt demo
 )
+if grep -Fq "cp -f $tmp/panel-1.5.1 " "$tmp/panel-151"; then
+ echo "unexpected legacy cp -f for 1.5.1" >&2; exit 1
+fi
 if grep -Fq "cp -f $tmp/panel-1.10.0 " "$tmp/panel-110"; then
  echo "unexpected legacy cp -f for 1.10.0" >&2; exit 1
 fi

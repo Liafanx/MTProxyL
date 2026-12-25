@@ -479,11 +479,21 @@ panel_installed_version() {
   printf '%s\n' "$_out" | awk 'NR==1 { v=$2; sub(/^v/, "", v); print v }'
 }
 
+# Проверяем, что бинарник — настоящий ELF-файл (не текстовый скрипт и не симлинк).
+panel_is_elf() {
+  [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ] || return 1
+  _magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' 	
+')
+  [ "$_magic" = "7f454c46" ]
+}
+
 # Панели <= 1.5.0 при самообновлении делают резервную копию через `sudo cp -f`.
-# Временное правило выдаётся только root-запуску, пока стоит старый бинарник;
-# RefreshSudoers от пользователя панели сразу снимает его после перехода на 1.5.1+.
+# Переходное правило выдаётся только для реального ELF-бинарника < 1.5.1 без
+# `--remove-destination` (работает и при обновлении MTProxyL из самой панели,
+# и при откате на 1.5.0) и сразу снимается после перехода на 1.5.1+.
 panel_needs_legacy_backup_rule() {
-  [ "${SUDO_USER:-}" != "$SYSTEM_USER" ] || return 1
+  panel_is_elf "$PANEL_BINARY_PATH" || return 1
+  ! grep -Fqa -- '--remove-destination' "$PANEL_BINARY_PATH" 2>/dev/null || return 1
   _pver=$(panel_installed_version) || return 1
   case "$_pver" in
     [0-9]*.[0-9]*.[0-9]*)
@@ -497,7 +507,7 @@ panel_needs_legacy_backup_rule() {
       }'
       ;;
     source-*)
-      ! grep -Fqa -- '--remove-destination' "$PANEL_BINARY_PATH" 2>/dev/null
+      return 0
       ;;
     *)
       return 1
