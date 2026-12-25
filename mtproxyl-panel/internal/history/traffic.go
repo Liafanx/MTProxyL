@@ -271,7 +271,7 @@ func (t *TrafficStore) Observe(ts int64, totals map[string]uint64) {
 		}
 		u.LastSeen = ts
 		t.dirty = true
-	t.dirtyGen++
+		t.dirtyGen++
 	}
 	t.pruneLocked()
 }

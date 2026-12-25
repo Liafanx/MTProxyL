@@ -290,7 +290,7 @@ func (s *FingerprintStore) Merge(now int64, e *EngineFingerprints) {
 			}
 			st.refresh()
 			s.dirty = true
-	s.dirtyGen++
+			s.dirtyGen++
 		}
 	}
 	s.pruneLocked(now)
@@ -326,7 +326,7 @@ func (s *FingerprintStore) pruneLocked(now int64) {
 			if cutoff > 0 && row.LastSeen < cutoff {
 				delete(rows, key)
 				s.dirty = true
-	s.dirtyGen++
+				s.dirtyGen++
 			}
 		}
 		if s.maxRecords <= 0 || len(rows) <= s.maxRecords {
@@ -347,7 +347,7 @@ func (s *FingerprintStore) pruneLocked(now int64) {
 			delete(rows, key)
 		}
 		s.dirty = true
-	s.dirtyGen++
+		s.dirtyGen++
 	}
 }
 
