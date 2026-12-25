@@ -39,48 +39,50 @@ tui_settings_menu() {
         echo -e "  ${BOLD}Метрики / API:${NC}     127.0.0.1:${PROXY_METRICS_PORT} · 127.0.0.1:$(api_port_current 2>/dev/null)"
         echo -e "  ${BOLD}Движок:${NC}            $(engine_title)"
         echo ""
+        local -a _m=(back)
         tui_section "Сеть и ресурсы"
-        echo -e "  ${CYAN}[1]${NC}  Изменить порт               ${DIM}(${PROXY_PORT})${NC}"
-        echo -e "  ${CYAN}[2]${NC}  Изменить IP/домен сервера"
-        echo -e "  ${CYAN}[3]${NC}  Изменить домен (SNI)        ${DIM}(${PROXY_DOMAIN})${NC}"
-        echo -e "  ${CYAN}[4]${NC}  Ресурсы (CPU / RAM)"
-        echo -e "  ${CYAN}[5]${NC}  IPv4 привязка               ${DIM}(${PROXY_BIND_IP:-все IP})${NC}"
-        echo -e "  ${CYAN}[19]${NC} Поддержка IPv6              ${DIM}($(proxy_ipv6_label))${NC}"
+        tui_menu_item _m port        "$CYAN" "Изменить порт               ${DIM}(${PROXY_PORT})${NC}"
+        tui_menu_item _m ip          "$CYAN" "Изменить IP/домен сервера"
+        tui_menu_item _m domain      "$CYAN" "Изменить домен (SNI)        ${DIM}(${PROXY_DOMAIN})${NC}"
+        tui_menu_item _m resources   "$CYAN" "Ресурсы (CPU / RAM)"
+        tui_menu_item _m bind_ipv4   "$CYAN" "IPv4 привязка               ${DIM}(${PROXY_BIND_IP:-все IP})${NC}"
+        tui_menu_item _m ipv6        "$CYAN" "Поддержка IPv6              ${DIM}($(proxy_ipv6_label))${NC}"
         echo ""
         tui_section "Маскировка и SNI"
-        echo -e "  ${CYAN}[6]${NC}  Маскировка вкл/выкл         ${DIM}(${MASKING_ENABLED})${NC}"
-        echo -e "  ${CYAN}[7]${NC}  Mask backend (хост:порт)"
-        echo -e "  ${CYAN}[8]${NC}  Рекламная метка"
-        echo -e "  ${CYAN}[9]${NC}  SNI-политика                ${DIM}(${UNKNOWN_SNI_ACTION})${NC}"
-        echo -e "  ${CYAN}[10]${NC} PROXY protocol вкл/выкл     ${DIM}(${PROXY_PROTOCOL})${NC}"
-        echo -e "  ${CYAN}[11]${NC} Selfmask (заглушка + сертификат)"
+        tui_menu_item _m mask_toggle "$CYAN" "Маскировка вкл/выкл         ${DIM}(${MASKING_ENABLED})${NC}"
+        tui_menu_item _m mask_host   "$CYAN" "Mask backend (хост:порт)"
+        tui_menu_item _m ad_tag      "$CYAN" "Рекламная метка"
+        tui_menu_item _m sni_policy  "$CYAN" "SNI-политика                ${DIM}(${UNKNOWN_SNI_ACTION})${NC}"
+        tui_menu_item _m proxy_proto "$CYAN" "PROXY protocol вкл/выкл     ${DIM}(${PROXY_PROTOCOL})${NC}"
+        tui_menu_item _m selfmask    "$CYAN" "Selfmask (заглушка + сертификат)"
         echo ""
         tui_section "Движок, порты и диагностика"
-        echo -e "  ${CYAN}[12]${NC} Управление движком"
-        echo -e "  ${CYAN}[13]${NC} Порт метрик                 ${DIM}(${PROXY_METRICS_PORT})${NC}"
-        echo -e "  ${CYAN}[14]${NC} Просмотр текущего конфига"
-        echo -e "  ${CYAN}[15]${NC} $(mtdd_mgr_active && echo "Экспертные параметры mtdd" || echo "Тюнинг движка (tune) Telemt")"
-        echo -e "  ${CYAN}[16]${NC} Пользовательские URL Telegram"
-        echo -e "  ${CYAN}[17]${NC} Порт API движка             ${DIM}($(api_port_current 2>/dev/null))${NC}"
-        echo -e "  ${CYAN}[18]${NC} Уровень логирования         ${DIM}($(proxy_log_level))${NC}"
+        tui_menu_item _m engine      "$CYAN" "Управление движком"
+        tui_menu_item _m metrics     "$CYAN" "Порт метрик                 ${DIM}(${PROXY_METRICS_PORT})${NC}"
+        tui_menu_item _m show_cfg    "$CYAN" "Просмотр текущего конфига"
+        tui_menu_item _m tune        "$CYAN" "$(mtdd_mgr_active && echo "Экспертные параметры mtdd" || echo "Тюнинг движка (tune) Telemt")"
+        tui_menu_item _m tg_urls     "$CYAN" "Пользовательские URL Telegram"
+        tui_menu_item _m api_port    "$CYAN" "Порт API движка             ${DIM}($(api_port_current 2>/dev/null))${NC}"
+        tui_menu_item _m log_level   "$CYAN" "Уровень логирования         ${DIM}($(proxy_log_level))${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
         # У mtdd нет SNI-политики, своих URL Telegram и уровня логов.
         if mtdd_mgr_active; then
-            case "$choice" in
-                9|16|18) mtdd_unsupported "этот пункт есть только у telemt"; press_any_key; continue ;;
-                15) tui_mtdd_expert_menu; continue ;;
+            case "$_act" in
+                sni_policy|tg_urls|log_level) mtdd_unsupported "этот пункт есть только у telemt"; press_any_key; continue ;;
+                tune) tui_mtdd_expert_menu; continue ;;
             esac
         fi
-        case "$choice" in
-            5)
+        case "$_act" in
+            bind_ipv4)
                 echo "  Локальный IPv4 сервера. Enter — оставить, all — слушать все IP."
                 local _bind; read_line _bind "  IPv4 [${PROXY_BIND_IP:-all}]: "
                 case "$_bind" in "") ;; all) settings_set_param PROXY_BIND_IP "" ;; *) settings_set_param PROXY_BIND_IP "$_bind" ;; esac
                 press_any_key ;;
-            19)
+            ipv6)
                 echo ""
                 echo -e "  ${DIM}Включает IPv6 для движка, фронтенда, Zapret2 и SYN-лимитера.${NC}"
                 echo -e "  ${DIM}[1] Включить (true)  [2] Выключить (false)  [3] Авто (auto)  [0] Назад${NC}"
@@ -91,14 +93,14 @@ tui_settings_menu() {
                     3) settings_set_param PROXY_IPV6 auto ;;
                 esac
                 press_any_key ;;
-            17)
+            api_port)
                 echo ""
                 echo -e "  ${DIM}REST API движка (только localhost). Через него работает веб-панель.${NC}"
                 echo -e "  ${DIM}Прокси перезапустится, панель переключится на новый порт сама.${NC}"
                 local _ap; read_line _ap "  ${BOLD}Новый порт API [$(api_port_current)]:${NC} "
                 [ -n "$_ap" ] && { _change_menu_apply PROXY_API_PORT api_port_set "$_ap" || true; }
                 press_any_key ;;
-            18)
+            log_level)
                 echo "  [1] Тихий  [2] Обычный  [3] Подробный  [4] Отладка  [0] Назад"
                 local _log; _log=$(read_choice "выбор" "0")
                 case "$_log" in
@@ -108,13 +110,13 @@ tui_settings_menu() {
                     4) settings_set_param PROXY_LOG_LEVEL debug ;;
                 esac
                 press_any_key ;;
-            1)
+            port)
                 echo -en "  ${BOLD}Новый порт:${NC} "; local p; read_line p
                 if validate_port "$p"; then
                     _change_menu_apply PROXY_PORT handle_port_command "$p" || true
                 elif [ -n "$p" ]; then log_error "Некорректный порт"; fi
                 press_any_key ;;
-            2)
+            ip)
                 echo ""
                 echo -e "  ${DIM}Введите IPv4-адрес или домен для ссылок на прокси.${NC}"
                 echo -e "  ${DIM}auto / clear — использовать автоопределение IP сервера.${NC}"
@@ -138,7 +140,7 @@ tui_settings_menu() {
                         ;;
                 esac
                 press_any_key ;;
-            3)
+            domain)
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
                     log_warn "Selfmask активен. Домен меняется через меню Selfmask"
                     press_any_key
@@ -183,18 +185,18 @@ tui_settings_menu() {
 
                 _change_menu_apply PROXY_DOMAIN handle_domain_command "$PROXY_DOMAIN" || true
                 press_any_key ;;
-            4)
+            resources)
                 echo -en "  ${BOLD}CPU [${PROXY_CPUS:-∞}]:${NC} "; local c; read_line c
                 [ -n "$c" ] && PROXY_CPUS="$c"
                 echo -en "  ${BOLD}RAM (напр. 256m, 1g) [${PROXY_MEMORY:-∞}]:${NC} "; local m; read_line m
                 [ -n "$m" ] && PROXY_MEMORY="$m"
                 save_settings; log_success "Ресурсы обновлены"
                 press_any_key ;;
-            6)
+            mask_toggle)
                 [ "$MASKING_ENABLED" = "true" ] && MASKING_ENABLED="false" || MASKING_ENABLED="true"
                 _change_menu_apply MASKING_ENABLED settings_set_param MASKING_ENABLED "$MASKING_ENABLED" || true
                 press_any_key ;;
-            7)
+            mask_host)
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
                     log_warn "Selfmask активен. Локальный mask backend управляется через меню Selfmask"
                     press_any_key
@@ -207,7 +209,7 @@ tui_settings_menu() {
                 [ -n "$mp" ] && [[ "$mp" =~ ^[0-9]+$ ]] && MASKING_PORT="$mp"
                 _change_menu_apply MASKING_HOST handle_mask_backend "${MASKING_HOST:-$PROXY_DOMAIN}:${MASKING_PORT:-443}" || true
                 press_any_key ;;
-            8)
+            ad_tag)
                 echo -en "  ${BOLD}Рекл. метка (32 hex, 'remove'):${NC} "; local at; read_line at
                 if mtdd_mgr_active && { [ "$at" = "remove" ] || [ -n "$at" ]; } \
                     && ! _err=$(_validate_settings_adtag "$([ "$at" = remove ] || echo "$at")"); then
@@ -218,7 +220,7 @@ tui_settings_menu() {
                 elif [ -n "$at" ]; then log_error "Нужно 32 hex-символа"; fi
                 save_settings; load_secrets; reload_proxy_config 2>/dev/null || true
                 press_any_key ;;
-            9)
+            sni_policy)
                 echo -e "  ${DIM}[1] Mask (перенаправлять)      [2] Drop (закрывать)${NC}"
                 echo -e "  ${DIM}[3] Accept (пропускать как есть) [4] Reject handshake (TLS-отказ)${NC}"
                 local sc; sc=$(read_choice "выбор" "4")
@@ -230,7 +232,7 @@ tui_settings_menu() {
                 esac
                 _change_menu_apply UNKNOWN_SNI_ACTION settings_set_param UNKNOWN_SNI_ACTION "$UNKNOWN_SNI_ACTION" || true
                 press_any_key ;;
-            10)
+            proxy_proto)
                 [ "$PROXY_PROTOCOL" = "true" ] && PROXY_PROTOCOL="false" || PROXY_PROTOCOL="true"
                 if [ "$PROXY_PROTOCOL" = "true" ]; then
                     echo -en "  ${BOLD}Доверенные CIDR (через запятую):${NC} "; local cidrs; read_line cidrs
@@ -244,9 +246,9 @@ tui_settings_menu() {
                 else PROXY_PROTOCOL_TRUSTED_CIDRS=""; fi
                 _change_menu_apply PROXY_PROTOCOL _tui_protocol_apply "$PROXY_PROTOCOL" "$PROXY_PROTOCOL_TRUSTED_CIDRS" || true
                 press_any_key ;;
-            11) tui_selfmask_menu ;;
-            12) tui_engine_menu ;;
-            13)
+            selfmask) tui_selfmask_menu ;;
+            engine) tui_engine_menu ;;
+            metrics)
                 echo ""
                 echo -e "  ${DIM}Порт Prometheus endpoint метрик (только localhost).${NC}"
                 echo -e "  ${DIM}Текущий: 127.0.0.1:${PROXY_METRICS_PORT:-9090}${NC}"
@@ -269,11 +271,11 @@ tui_settings_menu() {
                     fi
                 done
                 press_any_key ;;
-            14) show_config; press_any_key ;;
-            15)
+            show_cfg) show_config; press_any_key ;;
+            tune)
                 run_tune_wizard
                 press_any_key ;;
-            16)
+            tg_urls)
                 echo -e "  ${BOLD}Пользовательские URL Telegram${NC}"
                 echo -e "  ${DIM}Для регионов где core.telegram.org заблокирован${NC}"
                 echo ""
@@ -302,7 +304,7 @@ tui_settings_menu() {
                        is_proxy_running && { load_secrets; restart_proxy_container || true; } ;;
                 esac
                 press_any_key ;;
-            0|"") return ;;
+            back) return ;;
         esac
     done
 }

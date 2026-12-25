@@ -73,34 +73,36 @@ tui_selfmask_menu() {
         echo -e "  ${DIM}меню ${BOLD}Дополнения${NC}${DIM} → проверка домена, либо ${CYAN}@Sni_checker_bot${NC}${DIM}.${NC}"
         echo ""
 
+        local -a _m=(back)
         tui_section "Управление"
-        echo -e "  ${GREEN}[1]${NC}  Настроить / переустановить selfmask"
-        echo -e "  ${YELLOW}[2]${NC}  Отключить selfmask"
-        echo -e "  ${CYAN}[3]${NC}  Держатель заглушки         ${DIM}($(front_title))${NC}"
+        tui_menu_item _m setup   "$GREEN"  "Настроить / переустановить selfmask"
+        tui_menu_item _m disable "$YELLOW" "Отключить selfmask"
+        tui_menu_item _m front   "$CYAN"   "Держатель заглушки         ${DIM}($(front_title))${NC}"
         echo ""
         tui_section "Конфигурация и заголовки"
-        echo -e "  ${CYAN}[4]${NC}  Показать конфиг $(front_title)"
-        echo -e "  ${CYAN}[5]${NC}  Свой конфиг $(front_title)"
-        echo -e "  ${CYAN}[6]${NC}  HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
+        tui_menu_item _m show_conf "$CYAN" "Показать конфиг $(front_title)"
+        tui_menu_item _m custom    "$CYAN" "Свой конфиг $(front_title)"
+        tui_menu_item _m headers   "$CYAN" "HTTPS-заголовки$(front_is nginx && echo " и журнал nginx")"
         echo ""
         tui_section "Диагностика и удаление"
-        echo -e "  ${CYAN}[7]${NC}  Подробный статус и требования"
-        echo -e "  ${CYAN}[8]${NC}  Проверка selfmask (verify)"
-        echo -e "  ${RED}[9]${NC}  Полностью удалить сборку PQ nginx"
+        tui_menu_item _m status "$CYAN" "Подробный статус и требования"
+        tui_menu_item _m verify "$CYAN" "Проверка selfmask (verify)"
+        tui_menu_item _m remove "$RED"  "Полностью удалить сборку PQ nginx"
         if mtdd_mgr_active && mtdd_supports own_tls; then
-            echo -e "  ${CYAN}[10]${NC} Свой TLS mtdd ($(mtdd_own_tls_command status))"
+            tui_menu_item _m own_tls "$CYAN" "Свой TLS mtdd ($(mtdd_own_tls_command status))"
         fi
-        echo -e "  ${CYAN}[11]${NC} Обслуживание сертификатов (сроки, продление, хук)" 
+        tui_menu_item _m certs "$CYAN" "Обслуживание сертификатов (сроки, продление, хук)"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
 
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1) selfmask_setup; press_any_key ;;
-            2) selfmask_disable; press_any_key ;;
-            3) tui_front_menu ;;
-            4)
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
+        case "$_act" in
+            setup) selfmask_setup; press_any_key ;;
+            disable) selfmask_disable; press_any_key ;;
+            front) tui_front_menu ;;
+            show_conf)
                 local _conf="$(_selfmask_pq_conf)"
                 if [ -f "$_conf" ]; then
                     echo ""
@@ -112,15 +114,15 @@ tui_selfmask_menu() {
                 fi
                 press_any_key
                 ;;
-            5) tui_nginx_custom_menu ;;
-            6) tui_https_headers_menu ;;
-            7) selfmask_show_status; press_any_key ;;
-            8) selfmask_verify; press_any_key ;;
-            9) selfmask_remove_pq_nginx; press_any_key ;;
-            10) if mtdd_own_tls_active; then mtdd_own_tls_command off; else mtdd_own_tls_command on; fi
+            custom) tui_nginx_custom_menu ;;
+            headers) tui_https_headers_menu ;;
+            status) selfmask_show_status; press_any_key ;;
+            verify) selfmask_verify; press_any_key ;;
+            remove) selfmask_remove_pq_nginx; press_any_key ;;
+            own_tls) if mtdd_own_tls_active; then mtdd_own_tls_command off; else mtdd_own_tls_command on; fi
                 press_any_key ;;
-            11) tui_certs_menu ;;
-            0|"") return ;;
+            certs) tui_certs_menu ;;
+            back) return ;;
         esac
     done
 }

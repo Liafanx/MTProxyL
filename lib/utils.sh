@@ -721,6 +721,35 @@ tui_section() {
     echo -e "  ${DIM}── ${title} $(_repeat '─' "$pad")${NC}"
 }
 
+# Добавить видимый пункт меню в массив действий (индекс 0 = back) и напечатать его по порядку.
+tui_menu_item() {
+    local -n _tui_arr="$1"
+    local _act="$2" _color="$3" _label="$4"
+    _tui_arr+=("$_act")
+    local _idx=$((${#_tui_arr[@]} - 1))
+    local _tag="[${_idx}]"
+    if [ -n "$_color" ]; then
+        printf '  %b%-4s%b %b
+' "$_color" "$_tag" "$NC" "$_label"
+    else
+        printf '  %-4s %b
+' "$_tag" "$_label"
+    fi
+}
+
+# Вернуть имя действия по введённому номеру (0 или пусто → back).
+tui_menu_action() {
+    local -n _tui_arr="$1"
+    local _choice="${2:-}"
+    if [ -z "$_choice" ] || [ "$_choice" = "0" ]; then
+        echo "back"
+        return 0
+    fi
+    [[ "$_choice" =~ ^[1-9][0-9]*$ ]] || return 1
+    [ "$_choice" -lt "${#_tui_arr[@]}" ] || return 1
+    echo "${_tui_arr[$_choice]}"
+}
+
 draw_status() {
     local status="$1" label="${2:-}"
     case "$status" in

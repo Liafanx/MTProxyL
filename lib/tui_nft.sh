@@ -93,15 +93,16 @@ tui_nft_menu() {
         fi
         echo ""
 
+        local -a _m=(back)
         tui_section "Быстрые режимы"
-        echo -e "  ${GREEN}[1]${NC}  ${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
-        echo -e "  ${BRIGHT_CYAN}[2]${NC}  ${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v6 / v5 только для WEB)${NC}"
+        tui_menu_item _m dec2026 "$GREEN"       "${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
+        tui_menu_item _m zapret2 "$BRIGHT_CYAN" "${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v6 / v5 только для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
-        echo -e "  ${GREEN}[3]${NC}  Применить NFT правила"
-        echo -e "  ${RED}[4]${NC}  Удалить NFT правила"
-        echo -e "  ${CYAN}[5]${NC}  Режим лимитера           ${DIM}(December 2026 / Classic / Smart By-MEKO)${NC}"
-        echo -e "  ${CYAN}[6]${NC}  Настройки NFT            ${DIM}(параметры активного режима / IP)${NC}"
+        tui_menu_item _m apply    "$GREEN" "Применить NFT правила"
+        tui_menu_item _m remove   "$RED"   "Удалить NFT правила"
+        tui_menu_item _m presets  "$CYAN"  "Режим лимитера           ${DIM}(December 2026 / Classic / Smart By-MEKO)${NC}"
+        tui_menu_item _m settings "$CYAN"  "Настройки NFT            ${DIM}(параметры активного режима / IP)${NC}"
         local _counter_label="Счётчик правил"
         if nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1; then
             if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
@@ -112,32 +113,33 @@ tui_nft_menu() {
         elif nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
             _counter_label="Счётчик правил SYN limiter"
         fi
-        echo -e "  ${CYAN}[7]${NC}  ${_counter_label}"
-        echo -e "  ${GREEN}[8]${NC}  Установить службу автозапуска"
-        echo -e "  ${RED}[9]${NC}  Удалить службу"
-        echo -e "  ${CYAN}[10]${NC} Добавить порт для текущих правил"
-        echo -e "  ${CYAN}[13]${NC} Порт SYN-лимитера    [:$(nft_default_port)]"
+        tui_menu_item _m counter    "$CYAN"  "${_counter_label}"
+        tui_menu_item _m svc_add    "$GREEN" "Установить службу автозапуска"
+        tui_menu_item _m svc_del    "$RED"   "Удалить службу"
+        tui_menu_item _m extra_port "$CYAN"  "Добавить порт для текущих правил"
+        tui_menu_item _m syn_port   "$CYAN"  "Порт SYN-лимитера    [:$(nft_default_port)]"
         echo ""
         tui_section "Система и совместимость"
-        echo -e "  ${CYAN}[11]${NC} Базовая сетевая оптимизация ${DIM}(BBR, очереди, keepalive)${NC}"
-        echo -e "  ${DIM}[12] Устаревшие настройки     (Smart By-MEKO, iOS фиксы)${NC}"
+        tui_menu_item _m net_opt "$CYAN" "Базовая сетевая оптимизация ${DIM}(BBR, очереди, keepalive)${NC}"
+        tui_menu_item _m legacy  "$DIM"  "${DIM}Устаревшие настройки     (Smart By-MEKO, iOS фиксы)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
 
-         case "$choice" in
-            2) tui_zapret2_menu ;;
-            13)
+        case "$_act" in
+            zapret2) tui_zapret2_menu ;;
+            syn_port)
                 local _port
                 read_line _port "  TCP-порт SYN-лимитера (пусто = авто): "
                 if nft_set_param NFT_PORT "$_port" && nft_limiter_in_effect; then
                     if [ "$NFT_ENABLED" = true ]; then install_nft_service; else apply_nft_rules; fi
                 fi
                 press_any_key ;;
-            1)
+            dec2026)
                 enable_smart_dec2026_mode; press_any_key ;;
-            3)
+            apply)
                 if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 if [ -z "${PROXY_PORT:-}" ]; then
                     log_error "Порт прокси не задан — запустите прокси"
@@ -145,14 +147,14 @@ tui_nft_menu() {
                 fi
                 apply_nft_rules || true
                 press_any_key ;;
-            4)
+            remove)
                 remove_nft_rules || true; press_any_key ;;
-            5)
+            presets)
                 tui_nft_presets ;;
-            6)
+            settings)
                 tui_nft_settings ;;
-            7) show_nft_drop_counter || true ;;
-            8)
+            counter) show_nft_drop_counter || true ;;
+            svc_add)
                 if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 if [ -z "${PROXY_PORT:-}" ]; then
                     log_error "Порт прокси не задан — запустите прокси"
@@ -160,14 +162,14 @@ tui_nft_menu() {
                 fi
                 install_nft_service || true
                 press_any_key ;;
-            9)
+            svc_del)
                 remove_nft_service || true; press_any_key ;;
-            10)
+            extra_port)
                 if ! nft_check_limiter_ports; then press_any_key; continue; fi
                 tui_nft_extra_menu ;;
-            11) tui_meko_opt_menu ;;
-            12) tui_nft_legacy_menu ;;
-            0|"") return ;;
+            net_opt) tui_meko_opt_menu ;;
+            legacy)  tui_nft_legacy_menu ;;
+            back)    return ;;
         esac
     done
 }
@@ -1884,51 +1886,53 @@ tui_zapret2_menu() {
         fi
         echo ""
 
+        local -a _m=(back)
         echo -e "  ${DIM}── Профиль и настройки ──────────────────────────${NC}"
-        echo -e "  ${CYAN}[1]${NC}  Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
+        tui_menu_item _m profile "$CYAN" "Выбрать профиль          ${DIM}(сейчас: $(_tui_zapret2_profile_label))${NC}"
         if [ "$ZAPRET2_PROFILE" = v6 ]; then
-            echo -e "  ${DIM}[2]  Параметры профиля v6     (не требуются)${NC}"
-            echo -e "  ${DIM}[3]  Режим iOS                (общий для всех устройств)${NC}"
+            tui_menu_item _m params "$DIM" "${DIM}Параметры профиля v6     (не требуются)${NC}"
+            tui_menu_item _m ios    "$DIM" "${DIM}Режим iOS                (общий для всех устройств)${NC}"
         else
-            echo -e "  ${CYAN}[2]${NC}  Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
+            tui_menu_item _m params "$CYAN" "Параметры профиля ${ZAPRET2_PROFILE}     ${DIM}(окно, фрагмент, PAWS и др.)${NC}"
             if [ "$ZAPRET2_PROFILE" = v3 ] || [ "$ZAPRET2_PROFILE" = v3.1 ] || [ "$ZAPRET2_PROFILE" = v5 ]; then
-                echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios})${NC}"
+                tui_menu_item _m ios "$CYAN" "Режим iOS                ${DIM}(${_current_ios})${NC}"
             else
-                echo -e "  ${CYAN}[3]${NC}  Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
+                tui_menu_item _m ios "$CYAN" "Режим iOS                ${DIM}(${_current_ios}, MSS=${_current_mss})${NC}"
             fi
         fi
-        echo -e "  ${CYAN}[4]${NC}  IP-исключения"
-        echo -e "  ${CYAN}[5]${NC}  Сетевые и общие настройки ${DIM}(NFQUEUE, порты, IP, интерфейсы, Debug, сброс)${NC}"
+        tui_menu_item _m exclude  "$CYAN" "IP-исключения"
+        tui_menu_item _m settings "$CYAN" "Сетевые и общие настройки ${DIM}(NFQUEUE, порты, IP, интерфейсы, Debug, сброс)${NC}"
         echo ""
 
         echo -e "  ${DIM}── Служба ───────────────────────────────────────${NC}"
-        echo -e "  ${GREEN}[6]${NC}  Установить / переустановить"
-        echo -e "  ${CYAN}[7]${NC}  Дополнительные экземпляры по портам"
+        tui_menu_item _m install   "$GREEN" "Установить / переустановить"
+        tui_menu_item _m instances "$CYAN"  "Дополнительные экземпляры по портам"
         if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
-            echo -e "  ${CYAN}[8]${NC}  Перезапустить"
+            tui_menu_item _m restart "$CYAN" "Перезапустить"
             if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
-                echo -e "  ${CYAN}[9]${NC}  Остановить"
+                tui_menu_item _m toggle "$CYAN"  "Остановить"
             else
-                echo -e "  ${GREEN}[9]${NC}  Запустить"
+                tui_menu_item _m toggle "$GREEN" "Запустить"
             fi
-            echo -e "  ${RED}[10]${NC} Удалить"
+            tui_menu_item _m remove "$RED" "Удалить"
         elif zapret2_has_residue; then
-            echo -e "  ${YELLOW}[10]${NC} Очистить следы неудачной установки"
+            tui_menu_item _m remove "$YELLOW" "Очистить следы неудачной установки"
         fi
         echo ""
 
         echo -e "  ${DIM}── Диагностика ──────────────────────────────────${NC}"
-        echo -e "  ${CYAN}[11]${NC} Диагностика (wscale + NFT + queue)"
-        echo -e "  ${CYAN}[12]${NC} Показать конфиг, Lua и NFT"
-        echo -e "  ${CYAN}[13]${NC} Логи службы$([ "${ZAPRET2_DEBUG:-false}" = "true" ] && echo " + Debug лог")"
+        tui_menu_item _m diag   "$CYAN" "Диагностика (wscale + NFT + queue)"
+        tui_menu_item _m show   "$CYAN" "Показать конфиг, Lua и NFT"
+        tui_menu_item _m logs   "$CYAN" "Логи службы$([ "${ZAPRET2_DEBUG:-false}" = "true" ] && echo " + Debug лог")"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1) tui_zapret2_profile_menu ;;
-            2) tui_zapret2_profile_params ;;
-            3)
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
+        case "$_act" in
+            profile) tui_zapret2_profile_menu ;;
+            params)  tui_zapret2_profile_params ;;
+            ios)
                 if [ "$ZAPRET2_PROFILE" = v6 ]; then
                     log_info "В профиле v6 отдельный режим iOS не требуется"
                     press_any_key
@@ -1954,17 +1958,17 @@ tui_zapret2_menu() {
                 zapret2_ios_command set "${_ios:-$_current_ios}" "$_send_mss"
                 load_nft_settings
                 press_any_key ;;
-            4) tui_zapret2_exclude_menu ;;
-            5) tui_zapret2_settings ;;
-            6) zapret2_install; press_any_key ;;
-            7) tui_zapret2_instances ;;
-            8)
+            exclude)   tui_zapret2_exclude_menu ;;
+            settings)  tui_zapret2_settings ;;
+            install)   zapret2_install; press_any_key ;;
+            instances) tui_zapret2_instances ;;
+            restart)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     zapret2_start_existing
                     systemctl status "$ZAPRET2_SERVICE" --no-pager -l 2>/dev/null || true
                 fi
                 press_any_key ;;
-            9)
+            toggle)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     if systemctl is-active "$ZAPRET2_SERVICE" &>/dev/null 2>&1; then
                         zapret2_stop
@@ -1973,7 +1977,7 @@ tui_zapret2_menu() {
                     fi
                 fi
                 press_any_key ;;
-            10)
+            remove)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     zapret2_remove
                 elif zapret2_has_residue; then
@@ -1986,7 +1990,7 @@ tui_zapret2_menu() {
                     fi
                 fi
                 press_any_key ;;
-            11)
+            diag)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     echo -e "  ${BOLD}=== systemd ===${NC}"
@@ -2019,7 +2023,7 @@ tui_zapret2_menu() {
                     log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
-            12)
+            show)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     echo -e "  ${BOLD}=== ${ZAPRET2_CONF} ===${NC}"
@@ -2034,7 +2038,7 @@ tui_zapret2_menu() {
                     log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
-            13)
+            logs)
                 if [ "${ZAPRET2_APPLIED:-false}" = "true" ]; then
                     echo ""
                     journalctl -u "$ZAPRET2_SERVICE" -n 30 --no-pager 2>/dev/null || log_warn "Логов нет"
@@ -2047,7 +2051,7 @@ tui_zapret2_menu() {
                     log_info "Zapret2 не установлен"
                 fi
                 press_any_key ;;
-            0|"") return ;;
+            back) return ;;
         esac
     done
 }
@@ -2082,61 +2086,63 @@ tui_zapret2_settings() {
         echo ""
         echo -e "  ${DIM}Изменение параметров обновляет конфиг, правила NFT и перезапускает службу.${NC}"
         echo ""
+        local -a _m=(back)
         local _mport_note="из конфига"
         [ -n "${ZAPRET2_PORT:-}" ] && _mport_note="задан вручную"
-        echo -e "  ${CYAN}[1]${NC}  Основной порт      [$(zapret2_main_port)]  ${DIM}— ${_mport_note}${NC}"
-        echo -e "  ${CYAN}[2]${NC}  Доп. порты         [${ZAPRET2_EXTRA_PORTS:-нет}]  ${DIM}— через запятую, можно диапазоны${NC}"
+        tui_menu_item _m main_port   "$CYAN" "Основной порт      [$(zapret2_main_port)]  ${DIM}— ${_mport_note}${NC}"
+        tui_menu_item _m extra_ports "$CYAN" "Доп. порты         [${ZAPRET2_EXTRA_PORTS:-нет}]  ${DIM}— через запятую, можно диапазоны${NC}"
         local _ipf="${DIM}выключен${NC}"
         [ "${ZAPRET2_FILTER_IP_ENABLED:-false}" = "true" ] && [ -n "${ZAPRET2_FILTER_IP:-}" ] \
             && _ipf="${ZAPRET2_FILTER_IP}"
-        echo -e "  ${CYAN}[3]${NC}  Фильтр по IP       [${_ipf}]  ${DIM}— правила только для этого адреса${NC}"
-        echo -e "  ${CYAN}[4]${NC}  Мимо очереди       [${ZAPRET2_EXCLUDE_IFACES:-нет}]  ${DIM}— интерфейсы VPN${NC}"
+        tui_menu_item _m filter_ip "$CYAN" "Фильтр по IP       [${_ipf}]  ${DIM}— правила только для этого адреса${NC}"
+        tui_menu_item _m ifaces    "$CYAN" "Мимо очереди       [${ZAPRET2_EXCLUDE_IFACES:-нет}]  ${DIM}— интерфейсы VPN${NC}"
         local _z_hook_note="авто"
         case "${ZAPRET2_HOOK:-auto}" in
             forward) _z_hook_note="forward (вручную)" ;;
             host)    _z_hook_note="хост (вручную)" ;;
             *) zapret2_is_bridge_target && _z_hook_note="авто → forward" || _z_hook_note="авто → хост" ;;
         esac
-        echo -e "  ${CYAN}[5]${NC}  Цепочка NFT        [${_z_hook_note}]  ${DIM}— forward для цели в контейнере${NC}"
-        echo -e "  ${CYAN}[6]${NC}  NFQUEUE            [${ZAPRET2_QNUM}]  ${DIM}— номер первой очереди${NC}"
+        tui_menu_item _m hook  "$CYAN" "Цепочка NFT        [${_z_hook_note}]  ${DIM}— forward для цели в контейнере${NC}"
+        tui_menu_item _m qnum  "$CYAN" "NFQUEUE            [${ZAPRET2_QNUM}]  ${DIM}— номер первой очереди${NC}"
         local _z_inst="${ZAPRET2_INSTANCES:-auto}"
         [ "$_z_inst" = "auto" ] && _z_inst="авто → $(zapret2_instance_count)"
-        echo -e "  ${CYAN}[7]${NC}  Экземпляры nfqws2  [${_z_inst}]  ${DIM}— очереди $(zapret2_queue_spec)${NC}"
-        echo -e "  ${CYAN}[8]${NC}  fwmark             [${ZAPRET2_FWMARK}]"
-        echo -e "  ${CYAN}[9]${NC}  UID:GID            [${ZAPRET2_UID}:${ZAPRET2_GID}]  ${DIM}— сброс привилегий nfqws2${NC}"
+        tui_menu_item _m inst   "$CYAN" "Экземпляры nfqws2  [${_z_inst}]  ${DIM}— очереди $(zapret2_queue_spec)${NC}"
+        tui_menu_item _m fwmark "$CYAN" "fwmark             [${ZAPRET2_FWMARK}]"
+        tui_menu_item _m uidgid "$CYAN" "UID:GID            [${ZAPRET2_UID}:${ZAPRET2_GID}]  ${DIM}— сброс привилегий nfqws2${NC}"
         if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
-            echo -e "  ${CYAN}[10]${NC} Debug лог          ${YELLOW}[включён]${NC}"
+            tui_menu_item _m debug "$CYAN" "Debug лог          ${YELLOW}[включён]${NC}"
         else
-            echo -e "  ${CYAN}[10]${NC} Debug лог          ${DIM}[выключен]${NC}"
+            tui_menu_item _m debug "$CYAN" "Debug лог          ${DIM}[выключен]${NC}"
         fi
-        echo -e "  ${CYAN}[11]${NC} Проверка wscale / win ACK"
+        tui_menu_item _m wscale "$CYAN" "Проверка wscale / win ACK"
         if [ "$ZAPRET2_PROFILE" = v3.1 ]; then
-            echo -e "  ${CYAN}[12]${NC} Бюджет очереди v3.1 [${ZAPRET2_V31_IN_BYTES}/${ZAPRET2_V31_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
+            tui_menu_item _m budget "$CYAN" "Бюджет очереди v3.1 [${ZAPRET2_V31_IN_BYTES}/${ZAPRET2_V31_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
         elif [ "$ZAPRET2_PROFILE" = v3 ]; then
-            echo -e "  ${CYAN}[12]${NC} Бюджет очереди v3  [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
+            tui_menu_item _m budget "$CYAN" "Бюджет очереди v3  [${ZAPRET2_V3_IN_BYTES}/${ZAPRET2_V3_OUT_BYTES}] ${DIM}— байт вход/выход${NC}"
         fi
         local _z_bridge="false"
         if zapret2_is_bridge_target; then
             _z_bridge="true"
-            echo -e "  ${CYAN}[13]${NC} Фильтр по IP контейнера [${DETECT_BRIDGE_STRATEGY:-simple}]"
+            tui_menu_item _m bridge "$CYAN" "Фильтр по IP контейнера [${DETECT_BRIDGE_STRATEGY:-simple}]"
         fi
-        echo -e "  ${YELLOW}[14]${NC} Сбросить настройки к дефолту"
+        tui_menu_item _m reset "$YELLOW" "Сбросить настройки к дефолту"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1)
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
+        case "$_act" in
+            main_port)
                 local _mp
                 read_line _mp "  Основной порт [$(zapret2_main_port)] (пусто = авто): "
                 if nft_set_param ZAPRET2_PORT "$_mp" && zapret2_in_effect; then zapret2_update_config; fi
                 press_any_key ;;
-            2)
+            extra_ports)
                 local _ep
                 read_line _ep "  Доп. порты (8443,9000-9100 или пусто): "
                 if nft_set_param ZAPRET2_EXTRA_PORTS "$_ep" && zapret2_in_effect; then zapret2_update_config; fi
                 press_any_key ;;
-            3)
+            filter_ip)
                 echo ""
                 echo -e "  ${DIM}Только IPv4: список через запятую или «server» (SERVER_IPS).${NC}"
                 echo -e "  ${DIM}«off» — выключить фильтр, «auto» — определить адрес заново.${NC}"
@@ -2168,7 +2174,7 @@ tui_zapret2_settings() {
                         fi ;;
                 esac
                 press_any_key ;;
-            4)
+            ifaces)
                 echo ""
                 local _present; _present=$(zapret2_tunnel_ifaces_present); _present="${_present% }"
                 echo -e "  ${DIM}Интерфейсы через пробел (можно с «*»). «auto»${_present:+ (${_present})}, «std» (${ZAPRET2_DEFAULT_EXCLUDE_IFACES}), «off».${NC}"
@@ -2201,7 +2207,7 @@ tui_zapret2_settings() {
                         fi ;;
                 esac
                 press_any_key ;;
-            5)
+            hook)
                 echo ""
                 echo -e "  ${BOLD}Куда вешать правила очереди${NC}"
                 echo -e "  ${DIM}[1]${NC} Авто    — по результату определения ${DIM}(сейчас: $(zapret2_is_bridge_target && echo forward || echo хост))${NC}"
@@ -2217,7 +2223,7 @@ tui_zapret2_settings() {
                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
                 esac
                 press_any_key ;;
-            6)
+            qnum)
                 local _v; read_line _v "  NFQUEUE [${ZAPRET2_QNUM}]: "
                 if [[ "$_v" =~ ^[0-9]+$ ]] && [ "$_v" -ge 0 ] && [ "$_v" -le 65535 ]; then
                     if ! ( ZAPRET2_QNUM=$((10#$_v)); zapret2_check_primary_queue ); then press_any_key; continue; fi
@@ -2226,7 +2232,7 @@ tui_zapret2_settings() {
                     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 elif [ -n "$_v" ]; then log_error "Диапазон: 0..65535"; fi
                 press_any_key ;;
-            7)
+            inst)
                 echo ""
                 echo -e "  ${DIM}auto — по числу ядер (до 8), число — вручную (1..16).${NC}"
                 local _v; read_line _v "  Экземпляры [${ZAPRET2_INSTANCES:-auto}]: "
@@ -2236,7 +2242,7 @@ tui_zapret2_settings() {
                     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 elif [ -n "$_v" ]; then log_error "auto или число 1..16"; fi
                 press_any_key ;;
-            8)
+            fwmark)
                 local _v; read_line _v "  fwmark [${ZAPRET2_FWMARK}]: "
                 if [ -n "$_v" ]; then
                     ZAPRET2_FWMARK="$_v"; save_nft_settings
@@ -2244,7 +2250,7 @@ tui_zapret2_settings() {
                     [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config
                 fi
                 press_any_key ;;
-            9)
+            uidgid)
                 echo ""
                 local _u; read_line _u "  UID [${ZAPRET2_UID}]: "; [ -n "$_u" ] || _u="$ZAPRET2_UID"
                 local _g; read_line _g "  GID [${ZAPRET2_GID}]: "; [ -n "$_g" ] || _g="$ZAPRET2_GID"
@@ -2257,7 +2263,7 @@ tui_zapret2_settings() {
                     log_error "UID и GID — числа 0..65535"
                 fi
                 press_any_key ;;
-            10)
+            debug)
                 if [ "${ZAPRET2_DEBUG:-false}" = "true" ]; then
                     local _yn; read_line _yn "  ${BOLD}Выключить debug лог? [Y/n]:${NC} "
                     if [[ ! "$_yn" =~ ^[nN] ]]; then
@@ -2275,8 +2281,8 @@ tui_zapret2_settings() {
                     fi
                 fi
                 press_any_key ;;
-            11) zapret2_check_wscale "false"; press_any_key ;;
-            12)
+            wscale) zapret2_check_wscale "false"; press_any_key ;;
+            budget)
                 if [ "$ZAPRET2_PROFILE" != v3 ] && [ "$ZAPRET2_PROFILE" != v3.1 ]; then
                     log_error "Бюджет очереди доступен здесь для профилей v3 и v3.1 (для v4/v5 — в параметрах профиля)"
                     press_any_key; continue
@@ -2303,7 +2309,7 @@ tui_zapret2_settings() {
                     log_error "Бюджет должен быть числом от 0 до 1048576 байт"
                 fi
                 press_any_key ;;
-            13)
+            bridge)
                 if [ "$_z_bridge" != "true" ]; then
                     log_error "Пункт доступен только для цели в Docker bridge"
                     press_any_key; continue
@@ -2325,8 +2331,8 @@ tui_zapret2_settings() {
                        [ "${ZAPRET2_APPLIED:-false}" = "true" ] && zapret2_update_config ;;
                 esac
                 press_any_key ;;
-            14) tui_zapret2_reset_defaults; press_any_key ;;
-            0|"") return ;;
+            reset) tui_zapret2_reset_defaults; press_any_key ;;
+            back)  return ;;
         esac
     done
 }

@@ -126,47 +126,49 @@ tui_engine_menu() {
             echo -e "  ${BOLD}Закреплён:${NC} commit ${TELEMT_COMMIT}"
         fi
         echo ""
+        local -a _m=(back)
         tui_section "Версии и обновления"
-        echo -e "  ${CYAN}[1]${NC}  Список версий"
-        echo -e "  ${GREEN}[2]${NC}  Обновить до версии"
-        echo -e "  ${YELLOW}[3]${NC}  Откатить"
+        tui_menu_item _m list     "$CYAN"   "Список версий"
+        tui_menu_item _m update   "$GREEN"  "Обновить до версии"
+        tui_menu_item _m rollback "$YELLOW" "Откатить"
         if engine_is_binary; then
-            echo -e "  ${CYAN}[4]${NC}  Перекачать текущую версию"
+            tui_menu_item _m rebuild "$CYAN" "Перекачать текущую версию"
         else
-            echo -e "  ${CYAN}[4]${NC}  Пересобрать"
+            tui_menu_item _m rebuild "$CYAN" "Пересобрать"
         fi
-        command -v systemctl >/dev/null && echo -e "  ${CYAN}[5]${NC}  Свой бинарник telemt по ссылке"
+        command -v systemctl >/dev/null && tui_menu_item _m custom "$CYAN" "Свой бинарник telemt по ссылке"
         echo ""
         tui_section "Носитель и служба"
         if engine_is_binary; then
-            echo -e "  ${CYAN}[6]${NC}  Перейти на Docker-образ"
+            tui_menu_item _m backend "$CYAN" "Перейти на Docker-образ"
         else
-            echo -e "  ${CYAN}[6]${NC}  Перейти на бинарник        ${DIM}(без Docker)${NC}"
+            tui_menu_item _m backend "$CYAN" "Перейти на бинарник        ${DIM}(без Docker)${NC}"
         fi
-        command -v systemctl >/dev/null && echo -e "  ${CYAN}[7]${NC}  Имя службы движка"
-        command -v docker >/dev/null && echo -e "  ${YELLOW}[8]${NC}  Очистить неиспользуемые Docker-образы"
+        command -v systemctl >/dev/null && tui_menu_item _m svc_name "$CYAN"   "Имя службы движка"
+        command -v docker >/dev/null    && tui_menu_item _m cleanup  "$YELLOW" "Очистить неиспользуемые Docker-образы"
         [ -z "$(mtdd_mgr_unsupported_reason)" ] && \
-            echo -e "  ${CYAN}[9]${NC}  Сменить движок на mtdd     ${DIM}(выбор канала или версии)${NC}"
+            tui_menu_item _m to_mtdd "$CYAN" "Сменить движок на mtdd     ${DIM}(выбор канала или версии)${NC}"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1) handle_engine_command list; press_any_key ;;
-            2) handle_engine_command update; press_any_key ;;
-            3) handle_engine_command rollback; press_any_key ;;
-            4) handle_engine_command rebuild; press_any_key ;;
-            5) _tui_engine_custom; load_settings; press_any_key ;;
-            6) if engine_is_binary; then
-                   engine_switch_backend docker
-               else
-                   engine_switch_backend binary
-               fi
-               load_settings; press_any_key ;;
-            7) _tui_engine_service_name; load_settings; press_any_key ;;
-            8) handle_engine_command cleanup; press_any_key ;;
-            9) engine_switch_kind mtdd; load_settings; mtdd_mgr_active && return; press_any_key ;;
-            0|"") return ;;
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
+        case "$_act" in
+            list)     handle_engine_command list; press_any_key ;;
+            update)   handle_engine_command update; press_any_key ;;
+            rollback) handle_engine_command rollback; press_any_key ;;
+            rebuild)  handle_engine_command rebuild; press_any_key ;;
+            custom)   _tui_engine_custom; load_settings; press_any_key ;;
+            backend)  if engine_is_binary; then
+                          engine_switch_backend docker
+                      else
+                          engine_switch_backend binary
+                      fi
+                      load_settings; press_any_key ;;
+            svc_name) _tui_engine_service_name; load_settings; press_any_key ;;
+            cleanup)  handle_engine_command cleanup; press_any_key ;;
+            to_mtdd)  engine_switch_kind mtdd; load_settings; mtdd_mgr_active && return; press_any_key ;;
+            back)     return ;;
         esac
     done
 }

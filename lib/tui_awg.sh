@@ -142,47 +142,47 @@ tui_awg_menu() {
         awg_load
         local _n_confs; _n_confs=$(_awg_list_names | wc -l)
 
+        local -a _m=(back)
         tui_section "Туннель"
         if [ "$AWG_ENABLED" = true ]; then
-            echo -e "  ${CYAN}[1]${NC}  Сменить конфиг"
-            echo -e "  ${CYAN}[2]${NC}  Проверить туннель"
-            echo -e "  ${YELLOW}[3]${NC}  Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
+            tui_menu_item _m enable  "$CYAN"   "Сменить конфиг"
+            tui_menu_item _m check   "$CYAN"   "Проверить туннель"
+            tui_menu_item _m disable "$YELLOW" "Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
         else
-            echo -e "  ${GREEN}[1]${NC}  Включить                   ${DIM}(выбрать конфиг)${NC}"
+            tui_menu_item _m enable  "$GREEN"  "Включить                   ${DIM}(выбрать конфиг)${NC}"
         fi
         echo ""
         tui_section "Конфиги и маскировка"
-        echo -e "  ${CYAN}[4]${NC}  Найти конфиги на сервере"
-        echo -e "  ${RED}[5]${NC}  Удалить импортированный конфиг"
-        [ "$_n_confs" -gt 0 ] && echo -e "  ${CYAN}[6]${NC}  Маскировка первого пакета I1 ${DIM}(QUIC / DTLS / DNS / CPS)${NC}"
+        tui_menu_item _m scan   "$CYAN" "Найти конфиги на сервере"
+        tui_menu_item _m remove "$RED"  "Удалить импортированный конфиг"
+        [ "$_n_confs" -gt 0 ] && tui_menu_item _m i1 "$CYAN" "Маскировка первого пакета I1 ${DIM}(QUIC / DTLS / DNS / CPS)${NC}"
         if [ "$_n_confs" -gt 1 ]; then
             echo ""
             tui_section "Отказоустойчивость"
-            echo -e "  ${CYAN}[7]${NC}  Порядок выходов            ${DIM}(основной и запасные)${NC}"
-            echo -e "  ${CYAN}[8]${NC}  Таймеры переключения       ${DIM}(сбой $(_awg_human_sec "$(_awg_failover_after)"), возврат раз в $(_awg_human_sec "$(_awg_failback_every)"))${NC}"
+            tui_menu_item _m order  "$CYAN" "Порядок выходов            ${DIM}(основной и запасные)${NC}"
+            tui_menu_item _m timers "$CYAN" "Таймеры переключения       ${DIM}(сбой $(_awg_human_sec "$(_awg_failover_after)"), возврат раз в $(_awg_human_sec "$(_awg_failback_every)"))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local _c; _c=$(read_choice "выбор" "0")
-        case "$_c" in
-            1) _tui_awg_enable; press_any_key ;;
-            2) [ "$AWG_ENABLED" = true ] && { awg_check; press_any_key; } ;;
-            3)
-                [ "$AWG_ENABLED" = true ] || continue
+        local _c _act; _c=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$_c") || continue
+        case "$_act" in
+            enable) _tui_awg_enable; press_any_key ;;
+            check)  awg_check; press_any_key ;;
+            disable)
                 local _yn; read_line _yn "  ${BOLD}Выключить выход через AWG? [y/N]:${NC} "
                 [[ "$_yn" =~ ^[yY] ]] && awg_disable
                 press_any_key ;;
-            4) awg_scan; press_any_key ;;
-            5) _tui_awg_remove; press_any_key ;;
-            6) [ "$_n_confs" -gt 0 ] && { _tui_awg_i1; press_any_key; } ;;
-            7)
-                [ "$_n_confs" -gt 1 ] || continue
+            scan)   awg_scan; press_any_key ;;
+            remove) _tui_awg_remove; press_any_key ;;
+            i1)     _tui_awg_i1; press_any_key ;;
+            order)
                 echo -e "  ${DIM}Первый — основной, остальные — запасные по порядку.${NC}"
                 _tui_awg_pick_many "Выходы по порядку — номера через пробел:" && awg_order "${_TUI_AWG_NAMES[@]}"
                 press_any_key ;;
-            8) [ "$_n_confs" -gt 1 ] && { _tui_awg_timers; press_any_key; } ;;
-            0|"") return ;;
+            timers) _tui_awg_timers; press_any_key ;;
+            back)   return ;;
         esac
     done
 }

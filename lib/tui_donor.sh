@@ -158,39 +158,40 @@ tui_donor_menu() {
         [ "$DONOR_STAGE" = ready ] && donor_configured && _ready=true
         [ "$DONOR_STAGE" = pending ] && _pending=true
 
+        local -a _m=(back)
         tui_section "Настройка"
-        echo -e "  ${GREEN}[1]${NC}  Настроить автоматически    ${DIM}(SSH к донору)${NC}"
-        echo -e "  ${CYAN}[2]${NC}  Ручная настройка           ${DIM}(скрипт для донора)${NC}"
-        [ "$_pending" = true ] && echo -e "  ${GREEN}[3]${NC}  Ввести ключ донора         ${DIM}(завершить ручную настройку)${NC}"
+        tui_menu_item _m auto   "$GREEN" "Настроить автоматически    ${DIM}(SSH к донору)${NC}"
+        tui_menu_item _m manual "$CYAN"  "Ручная настройка           ${DIM}(скрипт для донора)${NC}"
+        [ "$_pending" = true ] && tui_menu_item _m finish "$GREEN" "Ввести ключ донора         ${DIM}(завершить ручную настройку)${NC}"
         if [ "$_ready" = true ]; then
             echo ""
             tui_section "Управление туннелем"
-            echo -e "  ${CYAN}[4]${NC}  Проверить туннель"
+            tui_menu_item _m check "$CYAN" "Проверить туннель"
             if [ "$DONOR_ENABLED" = true ]; then
-                echo -e "  ${YELLOW}[5]${NC}  Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
+                tui_menu_item _m toggle "$YELLOW" "Выключить                  ${DIM}(вернуть прямые маршруты)${NC}"
             else
-                echo -e "  ${GREEN}[5]${NC}  Включить                   ${DIM}(направить движок через донор)${NC}"
+                tui_menu_item _m toggle "$GREEN"  "Включить                   ${DIM}(направить движок через донор)${NC}"
             fi
         fi
         echo ""
         tui_section "Параметры и обслуживание"
         if donor_configured; then
-            echo -e "  ${CYAN}[6]${NC}  Сменить адрес донора       ${DIM}(IP или домен, без перенастройки)${NC}"
-            echo -e "  ${CYAN}[7]${NC}  Маскировка I1              ${DIM}($( _awg_i1_human "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}" ))${NC}"
-            echo -e "  ${RED}[8]${NC}  Удалить туннель"
+            tui_menu_item _m host   "$CYAN" "Сменить адрес донора       ${DIM}(IP или домен, без перенастройки)${NC}"
+            tui_menu_item _m i1     "$CYAN" "Маскировка I1              ${DIM}($( _awg_i1_human "${DONOR_I1_MODE:-default}" "${DONOR_I1_VALUE:-}" ))${NC}"
+            tui_menu_item _m remove "$RED"  "Удалить туннель"
         fi
-        echo -e "  ${CYAN}[9]${NC}  Очистить призрачные интерфейсы mtpl* на доноре"
+        tui_menu_item _m cleanup "$CYAN" "Очистить призрачные интерфейсы mtpl* на доноре"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local _c; _c=$(read_choice "выбор" "0")
-        case "$_c" in
-            1) _tui_donor_auto; press_any_key ;;
-            2) _tui_donor_manual; press_any_key ;;
-            3) [ "$_pending" = true ] && { _tui_donor_finish; press_any_key; } ;;
-            4) [ "$_ready" = true ] && { donor_check; press_any_key; } ;;
-            5)
-                [ "$_ready" = true ] || continue
+        local _c _act; _c=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$_c") || continue
+        case "$_act" in
+            auto)   _tui_donor_auto; press_any_key ;;
+            manual) _tui_donor_manual; press_any_key ;;
+            finish) _tui_donor_finish; press_any_key ;;
+            check)  donor_check; press_any_key ;;
+            toggle)
                 if [ "$DONOR_ENABLED" = true ]; then
                     local _yn; read_line _yn "  ${BOLD}Выключить туннель и вернуть прямые маршруты? [y/N]:${NC} "
                     [[ "$_yn" =~ ^[yY] ]] && donor_disable
@@ -198,22 +199,20 @@ tui_donor_menu() {
                     donor_enable
                 fi
                 press_any_key ;;
-            6)
-                donor_configured || continue
+            host)
                 echo ""
                 echo -e "  ${DIM}С доменом туннель сам переходит на новый адрес из A-записи.${NC}"
                 local _nh; read_line _nh "  ${BOLD}Новый IP или домен [${DONOR_HOST}]:${NC} "
                 _nh="${_nh// /}"
                 [ -n "$_nh" ] && donor_set_host "$_nh"
                 press_any_key ;;
-            7)
-                donor_configured || continue
+            i1)
                 if _tui_awg_i1_pick; then
                     donor_set_i1 "$_TUI_I1_SPEC"
                 fi
                 press_any_key ;;
-            8) donor_configured && { _tui_donor_remove; press_any_key; } ;;
-            9)
+            remove) _tui_donor_remove; press_any_key ;;
+            cleanup)
                 echo ""
                 local _ch _cp _cu _all_yn
                 read_line _ch "  ${BOLD}IP или домен донора [${DONOR_HOST:-}]:${NC} "
@@ -227,7 +226,7 @@ tui_donor_menu() {
                     donor_cleanup "${_cargs[@]}"
                 fi
                 press_any_key ;;
-            0|"") return ;;
+            back) return ;;
         esac
     done
 }

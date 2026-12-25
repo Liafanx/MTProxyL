@@ -17,31 +17,32 @@ tui_security_menu() {
         engine_is_mtdd && _mtdd=true
         [ "$_mtdd" = true ] && ! mtdd_mgr_active && _mtdd_noroute=true
 
+        local -a _m=(back)
         tui_section "Блокировки и скорость"
-        echo -e "  ${CYAN}[1]${NC}  Гео-блокировка"
-        echo -e "  ${CYAN}[2]${NC}  Блокировка IP адресов        $(_tui_ipblock_state_label)"
-        echo -e "  ${CYAN}[3]${NC}  Ограничение скорости клиентов"
+        tui_menu_item _m geoblock "$CYAN" "Гео-блокировка"
+        tui_menu_item _m ipblock  "$CYAN" "Блокировка IP адресов        $(_tui_ipblock_state_label)"
+        tui_menu_item _m shaping  "$CYAN" "Ограничение скорости клиентов"
         echo ""
         tui_section "Выход в Telegram (туннели)"
         if [ "$_mtdd_noroute" = true ]; then
-            echo -e "  ${DIM}[4]  Telegram через WARP          (у цели mtdd нет — есть в Manager)${NC}"
-            echo -e "  ${DIM}[5]  Туннель AWG до донора        (у цели mtdd нет — есть в Manager)${NC}"
-            echo -e "  ${DIM}[6]  Telegram через свой AWG      (у цели mtdd нет — есть в Manager)${NC}"
-            echo -e "  ${DIM}[7]  Telegram через VLESS         (у цели mtdd нет — есть в Manager)${NC}"
+            tui_menu_item _m warp  "$DIM" "${DIM}Telegram через WARP          (у цели mtdd нет — есть в Manager)${NC}"
+            tui_menu_item _m donor "$DIM" "${DIM}Туннель AWG до донора        (у цели mtdd нет — есть в Manager)${NC}"
+            tui_menu_item _m awg   "$DIM" "${DIM}Telegram через свой AWG      (у цели mtdd нет — есть в Manager)${NC}"
+            tui_menu_item _m vless "$DIM" "${DIM}Telegram через VLESS         (у цели mtdd нет — есть в Manager)${NC}"
         else
-            echo -e "  ${CYAN}[4]${NC}  Telegram через WARP          $(_tui_warp_state_label)"
-            echo -e "  ${CYAN}[5]${NC}  Туннель AWG до донора        $(_tui_donor_state_label)"
-            echo -e "  ${CYAN}[6]${NC}  Telegram через свой AWG      $(_tui_awg_state_label)"
-            echo -e "  ${CYAN}[7]${NC}  Telegram через VLESS         $(_tui_vless_state_label)"
+            tui_menu_item _m warp  "$CYAN" "Telegram через WARP          $(_tui_warp_state_label)"
+            tui_menu_item _m donor "$CYAN" "Туннель AWG до донора        $(_tui_donor_state_label)"
+            tui_menu_item _m awg   "$CYAN" "Telegram через свой AWG      $(_tui_awg_state_label)"
+            tui_menu_item _m vless "$CYAN" "Telegram через VLESS         $(_tui_vless_state_label)"
         fi
         echo ""
         tui_section "Маршруты и политики движка"
         if [ "$_mtdd" = true ] && [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
-            echo -e "  ${CYAN}[8]${NC}  Upstream-маршруты            ${DIM}(у mtdd: direct и socks5)${NC}"
-            echo -e "  ${DIM}[9]  SNI-политика                 (у mtdd чужой SNI идёт на маскировку)${NC}"
+            tui_menu_item _m upstream "$CYAN" "Upstream-маршруты            ${DIM}(у mtdd: direct и socks5)${NC}"
+            tui_menu_item _m sni      "$DIM"  "${DIM}SNI-политика                 (у mtdd чужой SNI идёт на маскировку)${NC}"
         elif [ "${MTPROXYL_MODE:-manager}" = "manager" ] && ! _superexpert_active; then
-            echo -e "  ${CYAN}[8]${NC}  Upstream-маршруты"
-            echo -e "  ${CYAN}[9]${NC}  SNI-политика                 ${sni_label}"
+            tui_menu_item _m upstream "$CYAN" "Upstream-маршруты"
+            tui_menu_item _m sni      "$CYAN" "SNI-политика                 ${sni_label}"
         elif _superexpert_active; then
             # Оба пункта пишут в генерируемый config.toml, который в этом
             # режиме всё равно заменяется файлом пользователя.
@@ -52,34 +53,35 @@ tui_security_menu() {
             echo -e "  ${DIM}(конфиг цели чужой).${NC}"
         fi
         if [ "$_mtdd" = true ]; then
-            echo -e "  ${CYAN}[10]${NC} Медиа-лимиты mtdd            ${DIM}(скачивание и отправка)${NC}"
-            echo -e "  ${CYAN}[11]${NC} Подозрительные адреса        ${DIM}(детектор: $([ "$(mtdd_cfg_get suspects 2>/dev/null)" = true ] && echo вкл || echo выкл))${NC}"
+            tui_menu_item _m mtdd_media    "$CYAN" "Медиа-лимиты mtdd            ${DIM}(скачивание и отправка)${NC}"
+            tui_menu_item _m mtdd_suspects "$CYAN" "Подозрительные адреса        ${DIM}(детектор: $([ "$(mtdd_cfg_get suspects 2>/dev/null)" = true ] && echo вкл || echo выкл))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1) tui_geoblock_menu ;;
-            2) tui_ipblock_menu ;;
-            3)
+        local choice _act; choice=$(read_choice "выбор" "0")
+        _act=$(tui_menu_action _m "$choice") || continue
+        case "$_act" in
+            geoblock) tui_geoblock_menu ;;
+            ipblock)  tui_ipblock_menu ;;
+            shaping)
                 shaping_menu
                 press_any_key ;;
-            4|5|6)
+            warp|donor|awg)
                 if [ "$_mtdd_noroute" = true ]; then
                     mtdd_unsupported "маршруты (WARP, AWG, донор) для цели mtdd; в режиме Manager они есть"; press_any_key; continue
                 fi
-                case "$choice" in 4) tui_warp_menu ;; 5) tui_donor_menu ;; 6) tui_awg_menu ;; esac ;;
-            7)
+                case "$_act" in warp) tui_warp_menu ;; donor) tui_donor_menu ;; awg) tui_awg_menu ;; esac ;;
+            vless)
                 if [ "$_mtdd_noroute" = true ]; then
                     mtdd_unsupported "VLESS для цели mtdd; в режиме Manager он есть"; press_any_key; continue
                 fi
                 tui_vless_menu ;;
-            8)
+            upstream)
                 _require_manager_mode || { press_any_key; continue; }
                 _require_no_superexpert || { press_any_key; continue; }
                 tui_upstream_menu ;;
-            9)
+            sni)
                 _require_manager_mode || { press_any_key; continue; }
                 [ "$_mtdd" = true ] && { mtdd_unsupported "SNI-политика: чужой SNI mtdd отдаёт маскировке"; press_any_key; continue; }
                 _require_no_superexpert || { press_any_key; continue; }
@@ -105,9 +107,9 @@ tui_security_menu() {
                     log_success "SNI-политика: ${UNKNOWN_SNI_ACTION}"
                 fi
                 press_any_key ;;
-            10) [ "$_mtdd" = true ] && tui_mtdd_media_menu ;;
-            11) [ "$_mtdd" = true ] && tui_mtdd_suspects_menu ;;
-            0|"") return ;;
+            mtdd_media)    tui_mtdd_media_menu ;;
+            mtdd_suspects) tui_mtdd_suspects_menu ;;
+            back)          return ;;
         esac
     done
 }
