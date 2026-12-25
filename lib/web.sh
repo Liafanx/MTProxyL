@@ -2029,6 +2029,10 @@ web_haproxy_ready() {
 # без переприменения WEB конфиг nginx остаётся прежним, а с чужим frontend
 # или своим nginx.conf заголовки задаёт владелец конфигурации.
 web_fingerprint_state() {
+    if declare -F mtdd_web_direct_active >/dev/null && mtdd_web_direct_active; then
+        echo "прямой WEB mtdd (TLS/kTLS на :443, заголовки заглушки — локальный сервер)"
+        return 0
+    fi
     if web_frontend_is_haproxy; then
         echo "заголовки задаёт HAProxy — возьмите фрагмент: mtproxyl web haproxy-config"
         return 0

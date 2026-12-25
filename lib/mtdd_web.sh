@@ -305,7 +305,20 @@ engine_web_switch_blockers() {
 }
 
 engine_web_prepare_start() {
-    if declare -F web_is_enabled >/dev/null && web_is_enabled; then return 0; fi
+    # Прямой WEB mtdd сам занимает :443, поэтому фронтенд нужно снять с :443 до старта движка.
+    local _direct=false
+    if declare -F mtdd_web_direct_active >/dev/null && mtdd_web_direct_active; then
+        _direct=true
+    fi
+    if declare -F web_is_enabled >/dev/null && web_is_enabled && [ "$_direct" != true ]; then
+        return 0
+    fi
+    if [ "$_direct" = true ]; then
+        mtdd_web_direct_sync_cert >/dev/null 2>&1 || true
+    fi
+    if declare -F mtdd_own_tls_active >/dev/null && mtdd_own_tls_active; then
+        mtdd_web_direct_sync_cert "" own >/dev/null 2>&1 || true
+    fi
     if [ "${SELFMASK_ENABLED:-false}" = true ]; then
         _selfmask_configure_nginx && systemctl restart "$(front_service)" || return 1
     elif declare -F front_stop >/dev/null; then

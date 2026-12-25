@@ -481,4 +481,11 @@ engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "WEB -> MTProto: $(cat "$t
 [ "$WEB_ENABLED" = false ] && [ -f "$t/front-stop" ] || fail "публичный frontend не снят"
 engine_switch_kind telemt --yes > "$t/out" 2>&1 || fail "MTProto -> WEB: $(cat "$t/out")"
 [ "$WEB_ENABLED" = true ] || fail "WEB не восстановлен"
+# Прямой WEB mtdd при переходе с telemt+WEB тоже должен освобождать :443 до старта движка.
+rm -f "$t/front-stop"
+MASKING_ENABLED=true; PROXY_PORT=443; WEB_PUBLIC_PORT=443; WEB_LAYOUT=shared; WEB_FRONTEND=nginx; WEB_ENABLED=true; PROXY_MODE=combined; MTDD_WEB_DIRECT=true; SELFMASK_ENABLED=false; WEB_CARRIER=websocket; WEB_CARRIERS=websocket,https; WEB_SECRET_MODE=dd
+engine_web_snapshot mtdd
+MTDD_WEB_DIRECT=false; engine_web_restore telemt
+engine_switch_kind mtdd --yes > "$t/out" 2>&1 || fail "telemt WEB -> mtdd direct WEB: $(cat "$t/out")"
+[ "$MTDD_WEB_DIRECT" = true ] && [ -f "$t/front-stop" ] || fail "фронтенд не снят с :443 перед прямым WEB mtdd"
 echo "OK mtdd_manager"
