@@ -161,12 +161,16 @@ func (cr *componentRunner) start() {
 	cr.mu.Lock()
 	defer cr.mu.Unlock()
 
-	cr.stopCh = make(chan struct{})
+	if cr.stopCh != nil {
+		close(cr.stopCh)
+	}
+	stopCh := make(chan struct{})
+	cr.stopCh = stopCh
 	interval := cr.cfg.ParsedInterval()
 
 	log.Printf("[auto_update:%s] started (interval=%v, auto_apply=%v)", cr.name, interval, cr.cfg.AutoApply)
 
-	go func() {
+	go func(stop <-chan struct{}) {
 		cr.tick() // first check immediately
 
 		ticker := time.NewTicker(interval)
@@ -176,11 +180,11 @@ func (cr *componentRunner) start() {
 			select {
 			case <-ticker.C:
 				cr.tick()
-			case <-cr.stopCh:
+			case <-stop:
 				return
 			}
 		}
-	}()
+	}(stopCh)
 }
 
 func (cr *componentRunner) stop() {

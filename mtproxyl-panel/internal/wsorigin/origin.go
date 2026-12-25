@@ -17,7 +17,7 @@ func Allowed(r *http.Request) bool {
 		return true
 	}
 	host := r.Host
-	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
+	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" && isLoopbackRemote(r.RemoteAddr) {
 		host = fwd
 	}
 	u, err := url.Parse(origin)
@@ -25,6 +25,15 @@ func Allowed(r *http.Request) bool {
 		return false
 	}
 	return strings.EqualFold(u.Hostname(), hostname(host))
+}
+
+func isLoopbackRemote(remoteAddr string) bool {
+	if remoteAddr == "" {
+		return false
+	}
+	h := hostname(remoteAddr)
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 func hostname(hostport string) string {

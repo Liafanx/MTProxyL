@@ -18,6 +18,7 @@ from typing import Any
 SCRIPT = os.environ.get("MTPROXYL_SCRIPT", "/opt/mtproxyl/mtproxyl.sh")
 SETTINGS = os.environ.get("MTPROXYL_SETTINGS", "/opt/mtproxyl/settings.conf")
 USE_SUDO = os.environ.get("MTPROXYL_TGBOT_SUDO", "1") != "0"
+SUDO_GATE = "/usr/lib/mtproxyl/tgbot-exec"
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _ENV = {
@@ -63,7 +64,13 @@ async def run(*args: str, timeout: int = 120) -> str:
 
 async def run_bytes(*args: str, timeout: int = 120) -> bytes:
     """То же, но без декодирования: `backup cat` отдаёт архив как есть."""
-    argv = ["sudo", "-n", SCRIPT, *args] if USE_SUDO else [SCRIPT, *args]
+    if USE_SUDO:
+        if os.access(SUDO_GATE, os.X_OK):
+            argv = ["sudo", "-n", SUDO_GATE, SCRIPT, *args]
+        else:
+            argv = ["sudo", "-n", SCRIPT, *args]
+    else:
+        argv = [SCRIPT, *args]
     async with _slots:
         proc = await asyncio.create_subprocess_exec(
             *argv,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# MTProxyL — гео-блокировка по странам
+# MTProxyL — гео-блокировка по странам (IPv4 + IPv6)
 
 GEOBLOCK_CACHE_DIR="${INSTALL_DIR}/geoblock"
 GEOBLOCK_IPSET_PREFIX="mtproxyl_"
@@ -8,6 +8,7 @@ GEOBLOCK_LOCAL_COMMENT="${GEOBLOCK_COMMENT}-local"
 GEOBLOCK_SERVICE="mtproxyl-geoblock"
 GEOBLOCK_UNIT="/etc/systemd/system/${GEOBLOCK_SERVICE}.service"
 GEOBLOCK_LOCAL_CIDRS=("127.0.0.0/8" "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16")
+GEOBLOCK_LOCAL_CIDRS6=("::1/128" "fe80::/10" "fc00::/7")
 
 # Блокировку xtables держат соседи: zapret2 и synlimit движка правят те же
 # таблицы. Без ожидания вызов просто падает, а правило молча не применяется.
@@ -19,10 +20,46 @@ _ipt() {
     if [ "$_IPT_WAIT" = "wait" ]; then iptables -w 5 "$@"; else iptables "$@"; fi
 }
 
+_IP6T_WAIT=""
+_ip6t() {
+    if [ -z "$_IP6T_WAIT" ]; then
+        if ip6tables -w 5 -n -L INPUT >/dev/null 2>&1; then _IP6T_WAIT="wait"; else _IP6T_WAIT="no"; fi
+    fi
+    if [ "$_IP6T_WAIT" = "wait" ]; then ip6tables -w 5 "$@"; else ip6tables "$@"; fi
+}
+
+_geoblock_bind_is_v6() {
+    [ -n "${PROXY_BIND_IP:-}" ] && [[ "$PROXY_BIND_IP" == *:* ]]
+}
+
+_geoblock_v4_enabled() {
+    command -v iptables &>/dev/null || return 1
+    _geoblock_bind_is_v6 && return 1
+    return 0
+}
+
+_geoblock_v6_enabled() {
+    command -v ip6tables &>/dev/null || return 1
+    if [ -n "${PROXY_BIND_IP:-}" ] && ! _geoblock_bind_is_v6; then
+        return 1
+    fi
+    ip6tables -n -L INPUT >/dev/null 2>&1
+}
+
 _geoblock_ipt() {
     local -a _dest=()
-    [ -z "${PROXY_BIND_IP:-}" ] || _dest=(-d "$PROXY_BIND_IP")
+    if [ -n "${PROXY_BIND_IP:-}" ] && ! _geoblock_bind_is_v6; then
+        _dest=(-d "$PROXY_BIND_IP")
+    fi
     _ipt "$@" "${_dest[@]}"
+}
+
+_geoblock_ip6t() {
+    local -a _dest=()
+    if _geoblock_bind_is_v6; then
+        _dest=(-d "$PROXY_BIND_IP")
+    fi
+    _ip6t "$@" "${_dest[@]}"
 }
 
 # Дамп забираем в переменную, а не в конвейер: iptables-save большой, а
@@ -32,6 +69,11 @@ _geoblock_ipt() {
 _ipt_dump() {
     command -v iptables &>/dev/null || return 1
     iptables-save 2>/dev/null || true
+}
+
+_ip6t_dump() {
+    command -v ip6tables &>/dev/null || return 1
+    ip6tables-save 2>/dev/null || true
 }
 
 geoblock_ports() {
@@ -68,63 +110,110 @@ _ensure_ipset() {
 _download_country_cidrs() {
     local code="$1"
     local cache_file="${GEOBLOCK_CACHE_DIR}/${code}.zone"
+    local cache_file6="${GEOBLOCK_CACHE_DIR}/${code}.v6.zone"
     mkdir -p "$GEOBLOCK_CACHE_DIR"
 
-    # Кэш 24 часа
-    if [ -f "$cache_file" ] && [ $(( $(date +%s) - $(stat -c %Y "$cache_file" 2>/dev/null || echo 0) )) -lt 86400 ]; then
-        return 0
-    fi
-
-    log_info "Загрузка IP-списка для ${code^^}..."
-    local url="https://www.ipdeny.com/ipblocks/data/aggregated/${code}-aggregated.zone"
-    local _tmp; _tmp=$(_mktemp "$GEOBLOCK_CACHE_DIR") || return 1
-    if ! curl -fsSL --max-time 30 "$url" -o "$_tmp" 2>/dev/null || [ ! -s "$_tmp" ]; then
-        rm -f "$_tmp"
-        if [ -s "$cache_file" ]; then
-            log_warn "Не удалось обновить список ${code^^} — используется сохранённый"
-            return 0
+    # Кэш 24 часа (IPv4)
+    if [ ! -f "$cache_file" ] || [ $(( $(date +%s) - $(stat -c %Y "$cache_file" 2>/dev/null || echo 0) )) -ge 86400 ]; then
+        log_info "Загрузка IPv4-списка для ${code^^}..."
+        local url="https://www.ipdeny.com/ipblocks/data/aggregated/${code}-aggregated.zone"
+        local _tmp; _tmp=$(_mktemp "$GEOBLOCK_CACHE_DIR") || return 1
+        if ! curl -fsSL --max-time 30 "$url" -o "$_tmp" 2>/dev/null || [ ! -s "$_tmp" ]; then
+            rm -f "$_tmp"
+            if [ -s "$cache_file" ]; then
+                log_warn "Не удалось обновить IPv4-список ${code^^} — используется сохранённый"
+            else
+                log_error "Не удалось загрузить IP-список для ${code^^} — проверьте код страны"
+                return 1
+            fi
+        else
+            mv "$_tmp" "$cache_file"
+            local count; count=$(wc -l < "$cache_file")
+            log_info "Загружено ${count} IPv4-диапазонов для ${code^^}"
         fi
-        log_error "Не удалось загрузить IP-список для ${code^^} — проверьте код страны"
-        return 1
     fi
-    mv "$_tmp" "$cache_file"
 
-    local count; count=$(wc -l < "$cache_file")
-    log_info "Загружено ${count} IP-диапазонов для ${code^^}"
+    # IPv6-зона страны (если на сервере доступна фильтрация ip6tables).
+    if _geoblock_v6_enabled; then
+        if [ ! -f "$cache_file6" ] || [ $(( $(date +%s) - $(stat -c %Y "$cache_file6" 2>/dev/null || echo 0) )) -ge 86400 ]; then
+            local url6="https://www.ipdeny.com/ipv6/ipaddresses/aggregated/${code}-aggregated.zone"
+            local _tmp6; _tmp6=$(_mktemp "$GEOBLOCK_CACHE_DIR") || return 0
+            if curl -fsSL --max-time 30 "$url6" -o "$_tmp6" 2>/dev/null && [ -s "$_tmp6" ]; then
+                mv "$_tmp6" "$cache_file6"
+                local count6; count6=$(wc -l < "$cache_file6")
+                log_info "Загружено ${count6} IPv6-диапазонов для ${code^^}"
+            else
+                rm -f "$_tmp6"
+                if [ ! -s "$cache_file6" ]; then
+                    log_warn "IPv6-список для ${code^^} недоступен или пуст — применим только IPv4"
+                fi
+            fi
+        fi
+    fi
 }
 
 _apply_country_rules() {
     local code="$1"
     local setname="${GEOBLOCK_IPSET_PREFIX}${code}"
+    local setname6="${GEOBLOCK_IPSET_PREFIX}${code}_v6"
     local cache_file="${GEOBLOCK_CACHE_DIR}/${code}.zone"
-
-    [ -f "$cache_file" ] || { log_error "Нет кэша IP для ${code}"; return 1; }
-
-    ipset create -exist "$setname" hash:net family inet maxelem 131072 || {
-        log_error "ipset ${setname}: не удалось создать набор"; return 1; }
-    ipset flush "$setname"
-
-    if ! awk -v s="$setname" 'NF && !/^#/ { print "add " s " " $1 }' "$cache_file" \
-        | ipset restore -exist; then
-        log_error "ipset ${setname}: не удалось загрузить диапазоны"
-        return 1
-    fi
+    local cache_file6="${GEOBLOCK_CACHE_DIR}/${code}.v6.zone"
 
     local _target="DROP"
     [ "$GEOBLOCK_MODE" = "whitelist" ] && _target="ACCEPT"
 
-    local _port
-    while IFS= read -r _port; do
-        if ! _geoblock_rule_present "$setname" "$_target" "$_port"; then
-            _geoblock_ipt -I INPUT -m set --match-set "$setname" src \
-                -p tcp --dport "$_port" \
-                -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" || {
-                log_error "iptables: правило для ${code^^} на порту ${_port} добавить не удалось"
-                return 1
-            }
-        fi
-    done < <(geoblock_ports)
+    local _applied_any=false _port
 
+    if _geoblock_v4_enabled; then
+        [ -f "$cache_file" ] || { log_error "Нет кэша IP для ${code}"; return 1; }
+        ipset create -exist "$setname" hash:net family inet maxelem 131072 || {
+            log_error "ipset ${setname}: не удалось создать набор"; return 1; }
+        ipset flush "$setname"
+
+        if ! awk -v s="$setname" 'NF && !/^#/ { print "add " s " " $1 }' "$cache_file" \
+            | ipset restore -exist; then
+            log_error "ipset ${setname}: не удалось загрузить диапазоны"
+            return 1
+        fi
+
+        while IFS= read -r _port; do
+            if ! _geoblock_rule_present "$setname" "$_target" "$_port"; then
+                _geoblock_ipt -I INPUT -m set --match-set "$setname" src \
+                    -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" || {
+                    log_error "iptables: правило для ${code^^} на порту ${_port} добавить не удалось"
+                    return 1
+                }
+            fi
+        done < <(geoblock_ports)
+        _applied_any=true
+    fi
+
+    if _geoblock_v6_enabled && [ -s "$cache_file6" ]; then
+        ipset create -exist "$setname6" hash:net family inet6 maxelem 131072 || {
+            log_error "ipset ${setname6}: не удалось создать набор IPv6"; return 1; }
+        ipset flush "$setname6"
+
+        if ! awk -v s="$setname6" 'NF && !/^#/ { print "add " s " " $1 }' "$cache_file6" \
+            | ipset restore -exist; then
+            log_error "ipset ${setname6}: не удалось загрузить IPv6-диапазоны"
+            return 1
+        fi
+
+        while IFS= read -r _port; do
+            if ! _geoblock_rule_present6 "$setname6" "$_target" "$_port"; then
+                _geoblock_ip6t -I INPUT -m set --match-set "$setname6" src \
+                    -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" || {
+                    log_error "ip6tables: правило для ${code^^} на порту ${_port} добавить не удалось"
+                    return 1
+                }
+            fi
+        done < <(geoblock_ports)
+        _applied_any=true
+    fi
+
+    [ "$_applied_any" = true ] || { log_error "Не удалось применить правила для ${code^^}"; return 1; }
     log_success "Гео-${GEOBLOCK_MODE} для ${code^^} (порты $(geoblock_ports_label))"
 }
 
@@ -137,46 +226,89 @@ _geoblock_rule_present() {
         -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" 2>/dev/null
 }
 
+_geoblock_rule_present6() {
+    local _set="$1" _target="$2" _port="$3"
+    _geoblock_ip6t -C INPUT -m set --match-set "$_set" src \
+        -p tcp --dport "$_port" \
+        -m comment --comment "$GEOBLOCK_COMMENT" -j "$_target" 2>/dev/null
+}
+
 _remove_country_rules() {
     local code="$1"
     local setname="${GEOBLOCK_IPSET_PREFIX}${code}"
+    local setname6="${GEOBLOCK_IPSET_PREFIX}${code}_v6"
     local _port
     while IFS= read -r _port; do
-        _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
-            -p tcp --dport "$_port" \
-            -m comment --comment "$GEOBLOCK_COMMENT" -j DROP 2>/dev/null || true
-        _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
-            -p tcp --dport "$_port" \
-            -m comment --comment "$GEOBLOCK_COMMENT" -j ACCEPT 2>/dev/null || true
+        if command -v iptables &>/dev/null; then
+            _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
+                -p tcp --dport "$_port" \
+                -m comment --comment "$GEOBLOCK_COMMENT" -j DROP 2>/dev/null || true
+            _geoblock_ipt -D INPUT -m set --match-set "$setname" src \
+                -p tcp --dport "$_port" \
+                -m comment --comment "$GEOBLOCK_COMMENT" -j ACCEPT 2>/dev/null || true
+        fi
+        if command -v ip6tables &>/dev/null; then
+            _geoblock_ip6t -D INPUT -m set --match-set "$setname6" src \
+                -p tcp --dport "$_port" \
+                -m comment --comment "$GEOBLOCK_COMMENT" -j DROP 2>/dev/null || true
+            _geoblock_ip6t -D INPUT -m set --match-set "$setname6" src \
+                -p tcp --dport "$_port" \
+                -m comment --comment "$GEOBLOCK_COMMENT" -j ACCEPT 2>/dev/null || true
+        fi
     done < <({ geoblock_ports; geoblock_rules_ports; } | sort -nu)
     ipset destroy "$setname" 2>/dev/null || true
+    ipset destroy "$setname6" 2>/dev/null || true
 }
 
 _remove_default_drop() {
     local _port _cidr
     while IFS= read -r _port; do
-        _geoblock_ipt -D INPUT -p tcp --dport "$_port" \
-            -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || true
-        for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-            _geoblock_ipt -D INPUT -s "$_cidr" -p tcp --dport "$_port" \
-                -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || true
-        done
+        if command -v iptables &>/dev/null; then
+            _geoblock_ipt -D INPUT -p tcp --dport "$_port" \
+                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || true
+            for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
+                _geoblock_ipt -D INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || true
+            done
+        fi
+        if command -v ip6tables &>/dev/null; then
+            _geoblock_ip6t -D INPUT -p tcp --dport "$_port" \
+                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || true
+            for _cidr in "${GEOBLOCK_LOCAL_CIDRS6[@]}"; do
+                _geoblock_ip6t -D INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || true
+            done
+        fi
     done < <({ geoblock_ports; geoblock_rules_ports; } | sort -nu)
 }
 
 _ensure_local_accepts() {
     local _port _cidr
     while IFS= read -r _port; do
-        for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-            if ! _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
-                -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null; then
-                _geoblock_ipt -I INPUT 1 -s "$_cidr" -p tcp --dport "$_port" \
-                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT || {
-                    log_error "iptables: исключение ${_cidr} на порту ${_port} добавить не удалось"
-                    return 1
-                }
-            fi
-        done
+        if _geoblock_v4_enabled; then
+            for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
+                if ! _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null; then
+                    _geoblock_ipt -I INPUT 1 -s "$_cidr" -p tcp --dport "$_port" \
+                        -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT || {
+                        log_error "iptables: исключение ${_cidr} на порту ${_port} добавить не удалось"
+                        return 1
+                    }
+                fi
+            done
+        fi
+        if _geoblock_v6_enabled; then
+            for _cidr in "${GEOBLOCK_LOCAL_CIDRS6[@]}"; do
+                if ! _geoblock_ip6t -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null; then
+                    _geoblock_ip6t -I INPUT 1 -s "$_cidr" -p tcp --dport "$_port" \
+                        -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT || {
+                        log_error "ip6tables: исключение ${_cidr} на порту ${_port} добавить не удалось"
+                        return 1
+                    }
+                fi
+            done
+        fi
     done < <(geoblock_ports)
 }
 
@@ -186,16 +318,31 @@ _ensure_default_drop() {
     _ensure_local_accepts || return 1
     local _port
     while IFS= read -r _port; do
-        if ! _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
-            -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null; then
-            local _allows _position
-            _allows=$(_ipt_dump | grep -E -- "^-A INPUT .*--comment \"?${GEOBLOCK_COMMENT}(-local)?\"?.*-j ACCEPT" | wc -l)
-            _position=$((_allows + 1))
-            _geoblock_ipt -I INPUT "$_position" -p tcp --dport "$_port" \
-                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP || {
-                log_error "iptables: запрещающее правило на порту ${_port} добавить не удалось"
-                return 1
-            }
+        if _geoblock_v4_enabled; then
+            if ! _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
+                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null; then
+                local _allows _position
+                _allows=$(_ipt_dump | grep -E -- "^-A INPUT .*--comment \"?${GEOBLOCK_COMMENT}(-local)?\"?.*-j ACCEPT" | wc -l)
+                _position=$((_allows + 1))
+                _geoblock_ipt -I INPUT "$_position" -p tcp --dport "$_port" \
+                    -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP || {
+                    log_error "iptables: запрещающее правило на порту ${_port} добавить не удалось"
+                    return 1
+                }
+            fi
+        fi
+        if _geoblock_v6_enabled; then
+            if ! _geoblock_ip6t -C INPUT -p tcp --dport "$_port" \
+                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null; then
+                local _allows6 _position6
+                _allows6=$(_ip6t_dump | grep -E -- "^-A INPUT .*--comment \"?${GEOBLOCK_COMMENT}(-local)?\"?.*-j ACCEPT" | wc -l)
+                _position6=$((_allows6 + 1))
+                _geoblock_ip6t -I INPUT "$_position6" -p tcp --dport "$_port" \
+                    -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP || {
+                    log_error "ip6tables: запрещающее правило на порту ${_port} добавить не удалось"
+                    return 1
+                }
+            fi
         fi
     done < <(geoblock_ports)
 }
@@ -203,21 +350,41 @@ _ensure_default_drop() {
 # Проверяем правила в ядре, а не только сохранённый список стран.
 geoblock_rules_active() {
     [ -n "$BLOCKLIST_COUNTRIES" ] || return 1
-    command -v iptables &>/dev/null || return 1
-    local _dump; _dump=$(_ipt_dump) || return 1
-    grep -Eq -- "--comment \"?${GEOBLOCK_COMMENT}\"?([[:space:]]|$)" <<< "$_dump" || return 1
-    if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ]; then
-        local _port _cidr
-        while IFS= read -r _port; do
-            _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
-                -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || return 1
-            for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
-                _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
-                    -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || return 1
-            done
-        done < <(geoblock_ports)
+    local _v4_ok=false _v6_ok=false _dump _dump6
+    if _geoblock_v4_enabled; then
+        _dump=$(_ipt_dump) || return 1
+        grep -Eq -- "--comment \"?${GEOBLOCK_COMMENT}\"?([[:space:]]|$)" <<< "$_dump" || return 1
+        if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ]; then
+            local _port _cidr
+            while IFS= read -r _port; do
+                _geoblock_ipt -C INPUT -p tcp --dport "$_port" \
+                    -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || return 1
+                for _cidr in "${GEOBLOCK_LOCAL_CIDRS[@]}"; do
+                    _geoblock_ipt -C INPUT -s "$_cidr" -p tcp --dport "$_port" \
+                        -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || return 1
+                done
+            done < <(geoblock_ports)
+        fi
+        _v4_ok=true
     fi
-    return 0
+    if _geoblock_v6_enabled; then
+        _dump6=$(_ip6t_dump) || return 1
+        if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ]; then
+            local _port6 _cidr6
+            while IFS= read -r _port6; do
+                _geoblock_ip6t -C INPUT -p tcp --dport "$_port6" \
+                    -m comment --comment "${GEOBLOCK_COMMENT}-default" -j DROP 2>/dev/null || return 1
+                for _cidr6 in "${GEOBLOCK_LOCAL_CIDRS6[@]}"; do
+                    _geoblock_ip6t -C INPUT -s "$_cidr6" -p tcp --dport "$_port6" \
+                        -m comment --comment "$GEOBLOCK_LOCAL_COMMENT" -j ACCEPT 2>/dev/null || return 1
+                done
+            done < <(geoblock_ports)
+            _v6_ok=true
+        elif grep -Eq -- "--comment \"?${GEOBLOCK_COMMENT}\"?([[:space:]]|$)" <<< "$_dump6"; then
+            _v6_ok=true
+        fi
+    fi
+    [ "$_v4_ok" = true ] || [ "$_v6_ok" = true ]
 }
 
 # Порт, на который реально навешаны правила (может отличаться от текущего
@@ -227,9 +394,17 @@ geoblock_rules_port() {
 }
 
 geoblock_rules_ports() {
-    command -v iptables &>/dev/null || return 1
-    local _dump; _dump=$(_ipt_dump) || return 1
-    grep -E -- "--comment \"?${GEOBLOCK_COMMENT}(-(default|local))?\"?" <<< "$_dump" \
+    local _all="" _d
+    if command -v iptables &>/dev/null; then
+        _d=$(_ipt_dump 2>/dev/null || true)
+        [ -n "$_d" ] && _all+="${_d}"$'\n'
+    fi
+    if command -v ip6tables &>/dev/null; then
+        _d=$(_ip6t_dump 2>/dev/null || true)
+        [ -n "$_d" ] && _all+="${_d}"$'\n'
+    fi
+    [ -n "$_all" ] || return 1
+    grep -E -- "--comment \"?${GEOBLOCK_COMMENT}(-(default|local))?\"?" <<< "$_all" \
         | grep -oE '\--dport [0-9]+' | awk '{print $2}' | sort -nu
 }
 
@@ -252,7 +427,7 @@ geoblock_reapply_all() {
     IFS=',' read -ra codes <<< "$BLOCKLIST_COUNTRIES"
     for code in "${codes[@]}"; do
         [ -z "$code" ] && continue
-        if [ ! -f "${GEOBLOCK_CACHE_DIR}/${code}.zone" ]; then
+        if [ ! -f "${GEOBLOCK_CACHE_DIR}/${code}.zone" ] && [ ! -f "${GEOBLOCK_CACHE_DIR}/${code}.v6.zone" ]; then
             GEOBLOCK_NOCACHE="${GEOBLOCK_NOCACHE}${GEOBLOCK_NOCACHE:+, }${code}"
             continue
         fi
@@ -289,14 +464,25 @@ geoblock_unit_refresh() {
     geoblock_install_service >/dev/null 2>&1 || true
 }
 
+_geoblock_engine_before_unit() {
+    if declare -F mtdd_mgr_active >/dev/null && mtdd_mgr_active 2>/dev/null; then
+        declare -F mtdd_mgr_names >/dev/null && mtdd_mgr_names 2>/dev/null || true
+        printf '%s.service' "${MTDD_MGR_SERVICE:-mtproxyl-mtdd}"
+        return 0
+    fi
+    declare -F binengine_apply_names >/dev/null && binengine_apply_names 2>/dev/null || true
+    printf '%s.service' "${ENGINE_SERVICE:-mtproxyl-telemt}"
+}
+
 geoblock_install_service() {
     command -v systemctl &>/dev/null || return 0
+    local _eng_unit; _eng_unit=$(_geoblock_engine_before_unit)
     cat > "$GEOBLOCK_UNIT" <<UNIT_EOF
 [Unit]
 Description=MTProxyL country rules
 After=network-online.target nftables.service netfilter-persistent.service
 Wants=network-online.target
-Before=mtproxyl.service ${ENGINE_SERVICE:-mtproxyl-telemt}.service
+Before=mtproxyl.service ${_eng_unit}
 
 [Service]
 Type=oneshot
@@ -367,16 +553,23 @@ geoblock_set_mode() {
     return 1
 }
 
+_geoblock_delete_rules_from_dump() {
+    local _fn="$1" _dump="$2" rule
+    local -a _args=()
+    while IFS= read -r rule; do
+        [ -n "$rule" ] || continue
+        read -ra _args <<< "$rule"
+        "$_fn" "${_args[@]}" 2>/dev/null || true
+    done < <(grep -E -- "--comment \"?${GEOBLOCK_COMMENT}(-(default|local))?\"?" <<< "$_dump" \
+                | sed 's/^-A/-D/; s/--comment "\([^"]*\)"/--comment \1/')
+}
+
 geoblock_remove_all() {
     if command -v iptables &>/dev/null; then
-        local _dump; _dump=$(_ipt_dump)
-        # Комментарий в дампе бывает и в кавычках: без снятия правило
-        # уходило бы в iptables вместе с ними и не удалялось.
-        while IFS= read -r rule; do
-            [ -n "$rule" ] || continue
-            _ipt $rule 2>/dev/null || true
-        done < <(grep -E -- "--comment \"?${GEOBLOCK_COMMENT}(-(default|local))?\"?" <<< "$_dump" \
-                    | sed 's/^-A/-D/; s/--comment "\([^"]*\)"/--comment \1/')
+        _geoblock_delete_rules_from_dump _ipt "$(_ipt_dump)"
+    fi
+    if command -v ip6tables &>/dev/null; then
+        _geoblock_delete_rules_from_dump _ip6t "$(_ip6t_dump)"
     fi
 
     if command -v ipset &>/dev/null; then
@@ -417,7 +610,7 @@ handle_geoblock_command() {
                 BLOCKLIST_COUNTRIES=$(echo ",$BLOCKLIST_COUNTRIES," | sed "s/,${code},/,/g;s/^,//;s/,$//")
                 save_settings
                 _remove_country_rules "$code"
-                rm -f "${GEOBLOCK_CACHE_DIR}/${code}.zone"
+                rm -f "${GEOBLOCK_CACHE_DIR}/${code}.zone" "${GEOBLOCK_CACHE_DIR}/${code}.v6.zone"
                 if [ -z "$BLOCKLIST_COUNTRIES" ]; then
                     _remove_default_drop
                     geoblock_remove_service
@@ -433,7 +626,7 @@ handle_geoblock_command() {
             for code in "${codes[@]}"; do
                 [ -z "$code" ] && continue
                 _remove_country_rules "$code"
-                rm -f "${GEOBLOCK_CACHE_DIR}/${code}.zone"
+                rm -f "${GEOBLOCK_CACHE_DIR}/${code}.zone" "${GEOBLOCK_CACHE_DIR}/${code}.v6.zone"
             done
             _remove_default_drop
             BLOCKLIST_COUNTRIES=""
@@ -487,6 +680,7 @@ handle_geoblock_command() {
             fi
             echo -e "  ${BOLD}Выбранные страны:${NC} ${BLOCKLIST_COUNTRIES:-${DIM}нет${NC}}"
             echo -e "  ${BOLD}Режим:${NC} $(geoblock_mode_title)"
+            echo -e "  ${BOLD}IPv6:${NC} $(_geoblock_v6_enabled && echo -e "${GREEN}поддерживается${NC}" || echo -e "${DIM}выключен${NC}")"
             echo -e "  ${BOLD}После загрузки:${NC} $(geoblock_service_enabled && echo -e "${GREEN}восстановятся${NC}" || echo -e "${YELLOW}служба не включена${NC}")"
             if [ "${GEOBLOCK_MODE:-blacklist}" = "whitelist" ] && [ -z "${BLOCKLIST_COUNTRIES:-}" ]; then
                 echo -e "  ${BOLD}Ограничения:${NC} ${YELLOW}не активны до добавления первой страны${NC}"
@@ -521,8 +715,9 @@ handle_geoblock_command() {
 # Машинное состояние гео-блокировки для панели.
 geoblock_list_json() {
     local _c _first=1
-    printf '{"mode":"%s","rules_active":%s,"ports_match":%s,"service_enabled":%s,"countries":[' \
+    printf '{"mode":"%s","ipv6":%s,"rules_active":%s,"ports_match":%s,"service_enabled":%s,"countries":[' \
         "$(json_escape "${GEOBLOCK_MODE:-blacklist}")" \
+        "$(_geoblock_v6_enabled && echo true || echo false)" \
         "$(geoblock_rules_active && echo true || echo false)" \
         "$(geoblock_rules_match_ports && echo true || echo false)" \
         "$(geoblock_service_enabled && echo true || echo false)"

@@ -120,9 +120,12 @@ func (c *Client) VlessLinkAdd(ctx context.Context, uri, name string) (string, er
 		return "", err
 	}
 	args := []string{"vless", "link", "add", strings.TrimSpace(uri)}
+	if strings.ContainsAny(uri, "|\r\n\x00") {
+		return "", fmt.Errorf("ссылка содержит недопустимые символы")
+	}
 	if n := strings.TrimSpace(name); n != "" {
-		if len([]rune(n)) > 64 {
-			return "", fmt.Errorf("имя: до 64 символов")
+		if len([]rune(n)) > 64 || strings.ContainsAny(n, "|\r\n\x00") {
+			return "", fmt.Errorf("имя: до 64 символов без «|» и переводов строк")
 		}
 		args = append(args, n)
 	}
@@ -153,8 +156,8 @@ func (c *Client) VlessLinkRemove(ctx context.Context, id string) (string, error)
 // VlessSubSet sets the subscription URL and refreshes it.
 func (c *Client) VlessSubSet(ctx context.Context, url string) (string, error) {
 	url = strings.TrimSpace(url)
-	if !strings.HasPrefix(url, "https://") || len(url) > 2048 {
-		return "", fmt.Errorf("подписка: только https://")
+	if !strings.HasPrefix(url, "https://") || len(url) > 2048 || strings.ContainsAny(url, " \t\r\n\x00|'\"<>") {
+		return "", fmt.Errorf("подписка: корректный URL https:// без пробелов и спецсимволов")
 	}
 	out, err := c.run(ctx, "vless", "sub", "set", url)
 	return stripANSI(out), err
@@ -189,8 +192,13 @@ func (c *Client) VlessHwid(ctx context.Context, action string) (string, error) {
 // VlessSubUA sets the User-Agent used for subscription requests.
 func (c *Client) VlessSubUA(ctx context.Context, ua string) (string, error) {
 	ua = strings.TrimSpace(ua)
-	if ua == "" || len(ua) > 200 {
-		return "", fmt.Errorf("User-Agent должен быть от 1 до 200 символов")
+	if ua == "" || len(ua) > 200 || strings.Contains(ua, "'") {
+		return "", fmt.Errorf("User-Agent должен быть от 1 до 200 печатных символов без одинарных кавычек")
+	}
+	for _, r := range ua {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("User-Agent не должен содержать управляющие символы")
+		}
 	}
 	return c.run(ctx, "vless", "sub", "ua", ua)
 }

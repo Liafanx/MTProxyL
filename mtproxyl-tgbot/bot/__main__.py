@@ -41,6 +41,10 @@ class AdminOnly(BaseMiddleware):
     меню MTProxyL получает доступ сразу, без перезапуска службы."""
 
     async def __call__(self, handler, event: TelegramObject, data: dict):
+        chat = data.get("event_chat")
+        if chat is not None and getattr(chat, "type", None) != "private":
+            log.warning("отклонён апдейт из неличного чата %s (%s)", getattr(chat, "id", "?"), getattr(chat, "type", "?"))
+            return None
         user = data.get("event_from_user")
         admins = config.load().admins
         if user is None or user.id not in admins:
@@ -115,13 +119,21 @@ async def main() -> int:
     # умеет не сам aiohttp, а aiohttp-socks; он в requirements, но у бота,
     # обновлённого без пересборки venv, его может не быть — тогда честнее
     # сказать об этом в журнал, чем падать при первом же запросе.
+    def _mask_proxy(url: str) -> str:
+        if "@" in url and "://" in url:
+            scheme, rest = url.split("://", 1)
+            _, host = rest.rsplit("@", 1)
+            return f"{scheme}://***@{host}"
+        return url
+
     session = None
     if cfg.proxy:
+        masked = _mask_proxy(cfg.proxy)
         try:
             session = AiohttpSession(proxy=cfg.proxy)
-            log.info("Telegram через прокси %s", cfg.proxy)
+            log.info("Telegram через прокси %s", masked)
         except Exception as exc:
-            log.error("не удалось поднять сессию через прокси %s: %s", cfg.proxy, exc)
+            log.error("не удалось поднять сессию через прокси %s: %s", masked, exc)
             log.error("проверьте, что в venv стоит aiohttp-socks: mtproxyl tgbot update")
             raise
     bot = Bot(cfg.token, default=DefaultBotProperties(parse_mode=ParseMode.HTML), session=session)

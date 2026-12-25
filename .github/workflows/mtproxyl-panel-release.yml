@@ -36,7 +36,12 @@ jobs:
 
       - name: Derive version from tag
         id: version
-        run: echo "value=${GITHUB_REF_NAME#mtproxyl-panel-v}" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#mtproxyl-panel-v}"
+          [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "::error::Invalid version tag: $GITHUB_REF_NAME"; exit 1; }
+          echo "value=${ver}" >> "$GITHUB_OUTPUT"
 
       - name: Build frontend
         run: |
@@ -53,15 +58,20 @@ jobs:
       # release-binaries, а не release: фронтенд собран шагом выше, и цель
       # release пересобрала бы его вторым npm ci.
       - name: Build binaries
-        run: make release-binaries VERSION=${{ steps.version.outputs.value }}
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: make release-binaries "VERSION=${VERSION}"
 
       # Внешний API — отдельный бинарник того же модуля: MTProxyL ставит его
       # командой `mtproxyl api on`, панель для этого не нужна.
       - name: Build mtproxyl-api
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
+          set -euo pipefail
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X main.version=${{ steps.version.outputs.value }}" \
+              -ldflags "-s -w -X main.version=${VERSION}" \
               -o "release/mtproxyl-api-linux-$arch" ./cmd/mtproxyl-api
             (cd release && sha256sum "mtproxyl-api-linux-$arch" > "mtproxyl-api-linux-$arch.sha256")
           done

@@ -237,6 +237,10 @@ binengine_version() {
 
 # ── Загрузка и установка ──────────────────────────────────────
 
+_binengine_valid_tag() {
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] && [[ "$1" != *".."* ]]
+}
+
 # binengine_fetch <версия|latest> — кладёт бинарник в ENGINE_BIN_PATH
 binengine_fetch() {
     local _want="${1:-latest}"
@@ -247,6 +251,7 @@ binengine_fetch() {
         _ver=$(binengine_latest_version)
         [ -n "$_ver" ] || { log_error "Не удалось узнать последнюю версию telemt"; return 1; }
     fi
+    _binengine_valid_tag "$_ver" || { log_error "Некорректный тег версии: ${_ver}"; return 1; }
 
     local _asset; _asset=$(binengine_asset_name) || {
         log_error "Архитектура $(uname -m) не поддерживается сборками telemt"
@@ -402,13 +407,14 @@ _binengine_custom_into() {
 
 _binengine_fetch_into() {
     local _dir="$1" _ver="$2" _asset="$3"
+    _binengine_valid_tag "$_ver" || { log_error "Некорректный тег версии: ${_ver}"; return 1; }
 
     # Тег бывает и «3.4.25», и «v3.4.25» — какой из них настоящий, спрашиваем
     # заранее: иначе таймаут на медленной сети не отличить от «нет такой версии».
     local _base="" _try
     local _alt="${_ver#v}"; [ "$_alt" = "$_ver" ] && _alt="v${_ver}"
     for _try in "$_ver" "$_alt"; do
-        if curl -fsSLI --max-time 20 -o /dev/null "${TELEMT_RELEASES_URL}/${_try}/${_asset}" 2>/dev/null; then
+        if curl -fsSLI --path-as-is --max-time 20 -o /dev/null "${TELEMT_RELEASES_URL}/${_try}/${_asset}" 2>/dev/null; then
             _base="${TELEMT_RELEASES_URL}/${_try}"
             break
         fi
@@ -420,7 +426,7 @@ _binengine_fetch_into() {
     fi
 
     log_info "Загрузка ${_asset} (${_ver})..."
-    if ! curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 3 \
+    if ! curl -fsSL --path-as-is --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 3 \
             "${_base}/${_asset}" -o "${_dir}/a.tar.gz"; then
         log_error "Не удалось скачать сборку telemt ${_ver} — сеть или GitHub недоступны"
         return 1

@@ -114,12 +114,14 @@ type fingerprintFile struct {
 // FingerprintStore копит отпечатки TLS дольше окна движка и хранит их в JSON.
 type FingerprintStore struct {
 	mu            sync.Mutex
+	saveMu        sync.Mutex
 	path          string
 	scopes        map[string]map[string]*storedFingerprint
 	maxRecords    int
 	retentionDays int
 	since, until  int64
 	dirty         bool
+	dirtyGen      uint64
 	gate          gateState
 	engine        EngineMeta
 }
@@ -196,25 +198,54 @@ func (s *FingerprintStore) Load() error {
 }
 
 func (s *FingerprintStore) Save() error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+
 	s.mu.Lock()
 	if !s.dirty || s.path == "" {
 		s.mu.Unlock()
 		return nil
 	}
+	s.dirtyGen++
+	gen := s.dirtyGen
 	data, err := json.Marshal(fingerprintFile{Version: 1, Since: s.since, Until: s.until, Scopes: s.scopes})
-	s.dirty = false
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".fingerprints-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	s.mu.Lock()
+	if s.dirtyGen == gen {
+		s.dirty = false
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 // Merge накладывает снимок движка. Строка с тем же first_seen — то же окно
@@ -259,6 +290,7 @@ func (s *FingerprintStore) Merge(now int64, e *EngineFingerprints) {
 			}
 			st.refresh()
 			s.dirty = true
+	s.dirtyGen++
 		}
 	}
 	s.pruneLocked(now)
@@ -294,6 +326,7 @@ func (s *FingerprintStore) pruneLocked(now int64) {
 			if cutoff > 0 && row.LastSeen < cutoff {
 				delete(rows, key)
 				s.dirty = true
+	s.dirtyGen++
 			}
 		}
 		if s.maxRecords <= 0 || len(rows) <= s.maxRecords {
@@ -314,6 +347,7 @@ func (s *FingerprintStore) pruneLocked(now int64) {
 			delete(rows, key)
 		}
 		s.dirty = true
+	s.dirtyGen++
 	}
 }
 
@@ -326,6 +360,7 @@ func (s *FingerprintStore) Clear() {
 	}
 	s.since, s.until = 0, 0
 	s.dirty = true
+	s.dirtyGen++
 }
 
 // Counts — записей по группам.

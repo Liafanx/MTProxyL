@@ -92,7 +92,7 @@ tui_target_users_menu() {
                 fi
                 press_any_key ;;
             10)
-                target_users_export "/tmp/mtproxyl-secrets-$(date +%Y%m%d).csv" || true
+                local _exp_f; _exp_f=$(mktemp "/tmp/mtproxyl-secrets-$(date +%Y%m%d).XXXXXX.csv") && chmod 600 "$_exp_f" && target_users_export "$_exp_f" || true
                 echo -e "  ${DIM}Файл подходит для импорта в режиме менеджера${NC}"
                 press_any_key ;;
             11)
@@ -243,7 +243,7 @@ tui_secrets_menu() {
                     else log_error "Секрет '${l}' не найден"; fi
                 fi; press_any_key ;;
             11)
-                secret_export_file "/tmp/mtproxyl-secrets-$(date +%Y%m%d).csv" || true
+                local _exp_f; _exp_f=$(mktemp "/tmp/mtproxyl-secrets-$(date +%Y%m%d).XXXXXX.csv") && chmod 600 "$_exp_f" && secret_export_file "$_exp_f" || true
                 press_any_key ;;
             12)
                 echo -e "  ${DIM}Подойдёт экспорт из пункта [11] (и из реаниматора), и сама база ${SECRETS_FILE}${NC}"

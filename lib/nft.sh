@@ -2150,6 +2150,13 @@ _nft_extra_add() {
     local _port="$1" _ip="${2:-}" _rate="${3:-1/second}" _burst="${4:-1}"
     [[ "$_port" =~ ^[0-9]+$ ]] && [ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || {
         log_error "Некорректный порт"; return 1; }
+    if [ -n "$_ip" ] && ! validate_ip_literal "$_ip" && ! [[ "$_ip" =~ ^[0-9a-fA-F:]+$ && "$_ip" == *:* ]]; then
+        log_error "Некорректный IP-адрес: ${_ip}"; return 1
+    fi
+    [[ "$_rate" =~ ^[1-9][0-9]{0,5}/(second|minute|hour)$ ]] || {
+        log_error "Некорректный rate (пример: 1/second, 10/minute)"; return 1; }
+    [[ "$_burst" =~ ^[1-9][0-9]{0,5}$ ]] || {
+        log_error "Некорректный burst (целое число >= 1)"; return 1; }
     if nft_limiter_in_effect; then
         (
             NFT_EXTRA_COUNT=$((NFT_EXTRA_COUNT + 1))
@@ -2655,7 +2662,7 @@ _validate_nft_optional_ipv4() {
 # Имена интерфейсов через пробел, можно с «*»: wg0, tun*, awg*.
 _validate_nft_ifaces() {
     [ -z "$1" ] && return 0
-    [[ "$1" =~ ^[A-Za-z0-9_.*@:-]+([[:space:]]+[A-Za-z0-9_.*@:-]+)*$ ]] && return 0
+    [[ "$1" =~ ^[A-Za-z0-9_.*@:-]+([[:blank:]]+[A-Za-z0-9_.*@:-]+)*$ ]] && return 0
     echo "Формат: имена интерфейсов через пробел, можно с '*' (например: wg* tun*)"; return 1
 }
 

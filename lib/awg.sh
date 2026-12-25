@@ -164,7 +164,7 @@ _awg_normalize() {
                 next
             }
             p = index(t, "=")
-            if (!p) { fail("строка без «=»: " substr(t, 1, 40)); next }
+            if (!p) { fail("строка " NR " без «=»"); next }
             k = trim(substr(t, 1, p - 1)); v = trim(substr(t, p + 1)); lk = tolower(k)
             if (lk !~ /^i[1-5]$/) { c = index(v, "#"); if (c) v = trim(substr(v, 1, c - 1)) }
             if (v == "") next

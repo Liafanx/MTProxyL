@@ -20,7 +20,7 @@ type PanelAccess struct {
 }
 
 var (
-	panelUserRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	panelUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
 	panelPathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,128}$`)
 )
 

@@ -42,7 +42,7 @@ func validateSession(tokenStr string, secret []byte) (string, time.Time, error) 
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return secret, nil
-	})
+	}, jwt.WithExpirationRequired())
 	if err != nil {
 		return "", time.Time{}, err
 	}

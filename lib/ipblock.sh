@@ -32,11 +32,20 @@ ipblock_family() {
         [ -n "$mask" ] && { [ "$mask" -ge 0 ] && [ "$mask" -le 32 ] || return 1; }
         echo 4; return 0
     fi
-    if [[ "$addr" =~ ^[0-9a-fA-F:]+$ ]] && [[ "$addr" == *:* ]] && [[ ! "$addr" =~ :::+ ]]; then
-        local dbl="${addr//[^:]/}"
-        [ "${#dbl}" -le 8 ] || return 1
-        [ -n "$mask" ] && { [ "$mask" -ge 0 ] && [ "$mask" -le 128 ] || return 1; }
-        echo 6; return 0
+    if [[ "$addr" == *:* ]]; then
+        if command -v python3 >/dev/null 2>&1; then
+            python3 -I - "$e" <<'PY' >/dev/null 2>&1 && { echo 6; return 0; }
+import ipaddress, sys
+ipaddress.IPv6Network(sys.argv[1], strict=False)
+PY
+            return 1
+        fi
+        if [[ "$addr" =~ ^[0-9a-fA-F:]+$ ]] && [[ ! "$addr" =~ :::+ ]] && [[ ! "$addr" =~ ::.*:: ]]; then
+            local dbl="${addr//[^:]/}"
+            [ "${#dbl}" -le 7 ] || return 1
+            [ -n "$mask" ] && { [ "$mask" -ge 0 ] && [ "$mask" -le 128 ] || return 1; }
+            echo 6; return 0
+        fi
     fi
     return 1
 }
@@ -112,9 +121,20 @@ ipblock_apply() {
         ipblock_remove_rules
         return 0
     fi
-    local v4 v6 verdict
-    v4=$(ipblock_entries | _ipblock_elements 4)
-    v6=$(ipblock_entries | _ipblock_elements 6)
+    local _raw _e _f v4="" v6="" verdict
+    _raw=$(ipblock_entries)
+    while IFS= read -r _e; do
+        [ -n "$_e" ] || continue
+        _f=$(ipblock_family "$_e") || {
+            log_error "Правила блокировки не изменены: некорректный адрес ${_e}"
+            return 1
+        }
+        if [ "$_f" = 4 ]; then
+            v4="${v4}${v4:+, }${_e}"
+        else
+            v6="${v6}${v6:+, }${_e}"
+        fi
+    done <<< "$_raw"
     case "${IPBLOCK_ACTION}" in reject) verdict="reject" ;; *) verdict="drop" ;; esac
 
     local rules="" _err _line
@@ -143,9 +163,50 @@ ipblock_apply() {
     return 0
 }
 
+# Блокировка 0.0.0.0/0, ::/0, loopback и текущего SSH-адреса отрезает сервер.
+_ipblock_check_safe() {
+    local _e="$1" _ssh_ip="${SSH_CONNECTION:-}"
+    _ssh_ip="${_ssh_ip%% *}"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -I - "$_e" "$_ssh_ip" <<'PY'
+import ipaddress, sys
+net = ipaddress.ip_network(sys.argv[1], strict=False)
+if net.prefixlen == 0:
+    print("Запрещено блокировать всю сеть (0.0.0.0/0 или ::/0)", file=sys.stderr)
+    sys.exit(1)
+loop = ipaddress.ip_network("127.0.0.0/8") if net.version == 4 else ipaddress.ip_network("::1/128")
+if net.overlaps(loop):
+    print("Запрещено блокировать локальный интерфейс (127.0.0.0/8 или ::1)", file=sys.stderr)
+    sys.exit(1)
+ssh = sys.argv[2].strip()
+if ssh:
+    try:
+        ip = ipaddress.ip_address(ssh)
+        if ip.version == net.version and ip in net:
+            print(f"Адрес/подсеть {net} включает текущий SSH-адрес ({ssh}) — блокировка отменена", file=sys.stderr)
+            sys.exit(1)
+    except ValueError:
+        pass
+PY
+        return $?
+    fi
+    case "$_e" in
+        0.0.0.0/0|::/0|127.*|::1|::1/128)
+            echo "Запрещено блокировать всю сеть или локальный интерфейс: ${_e}" >&2
+            return 1 ;;
+    esac
+    return 0
+}
+
 ipblock_add() {
-    local e="$1" comment="${2:-}" fam
+    local e="$1" comment="${2:-}" fam _err
     fam=$(ipblock_family "$e") || { log_error "Не похоже на адрес или подсеть: ${e}"; return 1; }
+    if ! _err=$(_ipblock_check_safe "$e" 2>&1); then
+        log_error "$_err"
+        return 1
+    fi
+    comment="${comment//$'\r'/}"
+    comment="${comment//$'\n'/ }"
     ipblock_ensure_file
     if ipblock_has "$e"; then log_info "${e} уже в списке"; return 0; fi
     if [ -n "$comment" ]; then
@@ -199,7 +260,16 @@ ipblock_import() {
     while IFS= read -r line; do
         clean="${line%%#*}"; clean="${clean//[[:space:]]/}"
         [ -n "$clean" ] || continue
-        if ipblock_family "$clean" >/dev/null; then good=$((good + 1)); else bad=$((bad + 1)); fi
+        if ipblock_family "$clean" >/dev/null; then
+            local _safe_err
+            if ! _safe_err=$(_ipblock_check_safe "$clean" 2>&1); then
+                log_error "$_safe_err"
+                return 1
+            fi
+            good=$((good + 1))
+        else
+            bad=$((bad + 1))
+        fi
     done < "$src"
     [ "$good" -gt 0 ] || { log_error "В файле нет ни одной корректной записи"; return 1; }
     ipblock_ensure_file

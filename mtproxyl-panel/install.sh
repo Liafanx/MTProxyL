@@ -124,6 +124,10 @@ command_path() {
   echo "$_path"
 }
 
+toml_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n'
+}
+
 toml_value() {
   _file="$1"
   _section="$2"
@@ -458,6 +462,8 @@ install_sudoers_dropin() {
   _telemt_path="$1"
   _telemt_service="$2"
   _telemt_config="${3:-/etc/telemt/telemt.toml}"
+  _container_name="${4:-mtproxyl}"
+  case "$_container_name" in *[!A-Za-z0-9._-]*|'') _container_name="mtproxyl" ;; esac
 
   [ -n "$_telemt_path" ] || _telemt_path=$(detect_telemt)
   [ -n "$_telemt_service" ] || _telemt_service="telemt"
@@ -494,8 +500,8 @@ install_sudoers_dropin() {
   ensure_temp_dir
   _tmp="$TEMP_DIR/sudoers"
   cat >"$_tmp" <<EOF
-$SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f $PANEL_BINARY_PATH $_panel_backup
-$SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f $_telemt_path $_telemt_backup
+$SYSTEM_USER ALL=(root) NOPASSWD: $_cp --remove-destination -f $PANEL_BINARY_PATH $_panel_backup
+$SYSTEM_USER ALL=(root) NOPASSWD: $_cp --remove-destination -f $_telemt_path $_telemt_backup
 $SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f ${DATA_DIR}/staging/${BINARY_NAME} $_panel_tmp
 $SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f ${DATA_DIR}/staging/$_telemt_name $_telemt_tmp
 $SYSTEM_USER ALL=(root) NOPASSWD: $_chmod 0755 $_panel_tmp
@@ -510,9 +516,12 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_systemctl start $SERVICE_NAME
 $SYSTEM_USER ALL=(root) NOPASSWD: $_systemctl start $_telemt_service
 $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -n * --no-pager -o short-iso
 # Логи движка в режиме Manager лежат в контейнере Docker. Членство в группе
-# docker равносильно root на хосте, поэтому вместо него — ровно эти две
-# команды: чтение логов и проверка, что контейнер вообще есть.
-$SYSTEM_USER ALL=(root) NOPASSWD: $_docker logs *
+# docker равносильно root на хосте, поэтому разрешаем только чтение логов
+# контейнера прокси и проверку его наличия.
+$SYSTEM_USER ALL=(root) NOPASSWD: $_docker logs -f --timestamps $_container_name
+$SYSTEM_USER ALL=(root) NOPASSWD: $_docker logs -f --since [0-9]* --timestamps $_container_name
+$SYSTEM_USER ALL=(root) NOPASSWD: $_docker logs --tail [0-9]* --timestamps $_container_name
+$SYSTEM_USER ALL=(root) NOPASSWD: $_docker logs --tail [0-9]* --since [0-9]* --timestamps $_container_name
 $SYSTEM_USER ALL=(root) NOPASSWD: $_docker ps --quiet --filter name=*
 $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -n * --since * --no-pager -o short-iso
 $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -f --no-pager -o short-iso
@@ -993,7 +1002,6 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script donor remove --yes --remote --passwor
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg status --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg scan --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg import - --name [A-Za-z0-9]*
-$SYSTEM_USER ALL=(root) NOPASSWD: $_script awg import /* --name [A-Za-z0-9]*
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg on [A-Za-z0-9]* --yes
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg on [A-Za-z0-9]* --yes --*
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg order [A-Za-z0-9]*
@@ -1006,7 +1014,7 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_script awg remove [A-Za-z0-9]*
 # отдельное и с ним же ограничен формат: только то, что похоже на токен.
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot status --json
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot logs --json [0-9]*
-$SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot install --token [0-9]* --admin [0-9]*
+$SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot install --token-stdin --admin [0-9]*
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot install
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot update
 $SYSTEM_USER ALL=(root) NOPASSWD: $_script tgbot start
@@ -1161,7 +1169,7 @@ detect_from_mtproxyl() {
   # оказываться в чужих логах.
   API_AUTH_DETECTED=""
   if [ -n "$ENGINE_CONFIG_DETECTED" ] && $SUDO test -f "$ENGINE_CONFIG_DETECTED" 2>/dev/null; then
-    API_AUTH_DETECTED=$($SUDO sh -c "cat '$ENGINE_CONFIG_DETECTED'" 2>/dev/null \
+    API_AUTH_DETECTED=$($SUDO cat -- "$ENGINE_CONFIG_DETECTED" 2>/dev/null \
       | sed -n "/^[[:space:]]*\[server\.api\]/,/^[[:space:]]*\[/p" \
       | sed -n "s/^[[:space:]]*auth_header[[:space:]]*=[[:space:]]*['\"]\(.*\)['\"].*/\1/p" \
       | head -1)
@@ -1291,10 +1299,10 @@ do_install() {
         fi
         say "Контрольная сумма верна"
       else
-        say "ВНИМАНИЕ: в файле сумм нет записи для $TARBALL — проверка пропущена"
+        die "В файле контрольных сумм нет записи для $TARBALL — установка отменена"
       fi
     else
-      say "ВНИМАНИЕ: файл контрольных сумм недоступен — проверка пропущена"
+      die "Файл контрольных сумм недоступен — установка отменена"
     fi
   fi
 
@@ -1664,7 +1672,7 @@ url = \"$TELEMT_URL\""
 
     if [ -n "$TELEMT_AUTH" ]; then
       _cfg="$_cfg
-auth_header = \"$TELEMT_AUTH\""
+auth_header = \"$(toml_escape "$TELEMT_AUTH")\""
     fi
 
     if [ "$MTPROXYL_MODE_DETECTED" = "manager" ]; then
@@ -1691,9 +1699,9 @@ install_dir = \"$MTPROXYL_INSTALL_DIR\"
 use_sudo = true
 
 [auth]
-username = \"$ADMIN_USER\"
-password_hash = \"$PASS_HASH\"
-jwt_secret = \"$JWT_SECRET\"
+username = \"$(toml_escape "$ADMIN_USER")\"
+password_hash = \"$(toml_escape "$PASS_HASH")\"
+jwt_secret = \"$(toml_escape "$JWT_SECRET")\"
 session_ttl = \"24h\"${TLS_BLOCK}"
 
     printf '%s\n' "$_cfg" | write_root "$CONFIG_FILE"
@@ -1996,6 +2004,7 @@ build_natively() {
 
   say "Сборка бинарника..."
   # Как в релизном Makefile: статический бинарник со встроенным фронтендом.
+  case "$_branch" in *[!A-Za-z0-9._/-]*|'') die "Некорректное имя ветки: $_branch" ;; esac
   ( cd "$_dir" && CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=source-${_branch}" -o mtproxyl-panel . ) \
     || die "Сборка бэкенда не удалась"
 
@@ -2017,12 +2026,14 @@ do_grant() {
 
   MTPROXYL_ENABLED=$(toml_value "$CONFIG_FILE" mtproxyl enabled || true)
   [ -n "${MTPROXYL_ENABLED:-}" ] || MTPROXYL_ENABLED="false"
-  _cfg_script=$(toml_value "$CONFIG_FILE" mtproxyl script_path || true)
-  [ -n "${_cfg_script:-}" ] && MTPROXYL_SCRIPT="$_cfg_script"
-  _cfg_dir=$(toml_value "$CONFIG_FILE" mtproxyl install_dir || true)
-  [ -n "${_cfg_dir:-}" ] && MTPROXYL_INSTALL_DIR="$_cfg_dir"
+  # script_path и install_dir не читаем из config.toml (он принадлежит пользователю панели):
+  # используем только штатные пути установки MTProxyL, принадлежащие root.
+  MTPROXYL_INSTALL_DIR="/opt/mtproxyl"
+  MTPROXYL_SCRIPT="${MTPROXYL_INSTALL_DIR}/mtproxyl.sh"
+  _cfg_container=$(toml_value "$CONFIG_FILE" telemt container_name || true)
+  [ -n "${_cfg_container:-}" ] || _cfg_container="mtproxyl"
 
-  install_sudoers_dropin "$TELEMT_PATH" "$TELEMT_SERVICE" "/etc/telemt/telemt.toml"
+  install_sudoers_dropin "$TELEMT_PATH" "$TELEMT_SERVICE" "/etc/telemt/telemt.toml" "$_cfg_container"
   if [ "${MTPROXYL_ENABLED:-false}" = "true" ]; then
     install_mtproxyl_sudoers "$MTPROXYL_SCRIPT" "$MTPROXYL_INSTALL_DIR"
   else

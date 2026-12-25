@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import { CodeEditor } from '@/components/ui/CodeEditor';
 import { AlertTriangle } from 'lucide-react';
 import { StatusRow } from '@/components/ui/status-row';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,7 +9,6 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ManagerOnlyNotice } from '@/components/ManagerOnlyNotice';
 import { useManagerOnly } from '@/hooks/useMtproxyl';
-import { useTheme } from '@/hooks/useTheme';
 import { mtproxylExpertApi, type SuperExpertStatus } from '@/lib/api';
 import { formatBytes } from '@/lib/utils';
 
@@ -36,7 +35,6 @@ export function SuperExpertPage() {
   const [toggling, setToggling] = useState(false);
   const [confirmToggle, setConfirmToggle] = useState<boolean | null>(null);
 
-  const { scheme } = useTheme();
   const { allowed, loading: modeLoading } = useManagerOnly();
 
   const load = useCallback(async () => {
@@ -189,18 +187,13 @@ export function SuperExpertPage() {
                       </p>
                     )}
                     <div className="border border-border rounded-md overflow-hidden">
-                      <Editor
+                      <CodeEditor
                         height="55vh"
-                        language="ini"
                         value={content}
-                        onChange={(v) => setContent(v ?? '')}
-                        theme={scheme === 'dark' ? 'vs-dark' : 'light'}
-                        options={{
-                          minimap: { enabled: false },
-                          fontSize: 13,
-                          scrollBeyondLastLine: false,
-                          wordWrap: 'on',
-                        }}
+                        onChange={(v) => setContent(v)}
+                        onSave={() => void save()}
+                        wordWrap
+                        ariaLabel="Конфигурация режима супер эксперта TOML"
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

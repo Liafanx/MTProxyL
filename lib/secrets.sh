@@ -50,8 +50,11 @@ _parse_rate_bps() {
         *k) _m=1000; _v="${_v%k}" ;;
     esac
     [[ "$_v" =~ ^[0-9]+$ ]] || return 1
-    _n=$(( _v * _m ))
-    [ "$_n" -le 100000000000 ] || return 1
+    local _trim="${_v#"${_v%%[!0]*}"}"
+    [ -z "$_trim" ] && { echo 0; return 0; }
+    [ "${#_trim}" -le 12 ] || return 1
+    _n=$(( 10#$_trim * _m ))
+    [ "$_n" -ge 0 ] && [ "$_n" -le 100000000000 ] || return 1
     echo "$_n"
 }
 
@@ -1643,8 +1646,14 @@ target_user_setlimits() {
     _target_users_ready || return 1
     [ -n "$(_target_user_state "$_label")" ] || { log_error "Пользователь '${_label}' не найден у цели"; return 1; }
 
-    # Проверяем до записи: негодный срок должен упереться здесь, а не в
+    # Проверяем до записи: негодные лимиты и срок должны упереться здесь, а не в
     # отказавшемся стартовать движке с уже испорченным конфигом.
+    [[ "$_conns" =~ ^[0-9]{1,9}$ ]] || { log_error "Лимит соединений: целое число >= 0"; return 1; }
+    [[ "$_ips" =~ ^[0-9]{1,9}$ ]] || { log_error "Лимит IP: целое число >= 0"; return 1; }
+    if [ -n "$_quota" ] && [ "$_quota" != "0" ]; then
+        _quota=$(parse_human_bytes "$_quota" 2>/dev/null) || { log_error "Квота: число байт или размер вида 10G, 500M (0 — без лимита)"; return 1; }
+        [[ "$_quota" =~ ^[0-9]+$ ]] || { log_error "Квота: некорректное значение"; return 1; }
+    fi
     _expires=$(_normalize_expiry "$_expires") || return 1
 
     backup_target_config "users" "true" || true

@@ -9,7 +9,9 @@ TGBOT_DIR="/opt/mtproxyl-tgbot"
 TGBOT_USER="mtproxyl-tgbot"
 TGBOT_SERVICE="mtproxyl-tgbot.service"
 TGBOT_SUDOERS="/etc/sudoers.d/mtproxyl-tgbot"
-TGBOT_CONFIG="${TGBOT_DIR}/config.json"
+TGBOT_DATA_DIR="${TGBOT_DIR}/data"
+TGBOT_CONFIG="${TGBOT_DATA_DIR}/config.json"
+TGBOT_STATE="${TGBOT_DATA_DIR}/state.json"
 TGBOT_VENV="${TGBOT_DIR}/venv"
 
 # Файлы бота — тем же порядком, что и lib/*.sh: качаются из ветки установки.
@@ -35,8 +37,29 @@ tgbot_service_active() {
     systemctl is-active "$TGBOT_SERVICE" &>/dev/null
 }
 
+_tgbot_migrate_data_dir() {
+    mkdir -p "$TGBOT_DATA_DIR"
+    if [ -f "${TGBOT_DIR}/config.json" ] && [ ! -f "$TGBOT_CONFIG" ]; then
+        mv -f "${TGBOT_DIR}/config.json" "$TGBOT_CONFIG" 2>/dev/null || true
+    fi
+    if [ -f "${TGBOT_DIR}/state.json" ] && [ ! -f "$TGBOT_STATE" ]; then
+        mv -f "${TGBOT_DIR}/state.json" "$TGBOT_STATE" 2>/dev/null || true
+    fi
+}
+
+_tgbot_fix_permissions() {
+    _tgbot_migrate_data_dir
+    chown -R "root:${TGBOT_USER}" "$TGBOT_DIR" 2>/dev/null || true
+    chmod 750 "$TGBOT_DIR" 2>/dev/null || true
+    chown -R "${TGBOT_USER}:${TGBOT_USER}" "$TGBOT_DATA_DIR" 2>/dev/null || true
+    chmod 700 "$TGBOT_DATA_DIR" 2>/dev/null || true
+    chmod 600 "$TGBOT_CONFIG" "$TGBOT_STATE" 2>/dev/null || true
+}
+
 tgbot_configured() {
-    [ -s "$TGBOT_CONFIG" ] && grep -q '"token"[[:space:]]*:[[:space:]]*"[^"]\+"' "$TGBOT_CONFIG" 2>/dev/null
+    local _cfg="$TGBOT_CONFIG"
+    [ -s "$_cfg" ] || _cfg="${TGBOT_DIR}/config.json"
+    [ -s "$_cfg" ] && grep -q '"token"[[:space:]]*:[[:space:]]*"[^"]\+"' "$_cfg" 2>/dev/null
 }
 
 tgbot_status_line() {
@@ -305,20 +328,57 @@ ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} backup
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} backup list --json
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} backup cat mtproxyl-[0-9]*.tar.gz
 
-# Настройки самого MTProxyL (период и порог проверки доступности)
+# Настройки самого MTProxyL (только ключи доступности и автоперезапуска по DC)
 ${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings list --json
-${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set [A-Z]*
-${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set [A-Z]* *
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set AVAILABILITY_INTERVAL [0-9]*
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set AVAILABILITY_THRESHOLD [0-9]*
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set DC_RESTART_ENABLED true
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set DC_RESTART_ENABLED false
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set DC_RESTART_THRESHOLD [0-9]*
+${TGBOT_USER} ALL=(root) NOPASSWD: ${_script} settings set DC_RESTART_COOLDOWN [0-9]*
 EOF
+
+    local _policy_dir="/usr/lib/mtproxyl" _allow_tmp="" _exec_tmp=""
+    if command -v visudo &>/dev/null && visudo -V 2>&1 | grep -q 'visudo-rs'; then
+        _allow_tmp=$(mktemp) || { rm -f "$_tmp"; return 1; }
+        _exec_tmp=$(mktemp) || { rm -f "$_tmp" "$_allow_tmp"; return 1; }
+        awk -v user="$TGBOT_USER" '$1==user && $2=="ALL=(root)" && $3=="NOPASSWD:" {sub(/^.*NOPASSWD: /,""); print}' "$_tmp" > "$_allow_tmp"
+        awk '!/NOPASSWD: .*\*/' "$_tmp" > "${_tmp}.rs"
+        printf '%s ALL=(root) NOPASSWD: %s/tgbot-exec\n' "$TGBOT_USER" "$_policy_dir" >> "${_tmp}.rs"
+        mv -f "${_tmp}.rs" "$_tmp"
+        cat > "$_exec_tmp" <<'GATE'
+#!/bin/sh
+set -efu
+[ "$#" -ge 2 ] || exit 1
+request=$1
+shift
+case "$1" in *[[:space:]]*) exit 1 ;; esac
+while IFS=' ' read -r program pattern <&3; do
+  [ "$program" = "$request" ] || continue
+  case "$*" in
+    $pattern) exec "$program" "$@" 3<&- ;;
+  esac
+done 3</usr/lib/mtproxyl/tgbot.allow
+echo 'not allowed to execute this tgbot command' >&2
+exit 1
+GATE
+    fi
 
     if command -v visudo &>/dev/null; then
         visudo -cf "$_tmp" >/dev/null 2>&1 || {
-            rm -f "$_tmp"
+            rm -f "$_tmp" "$_allow_tmp" "$_exec_tmp"
             log_error "Сгенерированный файл sudoers некорректен"
-            log_info "В Ubuntu 26+ по умолчанию sudo-rs: его visudo не принимает * в аргументах."
-            log_info "Переключиться на классический: sudo update-alternatives --set sudo /usr/bin/sudo.ws"
             return 1
         }
+    fi
+
+    if [ -n "$_allow_tmp" ]; then
+        install -d -m 755 "$_policy_dir"
+        install -m 600 -o root -g root "$_allow_tmp" "${_policy_dir}/tgbot.allow"
+        install -m 755 -o root -g root "$_exec_tmp" "${_policy_dir}/tgbot-exec"
+        rm -f "$_allow_tmp" "$_exec_tmp"
+    else
+        rm -f "${_policy_dir}/tgbot.allow" "${_policy_dir}/tgbot-exec"
     fi
 
     install -m 0440 "$_tmp" "$TGBOT_SUDOERS"
@@ -338,6 +398,8 @@ Type=simple
 User=${TGBOT_USER}
 WorkingDirectory=${TGBOT_DIR}
 Environment=PYTHONUNBUFFERED=1
+Environment=MTPROXYL_TGBOT_CONFIG=${TGBOT_CONFIG}
+Environment=MTPROXYL_TGBOT_STATE=${TGBOT_STATE}
 ExecStart=${TGBOT_VENV}/bin/python -m bot
 Restart=on-failure
 RestartSec=10
@@ -368,7 +430,8 @@ EOF
 
 _tgbot_write_config() {
     local _token="$1" _admin="$2" _tmp
-    _tmp=$(mktemp "${TGBOT_DIR}/.config.XXXXXX") || return 1
+    _tgbot_migrate_data_dir
+    _tmp=$(mktemp "${TGBOT_DATA_DIR}/.config.XXXXXX") || return 1
     cat > "$_tmp" << EOF
 {
   "token": "${_token}",
@@ -577,9 +640,10 @@ tgbot_set_param() {
             # проверяем здесь, потому что дальше её увидит уже сам aiogram, и
             # опечатка обернулась бы падением службы при старте.
             if [ -z "$_val" ] || [ "$_val" = "off" ] || [ "$_val" = "none" ]; then
-                _expr='.proxy = ""'
-            elif [[ "$_val" =~ ^socks5h?://([^:/@[:space:]]+(:[^@/[:space:]]*)?@)?[A-Za-z0-9._-]+:[0-9]{1,5}$ ]]; then
-                _expr=".proxy = \"${_val}\""
+                _val=""
+                _expr='.proxy = $v'
+            elif [[ "$_val" =~ ^socks5h?://([^:/@[:space:]\"\\]+(:[^@/[:space:]\"\\]*)?@)?[A-Za-z0-9._-]+:[0-9]{1,5}$ ]]; then
+                _expr='.proxy = $v'
             else
                 log_error "Ожидается socks5://[логин:пароль@]хост:порт или 'off'"
                 return 1
@@ -587,15 +651,16 @@ tgbot_set_param() {
         autobackup.time)
             [[ "$_val" =~ ^([01]?[0-9]|2[0-3]):[0-5][0-9]$ ]] || {
                 log_error "Ожидается время в формате ЧЧ:ММ"; return 1; }
-            _expr=".${_key} = \"${_val}\"" ;;
+            _expr=".${_key} = \$v" ;;
         *)
             log_error "Неизвестная настройка: ${_key}"
             log_info "Доступны: notify.*, intervals.*, autobackup.*, proxy"
             return 1 ;;
     esac
 
-    local _tmp; _tmp=$(mktemp "${TGBOT_DIR}/.config.XXXXXX") || return 1
-    if ! jq "$_expr" "$TGBOT_CONFIG" > "$_tmp" 2>/dev/null; then
+    _tgbot_migrate_data_dir
+    local _tmp; _tmp=$(mktemp "${TGBOT_DATA_DIR}/.config.XXXXXX") || return 1
+    if ! jq --arg v "$_val" "$_expr" "$TGBOT_CONFIG" > "$_tmp" 2>/dev/null; then
         rm -f "$_tmp"; log_error "Не удалось изменить настройку"; return 1
     fi
     mv -f "$_tmp" "$TGBOT_CONFIG"
@@ -624,6 +689,7 @@ tgbot_install() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --token) [ $# -ge 2 ] || { log_error "--token: не хватает значения"; return 1; }; _opt_token="$2"; shift 2 ;;
+            --token-stdin) IFS= read -r _opt_token || { log_error "--token-stdin: не удалось прочитать токен из stdin"; return 1; }; shift ;;
             --admin) [ $# -ge 2 ] || { log_error "--admin: не хватает значения"; return 1; }; _opt_admin="$2"; shift 2 ;;
             --config-file) [ $# -ge 2 ] || { log_error "--config-file: не хватает пути"; return 1; }; _opt_config="$2"; shift 2 ;;
             *) log_error "Неизвестный аргумент tgbot install: $1"; return 1 ;;
@@ -707,9 +773,7 @@ tgbot_install() {
 
     _tgbot_write_sudoers || return 1
     _tgbot_write_service
-    chown -R "$TGBOT_USER":"$TGBOT_USER" "$TGBOT_DIR" 2>/dev/null || true
-    chmod 750 "$TGBOT_DIR"
-    chmod 600 "$TGBOT_CONFIG" 2>/dev/null || true
+    _tgbot_fix_permissions
 
     systemctl enable "$TGBOT_SERVICE" &>/dev/null
     systemctl restart "$TGBOT_SERVICE"
@@ -763,7 +827,7 @@ tgbot_add_admin() {
     _id=$(echo "$_id" | tr -cd '0-9')
     [ -n "$_id" ] || { log_warn "Пусто, ничего не меняем"; return 1; }
 
-    local _tmp; _tmp=$(mktemp "${TGBOT_DIR}/.config.XXXXXX") || return 1
+    local _tmp; _tmp=$(mktemp "${TGBOT_DATA_DIR}/.config.XXXXXX") || return 1
     jq --argjson id "$_id" '.admins = ((.admins // []) + [$id] | unique)' \
         "$TGBOT_CONFIG" > "$_tmp" || { rm -f "$_tmp"; return 1; }
     mv -f "$_tmp" "$TGBOT_CONFIG"
@@ -786,7 +850,7 @@ tgbot_remove_admin() {
     _id=$(echo "$_id" | tr -cd '0-9')
     [ -n "$_id" ] || return 1
 
-    local _tmp; _tmp=$(mktemp "${TGBOT_DIR}/.config.XXXXXX") || return 1
+    local _tmp; _tmp=$(mktemp "${TGBOT_DATA_DIR}/.config.XXXXXX") || return 1
     jq --argjson id "$_id" '.admins = ((.admins // []) - [$id])' \
         "$TGBOT_CONFIG" > "$_tmp" || { rm -f "$_tmp"; return 1; }
     mv -f "$_tmp" "$TGBOT_CONFIG"
@@ -827,9 +891,7 @@ tgbot_update_sources() {
     # один раз при установке.
     log_info "Обновляем юнит службы бота"
     _tgbot_write_service
-
-    chown -R "$TGBOT_USER":"$TGBOT_USER" "$TGBOT_DIR" 2>/dev/null || true
-    chmod 600 "$TGBOT_CONFIG" 2>/dev/null || true
+    _tgbot_fix_permissions
 
     log_info "Перезапускаем службу ${TGBOT_SERVICE}"
     systemctl restart "$TGBOT_SERVICE" 2>/dev/null || true

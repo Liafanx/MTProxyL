@@ -17,6 +17,19 @@ type errorDetail struct {
 	Message string `json:"message"`
 }
 
+type expectedUserKey struct{}
+
+// WithExpectedUser binds the configured admin username to the request context
+// so RequireAuth rejects tokens signed for an older/different username.
+func WithExpectedUser(username string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if username != "" {
+			r = r.WithContext(context.WithValue(r.Context(), expectedUserKey{}, username))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func RequireAuth(jwtSecret []byte, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
@@ -31,7 +44,8 @@ func RequireAuth(jwtSecret []byte, next http.Handler) http.Handler {
 		}
 
 		username, expires, err := validateSession(cookie.Value, jwtSecret)
-		if err != nil {
+		expected, _ := r.Context().Value(expectedUserKey{}).(string)
+		if err != nil || (expected != "" && username != expected) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(errorResponse{

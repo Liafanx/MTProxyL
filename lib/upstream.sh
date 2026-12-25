@@ -195,6 +195,16 @@ upstream_add() {
     [[ "$weight" =~ ^[0-9]+$ ]] && [ "$weight" -le "$UPSTREAM_WEIGHT_MAX" ] \
         || { log_error "Вес: 0-${UPSTREAM_WEIGHT_MAX}"; return 1; }
 
+    case "${user}${pass}" in
+        *"|"*|*'"'*|*'\'*|*[[:cntrl:]]*)
+            log_error "Логин и пароль upstream не могут содержать «|», кавычки, «\\» или переводы строк"
+            return 1 ;;
+    esac
+    if [ -n "$iface" ] && ! [[ "$iface" =~ ^[A-Za-z0-9._:@-]{1,32}$ ]]; then
+        log_error "Интерфейс: до 32 символов (буквы, цифры, . _ : @ -)"
+        return 1
+    fi
+
     scopes=$(_upstream_normalize_scopes "$scopes")
     _upstream_scopes_valid "$scopes" \
         || { log_error "Область (scopes): теги через запятую, символы a-z, 0-9, _, ., -"; return 1; }

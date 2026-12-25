@@ -4,6 +4,43 @@ function tomlValue(value: unknown): string {
   return JSON.stringify(String(value));
 }
 
+// Ищет хвостовой комментарий « #...» строго вне кавычек (чтобы не обрезать «#» внутри строки).
+function trailingComment(rest: string): string {
+  let inBasic = false;
+  let inLit = false;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    if (inBasic) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"') inBasic = false;
+      continue;
+    }
+    if (inLit) {
+      if (ch === "'") inLit = false;
+      continue;
+    }
+    if (ch === '"') {
+      inBasic = true;
+      continue;
+    }
+    if (ch === "'") {
+      inLit = true;
+      continue;
+    }
+    if (ch === '#') {
+      let start = i;
+      while (start > 0 && (rest[start - 1] === ' ' || rest[start - 1] === '\t')) {
+        start--;
+      }
+      return rest.slice(start);
+    }
+  }
+  return '';
+}
+
 // Правим текст конфига построчно, трогая только изменённые строки.
 // Разбор с обратной печатью переписывал конфиг целиком: секции переезжали,
 // массивы переформатировались. В реаниматоре файл чужой.
@@ -24,9 +61,17 @@ export function applyEdits(
   const insertAt = new Map<string, number>();
 
   for (const line of lines) {
-    const header = line.match(/^\s*\[([^\]]+)\]\s*$/);
+    // Массивы таблиц ([[upstreams]]) не являются обычной секцией: сбрасываем
+    // текущую секцию, чтобы правки верхних таблиц не залезали внутрь массива.
+    if (/^\s*\[\[[^\]]+\]\]\s*(?:#.*)?$/.test(line)) {
+      section = '';
+      out.push(line);
+      continue;
+    }
+
+    const header = line.match(/^\s*\[([^\[\]]+)\]\s*(?:#.*)?$/);
     if (header) {
-      section = header[1];
+      section = header[1].trim();
       out.push(line);
       // Секция, объявленная и оставшаяся пустой, — тоже место для вставки:
       // иначе ключ ушёл бы в конец файла вторым заголовком с тем же именем, а
@@ -44,16 +89,16 @@ export function applyEdits(
       const value = pending.get(section);
       if (value?.has(key)) {
         // Хвостовой комментарий — часть чужого файла, его сохраняем.
-        const comment = rest.match(/\s+#.*$/);
-        out.push(`${indent}${key}${sep}${tomlValue(value.get(key))}${comment ? comment[0] : ''}`);
+        const comment = trailingComment(rest);
+        out.push(`${indent}${key}${sep}${tomlValue(value.get(key))}${comment}`);
         value.delete(key);
-        insertAt.set(section, out.length);
+        if (section) insertAt.set(section, out.length);
         continue;
       }
     }
 
     out.push(line);
-    if (line.trim() !== '') insertAt.set(section, out.length);
+    if (section && line.trim() !== '') insertAt.set(section, out.length);
   }
 
   // Ключи, которых в файле не было: дописываем в конец своей секции, а если
@@ -68,7 +113,7 @@ export function applyEdits(
     } else {
       out.splice(at, 0, ...added);
       insertAt.forEach((pos, other) => {
-        if (pos > at) insertAt.set(other, pos + added.length);
+        if (pos >= at) insertAt.set(other, pos + added.length);
       });
     }
   });

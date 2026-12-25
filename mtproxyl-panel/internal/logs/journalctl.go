@@ -57,10 +57,14 @@ func journalctlArgs(serviceName string, follow bool, n int, opts LogOptions) []s
 }
 
 func journalctlCommand(ctx context.Context, args []string, withSudo bool) *exec.Cmd {
+	var cmd *exec.Cmd
 	if withSudo {
-		return exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("journalctl", args...)...)
+		cmd = exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("journalctl", args...)...)
+	} else {
+		cmd = exec.CommandContext(ctx, "journalctl", args...)
 	}
-	return exec.CommandContext(ctx, "journalctl", args...)
+	configureProcessGroup(cmd)
+	return cmd
 }
 
 // deniedJournalOutput reports whether journalctl refused the unit's records

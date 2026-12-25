@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 from datetime import date, datetime, timedelta
@@ -449,8 +450,8 @@ def weekly_report_text(users: list[dict], base: dict, events: dict, since: float
         lines += ["", "<b>Больше всех:</b>"]
         lines += [f"{i}. {esc(label)} — {human_bytes(delta)}" for i, (delta, label) in enumerate(rows[:5], 1)]
     today = date.today()
-    soon = [u.get("label") for u in users
-            if (exp := _expiry_date(u)) and today <= exp <= today + timedelta(days=7)]
+    soon = [str(u.get("label")) for u in users
+            if u.get("label") and (exp := _expiry_date(u)) and today <= exp <= today + timedelta(days=7)]
     if soon:
         lines += ["", f"Срок истекает в ближайшие 7 дней: {esc(', '.join(sorted(soon)))}"]
     result = (availability or {}).get("result") or {}
@@ -628,7 +629,7 @@ async def run(bot: Bot) -> None:
     while True:
         try:
             cfg = config.load()
-            before = dict(state)
+            before = copy.deepcopy(state)
 
             if (cfg.notify_on("dc") or cfg.notify_on("dc_zero")) and _due(state, "dc", cfg.interval("dc")):
                 _mark(state, "dc")

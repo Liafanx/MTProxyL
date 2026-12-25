@@ -45,12 +45,17 @@ jobs:
           IN_VER: ${{ github.event.inputs.caddy_version }}
           IN_REV: ${{ github.event.inputs.build_rev }}
           IN_PUB: ${{ github.event.inputs.push_release }}
+        shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             v="${REF_NAME#caddy-}"; rev="${v##*-l4-}"; v="${v%-l4-*}"; pub=true
           else
             v="$IN_VER"; rev="$IN_REV"; pub="$IN_PUB"
           fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Недопустимая версия Caddy: $v"; exit 1; }
+          [[ "$rev" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Недопустимая ревизия: $rev"; exit 1; }
+          [[ "$pub" =~ ^(true|false)$ ]] || { echo "::error::Недопустимый флаг publish: $pub"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "rev=$rev" >> "$GITHUB_OUTPUT"; echo "publish=$pub" >> "$GITHUB_OUTPUT"
 
   build:
@@ -80,7 +85,10 @@ jobs:
         run: |
           set -euo pipefail
           l4="github.com/mholt/caddy-l4"
-          [ -n "$L4_REF" ] && l4="${l4}@${L4_REF}"
+          if [ -n "$L4_REF" ]; then
+            [[ "$L4_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Недопустимый l4_ref"; exit 1; }
+            l4="${l4}@${L4_REF}"
+          fi
           mkdir -p out/opt/mtproxyl-caddy/bin
           "$(go env GOPATH)/bin/xcaddy" build "v${CADDY_VERSION}" \
             --with "$l4" \
@@ -98,15 +106,22 @@ jobs:
           "$bin" list-modules | grep -q '^layer4.matchers.tls$'
 
       - name: Архив
+        env:
+          CADDY_VERSION: ${{ needs.meta.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          ARCHIVE="mtproxyl-caddy-${{ needs.meta.outputs.version }}-l4-linux-${{ matrix.arch }}.tar.gz"
+          set -euo pipefail
+          ARCHIVE="mtproxyl-caddy-${CADDY_VERSION}-l4-linux-${ARCH}.tar.gz"
           tar czf "$ARCHIVE" -C out opt/mtproxyl-caddy
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
           echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
           name: caddy-${{ matrix.arch }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256
           retention-days: 7
 
   release:
@@ -133,6 +148,6 @@ jobs:
             - статическая сборка, `linux/amd64` и `linux/arm64`.
 
             MTProxyL скачивает её сам: `mtproxyl front set caddy`.
-          files: artifacts/*/*.tar.gz
+          files: artifacts/*/*.tar.gz*
           draft: false
           prerelease: false

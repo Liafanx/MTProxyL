@@ -61,13 +61,18 @@ jobs:
           ./warpscout socks -h 2>&1 | grep -q -- '-p, -proto wg|awg|awg31' || { echo "Нет протокола awg31"; exit 1; }
       - name: Упаковать
         working-directory: upstream
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           cp LICENSE LICENSE.warpscout
-          tar czf "../mtproxyl-warpscout-$BUILD_VERSION-linux-${{ matrix.arch }}.tar.gz" warpscout LICENSE.warpscout
+          ARCHIVE="mtproxyl-warpscout-${BUILD_VERSION}-linux-${ARCH}.tar.gz"
+          tar czf "../${ARCHIVE}" warpscout LICENSE.warpscout
+          (cd .. && sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256")
       - uses: actions/upload-artifact@v4
         with:
           name: warpscout-${{ matrix.arch }}
-          path: mtproxyl-warpscout-*.tar.gz
+          path: mtproxyl-warpscout-*.tar.gz*
           retention-days: 7
   release:
     name: Публикация сборки warpscout
@@ -92,6 +97,6 @@ jobs:
 
             Патч и тест сетевого стека: `.github/patches/warpscout-tunnel-mtu.patch`.
             Зависимость MTProxyL для linux/amd64 и linux/arm64.
-          files: artifacts/warpscout-*/*.tar.gz
+          files: artifacts/warpscout-*/*.tar.gz*
           prerelease: true
           make_latest: false

@@ -14,6 +14,10 @@ def esc(value: Any) -> str:
     return html.escape(str(value), quote=False)
 
 
+def esc_attr(value: Any) -> str:
+    return html.escape(str(value), quote=True)
+
+
 def human_bytes(num: Any) -> str:
     try:
         value = float(num or 0)
@@ -189,7 +193,7 @@ def link_text(label: str, tg_links: str | list[str]) -> str:
     parts = [
         f"<b>{esc(label)}</b>",
         "",
-        f'👉 <b><a href="{esc(links[0])}">Подключиться</a></b>',
+        f'👉 <b><a href="{esc_attr(links[0])}">Подключиться</a></b>',
         "",
         f"<code>{esc(web_link(links[0]))}</code>",
     ]
@@ -198,7 +202,7 @@ def link_text(label: str, tg_links: str | list[str]) -> str:
         parts += [
             "",
             f"<i>{esc(_link_kind(extra))}</i>",
-            f'👉 <a href="{esc(extra)}">Подключиться</a>',
+            f'👉 <a href="{esc_attr(extra)}">Подключиться</a>',
             f"<code>{esc(web_link(extra))}</code>",
         ]
     return "\n".join(parts)

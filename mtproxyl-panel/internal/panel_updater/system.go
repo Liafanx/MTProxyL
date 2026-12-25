@@ -95,7 +95,11 @@ func DownloadFile(url string) (string, error) {
 }
 
 func VerifySha256(path string, expectedLine string) error {
-	expectedHash := strings.Fields(expectedLine)[0]
+	fields := strings.Fields(expectedLine)
+	if len(fields) == 0 {
+		return fmt.Errorf("empty sha256 file")
+	}
+	expectedHash := fields[0]
 
 	f, err := os.Open(path)
 	if err != nil {

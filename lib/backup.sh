@@ -111,11 +111,33 @@ restore_backup() {
         head -5 "$_skip"
     fi
     rm -f "$_skip"
-    if [ -z "$_members" ] || ! xargs -d '\n' tar xzf "$backup_file" -C "$INSTALL_DIR" -- \
-            <<< "$_members" 2>/dev/null; then
+    # Распаковка во временный каталог без сохранения UID/прав и без дубликатов-симлинков.
+    local _stage
+    _stage=$(mktemp -d "${INSTALL_DIR}/.restore-stage.XXXXXX") || return 1
+    if [ -z "$_members" ] || ! xargs -d '\n' tar --no-same-owner --no-same-permissions --occurrence=1 \
+            -xzf "$backup_file" -C "$_stage" -- <<< "$_members" 2>/dev/null; then
+        rm -rf -- "$_stage"
         log_error "Не удалось распаковать бэкап; прежние настройки — в самом свежем бэкапе"
         return 1
     fi
+    if [ -n "$(find "$_stage" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+        rm -rf -- "$_stage"
+        log_error "В архиве бэкапа обнаружены ссылки или особые файлы — восстановление отменено"
+        return 1
+    fi
+    local _rel _dst
+    while IFS= read -r _rel; do
+        [ -n "$_rel" ] || continue
+        _dst="${INSTALL_DIR}/${_rel}"
+        if [ -L "$_dst" ] || [ -L "${_dst%/*}" ]; then
+            rm -rf -- "$_stage"
+            log_error "Целевой путь является символической ссылкой: ${_dst}"
+            return 1
+        fi
+        mkdir -p "${_dst%/*}" || { rm -rf -- "$_stage"; return 1; }
+        mv -fT "$_stage/$_rel" "$_dst" || { rm -rf -- "$_stage"; return 1; }
+    done < <(cd "$_stage" && find . -type f -printf '%P\n')
+    rm -rf -- "$_stage"
     if [ -f "$INSTALL_DIR/vless/config.json" ]; then
         _vless_config_permissions "$INSTALL_DIR/vless/config.json" || return 1
     fi
@@ -350,7 +372,7 @@ migrate_import() {
     log_info "Текущее состояние сохранено: ${backup_before}"
 
     local tmp; tmp=$(mktemp -d) || { log_error "Не удалось создать временную директорию"; return 1; }
-    tar -xzf "$file" -C "$tmp" 2>/dev/null || { log_error "Некорректный архив"; rm -rf "$tmp"; return 1; }
+    tar --no-same-owner --no-same-permissions -xzf "$file" -C "$tmp" 2>/dev/null || { log_error "Некорректный архив"; rm -rf "$tmp"; return 1; }
     # Ссылки в архиве подменили бы файлы настроек чужим содержимым.
     if [ -n "$(find "$tmp" ! -type f ! -type d -print -quit)" ]; then
         log_error "В архиве ссылки или особые файлы — импорт отменён"; rm -rf "$tmp"; return 1
@@ -397,6 +419,7 @@ migrate_import() {
     load_settings
     availability_history_compact 2>/dev/null || true
     load_secrets
+    load_upstreams
     if [ -n "${BLOCKLIST_COUNTRIES:-}" ]; then
         geoblock_remove_all >/dev/null 2>&1 || true
         geoblock_reapply_all >/dev/null 2>&1 || true

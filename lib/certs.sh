@@ -560,7 +560,7 @@ certs_apply() {
     if [ "${SELFMASK_ENABLED:-false}" = true ] && [ -n "$_sm_dir" ] && [ -f "${_sm_dir}/fullchain.pem" ] \
        && [ "${MTPROXYL_MODE:-manager}" = manager ] && ! _superexpert_active 2>/dev/null; then
         if [ -z "$_from_hook" ] || _certs_same_dir "$_from_hook" "$_sm_dir"; then
-            local _new_len; _new_len=$(wc -c < "${_sm_dir}/fullchain.pem" 2>/dev/null | tr -d ' ' || true)
+            local _new_len; _new_len=$(tls_cert_len_from_file "${_sm_dir}/fullchain.pem" 2>/dev/null || true)
             if [[ "$_new_len" =~ ^[0-9]+$ ]] && [ "$_new_len" -ge 512 ] && [ "$_new_len" -le 65536 ] \
                && [ "$_new_len" != "${FAKE_CERT_LEN:-2048}" ]; then
                 FAKE_CERT_LEN="$_new_len"

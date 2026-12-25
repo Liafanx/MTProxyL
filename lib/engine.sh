@@ -95,6 +95,10 @@ engine_versions_json() {
 engine_update_to() {
     local target_tag="$1"
     [ -z "$target_tag" ] && { log_error "Укажите версию"; return 1; }
+    if ! [[ "$target_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || [[ "$target_tag" == *".."* ]]; then
+        log_error "Некорректный тег версии: ${target_tag}"
+        return 1
+    fi
     _is_reanimator && { target_engine_update "$target_tag"; return; }
     mtdd_mgr_active && { mtdd_engine_update "$target_tag"; return; }
     engine_is_binary && { binengine_update_to "$target_tag"; return; }

@@ -148,6 +148,8 @@ _vless_parse_uri() {
     V_NAME=""
     if [ -n "$frag" ] && [ "${2:-}" != list ]; then
         V_NAME=$(_vless_url_decode "$frag")
+        V_NAME="${V_NAME//$'\r'/}"
+        V_NAME="${V_NAME//$'\n'/ }"
     fi
     [ -n "$V_NAME" ] || V_NAME=$V_HOST
 

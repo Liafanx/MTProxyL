@@ -47,12 +47,18 @@ jobs:
           IN_O: ${{ github.event.inputs.openssl_version }}
           IN_REV: ${{ github.event.inputs.build_rev }}
           IN_PUB: ${{ github.event.inputs.push_release }}
+        shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             t="${REF_NAME#haproxy-}"; h="${t%%-openssl*}"; t="${t#*-openssl}"; o="${t%%-*}"; rev="${t#*-}"; pub=true
           else
             h="$IN_H"; o="$IN_O"; rev="$IN_REV"; pub="$IN_PUB"
           fi
+          [[ "$h" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Недопустимая версия HAProxy: $h"; exit 1; }
+          [[ "$o" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Недопустимая версия OpenSSL: $o"; exit 1; }
+          [[ "$rev" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Недопустимая ревизия: $rev"; exit 1; }
+          [[ "$pub" =~ ^(true|false)$ ]] || { echo "::error::Недопустимый флаг publish: $pub"; exit 1; }
           { echo "haproxy=$h"; echo "openssl=$o"; echo "rev=$rev"; echo "publish=$pub"; } >> "$GITHUB_OUTPUT"
 
   build:
@@ -82,9 +88,12 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: '0'
         run: |
+          set -euo pipefail
           cd mtproxyl-static
           go vet ./...
-          go build -trimpath -ldflags "-s -w -X main.version=${{ github.sha }}" -o ../mtproxyl-static-linux-${{ matrix.arch }} .
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA}" -o "../mtproxyl-static-linux-${GOARCH}" .
+          cd ..
+          sha256sum "mtproxyl-static-linux-${GOARCH}" > "mtproxyl-static-linux-${GOARCH}.sha256"
 
       - name: Dockerfile
         run: |
@@ -132,15 +141,21 @@ jobs:
           EOF
 
       - name: Сборка архива
+        env:
+          HAPROXY_VER: ${{ needs.meta.outputs.haproxy }}
+          OPENSSL_VER: ${{ needs.meta.outputs.openssl }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           mkdir -p out
-          docker buildx build --platform linux/${{ matrix.arch }} \
-            --build-arg OPENSSL_VER=${{ needs.meta.outputs.openssl }} \
-            --build-arg HAPROXY_VER=${{ needs.meta.outputs.haproxy }} \
+          docker buildx build --platform "linux/${ARCH}" \
+            --build-arg OPENSSL_VER="$OPENSSL_VER" \
+            --build-arg HAPROXY_VER="$HAPROXY_VER" \
             --output type=local,dest=./out -f Dockerfile.haproxy .
-          install -m 755 mtproxyl-static-linux-${{ matrix.arch }} out/opt/mtproxyl-haproxy/bin/mtproxyl-static
-          ARCHIVE="mtproxyl-haproxy-${{ needs.meta.outputs.haproxy }}-openssl${{ needs.meta.outputs.openssl }}-linux-${{ matrix.arch }}.tar.gz"
+          install -m 755 "mtproxyl-static-linux-${ARCH}" out/opt/mtproxyl-haproxy/bin/mtproxyl-static
+          ARCHIVE="mtproxyl-haproxy-${HAPROXY_VER}-openssl${OPENSSL_VER}-linux-${ARCH}.tar.gz"
           tar czf "$ARCHIVE" -C out opt/mtproxyl-haproxy
+          sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
           echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
@@ -148,7 +163,9 @@ jobs:
           name: haproxy-${{ matrix.arch }}
           path: |
             ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256
             mtproxyl-static-linux-${{ matrix.arch }}
+            mtproxyl-static-linux-${{ matrix.arch }}.sha256
           retention-days: 7
 
   release:
@@ -176,7 +193,7 @@ jobs:
 
             MTProxyL скачивает её сам: `mtproxyl front set haproxy`.
           files: |
-            artifacts/*/*.tar.gz
+            artifacts/*/*.tar.gz*
             artifacts/*/mtproxyl-static-linux-*
           draft: false
           prerelease: false

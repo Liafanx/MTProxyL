@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/Liafanx/mtproxyl-panel/internal/auth"
 	"github.com/Liafanx/mtproxyl-panel/internal/auto_update"
 	"github.com/Liafanx/mtproxyl-panel/internal/config"
+	"github.com/Liafanx/mtproxyl-panel/internal/github"
 	"github.com/Liafanx/mtproxyl-panel/internal/history"
 	"github.com/Liafanx/mtproxyl-panel/internal/logs"
 	"github.com/Liafanx/mtproxyl-panel/internal/mtddshim"
@@ -222,7 +224,10 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 		}
 		log.Printf("[auth] login started from %s", ip)
 
-		if req.Username != s.cfg.Auth.Username || !auth.CheckPassword(req.Password, s.cfg.Auth.PasswordHash) {
+		// Всегда считаем bcrypt до проверки логина, чтобы не выдавать timing-оракул.
+		passOK := auth.CheckPassword(req.Password, s.cfg.Auth.PasswordHash)
+		userOK := subtle.ConstantTimeCompare([]byte(req.Username), []byte(s.cfg.Auth.Username)) == 1
+		if !passOK || !userOK {
 			log.Printf("[auth] login failed from %s (%s)", ip, time.Since(started).Round(time.Millisecond))
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Неверный логин или пароль")
 			return
@@ -360,6 +365,12 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 		// Body is optional — ignore decode errors for backward compat
 		_ = json.NewDecoder(r.Body).Decode(&req)
 
+		if req.Version != "" {
+			if err := github.ValidateTag(req.Version); err != nil {
+				writeError(w, http.StatusBadRequest, "INVALID_TAG", err.Error())
+				return
+			}
+		}
 		if err := upd.Apply(req.Version); err != nil {
 			writeError(w, http.StatusConflict, "UPDATE_IN_PROGRESS", err.Error())
 			return
@@ -404,6 +415,12 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 
+		if req.Version != "" {
+			if err := github.ValidateTag(req.Version); err != nil {
+				writeError(w, http.StatusBadRequest, "INVALID_TAG", err.Error())
+				return
+			}
+		}
 		if err := panelUpd.Apply(req.Version); err != nil {
 			writeError(w, http.StatusConflict, "UPDATE_IN_PROGRESS", err.Error())
 			return
@@ -598,10 +615,11 @@ func (s *Server) Run(version string, distFS fs.FS) error {
 	// SPA
 	mux.Handle("/", spa.NewHandler(distFS, s.cfg.BasePath))
 
-	// Build handler chain: securityHeaders → basePathHandler (if needed) → mux
-	var handler http.Handler = mux
+	// Build handler chain: securityHeaders → basePathHandler → expectedUser → defaultBodyLimit → mux
+	var handler http.Handler = defaultBodyLimit(mux)
+	handler = auth.WithExpectedUser(s.cfg.Auth.Username, handler)
 	if s.cfg.BasePath != "" {
-		handler = basePathHandler(s.cfg.BasePath, mux)
+		handler = basePathHandler(s.cfg.BasePath, handler)
 	}
 	handler = securityHeaders(handler)
 
@@ -897,6 +915,22 @@ func (s *Server) registerConfigRoutes(mux *http.ServeMux, jwtSecret []byte, tele
 			Data: map[string]interface{}{"success": true, "new_hash": newHash},
 		})
 	})))
+}
+
+const defaultMaxBodyBytes = 4 << 20 // 4 MiB
+
+func defaultBodyLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+			// У загрузки архивов оформления и фонов свои лимиты (8–25 MiB).
+			if r.URL.Path != "/api/panel/settings/appearance" &&
+				!strings.HasPrefix(r.URL.Path, "/api/panel/settings/branding/") {
+				r.Body = http.MaxBytesReader(w, r.Body, defaultMaxBodyBytes)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func securityHeaders(next http.Handler) http.Handler {

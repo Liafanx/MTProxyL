@@ -5,6 +5,11 @@
 WARPSCOUT_VERSION="0.19.0"
 WARPSCOUT_BUILD="${WARPSCOUT_VERSION}-mtproxyl.1"
 WARPSCOUT_UPSTREAM_REPO="vernette/warpscout"
+# Закреплённые SHA-256 архивов текущей версии warpscout (amd64/arm64).
+_WARPSCOUT_SHA256_MTPROXYL_AMD64="728535a65a40fc21720a2bb63e4d66008a286b96daec1a2c0871f88597a55d76"
+_WARPSCOUT_SHA256_MTPROXYL_ARM64="c756d35f559dfcd532e2a3414c8c199da786235d1ae85f8c3ed75336a38268c"
+_WARPSCOUT_SHA256_UPSTREAM_AMD64="7cc3793a613c2e34bf63341c85dbe07660d07178a7abcb15b65022c400c21f37"
+_WARPSCOUT_SHA256_UPSTREAM_ARM64="c855b1f1ccb36771059b26ab661d69752bf8ba1a3d864542ed7fda6b25dc4aff"
 
 WARP_IFACE="mtpwarp"
 WARP_NFT_TABLE="mtproxyl_warp"
@@ -249,7 +254,25 @@ warp_install_binary() {
             log_warn "Источник недоступен: ${_sources[$_i]}"
             continue
         fi
-        if ! tar xzf "${_tmp}/ws.tar.gz" -C "$_extract" 2>/dev/null; then
+        local _want_sha="" _got_sha=""
+        if [ "$_i" = 0 ]; then
+            [ "$_arch" = amd64 ] && _want_sha="$_WARPSCOUT_SHA256_MTPROXYL_AMD64" || _want_sha="$_WARPSCOUT_SHA256_MTPROXYL_ARM64"
+        else
+            [ "$_arch" = amd64 ] && _want_sha="$_WARPSCOUT_SHA256_UPSTREAM_AMD64" || _want_sha="$_WARPSCOUT_SHA256_UPSTREAM_ARM64"
+        fi
+        if [ -z "$_want_sha" ]; then
+            _want_sha=$(curl -fsSL --max-time 30 "${_sources[$_i]}.sha256" 2>/dev/null | awk '{print $1}')
+        fi
+        if ! [[ "$_want_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            log_warn "Нет контрольной суммы SHA-256 для ${_sources[$_i]}"
+            continue
+        fi
+        _got_sha=$(sha256sum "${_tmp}/ws.tar.gz" 2>/dev/null | awk '{print $1}')
+        if [ "${_got_sha,,}" != "${_want_sha,,}" ]; then
+            log_warn "Контрольная сумма warpscout не совпала (ожидали ${_want_sha}, получили ${_got_sha})"
+            continue
+        fi
+        if ! tar --no-same-owner --no-same-permissions -xzf "${_tmp}/ws.tar.gz" -C "$_extract" 2>/dev/null; then
             log_warn "Архив не распаковался"
             continue
         fi
@@ -1762,6 +1785,7 @@ warp_set_location() {
         clear|auto|"") WARP_LOCATION=""; save_settings; log_success "Локация: лучший по задержке"; return 0 ;;
     esac
     # Разбираем то, что ввели, а не то, что уже сохранено.
+    [[ "$_v" =~ ^[A-Za-z,[:blank:]]+$ ]] || { log_error "Локация: только коды стран (DE,NL) или узлов Cloudflare (FRA,AMS) через запятую"; return 1; }
     local _norm=""
     local _line
     while IFS= read -r _line; do _norm+="${_norm:+ }${_line}"; done < <(_warp_location_args "$_v")
@@ -2056,7 +2080,7 @@ warp_apply() {
 warp_recover() {
     [ "${WARP_ENABLED:-false}" = true ] || { log_error "WARP выключен"; return 1; }
     local _state; _state=$(cat "$(_warp_state)" 2>/dev/null)
-    if ! jq -e '(.mode | IN("socks","iface","upstream")) and (.proto | IN("wg","awg","masque","masque-h2")) and (.location | type=="string") and (.pin | type=="string")' \
+    if ! jq -e '(.mode | IN("socks","iface","upstream")) and (.proto | IN("wg","awg","awg31","masque","masque-h2")) and (.location | type=="string") and (.pin | type=="string")' \
         <<< "$_state" >/dev/null 2>&1; then
         _warp_health_save 3 "$(date +%s)" failed "Нет настроек активного туннеля: mtproxyl warp refresh или apply"
         log_error "Не удалось прочитать активные настройки WARP; автоматическая смена локации отменена"

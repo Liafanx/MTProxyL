@@ -12,6 +12,12 @@ FRONT_HAPROXY_SERVICE="mtproxyl-haproxy.service"
 FRONT_HAPROXY_VERSION="3.2.25"
 FRONT_HAPROXY_OPENSSL_VERSION="3.5.7"
 FRONT_HAPROXY_RELEASE_TAG="haproxy-${FRONT_HAPROXY_VERSION}-openssl${FRONT_HAPROXY_OPENSSL_VERSION}-r2"
+_FRONT_CADDY_SHA256_AMD64="956f1e94fc7b5773354a4bb8f50d882736b9a23df459f5cf821fbe46ef844588"
+_FRONT_CADDY_SHA256_ARM64="c1b56eedbdf0bf43c8eef3bdf380ae90cbeab4cdc22c06d8960f653345361a5c"
+_FRONT_HAPROXY_SHA256_AMD64="0b2513794c2ab573fc753537b447c84ceb5ab72a46aa2d8ac7fe26dc19ddf8f5"
+_FRONT_HAPROXY_SHA256_ARM64="0f24949a7ac38e4e78fe2dbb047ad0120c717ccd93c55d28d838e76e0c094b28"
+_FRONT_STATIC_SHA256_AMD64="b7dd320b2cba111eccf391ed96106973b8fe883097ad6d569206b02ea7881300"
+_FRONT_STATIC_SHA256_ARM64="2e147a7c72d2edf94dd04da1e4295a6db35d2a0fe5c99d6f9f6839dd633da37f"
 FRONT_STATIC_SERVICE="mtproxyl-static.service"
 FRONT_STATIC_PORT="15481"
 FRONT_CADDY_CUSTOM_FILE="${INSTALL_DIR:-/opt/mtproxyl}/caddy-custom.Caddyfile"
@@ -127,9 +133,41 @@ _front_caddy_bin() {
 }
 
 _front_download() {
-    local _tag="$1" _asset="$2" _dest="$3"
-    curl -fsSL --max-time 300 \
-        "https://github.com/${GITHUB_REPO}/releases/download/${_tag}/${_asset}" -o "$_dest" 2>/dev/null
+    local _tag="$1" _asset="$2" _dest="$3" _want_sha="${4:-}"
+    local _url="https://github.com/${GITHUB_REPO}/releases/download/${_tag}/${_asset}"
+    curl -fsSL --max-time 300 "$_url" -o "$_dest" 2>/dev/null || return 1
+    if [ -z "$_want_sha" ]; then
+        _want_sha=$(curl -fsSL --max-time 30 "${_url}.sha256" 2>/dev/null | awk '{print $1}')
+    fi
+    if ! [[ "$_want_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        log_error "Не удалось получить контрольную сумму SHA-256 для ${_asset}"
+        return 1
+    fi
+    local _got_sha
+    _got_sha=$(sha256sum "$_dest" 2>/dev/null | awk '{print $1}')
+    if [ "${_got_sha,,}" != "${_want_sha,,}" ]; then
+        log_error "Контрольная сумма ${_asset} не совпала (ожидали ${_want_sha}, получили ${_got_sha})"
+        return 1
+    fi
+}
+
+_front_safe_extract() {
+    local _tar="$1" _subdir="$2" _dst="$3" _stage
+    _stage=$(mktemp -d) || return 1
+    if ! tar --no-same-owner --no-same-permissions -xzf "$_tar" -C "$_stage" 2>/dev/null; then
+        rm -rf -- "$_stage"; return 1
+    fi
+    if [ -n "$(find "$_stage" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+        rm -rf -- "$_stage"
+        log_error "В архиве фронтенда обнаружены символические ссылки или особые файлы"
+        return 1
+    fi
+    if [ ! -d "${_stage}/${_subdir}" ]; then
+        rm -rf -- "$_stage"; return 1
+    fi
+    mkdir -p "$_dst" || { rm -rf -- "$_stage"; return 1; }
+    cp -rP "${_stage}/${_subdir}/." "$_dst/" || { rm -rf -- "$_stage"; return 1; }
+    rm -rf -- "$_stage"
 }
 
 _front_install_caddy() {
@@ -140,14 +178,16 @@ _front_install_caddy() {
         _arch=$(_front_arch) || { log_error "Архитектура $(uname -m) не поддерживается"; return 1; }
         _tmp=$(mktemp) || return 1
         log_info "Скачивание Caddy ${FRONT_CADDY_VERSION} с layer4..."
+        local _sha="$_FRONT_CADDY_SHA256_AMD64"
+        [ "$_arch" = arm64 ] && _sha="$_FRONT_CADDY_SHA256_ARM64"
         if ! _front_download "$FRONT_CADDY_RELEASE_TAG" \
-                "mtproxyl-caddy-${FRONT_CADDY_VERSION}-l4-linux-${_arch}.tar.gz" "$_tmp"; then
+                "mtproxyl-caddy-${FRONT_CADDY_VERSION}-l4-linux-${_arch}.tar.gz" "$_tmp" "$_sha"; then
             rm -f "$_tmp"
-            log_error "Не удалось скачать Caddy (релиз ${FRONT_CADDY_RELEASE_TAG})"
+            log_error "Не удалось скачать или проверить Caddy (релиз ${FRONT_CADDY_RELEASE_TAG})"
             return 1
         fi
         rm -rf "${FRONT_CADDY_PREFIX}/bin"
-        tar xzf "$_tmp" -C / || { rm -f "$_tmp"; log_error "Не удалось распаковать Caddy"; return 1; }
+        _front_safe_extract "$_tmp" "opt/mtproxyl-caddy" "$FRONT_CADDY_PREFIX" || { rm -f "$_tmp"; log_error "Не удалось распаковать Caddy"; return 1; }
         rm -f "$_tmp"
         [ -x "${FRONT_CADDY_PREFIX}/bin/caddy" ] || { log_error "После распаковки caddy не найден"; return 1; }
         log_success "Caddy установлен: $("${FRONT_CADDY_PREFIX}/bin/caddy" version 2>/dev/null | awk '{print $1}')"
@@ -249,24 +289,28 @@ _front_install_haproxy() {
     if [ "$_force" = "force" ] || { [ ! -x "${FRONT_HAPROXY_PREFIX}/sbin/haproxy" ] && ! _front_system_haproxy_ok; }; then
         _tmp=$(mktemp) || return 1
         log_info "Скачивание HAProxy ${FRONT_HAPROXY_VERSION} (OpenSSL ${FRONT_HAPROXY_OPENSSL_VERSION})..."
+        local _hsha="$_FRONT_HAPROXY_SHA256_AMD64"
+        [ "$_arch" = arm64 ] && _hsha="$_FRONT_HAPROXY_SHA256_ARM64"
         if ! _front_download "$FRONT_HAPROXY_RELEASE_TAG" \
-                "mtproxyl-haproxy-${FRONT_HAPROXY_VERSION}-openssl${FRONT_HAPROXY_OPENSSL_VERSION}-linux-${_arch}.tar.gz" "$_tmp"; then
+                "mtproxyl-haproxy-${FRONT_HAPROXY_VERSION}-openssl${FRONT_HAPROXY_OPENSSL_VERSION}-linux-${_arch}.tar.gz" "$_tmp" "$_hsha"; then
             rm -f "$_tmp"
-            log_error "Не удалось скачать HAProxy (релиз ${FRONT_HAPROXY_RELEASE_TAG})"
+            log_error "Не удалось скачать или проверить HAProxy (релиз ${FRONT_HAPROXY_RELEASE_TAG})"
             return 1
         fi
         rm -rf "${FRONT_HAPROXY_PREFIX}/sbin" "${FRONT_HAPROXY_PREFIX}/bin"
-        tar xzf "$_tmp" -C / || { rm -f "$_tmp"; log_error "Не удалось распаковать HAProxy"; return 1; }
+        _front_safe_extract "$_tmp" "opt/mtproxyl-haproxy" "$FRONT_HAPROXY_PREFIX" || { rm -f "$_tmp"; log_error "Не удалось распаковать HAProxy"; return 1; }
         rm -f "$_tmp"
         [ -x "${FRONT_HAPROXY_PREFIX}/sbin/haproxy" ] || { log_error "После распаковки haproxy не найден"; return 1; }
     fi
     # Раздатчик файлов есть только в нашем архиве — при системном HAProxy
     # берём его отдельным файлом.
     if [ ! -x "$(_front_static_bin)" ]; then
+        local _ssha="$_FRONT_STATIC_SHA256_AMD64"
+        [ "$_arch" = arm64 ] && _ssha="$_FRONT_STATIC_SHA256_ARM64"
         mkdir -p "${FRONT_HAPROXY_PREFIX}/bin"
-        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$(_front_static_bin)" \
+        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$(_front_static_bin)" "$_ssha" \
             && chmod 755 "$(_front_static_bin)" \
-            || { rm -f "$(_front_static_bin)"; log_error "Не удалось скачать раздатчик сайта mtproxyl-static"; return 1; }
+            || { rm -f "$(_front_static_bin)"; log_error "Не удалось скачать или проверить раздатчик сайта mtproxyl-static"; return 1; }
     fi
     mkdir -p "${FRONT_HAPROXY_PREFIX}/conf"
     log_success "HAProxy: $(_front_haproxy_source)"

@@ -17,6 +17,7 @@ import (
 	"github.com/Liafanx/mtproxyl-panel/internal/config"
 	"github.com/Liafanx/mtproxyl-panel/internal/extapi"
 	"github.com/Liafanx/mtproxyl-panel/internal/mtproxylctl"
+	"github.com/Liafanx/mtproxyl-panel/internal/sysutil"
 )
 
 var version = "dev"
@@ -54,6 +55,7 @@ func main() {
 		log.Fatalf("allow: %v", err)
 	}
 
+	sysutil.SetSudoGate("/usr/lib/mtproxyl/api-exec")
 	cli := mtproxylctl.New(config.MtproxylConfig{
 		Enabled: true, ScriptPath: *script, InstallDir: *installDir,
 		UseSudo: *useSudo, CommandTimeout: *timeout,

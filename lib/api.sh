@@ -80,7 +80,10 @@ _api_download() {
     log_info "Скачивание ${_url##*/}..."
     curl -fsSL --max-time 120 "$_url" -o "$_tmp" || { rm -f "$_tmp"; log_error "Не удалось скачать mtproxyl-api"; return 1; }
     _sum=$(curl -fsSL --max-time 30 "${_url}.sha256" 2>/dev/null | awk '{print $1}')
-    if [ -n "$_sum" ] && [ "$(sha256sum "$_tmp" | awk '{print $1}')" != "$_sum" ]; then
+    if ! [[ "$_sum" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        rm -f "$_tmp"; log_error "Не удалось получить контрольную сумму SHA-256 для mtproxyl-api"; return 1
+    fi
+    if [ "$(sha256sum "$_tmp" | awk '{print $1}')" != "${_sum,,}" ]; then
         rm -f "$_tmp"; log_error "Контрольная сумма mtproxyl-api не совпала"; return 1
     fi
     install -m 755 "$_tmp" "$API_BIN" && rm -f "$_tmp"
@@ -124,8 +127,41 @@ ${_u} ALL=(root) NOPASSWD: ${_s} stats reset user [A-Za-z0-9]*
 ${_u} ALL=(root) NOPASSWD: ${_s} status --json
 ${_u} ALL=(root) NOPASSWD: ${_s} restart
 EOF
+    local _policy_dir="/usr/lib/mtproxyl" _allow_tmp="" _exec_tmp=""
+    if command -v visudo &>/dev/null && visudo -V 2>&1 | grep -q 'visudo-rs'; then
+        _allow_tmp=$(mktemp) || { rm -f "$_tmp"; return 1; }
+        _exec_tmp=$(mktemp) || { rm -f "$_tmp" "$_allow_tmp"; return 1; }
+        awk -v user="$_u" '$1==user && $2=="ALL=(root)" && $3=="NOPASSWD:" {sub(/^.*NOPASSWD: /,""); print}' "$_tmp" > "$_allow_tmp"
+        awk '!/NOPASSWD: .*\*/' "$_tmp" > "${_tmp}.rs"
+        printf '%s ALL=(root) NOPASSWD: %s/api-exec\n' "$_u" "$_policy_dir" >> "${_tmp}.rs"
+        mv -f "${_tmp}.rs" "$_tmp"
+        cat > "$_exec_tmp" <<'GATE'
+#!/bin/sh
+set -efu
+[ "$#" -ge 2 ] || exit 1
+request=$1
+shift
+case "$1" in *[[:space:]]*) exit 1 ;; esac
+while IFS=' ' read -r program pattern <&3; do
+  [ "$program" = "$request" ] || continue
+  case "$*" in
+    $pattern) exec "$program" "$@" 3<&- ;;
+  esac
+done 3</usr/lib/mtproxyl/api.allow
+echo 'not allowed to execute this api command' >&2
+exit 1
+GATE
+    fi
     if command -v visudo &>/dev/null && ! visudo -cf "$_tmp" &>/dev/null; then
-        rm -f "$_tmp"; log_error "sudoers для API не прошёл проверку visudo"; return 1
+        rm -f "$_tmp" "$_allow_tmp" "$_exec_tmp"; log_error "sudoers для API не прошёл проверку visudo"; return 1
+    fi
+    if [ -n "$_allow_tmp" ]; then
+        install -d -m 755 "$_policy_dir"
+        install -m 600 -o root -g root "$_allow_tmp" "${_policy_dir}/api.allow"
+        install -m 755 -o root -g root "$_exec_tmp" "${_policy_dir}/api-exec"
+        rm -f "$_allow_tmp" "$_exec_tmp"
+    else
+        rm -f "${_policy_dir}/api.allow" "${_policy_dir}/api-exec"
     fi
     install -m 440 -o root -g root "$_tmp" "$API_SUDOERS" && rm -f "$_tmp"
 }

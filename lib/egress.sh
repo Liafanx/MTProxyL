@@ -10,6 +10,7 @@ egress_others() {
     if [ "$_self" != warp ] && [ "${WARP_ENABLED:-false}" = true ]; then echo warp; fi
     if [ "$_self" != donor ] && _egress_donor_on; then echo donor; fi
     if [ "$_self" != awg ] && awg_is_enabled 2>/dev/null; then echo awg; fi
+    if [ "$_self" != vless ] && [ "${VLESS_ENABLED:-false}" = true ]; then echo vless; fi
     return 0
 }
 
@@ -27,6 +28,7 @@ _egress_off() {
         warp)  ( handle_warp_command off ) || return 1; WARP_ENABLED="false" ;;
         donor) ( donor_disable ) ;;
         awg)   ( handle_awg_command off ) ;;
+        vless) ( handle_vless_command off ) || return 1; VLESS_ENABLED="false" ;;
     esac
 }
 
@@ -79,6 +81,7 @@ egress_restore() {
             warp)  ( export MTPROXYL_ASSUME_YES=1; handle_warp_command on --allow-disable-me --allow-disable-default-upstreams ) ;;
             donor) ( export MTPROXYL_ASSUME_YES=1; donor_enable --yes --allow-disable-default-upstreams ) ;;
             awg)   ( export MTPROXYL_ASSUME_YES=1; handle_awg_command on --yes --allow-disable-me ) ;;
+            vless) ( export MTPROXYL_ASSUME_YES=1; handle_vless_command on --yes --allow-disable-me ) ;;
         esac >/dev/null 2>&1; then
             log_warn "Не удалось вернуть $(egress_label "$_o") — включите вручную: mtproxyl ${_o} on"
             _rc=1

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Play, RefreshCw, Square, Trash2, UserPlus } from 'lucide-react';
+import { Bot, Eye, EyeOff, Play, RefreshCw, Square, Trash2, UserPlus } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,6 +47,7 @@ export function TgbotPage() {
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const [token, setToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
   const [admin, setAdmin] = useState('');
   const [newAdmin, setNewAdmin] = useState('');
 
@@ -208,8 +209,18 @@ export function TgbotPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label htmlFor="tgbot-token">Токен бота</Label>
-              <Input id="tgbot-token" value={token} placeholder="1234567890:AAH…"
-                onChange={(e) => setToken(e.target.value)} autoComplete="off" />
+              <div className="relative">
+                <Input id="tgbot-token" type={showToken ? 'text' : 'password'} value={token} placeholder="1234567890:AAH…"
+                  onChange={(e) => setToken(e.target.value)} autoComplete="off" className="pr-9" />
+                <button
+                  type="button"
+                  aria-label={showToken ? 'Скрыть токен' : 'Показать токен'}
+                  onClick={() => setShowToken((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text"
+                >
+                  {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div className="space-y-1">
               <Label htmlFor="tgbot-admin">Ваш Telegram ID</Label>

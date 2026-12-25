@@ -298,16 +298,27 @@ _tui_availability_probes() {
 _addon_censorcheck() {
     echo ""
     echo -e "  ${BOLD}Проверка ограничений на сервере${NC}"
-    echo -e "  ${DIM}Источник: censorcheck.tlab.pw${NC}"
+    echo -e "  ${DIM}Источник: https://censorcheck.tlab.pw${NC}"
     echo ""
-    if command -v wget &>/dev/null; then
-        wget -qO- censorcheck.tlab.pw | bash
-    elif command -v curl &>/dev/null; then
-        curl -fsSL censorcheck.tlab.pw | bash
+    log_warn "Будет скачан и выполнен сторонний bash-скрипт с https://censorcheck.tlab.pw от root."
+    local _yn=""
+    read_line _yn "  ${BOLD}Продолжить? [y/N]:${NC} "
+    [[ "$_yn" =~ ^[yY]$ ]] || { log_info "Отменено"; return 0; }
+    local _tmp; _tmp=$(mktemp) || return 1
+    chmod 600 "$_tmp"
+    if command -v curl &>/dev/null; then
+        curl -fsSL --proto '=https' --max-time 30 https://censorcheck.tlab.pw -o "$_tmp" || { rm -f "$_tmp"; log_error "Не удалось скачать скрипт проверки"; return 1; }
+    elif command -v wget &>/dev/null; then
+        wget -qO "$_tmp" --https-only --timeout=30 https://censorcheck.tlab.pw || { rm -f "$_tmp"; log_error "Не удалось скачать скрипт проверки"; return 1; }
     else
-        log_error "Не найден wget или curl"
+        rm -f "$_tmp"
+        log_error "Не найден curl или wget"
         return 1
     fi
+    bash "$_tmp"
+    local _rc=$?
+    rm -f "$_tmp"
+    return "$_rc"
 }
 
 # Свой SNI-домен с портом прокси. Именно там отвечает наш FakeTLS: на 443

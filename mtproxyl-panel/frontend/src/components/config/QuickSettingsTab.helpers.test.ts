@@ -106,4 +106,30 @@ expect(
   'вставки в разные секции не смещают друг друга'
 );
 
+// Заголовок секции с комментарием, массив таблиц [[upstreams]] и « #» внутри строки.
+const tricky = [
+  '[general] # системные параметры',
+  'ad_tag = "abc # not a comment"',
+  '',
+  '[[upstreams]]',
+  'type = "direct"',
+  'ad_tag = "keep"',
+  '',
+].join('\n');
+
+expect(
+  applyEdits(tricky, edits([['general', 'ad_tag', 'newval'], ['general', 'tg_connect', 12]]), new Map()),
+  [
+    '[general] # системные параметры',
+    'ad_tag = "newval"',
+    'tg_connect = 12',
+    '',
+    '[[upstreams]]',
+    'type = "direct"',
+    'ad_tag = "keep"',
+    '',
+  ].join('\n'),
+  'заголовок с комментарием, [[upstreams]] и # внутри строки не ломают конфиг'
+);
+
 console.log('QuickSettingsTab.helpers: ok');

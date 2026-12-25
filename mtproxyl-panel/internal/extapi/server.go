@@ -117,7 +117,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
 		s.recordFail(ip)
 		// Пауза делает перебор ключа бессмысленным даже без лимита.
-		time.Sleep(300 * time.Millisecond)
+		timer := time.NewTimer(300 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "нужен заголовок Authorization с ключом API")
 		return
 	}
@@ -172,7 +178,23 @@ func (s *Server) recordFail(ip net.IP) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	if len(s.fails) > 10000 {
-		s.fails = map[string]*failWindow{}
+		now := time.Now()
+		for k, v := range s.fails {
+			if now.Sub(v.since) > failWindowTT {
+				delete(s.fails, k)
+			}
+		}
+		// Если активных записей всё равно слишком много, не сбрасываем существующие баны целиком.
+		if len(s.fails) > 20000 {
+			for k, v := range s.fails {
+				if v.count < failLimit {
+					delete(s.fails, k)
+					if len(s.fails) <= 10000 {
+						break
+					}
+				}
+			}
+		}
 	}
 	f := s.fails[ip.String()]
 	if f == nil || time.Since(f.since) > failWindowTT {
@@ -813,9 +835,12 @@ func (s *Server) apply(ctx context.Context, cur *rec, f *userReq) error {
 		}
 	}
 	if f.RateLimitUpBps.Set || f.RateLimitDownBps.Set {
-		if _, err := s.w().SetSecretRate(ctx, cur.Username,
-			pick64(f.RateLimitUpBps, cur.RateLimitUpBps), pick64(f.RateLimitDownBps, cur.RateLimitDownBps)); err != nil {
-			return err
+		wantUp := pick64(f.RateLimitUpBps, cur.RateLimitUpBps)
+		wantDown := pick64(f.RateLimitDownBps, cur.RateLimitDownBps)
+		if wantUp != cur.RateLimitUpBps || wantDown != cur.RateLimitDownBps {
+			if _, err := s.w().SetSecretRate(ctx, cur.Username, wantUp, wantDown); err != nil {
+				return err
+			}
 		}
 	}
 	if tag := pickStr(f.UserAdTag, cur.UserAdTag); f.UserAdTag.Set && !strings.EqualFold(tag, cur.UserAdTag) {

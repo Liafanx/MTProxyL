@@ -155,7 +155,11 @@ func New(currentVersion, binaryPath, serviceName, githubRepo, dataDir string, ma
 func (u *Updater) GetStatus() Status {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.status
+	st := u.status
+	if len(u.status.Log) > 0 {
+		st.Log = append([]string(nil), u.status.Log...)
+	}
+	return st
 }
 
 const maxLogEntries = 500

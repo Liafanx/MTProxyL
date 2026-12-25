@@ -218,16 +218,24 @@ mtdd_web_links() {
     done < <(jq -r '.users[]?.name' <<< "$_names")
 }
 
+_engine_web_emit_kv() {
+    local _k="$1" _v="${!1:-}"
+    _v="${_v//\'/}"; _v="${_v//$'\r'/}"; _v="${_v//$'\n'/ }"
+    printf "%s='%s'\n" "$_k" "$_v"
+}
+
 engine_web_snapshot() {
     local _to="$1" _file="${INSTALL_DIR}/cache/engine-web-${1}.conf" _entry _key _tmp
     mkdir -p "${_file%/*}" || return 1
     _tmp=$(mktemp "${_file}.XXXXXX") || return 1
     chmod 600 "$_tmp"
-    for _key in WEB_ENABLED PROXY_MODE MTDD_WEB_DIRECT; do printf '%s=%q\n' "$_key" "${!_key:-}"; done > "$_tmp"
-    for _entry in "${_WEB_SETTABLE[@]}"; do
-        _key="${_entry%%|*}"
-        printf '%s=%q\n' "$_key" "${!_key:-}"
-    done >> "$_tmp"
+    {
+        for _key in WEB_ENABLED PROXY_MODE MTDD_WEB_DIRECT; do _engine_web_emit_kv "$_key"; done
+        for _entry in "${_WEB_SETTABLE[@]}"; do
+            _key="${_entry%%|*}"
+            _engine_web_emit_kv "$_key"
+        done
+    } > "$_tmp"
     mv -f "$_tmp" "$_file"
 }
 
@@ -243,11 +251,37 @@ engine_web_changes() {
     fi
 }
 
+_engine_web_key_allowed() {
+    local _k="$1" _entry
+    case "$_k" in WEB_ENABLED|PROXY_MODE|MTDD_WEB_DIRECT) return 0 ;; esac
+    for _entry in "${_WEB_SETTABLE[@]}"; do
+        [ "${_entry%%|*}" = "$_k" ] && return 0
+    done
+    return 1
+}
+
 engine_web_restore() {
     local _to="$1" _file="${INSTALL_DIR}/cache/engine-web-${1}.conf"
-    if [ -f "$_file" ]; then
-        # Файл создаётся только root, значения записываются через printf %q.
-        source "$_file"
+    if [ -f "$_file" ] && [ ! -L "$_file" ]; then
+        local _line _k _v
+        while IFS= read -r _line; do
+            [[ "$_line" =~ ^[[:space:]]*# ]] && continue
+            [[ "$_line" =~ ^[[:space:]]*$ ]] && continue
+            if [[ "$_line" =~ ^([A-Z_][A-Z0-9_]*)=\'([^\']*)\'$ ]]; then
+                _k="${BASH_REMATCH[1]}"; _v="${BASH_REMATCH[2]}"
+            elif [[ "$_line" =~ ^([A-Z_][A-Z0-9_]*)=\"([^\"]*)\"$ ]]; then
+                _k="${BASH_REMATCH[1]}"; _v="${BASH_REMATCH[2]}"
+            elif [[ "$_line" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
+                _k="${BASH_REMATCH[1]}"; _v="${BASH_REMATCH[2]}"
+                # Совместимость со старым форматом printf %q: убираем пустые кавычки и простые экраны.
+                [ "$_v" = "''" ] && _v=""
+                _v="${_v//\\/}"
+            else
+                continue
+            fi
+            if _engine_web_key_allowed "$_k"; then printf -v "$_k" '%s' "$_v"; fi
+        done < "$_file"
+        return 0
     elif [ "$_to" = mtdd ]; then
         case "${WEB_CARRIER:-websocket}" in https|websocket) ;; *) WEB_CARRIER=websocket ;; esac
         WEB_CARRIERS=$(_mtdd_carriers_filter "${WEB_CARRIERS:-}")

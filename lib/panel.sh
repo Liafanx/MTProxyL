@@ -11,10 +11,39 @@ panel_installed() {
     [ -x "$PANEL_BINARY" ]
 }
 
+# Запуск бинарника панели под непривилегированным пользователем службы.
+_panel_run_as_user() {
+    local _u
+    _u=$(_panel_system_user 2>/dev/null || echo "mtproxyl-panel")
+    if [ "$(id -u)" -eq 0 ] && id "$_u" &>/dev/null; then
+        if command -v runuser &>/dev/null; then
+            runuser -u "$_u" -- "$@"
+            return $?
+        elif command -v sudo &>/dev/null; then
+            sudo -u "$_u" -- "$@"
+            return $?
+        fi
+    fi
+    "$@"
+}
+
+# Безопасная запись config.toml панели без следования символическим ссылкам.
+_panel_cfg_safe_write() {
+    local _src="$1" _cfg="$2"
+    if [ -L "$PANEL_CONFIG_DIR" ] || [ -L "$_cfg" ]; then
+        log_error "Отказ: конфиг панели является символической ссылкой (${_cfg})"
+        return 1
+    fi
+    local _u; _u=$(_panel_system_user 2>/dev/null || echo "mtproxyl-panel")
+    chmod 600 "$_src" || return 1
+    chown -h "${_u}:${_u}" "$_src" 2>/dev/null || true
+    mv -fT "$_src" "$_cfg"
+}
+
 panel_version() {
     panel_installed || return 1
     # Подкоманда, не флаг: панель печатает "mtproxyl-panel <версия>".
-    "$PANEL_BINARY" version 2>/dev/null | awk '{print $2}'
+    _panel_run_as_user "$PANEL_BINARY" version 2>/dev/null | awk '{print $2}'
 }
 
 panel_status_line() {
@@ -578,7 +607,7 @@ _panel_telemt_cfg_set() {
         insect && !done && $0 ~ ("^[[:space:]]*" k "[[:space:]]*=") { put(); next }
         { print }
         END { if (insect && !done) put() }
-    ' "$_cfg" > "$_tmp" && cat "$_tmp" > "$_cfg"
+    ' "$_cfg" > "$_tmp" && _panel_cfg_safe_write "$_tmp" "$_cfg"
     rm -f "$_tmp"
 }
 
@@ -622,7 +651,7 @@ _panel_detach_mtproxyl() {
             insect && /^[[:space:]]*enabled[[:space:]]*=/ { print "enabled = false"; next }
             { print }
         ' "$_cfg" > "$_tmp"; then
-            cat "$_tmp" > "$_cfg"
+            _panel_cfg_safe_write "$_tmp" "$_cfg" || true
         fi
         rm -f "$_tmp"
     fi
@@ -680,10 +709,7 @@ _panel_auth_set() {
         log_error "В секции [auth] конфига нет строки ${_key} — правьте ${_cfg} вручную"
         return 1
     fi
-    cat "$_tmp" > "$_cfg"
-    rm -f "$_tmp"
-    chown mtproxyl-panel:mtproxyl-panel "$_cfg" 2>/dev/null || true
-    chmod 600 "$_cfg"
+    _panel_cfg_safe_write "$_tmp" "$_cfg" || { rm -f "$_tmp"; return 1; }
 }
 
 panel_access_json() {
@@ -729,7 +755,7 @@ panel_password() {
 
     # Хеш считает сама панель — тем же кодом, что проверяет его при входе.
     local _hash
-    _hash=$(printf '%s\n' "$_p1" | "$PANEL_BINARY" hash-password 2>/dev/null) \
+    _hash=$(printf '%s\n' "$_p1" | _panel_run_as_user "$PANEL_BINARY" hash-password 2>/dev/null) \
         || { log_error "Не удалось вычислить хеш пароля"; return 1; }
     [ -n "$_hash" ] || { log_error "Пустой хеш пароля"; return 1; }
 
@@ -810,7 +836,7 @@ panel_port() {
         log_error "Не удалось обновить listen в ${PANEL_CONFIG_DIR}/config.toml"
         return 1
     }
-    chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+    chown -h mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
     if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
         if ! _panel_selfmask_refresh_nginx 2>/dev/null; then
             if [ "${_CH_STAGING:-}" = 1 ]; then
@@ -882,7 +908,7 @@ panel_path() {
             }
             PANEL_SELFMASK_PATH="$_path"
             _panel_config_set_access "$_cur_listen" "$_path" || return 1
-            chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+            chown -h mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
             save_settings || return 1
             _panel_selfmask_refresh_nginx || return 1
             log_success "Путь панели изменён: ${_path}"
@@ -900,7 +926,7 @@ panel_path() {
         log_error "Не удалось обновить base_path в ${PANEL_CONFIG_DIR}/config.toml"
         return 1
     }
-    chown mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
+    chown -h mtproxyl-panel:mtproxyl-panel "${PANEL_CONFIG_DIR}/config.toml" 2>/dev/null || true
     log_success "Путь панели изменён: ${_cur_base:-/} → ${_path:-/}"
     _panel_restart_action "$_defer" \
         && log_info "Панель перезапущена" \
@@ -1040,9 +1066,7 @@ _panel_adopt_cert() {
         return 1
     }
 
-    cat "$_tmp" > "$_cfg"
-    chown mtproxyl-panel:mtproxyl-panel "$_cfg" 2>/dev/null || true
-    chmod 600 "$_cfg" 2>/dev/null || true
+    _panel_cfg_safe_write "$_tmp" "$_cfg" || { rm -f "$_tmp"; return 1; }
     log_success "Панель переведена на выпущенный сертификат"
     return 0
 }
@@ -1299,7 +1323,7 @@ _panel_config_set_access() {
     local _port="${_listen##*:}"
     [[ "$_port" =~ ^[0-9]+$ ]] && [ "$_port" -ge 1 ] && [ "$_port" -le 65535 ] || return 1
     [[ "$_base_path" =~ ^(/[A-Za-z0-9._~/%+:,@=-]*)?$ ]] || return 1
-    [ -f "$_cfg" ] || return 1
+    [ -f "$_cfg" ] && [ ! -L "$_cfg" ] && [ ! -L "$PANEL_CONFIG_DIR" ] || return 1
 
     local _tmp; _tmp=$(_mktemp "$PANEL_CONFIG_DIR") || return 1
     if ! awk -v listen="$_listen" -v base="$_base_path" '
@@ -1325,7 +1349,7 @@ _panel_config_set_access() {
         return 1
     fi
 
-    chmod 600 "$_tmp" && chown --reference="$_cfg" "$_tmp" && mv -fT "$_tmp" "$_cfg" || {
+    _panel_cfg_safe_write "$_tmp" "$_cfg" || {
         rm -f "$_tmp"; return 1
     }
 }

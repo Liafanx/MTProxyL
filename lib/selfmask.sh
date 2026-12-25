@@ -344,13 +344,17 @@ _selfmask_resolve_local_site() {
 # Копирует сайт оператора в каталог заглушки.
 _selfmask_copy_local_site() {
     local _src; _src=$(_selfmask_resolve_local_site "$1") || return 1
+    if [ -n "$(find "$_src" -type l -print -quit 2>/dev/null)" ]; then
+        log_error "В каталоге сайта есть символические ссылки — копирование отменено"
+        return 1
+    fi
 
     log_info "Копирование сайта из ${_src}"
     # Каталог чистим, но не .well-known: там лежит challenge Let's Encrypt.
     find "$SELFMASK_SITE_DIR" -mindepth 1 -maxdepth 1 \
         ! -name '.well-known' -exec rm -rf {} + 2>/dev/null || true
 
-    if ! cp -a "${_src}/." "$SELFMASK_SITE_DIR/" 2>/dev/null; then
+    if ! cp -rP "${_src}/." "$SELFMASK_SITE_DIR/" 2>/dev/null; then
         log_error "Не удалось скопировать сайт из ${_src}"
         return 1
     fi
@@ -1491,10 +1495,49 @@ selfmask_prepare_web_decoy() {
     fi
 }
 
+_selfmask_url_is_public() {
+    local _url="$1"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -I - "$_url" <<'PY' >/dev/null 2>&1
+import ipaddress, socket, sys, urllib.parse
+u = urllib.parse.urlparse(sys.argv[1])
+if u.scheme not in ("http", "https") or not u.hostname:
+    sys.exit(1)
+host = u.hostname.lower().rstrip(".")
+if host in ("localhost", "localhost.localdomain") or host.endswith(".localhost"):
+    sys.exit(1)
+def bad(ip):
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+try:
+    ip = ipaddress.ip_address(host)
+    sys.exit(1 if bad(ip) else 0)
+except ValueError:
+    pass
+try:
+    infos = socket.getaddrinfo(host, u.port or (443 if u.scheme == "https" else 80), type=socket.SOCK_STREAM)
+except OSError:
+    sys.exit(0)
+for fam, _, _, _, sockaddr in infos:
+    ip = ipaddress.ip_address(sockaddr[0].split("%")[0])
+    if bad(ip):
+        sys.exit(1)
+PY
+        return $?
+    fi
+    case "$_url" in
+        http://127.*|https://127.*|http://localhost*|https://localhost*|http://\[::1\]*|https://\[::1\]*|http://169.254.*|https://169.254.*|http://0.*|https://0.*) return 1 ;;
+    esac
+    return 0
+}
+
 _selfmask_download_template() {
     local _url="$1"
+    if ! _selfmask_url_is_public "$_url"; then
+        log_error "Скачивание шаблона с локальных и служебных адресов запрещено: ${_url}"
+        return 1
+    fi
     log_info "Скачивание шаблона: ${_url}"
-    if curl -fsSL --max-time 15 "$_url" -o "${SELFMASK_SITE_DIR}/index.html" 2>/dev/null; then
+    if curl -fsSL --proto '=http,https' --max-redirs 3 --max-filesize 5242880 --max-time 15 "$_url" -o "${SELFMASK_SITE_DIR}/index.html" 2>/dev/null; then
         log_success "Шаблон установлен"
         return 0
     else
@@ -3096,9 +3139,72 @@ nginx_custom_status_json() {
         "${_size:-0}" "$(json_escape "$_mtime")" "$(front_server)"
 }
 
+# Базовая защита от явно опасных директив в пользовательском конфиге фронтенда.
+_front_custom_check_directives() {
+    local _conf="$1" _front
+    _front=$(front_server)
+    local _line _low _path
+    while IFS= read -r _line; do
+        _line="${_line%%#*}"
+        _line="${_line#"${_line%%[![:space:]]*}"}"
+        [ -n "$_line" ] || continue
+        _low="${_line,,}"
+        case "$_front" in
+            nginx)
+                if [[ "$_low" =~ ^(load_module|ssl_engine|perl_modules|perl_require|js_import|js_include|init_by_lua|content_by_lua|access_by_lua|rewrite_by_lua|header_filter_by_lua|body_filter_by_lua|log_by_lua|lua_package_path|lua_package_cpath)([[:space:];]|$) ]]; then
+                    log_error "Запрещённая директива в конфиге nginx: ${_line%%[[:space:];]*}"
+                    return 1
+                fi
+                if [[ "$_low" =~ ^user[[:space:]]+root([[:space:];]|$) ]]; then
+                    log_error "Запуск рабочих процессов nginx от root (user root) запрещён"
+                    return 1
+                fi
+                if [[ "$_low" =~ ^include[[:space:]]+([^[:space:];]+) ]]; then
+                    _path="${BASH_REMATCH[1]}"
+                    _path="${_path%\"}"; _path="${_path#\"}"
+                    _path="${_path%\'}"; _path="${_path#\'}"
+                    case "$_path" in
+                        *..*)
+                            log_error "Путь include с «..» запрещён: ${_path}"; return 1 ;;
+                        /etc/nginx/*|/opt/mtproxyl-nginx/*|/opt/mtproxyl-pq-nginx/*|/opt/mtproxyl/*|/usr/share/nginx/*|mime.types|conf.d/*) ;;
+                        *)
+                            log_error "Путь include вне разрешённых каталогов nginx: ${_path}"; return 1 ;;
+                    esac
+                fi
+                ;;
+            haproxy)
+                if [[ "$_low" =~ ^(lua-load|lua-load-per-thread|external-check|insecure-fork-wanted)([[:space:]]|$) ]] || [[ "$_low" =~ ^user[[:space:]]+root([[:space:]]|$) ]]; then
+                    log_error "Запрещённая директива в конфиге HAProxy: ${_line%%[[:space:]]*}"
+                    return 1
+                fi
+                ;;
+            caddy)
+                if [[ "$_low" =~ ^exec([[:space:]]|$) ]]; then
+                    log_error "Запрещённая директива в Caddyfile: exec"
+                    return 1
+                fi
+                if [[ "$_low" =~ ^import[[:space:]]+([^[:space:]]+) ]]; then
+                    _path="${BASH_REMATCH[1]}"
+                    case "$_path" in
+                        *..*)
+                            log_error "Путь import с «..» запрещён: ${_path}"; return 1 ;;
+                        /*)
+                            case "$_path" in
+                                /opt/mtproxyl-caddy/*|/etc/caddy/*) ;;
+                                *) log_error "Путь import вне разрешённых каталогов Caddy: ${_path}"; return 1 ;;
+                            esac ;;
+                    esac
+                fi
+                ;;
+        esac
+    done < "$_conf"
+    return 0
+}
+
 _nginx_custom_validate() {
     local _conf="$1" _out=""
     [ -s "$_conf" ] || { log_error "Конфиг $(front_title) пуст"; return 1; }
+    _front_custom_check_directives "$_conf" || return 1
     if ! front_is nginx; then
         front_install >/dev/null || return 1
         _out=$(front_test_conf "$_conf") || {
@@ -3431,7 +3537,13 @@ _validate_selfmask_email() {
 _validate_selfmask_template() {
     case "$1" in
         stub|filemanager|catrunner|mekorunner|mekodoom) return 0 ;;
-        http://*|https://*) return 0 ;;
+        http://*|https://*)
+            case "$1" in
+                *[[:space:]]*|*'"'*|*"'"*|*"<"*|*">"*|*[[:cntrl:]]*)
+                    echo "URL шаблона не может содержать пробелы, кавычки или управляющие символы"
+                    return 1 ;;
+            esac
+            return 0 ;;
         /*)
             # Путь проверяем сразу: иначе панель приняла бы несуществующий
             # каталог, и подмена вскрылась бы только заглушкой вместо сайта.

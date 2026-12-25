@@ -98,10 +98,14 @@ func dockerSinceUnixArg(v string) string {
 // The panel is deliberately not in the docker group — that is root on the host —
 // so the installer grants exactly this one command through sudoers.
 func dockerCommand(ctx context.Context, args []string, useSudo bool) *exec.Cmd {
+	var cmd *exec.Cmd
 	if useSudo {
-		return exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("docker", args...)...)
+		cmd = exec.CommandContext(ctx, "sudo", sysutil.PanelSudo("docker", args...)...)
+	} else {
+		cmd = exec.CommandContext(ctx, "docker", args...)
 	}
-	return exec.CommandContext(ctx, "docker", args...)
+	configureProcessGroup(cmd)
+	return cmd
 }
 
 // dockerPermissionDenied reports whether the failure is the socket permission
@@ -184,14 +188,18 @@ func (s *dockerSource) streamViaCLI(ctx context.Context, opts LogOptions) (<-cha
 
 // --- Socket methods (Docker Engine API) ---
 
-func dockerSocketClient() *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return net.Dial("unix", "/var/run/docker.sock")
-			},
+var sharedDockerSocketClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return net.Dial("unix", "/var/run/docker.sock")
 		},
-	}
+		MaxIdleConns:    4,
+		IdleConnTimeout: 30 * time.Second,
+	},
+}
+
+func dockerSocketClient() *http.Client {
+	return sharedDockerSocketClient
 }
 
 func (s *dockerSource) tailViaSocket(ctx context.Context, n int, opts LogOptions) ([]string, error) {

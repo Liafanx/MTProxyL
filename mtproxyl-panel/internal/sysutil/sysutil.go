@@ -15,12 +15,20 @@ import (
 
 var fileCopier = io.Copy
 
+var sudoGatePath = "/usr/lib/mtproxyl-panel/exec"
+
+// SetSudoGate задаёт путь к обёртке проверки команд для sudo-rs.
+func SetSudoGate(path string) {
+	sudoGatePath = path
+}
+
 // PanelSudo передаёт переменные аргументы через проверку списка команд на sudo-rs.
 func PanelSudo(program string, args ...string) []string {
-	const gate = "/usr/lib/mtproxyl-panel/exec"
 	base := []string{"-n"}
-	if st, err := os.Stat(gate); err == nil && st.Mode().IsRegular() {
-		base = append(base, gate)
+	if sudoGatePath != "" {
+		if st, err := os.Stat(sudoGatePath); err == nil && st.Mode().IsRegular() {
+			base = append(base, sudoGatePath)
+		}
 	}
 	return append(append(base, program), args...)
 }
@@ -151,21 +159,35 @@ func BackupBinary(binaryPath, stagingDir string) (string, error) {
 
 	backupDst := filepath.Join(stagingDir, filepath.Base(binaryPath)+".bak")
 
-	if NeedsSudo(binaryPath) {
-		cmd := exec.Command("sudo", "cp", "-f", binaryPath, backupDst)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("cannot backup %s: no read access and sudo failed: %s (%w). "+
-				"Check that the panel user has read access to the binary or configure sudo",
-				binaryPath, strings.TrimSpace(string(out)), err)
-		}
-	} else {
-		data, err := os.ReadFile(binaryPath)
+	// Сначала пробуем прочитать бинарник напрямую (0755 читается без sudo),
+	// а копию в staging пишем атомарно через временный файл без следования симлинкам.
+	if data, err := os.ReadFile(binaryPath); err == nil {
+		tmp, err := os.CreateTemp(stagingDir, ".bak-*")
 		if err != nil {
-			return "", fmt.Errorf("cannot read binary %s for backup: %w", binaryPath, err)
+			return "", fmt.Errorf("cannot create backup temp file in %s: %w", stagingDir, err)
 		}
-		if err := os.WriteFile(backupDst, data, 0755); err != nil {
-			return "", fmt.Errorf("cannot write backup to %s: %w. Check that data_dir is writable", backupDst, err)
+		tmpName := tmp.Name()
+		if _, err := tmp.Write(data); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return "", fmt.Errorf("cannot write backup to %s: %w", backupDst, err)
 		}
+		_ = tmp.Chmod(0755)
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpName)
+			return "", err
+		}
+		if err := replaceFile(tmpName, backupDst); err != nil {
+			_ = os.Remove(tmpName)
+			return "", fmt.Errorf("cannot install backup %s: %w", backupDst, err)
+		}
+		return backupDst, nil
+	}
+	cmd := exec.Command("sudo", "cp", "--remove-destination", "-f", binaryPath, backupDst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("cannot backup %s: no read access and sudo failed: %s (%w). "+
+			"Check that the panel user has read access to the binary or configure sudo",
+			binaryPath, strings.TrimSpace(string(out)), err)
 	}
 	return backupDst, nil
 }

@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,12 +44,35 @@ type Handler struct {
 	client     *http.Client
 }
 
+const maxWSResponseBytes = 4 << 20 // 4 MiB
+
+func validSubscribeEndpoint(telemtURL, endpoint string) bool {
+	if !strings.HasPrefix(endpoint, "/v1/") || len(endpoint) > 512 {
+		return false
+	}
+	if strings.ContainsAny(endpoint, "@\\ \t\r\n\x00#") || strings.Contains(endpoint, "..") {
+		return false
+	}
+	base, err := url.Parse(telemtURL)
+	if err != nil || base.Host == "" {
+		return false
+	}
+	full, err := url.Parse(strings.TrimRight(telemtURL, "/") + endpoint)
+	if err != nil {
+		return false
+	}
+	return full.Scheme == base.Scheme && full.Host == base.Host && strings.HasPrefix(full.Path, "/v1/")
+}
+
 func NewHandler(telemtURL, authHeader string) *Handler {
 	return &Handler{
-		telemtURL:  telemtURL,
+		telemtURL:  strings.TrimRight(telemtURL, "/"),
 		authHeader: authHeader,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
@@ -118,7 +143,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		wanted := make(map[string]bool)
 		for _, ep := range msg.Endpoints {
-			if ep != "" {
+			if validSubscribeEndpoint(h.telemtURL, ep) {
 				wanted[ep] = true
 			}
 		}
@@ -144,6 +169,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fetchAndSend(ctx context.Context, endpoint string, send func(ServerMessage)) {
+	if !validSubscribeEndpoint(h.telemtURL, endpoint) {
+		send(ServerMessage{Type: "error", Endpoint: endpoint, Error: "invalid endpoint"})
+		return
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", h.telemtURL+endpoint, nil)
 	if err != nil {
 		send(ServerMessage{Type: "error", Endpoint: endpoint, Error: err.Error()})
@@ -164,7 +193,7 @@ func (h *Handler) fetchAndSend(ctx context.Context, endpoint string, send func(S
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWSResponseBytes))
 	if err != nil {
 		send(ServerMessage{Type: "error", Endpoint: endpoint, Error: err.Error()})
 		return

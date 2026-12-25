@@ -296,7 +296,7 @@ async def cb_interval(call: CallbackQuery, state: FSMContext) -> None:
 @router.message(Ask.interval, ~F.text.startswith("/"))
 async def set_interval(message: Message, state: FSMContext) -> None:
     value = (message.text or "").strip()
-    if not value.isdigit() or not 1 <= int(value) <= 1440:
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 1440:
         await render(message, "⚠️ Нужно целое число от 1 до 1440.\n\nПришлите другое.",
                      kb.cancel("a:show"))
         return
@@ -324,7 +324,7 @@ async def cb_threshold(call: CallbackQuery, state: FSMContext) -> None:
 @router.message(Ask.threshold, ~F.text.startswith("/"))
 async def set_threshold(message: Message, state: FSMContext) -> None:
     value = (message.text or "").strip()
-    if not value.isdigit() or int(value) > 100:
+    if not (value.isascii() and value.isdigit()) or int(value) > 100:
         await render(message, "⚠️ Нужно целое число от 0 до 100.\n\nПришлите другое.",
                      kb.cancel("a:show"))
         return
@@ -350,7 +350,8 @@ async def show_backups(event: Message | CallbackQuery, note: str = "",
     state = f"каждый день в {auto.get('time', '05:30')}" if auto.get("enabled") else "выключен"
     try:
         items = await cli.backups()
-        last = f"\nПоследний: <code>{esc(items[-1].get('name', '?'))}</code>" if items else ""
+        latest = max(items, key=lambda x: x.get("mtime", 0)) if items else None
+        last = f"\nПоследний: <code>{esc(latest.get('name', '?'))}</code>" if latest else ""
         count = f"\nВсего архивов: {len(items)}"
     except CliError:
         last, count = "", ""
@@ -458,7 +459,7 @@ async def cb_dc_threshold(call: CallbackQuery, state: FSMContext) -> None:
 @router.message(Ask.dc_threshold, ~F.text.startswith("/"))
 async def set_dc_threshold(message: Message, state: FSMContext) -> None:
     value = (message.text or "").strip()
-    if not value.isdigit() or not 1 <= int(value) <= 100:
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 100:
         await render(message, "⚠️ Нужно целое число от 1 до 100.\n\nПришлите другое.",
                      kb.cancel("dc:show"))
         return
@@ -483,7 +484,7 @@ async def cb_dc_cooldown(call: CallbackQuery, state: FSMContext) -> None:
 @router.message(Ask.dc_cooldown, ~F.text.startswith("/"))
 async def set_dc_cooldown(message: Message, state: FSMContext) -> None:
     value = (message.text or "").strip()
-    if not value.isdigit() or not 1 <= int(value) <= 1440:
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 1440:
         await render(message, "⚠️ Нужно целое число от 1 до 1440.\n\nПришлите другое.",
                      kb.cancel("dc:show"))
         return
@@ -616,14 +617,14 @@ async def cb_interval_ask(call: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(Ask.notify_interval)
     await state.update_data(interval_key=key)
     titles = {"dc": "DC", "availability": "доступности", "proxy": "прокси", "limits": "лимитов", "certs": "сертификатов"}
-    await render(call, f"<b>Период проверки {titles.get(key, key)}</b>\n\n"
+    await render(call, f"<b>Период проверки {esc(titles.get(key, key))}</b>\n\n"
                        "Пришлите число минут (1–1440).", kb.cancel("s:intervals"))
 
 
 @router.message(Ask.notify_interval, ~F.text.startswith("/"))
 async def set_notify_interval(message: Message, state: FSMContext) -> None:
     value = (message.text or "").strip()
-    if not value.isdigit() or not 1 <= int(value) <= 1440:
+    if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= 1440:
         await render(message, "⚠️ Нужно целое число от 1 до 1440.\n\nПришлите другое.",
                      kb.cancel("s:intervals"))
         return

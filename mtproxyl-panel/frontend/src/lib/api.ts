@@ -105,8 +105,19 @@ export const appearanceApi = {
   export: async () => {
     const res = await fetch(`${PANEL_BASE}/panel/settings/appearance`, { credentials: 'same-origin' });
     if (!res.ok) {
-      const body = await res.json();
-      throw new Error(body.error?.message || 'Не удалось выгрузить оформление');
+      let body: { error?: { code?: string; message?: string } } | null = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+      if (res.status === 401 && body?.error?.code === 'unauthorized') {
+        sessionVersion++;
+        forgetReads();
+        window.dispatchEvent(new Event(sessionExpiredEvent));
+        throw new ApiError('unauthorized', 'Сессия истекла. Войдите снова.');
+      }
+      throw new Error(body?.error?.message || `Не удалось выгрузить оформление (HTTP ${res.status})`);
     }
     return res.blob();
   },

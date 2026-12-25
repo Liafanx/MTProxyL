@@ -2348,7 +2348,21 @@ _validate_web_domain() {
 _validate_web_decoy_dir() {
     local _v="$1"
     [ -n "$_v" ] || return 0
+    case "$_v" in
+        /*) ;;
+        *) echo "нужен абсолютный путь к каталогу" >&2; return 1 ;;
+    esac
+    case "$_v" in
+        *..*|*"'"*|*[[:cntrl:]]*) echo "недопустимые символы в пути" >&2; return 1 ;;
+    esac
     [ -d "$_v" ] || { echo "каталог не найден" >&2; return 1; }
+    local _real; _real=$(readlink -f "$_v" 2>/dev/null || echo "$_v")
+    case "$_real" in
+        /|/etc|/etc/*|/root|/root/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/boot|/boot/*|\
+        /bin|/bin/*|/sbin|/sbin/*|/usr|/usr/*|/lib|/lib/*|/lib64|/lib64/*|\
+        /opt/mtproxyl|/opt/mtproxyl/*|/var/lib/mtproxyl-panel|/var/lib/mtproxyl-panel/*)
+            echo "системный или служебный каталог нельзя раздавать как заглушку" >&2; return 1 ;;
+    esac
 }
 
 _validate_web_site_source() {

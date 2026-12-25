@@ -122,13 +122,16 @@ _toml_get_value() {
 _toml_safe_set() {
     local _key="$1" _value="$2" _section="$3" _file="$4"
     [ -f "$_file" ] || return 1
+    case "${_key}${_value}${_section}" in
+        *$'\n'*|*$'\r'*) return 1 ;;
+    esac
     _target_toml_guard || return 1
 
     local _tmp; _tmp=$(_mktemp) || return 1
     local _rc=0
-    awk -v sect="[${_section}]" -v k="$_key" -v v="$_value" '
+    _TOML_SECT="[${_section}]" _TOML_K="$_key" _TOML_V="$_value" awk '
         function flush_blanks(   i) { for (i = 1; i <= nb; i++) print blanks[i]; nb = 0 }
-        BEGIN { insect=0; done=0; sect_seen=0; nb=0 }
+        BEGIN { sect=ENVIRON["_TOML_SECT"]; k=ENVIRON["_TOML_K"]; v=ENVIRON["_TOML_V"]; insect=0; done=0; sect_seen=0; nb=0 }
         {
             line = $0
             t = line; sub(/^[[:space:]]+/, "", t)

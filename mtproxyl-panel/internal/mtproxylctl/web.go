@@ -168,7 +168,7 @@ func ValidateWebParam(key, value string) error {
 		return fmt.Errorf("invalid parameter name %q", key)
 	}
 	if key == "WEB_HOSTS" {
-		if len(value) > 8192 || !regexp.MustCompile(`^[A-Za-z0-9_.,* -]*$`).MatchString(value) {
+		if len(value) > 8192 || !regexp.MustCompile(`^[A-Za-z0-9_.,* -]*$`).MatchString(value) || strings.HasPrefix(strings.TrimSpace(value), "-") {
 			return fmt.Errorf("invalid WEB hosts list")
 		}
 		return nil
@@ -203,7 +203,7 @@ func (c *Client) WebTLS(ctx context.Context, cert, key string, off bool) (string
 		return stripANSI(out), err
 	}
 	for _, p := range []string{cert, key} {
-		if !strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsAny(p, "\x00\n\r") {
+		if !strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsAny(p, "\x00\n\r") || strings.Contains(p, "..") {
 			return "", fmt.Errorf("укажите абсолютные пути к PEM-файлам")
 		}
 	}

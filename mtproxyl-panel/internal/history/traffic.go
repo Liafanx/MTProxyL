@@ -68,12 +68,14 @@ type trafficFile struct {
 // TrafficStore копит байты по пользователям в трёх тирах и хранит их в JSON.
 type TrafficStore struct {
 	mu            sync.Mutex
+	saveMu        sync.Mutex
 	path          string
 	users         map[string]*userTraffic
 	observedSince int64
 	observedUntil int64
 	maxUsers      int
 	dirty         bool
+	dirtyGen      uint64
 }
 
 func NewTrafficStore(path string) *TrafficStore {
@@ -120,6 +122,7 @@ func (t *TrafficStore) Clear(username string) {
 		delete(t.users, username)
 	}
 	t.dirty = true
+	t.dirtyGen++
 }
 
 func (t *TrafficStore) pruneLocked() {
@@ -141,6 +144,7 @@ func (t *TrafficStore) pruneLocked() {
 		delete(t.users, name)
 	}
 	t.dirty = true
+	t.dirtyGen++
 }
 
 // Load читает файл, отсутствие файла — не ошибка.
@@ -185,26 +189,55 @@ func (t *TrafficStore) Load() error {
 
 // Save записывает файл атомарно; без изменений ничего не делает.
 func (t *TrafficStore) Save() error {
+	t.saveMu.Lock()
+	defer t.saveMu.Unlock()
+
 	t.mu.Lock()
 	if !t.dirty || t.path == "" {
 		t.mu.Unlock()
 		return nil
 	}
+	t.dirtyGen++
+	gen := t.dirtyGen
 	f := trafficFile{Version: 1, ObservedSince: t.observedSince, ObservedUntil: t.observedUntil, Users: t.users}
 	data, err := json.Marshal(f)
-	t.dirty = false
 	t.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(t.path), 0o750); err != nil {
+	dir := filepath.Dir(t.path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp := t.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".traffic-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, t.path)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, t.path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	t.mu.Lock()
+	if t.dirtyGen == gen {
+		t.dirty = false
+	}
+	t.mu.Unlock()
+	return nil
 }
 
 // Observe принимает накопленные байты по пользователям на момент ts.
@@ -238,6 +271,7 @@ func (t *TrafficStore) Observe(ts int64, totals map[string]uint64) {
 		}
 		u.LastSeen = ts
 		t.dirty = true
+	t.dirtyGen++
 	}
 	t.pruneLocked()
 }

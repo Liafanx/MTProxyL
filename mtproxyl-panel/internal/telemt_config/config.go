@@ -196,15 +196,120 @@ func inlineTablesToSections(s string) string {
 	return strings.Join(result, "\n")
 }
 
-var reDigitUnderscore = regexp.MustCompile(`(\d)_(\d)`)
-
-// removeIntegerUnderscores strips underscores from TOML integer literals
-// (e.g. 8_443 → 8443). Applied repeatedly to handle 1_000_000 → 1000000.
+// removeIntegerUnderscores strips underscores ONLY from unquoted TOML numeric
+// literals in values (e.g. 8_443 → 8443), never touching keys, strings or comments.
 func removeIntegerUnderscores(s string) string {
-	for reDigitUnderscore.MatchString(s) {
-		s = reDigitUnderscore.ReplaceAllString(s, "${1}${2}")
+	const tripleBasic = "\"\"\""
+	const tripleLit = "'''"
+	lines := strings.Split(s, "\n")
+	inTripleBasic := false
+	inTripleLit := false
+	for li, line := range lines {
+		var b strings.Builder
+		b.Grow(len(line))
+		inBasic := false
+		inLit := false
+		afterEq := false
+		i := 0
+		n := len(line)
+		for i < n {
+			if inTripleBasic {
+				if line[i] == '\\' && i+1 < n {
+					b.WriteByte(line[i])
+					b.WriteByte(line[i+1])
+					i += 2
+					continue
+				}
+				if i+2 < n && line[i:i+3] == tripleBasic {
+					b.WriteString(tripleBasic)
+					inTripleBasic = false
+					i += 3
+					continue
+				}
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			if inTripleLit {
+				if i+2 < n && line[i:i+3] == tripleLit {
+					b.WriteString(tripleLit)
+					inTripleLit = false
+					i += 3
+					continue
+				}
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			if inBasic {
+				if line[i] == '\\' && i+1 < n {
+					b.WriteByte(line[i])
+					b.WriteByte(line[i+1])
+					i += 2
+					continue
+				}
+				if line[i] == '"' {
+					inBasic = false
+				}
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			if inLit {
+				if line[i] == '\'' {
+					inLit = false
+				}
+				b.WriteByte(line[i])
+				i++
+				continue
+			}
+			ch := line[i]
+			if ch == '#' {
+				b.WriteString(line[i:])
+				break
+			}
+			if i+2 < n && line[i:i+3] == tripleBasic {
+				b.WriteString(tripleBasic)
+				inTripleBasic = true
+				i += 3
+				continue
+			}
+			if i+2 < n && line[i:i+3] == tripleLit {
+				b.WriteString(tripleLit)
+				inTripleLit = true
+				i += 3
+				continue
+			}
+			if ch == '"' {
+				inBasic = true
+				b.WriteByte(ch)
+				i++
+				continue
+			}
+			if ch == '\'' {
+				inLit = true
+				b.WriteByte(ch)
+				i++
+				continue
+			}
+			if ch == '=' && !afterEq {
+				afterEq = true
+				b.WriteByte(ch)
+				i++
+				continue
+			}
+			if afterEq && ch == '_' && i > 0 && i+1 < n &&
+				line[i-1] >= '0' && line[i-1] <= '9' &&
+				line[i+1] >= '0' && line[i+1] <= '9' {
+				i++
+				continue
+			}
+			b.WriteByte(ch)
+			i++
+		}
+		lines[li] = b.String()
 	}
-	return s
+	return strings.Join(lines, "\n")
 }
 
 // writeConfigInPlace truncates and rewrites the existing file so its inode —

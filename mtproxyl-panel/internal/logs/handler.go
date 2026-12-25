@@ -208,11 +208,13 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 			ch, err := src.Stream(ctx, opts)
 			if err != nil {
-				cancel()
+				c()
 				streamMu.Lock()
 				streamSeq++
-				cancel = nil
-				streaming = false
+				if thisStream == streamSeq-1 {
+					cancel = nil
+					streaming = false
+				}
 				streamMu.Unlock()
 				send(ServerMsg{Type: "error", Message: err.Error()})
 				continue

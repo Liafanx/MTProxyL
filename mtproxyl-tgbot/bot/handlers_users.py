@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
+import math
 import logging
 import re
 import shutil
@@ -310,7 +312,7 @@ async def do_limit_set(message: Message, state: FSMContext) -> None:
     expires = str(user.get("expires") or "")
 
     if field in ("conns", "ips"):
-        if not value.isdigit():
+        if not (value.isascii() and value.isdigit()) or int(value) > 1_000_000:
             await render(message, "⚠️ Нужно целое число, 0 — без ограничения.\n\nПришлите другое.", back)
             return
         if field == "conns":
@@ -323,14 +325,19 @@ async def do_limit_set(message: Message, state: FSMContext) -> None:
         except ValueError:
             await render(message, "⚠️ Нужно число гигабайт, 0 — без ограничения.\n\nПришлите другое.", back)
             return
-        if gigabytes < 0:
-            await render(message, "⚠️ Отрицательной квоты не бывает.\n\nПришлите другое.", back)
+        if not math.isfinite(gigabytes) or gigabytes < 0 or gigabytes > 1_000_000:
+            await render(message, "⚠️ Отрицательной или некорректной квоты не бывает.\n\nПришлите другое.", back)
             return
         quota = int(gigabytes * 1024 ** 3)
     elif field == "expires":
         if value.lower() in ("нет", "-", "0"):
             expires = ""
         elif DATE_RE.match(value):
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                await render(message, "⚠️ Несуществующая дата. Формат ГГГГ-ММ-ДД или «нет».\n\nПришлите другое.", back)
+                return
             expires = value
         else:
             await render(message, "⚠️ Формат ГГГГ-ММ-ДД или слово «нет».\n\nПришлите другое.", back)

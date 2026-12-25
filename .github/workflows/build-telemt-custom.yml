@@ -49,14 +49,19 @@ jobs:
       - uses: actions/checkout@v4
       - id: p
         shell: bash
+        env:
+          IN_PATCH_SET: ${{ github.event.inputs.patch_set }}
+          IN_TELEMT_REF: ${{ github.event.inputs.telemt_ref }}
+          IN_BUILD_REV: ${{ github.event.inputs.build_rev }}
+          IN_PUBLISH: ${{ github.event.inputs.publish }}
         run: |
           set -euo pipefail
           publish=false
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            set_name="${{ github.event.inputs.patch_set }}"
-            ref="${{ github.event.inputs.telemt_ref }}"
-            rev="${{ github.event.inputs.build_rev }}"
-            publish="${{ github.event.inputs.publish }}"
+            set_name="$IN_PATCH_SET"
+            ref="$IN_TELEMT_REF"
+            rev="$IN_BUILD_REV"
+            publish="$IN_PUBLISH"
           elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             # telemt-3.5.7-mtproxyl-r1 → набор 3.5.7, ревизия r1
             t="${GITHUB_REF_NAME#telemt-}"
@@ -69,9 +74,13 @@ jobs:
             ref=""
             rev="check"
           fi
+          [[ "$set_name" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Недопустимый patch_set"; exit 1; }
+          [[ "$rev" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Недопустимый build_rev"; exit 1; }
+          [[ "$publish" =~ ^(true|false)$ ]] || { echo "::error::Недопустимый publish"; exit 1; }
           dir="engine/telemt/${set_name}"
           [ -f "${dir}/series" ] || { echo "::error::Нет набора ${dir}"; exit 1; }
           [ -n "$ref" ] || ref="$(tr -d ' \n' < "${dir}/base")"
+          [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Недопустимый telemt_ref"; exit 1; }
           echo "patch_set=${set_name}" >> "$GITHUB_OUTPUT"
           echo "telemt_ref=${ref}" >> "$GITHUB_OUTPUT"
           echo "tag=telemt-${set_name}-mtproxyl-${rev}" >> "$GITHUB_OUTPUT"
@@ -89,7 +98,10 @@ jobs:
 
       - name: Source with patches
         shell: bash
-        run: bash mtproxyl/engine/telemt/apply.sh "${{ needs.prepare.outputs.telemt_ref }}" "mtproxyl/engine/telemt/${{ needs.prepare.outputs.patch_set }}" src
+        env:
+          TELEMT_REF: ${{ needs.prepare.outputs.telemt_ref }}
+          PATCH_SET: ${{ needs.prepare.outputs.patch_set }}
+        run: bash mtproxyl/engine/telemt/apply.sh "$TELEMT_REF" "mtproxyl/engine/telemt/$PATCH_SET" src
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -153,7 +165,10 @@ jobs:
 
       - name: Source with patches
         shell: bash
-        run: bash mtproxyl/engine/telemt/apply.sh "${{ needs.prepare.outputs.telemt_ref }}" "mtproxyl/engine/telemt/${{ needs.prepare.outputs.patch_set }}" src
+        env:
+          TELEMT_REF: ${{ needs.prepare.outputs.telemt_ref }}
+          PATCH_SET: ${{ needs.prepare.outputs.patch_set }}
+        run: bash mtproxyl/engine/telemt/apply.sh "$TELEMT_REF" "mtproxyl/engine/telemt/$PATCH_SET" src
 
       - name: Add rust target
         run: rustup target add ${{ matrix.target }}
@@ -240,7 +255,10 @@ jobs:
 
       - name: Source with patches
         shell: bash
-        run: bash mtproxyl/engine/telemt/apply.sh "${{ needs.prepare.outputs.telemt_ref }}" "mtproxyl/engine/telemt/${{ needs.prepare.outputs.patch_set }}" src
+        env:
+          TELEMT_REF: ${{ needs.prepare.outputs.telemt_ref }}
+          PATCH_SET: ${{ needs.prepare.outputs.patch_set }}
+        run: bash mtproxyl/engine/telemt/apply.sh "$TELEMT_REF" "mtproxyl/engine/telemt/$PATCH_SET" src
 
       - name: Add rust target
         run: rustup target add ${{ matrix.target }}
@@ -298,6 +316,9 @@ jobs:
 
       - name: Collect
         shell: bash
+        env:
+          TELEMT_REF: ${{ needs.prepare.outputs.telemt_ref }}
+          PATCH_SET: ${{ needs.prepare.outputs.patch_set }}
         run: |
           set -euo pipefail
           mkdir -p out
@@ -305,12 +326,12 @@ jobs:
           (cd out && sha256sum *.tar.gz > checksums.txt)
           ls -la out
           {
-            echo "telemt ${{ needs.prepare.outputs.telemt_ref }} с патчами из \`engine/telemt/${{ needs.prepare.outputs.patch_set }}\`."
+            printf 'telemt %s с патчами из `engine/telemt/%s`.\n' "$TELEMT_REF" "$PATCH_SET"
             echo ""
             echo "Установка: \`mtproxyl engine custom <ссылка на архив>\`."
             echo ""
             echo "Патчи:"
-            sed 's/^/- /' "engine/telemt/${{ needs.prepare.outputs.patch_set }}/series"
+            sed 's/^/- /' "engine/telemt/${PATCH_SET}/series"
           } > notes.md
 
       - uses: softprops/action-gh-release@v2

@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -53,13 +56,27 @@ func FetchReleases(owner, repo, currentVersion string, match AssetMatcher, limit
 	return result, nil
 }
 
+var validTagRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
+// ValidateTag rejects path traversal or arbitrary URL characters in release tags.
+func ValidateTag(tag string) error {
+	if !validTagRe.MatchString(tag) || strings.Contains(tag, "..") {
+		return fmt.Errorf("invalid release tag %q", tag)
+	}
+	return nil
+}
+
 // FetchRelease fetches a single release by tag name.
 // token is optional: when non-empty it is sent as "Bearer <token>" to raise the rate limit.
 func FetchRelease(owner, repo, tag string, match AssetMatcher, token string) (*ReleaseInfo, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, tag)
+	if err := ValidateTag(tag); err != nil {
+		return nil, err
+	}
+	reqURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s",
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(tag))
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}

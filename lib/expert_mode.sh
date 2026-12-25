@@ -76,6 +76,14 @@ validate_expert_file() {
 }
 
 # Значение оверрайда в виде TOML — по типу из каталога.
+_expert_toml_quote() {
+    local _s="$1"
+    case "$_s" in *[[:cntrl:]]*) return 1 ;; esac
+    _s="${_s//\\/\\\\}"
+    _s="${_s//\"/\\\"}"
+    printf '"%s"' "$_s"
+}
+
 _expert_toml_value() {
     local section="$1" key="$2" value="$3" fv
     local _entry=""
@@ -90,7 +98,7 @@ _expert_toml_value() {
                 fv="$value"
                 ;;
             string)
-                fv="\"$value\""
+                fv=$(_expert_toml_quote "$value") || return 1
                 ;;
             quota_periods)
                 fv=$(_expert_quota_periods_toml "$value") || return 1
@@ -112,7 +120,8 @@ _expert_toml_value() {
                     _v="${_v%"${_v##*[![:space:]]}"}"
                     [ -z "$_v" ] && continue
                     [ -n "$_out" ] && _out+=", "
-                    _out+="\"$_v\""
+                    local _qv; _qv=$(_expert_toml_quote "$_v") || return 1
+                    _out+="$_qv"
                 done
                 fv="[${_out}]"
                 fi
@@ -123,7 +132,7 @@ _expert_toml_value() {
                 elif [[ "$value" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
                     fv="$value"
                 else
-                    fv="\"$value\""
+                    fv=$(_expert_toml_quote "$value") || return 1
                 fi
                 ;;
         esac
@@ -134,7 +143,7 @@ _expert_toml_value() {
         elif [[ "$value" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
             fv="$value"
         else
-            fv="\"$value\""
+            fv=$(_expert_toml_quote "$value") || return 1
         fi
     fi
     printf '%s' "$fv"

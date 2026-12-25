@@ -15,8 +15,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-CONFIG_PATH = Path(os.environ.get("MTPROXYL_TGBOT_CONFIG", "/opt/mtproxyl-tgbot/config.json"))
-STATE_PATH = Path(os.environ.get("MTPROXYL_TGBOT_STATE", "/opt/mtproxyl-tgbot/state.json"))
+def _default_data_file(env_var: str, filename: str) -> Path:
+    if env_var in os.environ:
+        return Path(os.environ[env_var])
+    new_path = Path("/opt/mtproxyl-tgbot/data") / filename
+    old_path = Path("/opt/mtproxyl-tgbot") / filename
+    if new_path.exists() or not old_path.exists():
+        return new_path
+    return old_path
+
+
+CONFIG_PATH = _default_data_file("MTPROXYL_TGBOT_CONFIG", "config.json")
+STATE_PATH = _default_data_file("MTPROXYL_TGBOT_STATE", "state.json")
 
 # Периоды наблюдателей в минутах. Доступность своим таймером считает MTProxyL,
 # бот только сверяется с результатом — поэтому здесь можно и почаще.
@@ -104,7 +114,7 @@ def load(force: bool = False) -> Config:
 
     cfg = Config(
         token=str(raw.get("token") or "").strip(),
-        admins=[int(a) for a in raw.get("admins", []) if str(a).lstrip("-").isdigit()],
+        admins=[int(a) for a in raw.get("admins", []) if str(a).lstrip("-").isascii() and str(a).lstrip("-").isdigit()],
         notify={**DEFAULT_NOTIFY, **(raw.get("notify") or {})},
         intervals={**DEFAULT_INTERVALS, **(raw.get("intervals") or {})},
         autobackup={**DEFAULT_AUTOBACKUP, **(raw.get("autobackup") or {})},

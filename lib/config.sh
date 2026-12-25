@@ -62,7 +62,7 @@ run_tune_wizard() {
 _tune_lookup() {
     local param="$1" entry
     for entry in "${_TUNE_WHITELIST[@]}"; do
-        [[ "$entry" =~ ^${param}: ]] && { echo "$entry"; return 0; }
+        [[ "$entry" == "${param}:"* ]] && { echo "$entry"; return 0; }
     done
     return 1
 }

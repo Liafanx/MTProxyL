@@ -98,7 +98,6 @@ func (c *Client) TgbotLogs(ctx context.Context, lines int) (string, error) {
 // TgbotInstall installs or reinstalls the bot. An empty token means «keep the
 // one already configured» — that is how a reinstall over a working bot works.
 func (c *Client) TgbotInstall(ctx context.Context, token string, admin int64) (string, error) {
-	args := []string{"tgbot", "install"}
 	if token != "" {
 		if err := ValidateTgbotToken(token); err != nil {
 			return "", err
@@ -106,9 +105,10 @@ func (c *Client) TgbotInstall(ctx context.Context, token string, admin int64) (s
 		if admin <= 0 {
 			return "", fmt.Errorf("нужен числовой Telegram ID администратора")
 		}
-		args = append(args, "--token", token, "--admin", strconv.FormatInt(admin, 10))
+		out, err := c.runWithStdin(ctx, token+"\n", "tgbot", "install", "--token-stdin", "--admin", strconv.FormatInt(admin, 10))
+		return stripANSI(out), err
 	}
-	out, err := c.run(ctx, args...)
+	out, err := c.run(ctx, "tgbot", "install")
 	return stripANSI(out), err
 }
 

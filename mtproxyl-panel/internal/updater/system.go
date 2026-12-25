@@ -64,7 +64,11 @@ func DownloadFile(url string) (string, error) {
 }
 
 func VerifySha256(path string, expectedLine string) error {
-	expectedHash := strings.Fields(expectedLine)[0]
+	fields := strings.Fields(expectedLine)
+	if len(fields) == 0 {
+		return fmt.Errorf("empty sha256 file")
+	}
+	expectedHash := fields[0]
 
 	f, err := os.Open(path)
 	if err != nil {
@@ -207,7 +211,10 @@ func WaitForHealthy(telemtURL, authHeader string, timeout time.Duration, logFn f
 
 	for time.Now().Before(deadline) {
 		attempt++
-		req, _ := http.NewRequest("GET", url, nil)
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return fmt.Errorf("build health request: %w", err)
+		}
 		if authHeader != "" {
 			req.Header.Set("Authorization", authHeader)
 		}

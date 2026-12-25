@@ -696,6 +696,10 @@ _validate_range() {
 
 _validate_url() {
     [[ "$1" =~ ^https?:// ]] || { echo "Должно начинаться с http:// или https://"; return 1; }
+    case "$1" in
+        *[[:space:]]*|*'"'*|*"'"*|*'\'*|*"|"*|*[[:cntrl:]]*)
+            echo "URL содержит недопустимые символы"; return 1 ;;
+    esac
 }
 
 _validate_ipv4() {
@@ -724,10 +728,16 @@ _validate_ipport() {
     local _h="${1%:*}" _p="${1##*:}"
     [[ "$_p" =~ ^[0-9]+$ ]] && [ "$_p" -ge 1 ] && [ "$_p" -le 65535 ] || { echo "Формат: HOST:PORT (порт 1..65535)"; return 1; }
     [ -n "$_h" ] || { echo "Хост не может быть пустым"; return 1; }
+    case "$_h" in
+        *[[:space:]]*|*'"'*|*'\'*|*"|"*|*[[:cntrl:]]*) echo "Некорректный хост"; return 1 ;;
+    esac
 }
 
 _validate_nonempty() {
     [ -n "$1" ] || { echo "Значение не может быть пустым"; return 1; }
+    case "$1" in
+        *"|"*|*[[:cntrl:]]*) echo "Значение содержит недопустимые символы"; return 1 ;;
+    esac
 }
 
 # Список CIDR через запятую: 127.0.0.1/32,::1/128
@@ -851,6 +861,7 @@ _expert_validate_raw() {
     esac
     case "$_val" in
         *"|"*) log_error "Значение не может содержать «|» — это разделитель в файле override"; return 1 ;;
+        *'"'*|*'\'*|*[[:cntrl:]]*) log_error "Значение не может содержать кавычки, «\\» или управляющие символы"; return 1 ;;
     esac
     return 0
 }

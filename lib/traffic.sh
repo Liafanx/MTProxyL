@@ -246,6 +246,11 @@ _flush_user_ip_history() {
     local _db_file="$1"
     [ -n "$_db_file" ] || return 0
     mkdir -p "${INSTALL_DIR}/relay_stats" 2>/dev/null
+    local _lock_fd=""
+    if command -v flock &>/dev/null; then
+        exec {_lock_fd}>"${_db_file}.lock" 2>/dev/null || _lock_fd=""
+        [ -n "$_lock_fd" ] && flock -w 10 "$_lock_fd" 2>/dev/null || true
+    fi
     [ -f "$_db_file" ] || : > "$_db_file"
 
     local _now; _now=$(date +%s)
@@ -290,6 +295,7 @@ _flush_user_ip_history() {
 
     mv "$_tmp" "$_db_file" 2>/dev/null
     chmod 600 "$_db_file" 2>/dev/null
+    [ -n "${_lock_fd:-}" ] && exec {_lock_fd}>&- 2>/dev/null || true
 }
 
 # ── Снимки истории по расписанию ────────────────────────────────
@@ -620,6 +626,22 @@ _save_target_db() {
 flush_target_traffic_to_disk() {
     [ "${MTPROXYL_MODE:-manager}" = "reanimator" ] || return 0
 
+    mkdir -p "${INSTALL_DIR}/relay_stats" 2>/dev/null
+    if command -v flock &>/dev/null; then
+        local _tlock_fd=""
+        exec {_tlock_fd}>"${_TARGET_TRAFFIC_DB}.lock" 2>/dev/null || _tlock_fd=""
+        if [ -n "$_tlock_fd" ]; then
+            flock -w 10 "$_tlock_fd" 2>/dev/null || { exec {_tlock_fd}>&- 2>/dev/null; return 0; }
+            _flush_target_traffic_unlocked
+            local _rc=$?
+            exec {_tlock_fd}>&- 2>/dev/null || true
+            return "$_rc"
+        fi
+    fi
+    _flush_target_traffic_unlocked
+}
+
+_flush_target_traffic_unlocked() {
     local _cur; _cur=$(_target_current_table) || return 0
     [ -n "$_cur" ] || return 0
     local _src; _src=$(_target_table_source "$_cur")

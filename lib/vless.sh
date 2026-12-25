@@ -172,8 +172,9 @@ vless_link_add() {
     _id=$(_vless_uri_id "$_uri")
     _exist=$(_vless_link_row "$_id")
     [ -n "$_exist" ] && { log_warn "Такая ссылка уже есть: ${_id}"; return 0; }
+    case "$_uri" in *'|'*|*$'\n'*|*$'\r'*) log_error "Недопустимые символы в ссылке VLESS"; return 1 ;; esac
     [ -n "$_name" ] || _name=$(_vless_parse check "$_uri" 2>/dev/null | jq -r '.name // ""' 2>/dev/null)
-    _name=${_name//|//}
+    _name="${_name//$'\r'/}"; _name="${_name//$'\n'/ }"; _name="${_name//|//}"
     local _f; _f=$(_vless_links)
     local _tmp; _tmp=$(mktemp "${_f}.XXXXXX") || return 1
     { [ -f "$_f" ] && cat "$_f"; printf '%s|%s|%s|%s\n' "$_id" "$_name" "$_src" "$_uri"; } > "$_tmp"
@@ -285,7 +286,14 @@ _vless_sub_url() { awk -F'|' 'NR==1 {print $2}' "$(_vless_subs)" 2>/dev/null; }
 vless_sub_set() {
     local _url="${1:-}"
     check_root
-    [[ "$_url" =~ ^https:// ]] || { log_error "Подписка: только https://"; return 1; }
+    case "$_url" in
+        https://*)
+            case "$_url" in
+                *[[:space:]]*|*"|"*|*'"'*|*"'"*|*"<"*|*">"*|*[[:cntrl:]]*)
+                    log_error "Подписка: корректный URL https:// без пробелов и спецсимволов"; return 1 ;;
+            esac ;;
+        *) log_error "Подписка: только https://"; return 1 ;;
+    esac
     local _f; _f=$(_vless_subs); mkdir -p "$(_vless_dir)" || return 1
     printf '%s|%s|%s\n' "$(_vless_uri_id "$_url")" "$_url" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$_f"
     chmod 600 "$_f"
@@ -330,7 +338,7 @@ vless_sub_refresh() {
               -H "x-device-os: Linux" -H "x-ver-os: $(uname -r)"
               -H "x-device-model: MTProxyL" -H "x-xray-core: ${VLESS_VERSION}")
     fi
-    _code=$(curl -sS --compressed --max-time 45 "${_hh[@]}" -D "$_hdrfile" -o "$_tmp" -w '%{http_code}' "$_url" 2>/dev/null) || _code=""
+    _code=$(curl -sS --compressed --max-time 45 --max-filesize 5242880 "${_hh[@]}" -D "$_hdrfile" -o "$_tmp" -w '%{http_code}' "$_url" 2>/dev/null) || _code=""
     if [ -z "$_code" ] && [ ! -s "$_tmp" ]; then
         rm -f "$_tmp" "$_hdrfile"; log_error "Подписка не скачалась"; return 1
     fi
@@ -1377,6 +1385,10 @@ vless_watch() {
 vless_sub_set_ua() {
     local _ua="$*"
     [ -n "$_ua" ] || { log_error "Укажите User-Agent, например Happ/3.23.0"; return 1; }
+    if [ "${#_ua}" -gt 200 ] || [[ "$_ua" == *\'* ]] || [[ "$_ua" =~ [[:cntrl:]] ]]; then
+        log_error "User-Agent: от 1 до 200 печатных символов без одинарных кавычек и переводов строк"
+        return 1
+    fi
     VLESS_SUB_UA="$_ua"; save_settings
     log_success "User-Agent подписки: ${VLESS_SUB_UA}"
 }

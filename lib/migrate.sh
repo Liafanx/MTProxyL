@@ -472,15 +472,30 @@ _mig_snapshot_superexpert() {
 # Свой config.toml везём как есть и включаем режим на новой машине. Выключить
 # его там можно в любой момент: файл при этом не удаляется, а MTProxyL
 # возвращается к своему сгенерированному конфигу из перенесённых настроек.
+_mig_remote_push_secret() {
+    local _local="$1" _dest="$2" _rdir
+    _rdir=$(_mig_ssh 'd=$(mktemp -d /tmp/.mtproxyl-mig.XXXXXX) && chmod 700 "$d" && printf "%s\n" "$d"' </dev/null 2>/dev/null)
+    [ -n "$_rdir" ] || return 1
+    if ! _mig_scp "$_local" "${_rdir}/payload"; then
+        _mig_ssh "rm -rf $(_mig_quote "$_rdir")" </dev/null >/dev/null 2>&1 || true
+        return 1
+    fi
+    if ! _mig_ssh "mkdir -p $(_mig_quote "${_dest%/*}") && install -m 600 -o root -g root $(_mig_quote "${_rdir}/payload") $(_mig_quote "$_dest") && rm -rf $(_mig_quote "$_rdir")" </dev/null >/dev/null 2>&1; then
+        _mig_ssh "rm -rf $(_mig_quote "$_rdir")" </dev/null >/dev/null 2>&1 || true
+        return 2
+    fi
+    return 0
+}
+
 _mig_push_superexpert() {
     [ -n "$_MIG_SUPEREXPERT_SNAPSHOT" ] && [ -f "$_MIG_SUPEREXPERT_SNAPSHOT" ] || return 0
     log_info "Переносим конфиг режима супер эксперта..."
-    if ! _mig_scp "$_MIG_SUPEREXPERT_SNAPSHOT" "/tmp/mtproxyl-superexpert.toml"; then
+    local _rc=0
+    _mig_remote_push_secret "$_MIG_SUPEREXPERT_SNAPSHOT" "$SUPEREXPERT_FILE" || _rc=$?
+    if [ "$_rc" -eq 1 ]; then
         log_warn "Конфиг супер эксперта не доехал — режим на новой машине не включаем"
         return 0
-    fi
-    if ! _mig_ssh "install -m 600 -o root -g root /tmp/mtproxyl-superexpert.toml ${SUPEREXPERT_FILE} && rm -f /tmp/mtproxyl-superexpert.toml" \
-        </dev/null >/dev/null 2>&1; then
+    elif [ "$_rc" -ne 0 ]; then
         log_warn "Не удалось положить конфиг супер эксперта"
         return 0
     fi
@@ -507,12 +522,12 @@ _mig_snapshot_nginx_custom() {
 _mig_push_nginx_custom() {
     [ -n "$_MIG_NGINX_CUSTOM_SNAPSHOT" ] && [ -f "$_MIG_NGINX_CUSTOM_SNAPSHOT" ] || return 0
     log_info "Переносим свой конфиг $(front_title)..."
-    if ! _mig_scp "$_MIG_NGINX_CUSTOM_SNAPSHOT" "/tmp/mtproxyl-front-custom.conf"; then
+    local _rc=0
+    _mig_remote_push_secret "$_MIG_NGINX_CUSTOM_SNAPSHOT" "$(front_custom_file)" || _rc=$?
+    if [ "$_rc" -eq 1 ]; then
         log_warn "Свой конфиг $(front_title) не доехал"
         return 0
-    fi
-    if ! _mig_ssh "install -m 600 -o root -g root /tmp/mtproxyl-front-custom.conf $(front_custom_file) && rm -f /tmp/mtproxyl-front-custom.conf" \
-        </dev/null >/dev/null 2>&1; then
+    elif [ "$_rc" -ne 0 ]; then
         log_warn "Не удалось положить свой конфиг $(front_title)"
         return 0
     fi
@@ -538,11 +553,12 @@ _mig_snapshot_secrets() {
 _mig_push_secrets() {
     [ -n "$_MIG_SECRETS_SNAPSHOT" ] && [ -f "$_MIG_SECRETS_SNAPSHOT" ] || return 0
     log_info "Переносим лимиты и квоты пользователей..."
-    if ! _mig_scp "$_MIG_SECRETS_SNAPSHOT" "/tmp/mtproxyl-secrets.conf"; then
+    local _rc=0
+    _mig_remote_push_secret "$_MIG_SECRETS_SNAPSHOT" "$SECRETS_FILE" || _rc=$?
+    if [ "$_rc" -eq 1 ]; then
         log_warn "secrets.conf не доехал — секреты на месте, лимиты и квоты пустые"
         return 0
-    fi
-    if ! _mig_ssh "install -m 600 -o root -g root /tmp/mtproxyl-secrets.conf ${SECRETS_FILE} && rm -f /tmp/mtproxyl-secrets.conf" </dev/null >/dev/null 2>&1; then
+    elif [ "$_rc" -ne 0 ]; then
         log_warn "Не удалось положить secrets.conf на новом сервере"
         return 0
     fi
@@ -560,17 +576,11 @@ _mig_push_panel() {
     # пропускает — логин, хеш пароля и jwt_secret остаются прежними.
     local _cfg="/etc/mtproxyl-panel/config.toml"
     [ -f "$_cfg" ] || { log_warn "Конфиг панели не найден — на новом сервере поставьте её сами"; return 0; }
-    _mig_scp "$_cfg" "/tmp/mtproxyl-panel-config.toml" || { log_warn "Конфиг панели не доехал"; return 0; }
-    _mig_ssh "mkdir -p /etc/mtproxyl-panel && install -m 600 /tmp/mtproxyl-panel-config.toml ${_cfg} && rm -f /tmp/mtproxyl-panel-config.toml" \
-        || { log_warn "Не удалось положить конфиг панели"; return 0; }
+    _mig_remote_push_secret "$_cfg" "$_cfg" || { log_warn "Не удалось перенести конфиг панели"; return 0; }
     if [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ]; then
         save_panel_selfmask_settings || {
             log_warn "Не удалось подготовить защищённое состояние маршрута панели"; return 0; }
-        local _panel_state_remote="/tmp/mtproxyl-panel-selfmask.conf"
-        if ! _mig_scp "$PANEL_SELFMASK_STATE_FILE" "$_panel_state_remote" ||
-           ! _mig_ssh "install -m 600 -o root -g root ${_panel_state_remote} ${INSTALL_DIR}/panel-selfmask.conf && rm -f ${_panel_state_remote}" \
-                </dev/null >/dev/null 2>&1; then
-            _mig_ssh "rm -f ${_panel_state_remote}" </dev/null >/dev/null 2>&1 || true
+        if ! _mig_remote_push_secret "$PANEL_SELFMASK_STATE_FILE" "${INSTALL_DIR}/panel-selfmask.conf"; then
             log_warn "Скрытый маршрут панели не доехал — панель не запускаем с неполной конфигурацией"
             return 0
         fi
