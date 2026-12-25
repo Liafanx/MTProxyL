@@ -458,6 +458,53 @@ warn_legacy_install() {
   fi
 }
 
+# Версия установленной панели без запуска бинарника от root.
+panel_installed_version() {
+  [ -f "$PANEL_BINARY_PATH" ] && [ -x "$PANEL_BINARY_PATH" ] && [ ! -L "$PANEL_BINARY_PATH" ] || return 1
+  case "$PANEL_BINARY_PATH" in
+    *[!A-Za-z0-9/._+-]*|'') return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  _out=""
+  if [ "$(id -u)" -eq 0 ] && id "$SYSTEM_USER" >/dev/null 2>&1; then
+    if command -v runuser >/dev/null 2>&1; then
+      _out=$(runuser -u "$SYSTEM_USER" -- "$PANEL_BINARY_PATH" version 2>/dev/null || true)
+    else
+      _out=$(su -s /bin/sh "$SYSTEM_USER" -c "$PANEL_BINARY_PATH version" 2>/dev/null || true)
+    fi
+  else
+    _out=$("$PANEL_BINARY_PATH" version 2>/dev/null || true)
+  fi
+  printf '%s\n' "$_out" | awk 'NR==1 { v=$2; sub(/^v/, "", v); print v }'
+}
+
+# Панели <= 1.5.0 при самообновлении делают резервную копию через `sudo cp -f`.
+# Временное правило выдаётся только root-запуску, пока стоит старый бинарник;
+# RefreshSudoers от пользователя панели сразу снимает его после перехода на 1.5.1+.
+panel_needs_legacy_backup_rule() {
+  [ "${SUDO_USER:-}" != "$SYSTEM_USER" ] || return 1
+  _pver=$(panel_installed_version) || return 1
+  case "$_pver" in
+    [0-9]*.[0-9]*.[0-9]*)
+      awk -v v="$_pver" 'BEGIN {
+        split(v, a, ".")
+        maj = a[1] + 0; min = a[2] + 0; pat = a[3] + 0
+        if (maj < 1) exit 0
+        if (maj == 1 && min < 5) exit 0
+        if (maj == 1 && min == 5 && pat < 1) exit 0
+        exit 1
+      }'
+      ;;
+    source-*)
+      ! grep -Fqa -- '--remove-destination' "$PANEL_BINARY_PATH" 2>/dev/null
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 install_sudoers_dropin() {
   _telemt_path="$1"
   _telemt_service="$2"
@@ -527,6 +574,15 @@ $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -n * --since 
 $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -f --no-pager -o short-iso
 $SYSTEM_USER ALL=(root) NOPASSWD: $_journalctl -u $_telemt_service -f --since * --no-pager -o short-iso
 EOF
+
+  if panel_needs_legacy_backup_rule; then
+    cat >>"$_tmp" <<EOF
+# Временная совместимость для самообновления панелей <= 1.5.0; после
+# обновления до 1.5.1+ RefreshSudoers вызовет grant и снимет эти строки.
+$SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f $PANEL_BINARY_PATH $_panel_backup
+$SYSTEM_USER ALL=(root) NOPASSWD: $_cp -f $_telemt_path $_telemt_backup
+EOF
+  fi
 
   # Движок Manager'а можно переключить с Docker на бинарник уже после
   # установки панели — тогда логи придут из службы движка. Её имя бывает
@@ -1325,10 +1381,11 @@ do_install() {
     # re-run does not silently grant or revoke MTProxyL permissions.
     MTPROXYL_ENABLED=$(toml_value "$CONFIG_FILE" mtproxyl enabled || true)
     [ -n "${MTPROXYL_ENABLED:-}" ] || MTPROXYL_ENABLED="false"
-    _cfg_script=$(toml_value "$CONFIG_FILE" mtproxyl script_path || true)
-    [ -n "${_cfg_script:-}" ] && MTPROXYL_SCRIPT="$_cfg_script"
-    _cfg_dir=$(toml_value "$CONFIG_FILE" mtproxyl install_dir || true)
-    [ -n "${_cfg_dir:-}" ] && MTPROXYL_INSTALL_DIR="$_cfg_dir"
+    # Не читаем script_path и install_dir из config.toml (он принадлежит пользователю панели).
+    MTPROXYL_INSTALL_DIR="/opt/mtproxyl"
+    MTPROXYL_SCRIPT="${MTPROXYL_INSTALL_DIR}/mtproxyl.sh"
+    _cfg_container=$(toml_value "$CONFIG_FILE" telemt container_name || true)
+    [ -n "${_cfg_container:-}" ] || _cfg_container="mtproxyl"
     $SUDO chown "$SYSTEM_USER:$SYSTEM_USER" "$CONFIG_FILE"
     $SUDO chmod 600 "$CONFIG_FILE"
   else
@@ -1710,7 +1767,7 @@ session_ttl = \"24h\"${TLS_BLOCK}"
     say "Конфиг сохранён: $CONFIG_FILE"
   fi
 
-  install_sudoers_dropin "$TELEMT_PATH" "$TELEMT_SERVICE" "/etc/telemt/telemt.toml"
+  install_sudoers_dropin "$TELEMT_PATH" "$TELEMT_SERVICE" "/etc/telemt/telemt.toml" "${_cfg_container:-mtproxyl}"
 
   if [ "${MTPROXYL_ENABLED:-false}" = "true" ]; then
     install_mtproxyl_sudoers "$MTPROXYL_SCRIPT" "$MTPROXYL_INSTALL_DIR"

@@ -4,6 +4,11 @@
 
 Все изменения проекта документируются в этом файле.
 
+## v1.9.2 — 25.12.2026
+
+- Исправлено самообновление веб-панели `<= 1.5.0` из интерфейса после обновления скрипта (`mtproxyl update`): `mtproxyl-panel/install.sh grant` сохраняет переходное правило `sudo cp -f` для резервного копирования, пока на сервере установлен бинарник панели старой версии, и автоматически снимает его сразу после обновления панели до `1.5.1+` (`RefreshSudoers`).
+- В `mtproxyl-panel/install.sh` при повторной установке поверх существующего конфига (`mtproxyl panel update`) также передаётся имя контейнера `container_name` в правила `docker logs` и используются только системные пути `/opt/mtproxyl` вместо чтения путей из `config.toml`.
+
 ## v1.9.1 — 25.12.2026
 
 - Расширена поддержка новых возможностей `mtdd` (`dev` / `1.0.4+` / `1.1.0+`): в каталог `lib/mtdd_expert.sh`, поиск параметров и конструктор (`--mtdd-tune`) добавлены 13 новых параметров (`reactor_backend`, `worker_cpus`, `accept_steering`, `me_wait_limit`, `me_stall_reserve`, `me_media_spare`, `me_output_progress`, `hello_throttle_scan_interval_ms`, `revoked_secrets_retention_days`, `web.idle_grace_seconds`, `web.queue_high_water_bytes`, `web.tls_session_tickets`, `web.node_id`).
