@@ -4,12 +4,11 @@
 
 Все изменения проекта документируются в этом файле.
 
-## v1.9.1 — в разработке
+## v1.9.1 — 25.12.2026
 
 - Расширена поддержка новых возможностей `mtdd` (`dev` / `1.0.4+` / `1.1.0+`): в каталог `lib/mtdd_expert.sh`, поиск параметров и конструктор (`--mtdd-tune`) добавлены 13 новых параметров (`reactor_backend`, `worker_cpus`, `accept_steering`, `me_wait_limit`, `me_stall_reserve`, `me_media_spare`, `me_output_progress`, `hello_throttle_scan_interval_ms`, `revoked_secrets_retention_days`, `web.idle_grace_seconds`, `web.queue_high_water_bytes`, `web.tls_session_tickets`, `web.node_id`).
 - Добавлен просмотр отозванных секретов `mtdd` (`/v1/stats/revoked`): в CLI (`mtproxyl suspects revoked [--json]`) и на странице «Подозрительные адреса (mtdd)» в панели 1.5.1. Файл `mtdd/users.json.revoked` включён в резервное копирование.
 - В `MTProxyL Doctor` добавлена диагностика реакторов `mtdd` (`/v1/ready/dns`) и счётчиков сбоев квот/метаданных (`/v1/status`), а в `lib/mtdd_net.sh` — проверка живого `qdisc` под BBR.
-
 - Обновлён `warpscout` до сборки `0.19.0-mtproxyl.1` (исходный `vernette/warpscout v0.19.0` + патч `-tunnel-mtu`): `awg31` теперь по умолчанию использует `-padding 16-128` и `-random-trailers`, улучшена сортировка узлов при разведке и резолв API при регистрации через туннель. Разведка в `lib/warp.sh` переведена на структурированный вывод `warpscout scan -json` (схема `warpscout-v1`) с сохранением обратной совместимости для текстовых отчётов.
 - При доступе к веб-панели через Selfmask (`panel selfmask on`) для `telemt` автоматически увеличиваются таймауты и лимит masking relay (`mask_relay_idle_timeout_ms`, `mask_relay_timeout_ms`, `mask_relay_max_bytes`), а в WebSocket логов и телеметрии панели 1.5.1 добавлен периодический Ping — это устраняет обрывы потока логов через 5 секунд тишины и срывы долгих запросов (например, `MTProxyL Doctor`).
 - Выровнена сквозная порядковая нумерация пунктов в TUI-меню (Настройки, NFT, Zapret2, Selfmask, AWG, Донор, Движок, Панель, Безопасность — без перестановок и пропусков при скрытых условных пунктах).
