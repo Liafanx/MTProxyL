@@ -349,7 +349,7 @@ function ControlsCard({
             </span>
           </label>
           {remote && (
-            <Input type="password" autoComplete="off" placeholder={`Пароль ${status.ssh_user}@${status.host} (пусто — по ключу)`}
+            <Input type="password" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" placeholder={`Пароль ${status.ssh_user}@${status.host} (пусто — по ключу)`}
               value={password} onChange={(e) => setPassword(e.target.value)} disabled={locked} className="max-w-sm" />
           )}
           <div className="flex gap-2">
@@ -483,7 +483,7 @@ function AutoSetup({ status, locked, onAct, onError }: {
         <Input placeholder="IP или домен донора" value={host} onChange={(e) => setHost(e.target.value)} disabled={locked} />
         <Input placeholder="Порт SSH" value={sshPort} onChange={(e) => setSshPort(e.target.value)} disabled={locked} />
         <Input placeholder="Пользователь" value={user} onChange={(e) => setUser(e.target.value)} disabled={locked} />
-        <Input type="password" autoComplete="off" placeholder="Пароль (пусто — по ключу)" value={password}
+        <Input type="password" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" placeholder="Пароль (пусто — по ключу)" value={password}
           onChange={(e) => setPassword(e.target.value)} disabled={locked} />
         <Input placeholder="UDP-порт (авто)" value={awgPort} onChange={(e) => setAwgPort(e.target.value)} disabled={locked} />
         <Input placeholder="MTU (1280)" value={mtu} onChange={(e) => setMtu(e.target.value)} disabled={locked} />

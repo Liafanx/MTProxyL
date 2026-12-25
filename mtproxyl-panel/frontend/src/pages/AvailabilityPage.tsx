@@ -581,6 +581,9 @@ function TokenForm({ hasToken, onSaved }: { hasToken: boolean; onSaved: () => vo
       <div className="flex items-center gap-2 flex-wrap">
         <Input
           type="password"
+          autoComplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore="true"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={hasToken ? 'заменить на новый' : 'вставьте токен'}

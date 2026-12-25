@@ -210,8 +210,23 @@ export function TgbotPage() {
             <div className="space-y-1">
               <Label htmlFor="tgbot-token">Токен бота</Label>
               <div className="relative">
-                <Input id="tgbot-token" type={showToken ? 'text' : 'password'} value={token} placeholder="1234567890:AAH…"
-                  onChange={(e) => setToken(e.target.value)} autoComplete="off" className="pr-9" />
+                <Input
+                  id="tgbot-token"
+                  name="tgbot_bot_token"
+                  type="text"
+                  value={token}
+                  placeholder="1234567890:AAH…"
+                  onChange={(e) => setToken(e.target.value)}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
+                  data-masked={showToken ? 'false' : 'true'}
+                  className={showToken ? 'pr-9' : 'pr-9 secret-mask'}
+                />
                 <button
                   type="button"
                   aria-label={showToken ? 'Скрыть токен' : 'Показать токен'}

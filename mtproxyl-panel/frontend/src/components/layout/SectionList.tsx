@@ -76,7 +76,9 @@ export function SectionList({ panel, bridge, onNavigate, compact }: Props) {
     <>
       <div className="relative mb-3 shrink-0">
         <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-        <input type="search" aria-label="Поиск разделов" placeholder="Разделы и параметры"
+        <input type="search" name="mtproxyl-nav-search" aria-label="Поиск разделов" placeholder="Разделы и параметры"
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          data-lpignore="true" data-1p-ignore="true" data-form-type="other"
           className="h-10 w-full min-w-0 rounded-lg border border-border bg-bg pl-9 pr-9 text-sm text-text placeholder:text-text-faint [&::-webkit-search-cancel-button]:hidden"
           value={query} onChange={event => { setQuery(event.target.value); setLimit(12); }}
           onKeyDown={event => {

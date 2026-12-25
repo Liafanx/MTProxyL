@@ -437,3 +437,7 @@ main :is(h2, h3, label, [role="alert"]) {
   outline-offset: 3px;
   border-radius: 6px;
 }
+
+.secret-mask {
+  -webkit-text-security: disc;
+}

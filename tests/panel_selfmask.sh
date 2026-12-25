@@ -192,4 +192,44 @@ if [ -x "$nginx_bin" ] && command -v openssl >/dev/null 2>&1; then
         fail 'nginx rejected generated proxy block'
 fi
 
+# Проверяем, что при включённом panel selfmask в конфиг telemt попадают увеличенные таймауты masking relay.
+(
+    set +u
+    source "$repo/lib/secrets.sh"
+    source "$repo/lib/upstream.sh"
+    source "$repo/lib/expert_catalog.sh"
+    source "$repo/lib/expert_mode.sh"
+    engine_config_path() { echo "$CONFIG_DIR/telemt.toml"; }
+    engine_current_version() { echo "3.5.16"; }
+    sni_action_for_engine() { echo "reject"; }
+    detect_server_ips() { :; }
+    load_upstreams() { :; }
+    web_is_enabled() { return 1; }
+    _apply_expert_overrides() { return 0; }
+    MTPROXYL_MODE=manager
+    ENGINE_KIND=telemt
+    PROXY_PORT=443
+    PROXY_DOMAIN=mask.example.com
+    MASKING_ENABLED=true
+    MASKING_HOST=127.0.0.1
+    MASKING_PORT=8444
+    MASKING_RELAY_MAX_BYTES=""
+    SELFMASK_ENABLED=true
+    SELFMASK_DOMAIN=mask.example.com
+    SECRETS_LABELS=(u1)
+    SECRETS_KEYS=(0123456789abcdef0123456789abcdef)
+    SECRETS_ENABLED=(true)
+    UPSTREAMS_NAMES=()
+
+    PANEL_SELFMASK_ENABLED=true
+    generate_telemt_config
+    grep -q '^mask_relay_idle_timeout_ms = 120000$' "$CONFIG_DIR/telemt.toml" || fail 'missing mask_relay_idle_timeout_ms for panel selfmask'
+    grep -q '^mask_relay_timeout_ms = 3600000$' "$CONFIG_DIR/telemt.toml" || fail 'missing mask_relay_timeout_ms for panel selfmask'
+    grep -q '^mask_relay_max_bytes = 33554432$' "$CONFIG_DIR/telemt.toml" || fail 'missing mask_relay_max_bytes for panel selfmask'
+
+    PANEL_SELFMASK_ENABLED=false
+    generate_telemt_config
+    ! grep -q '^mask_relay_idle_timeout_ms = 120000$' "$CONFIG_DIR/telemt.toml" || fail 'mask_relay_idle_timeout_ms emitted when panel selfmask off'
+)
+
 echo 'panel selfmask tests: OK'

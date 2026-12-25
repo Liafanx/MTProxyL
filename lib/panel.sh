@@ -1372,6 +1372,28 @@ _panel_selfmask_read_custom_path() {
     printf -v "$_target" '%s' "$_value"
 }
 
+# При включении/выключении панели через Selfmask пересобираем конфиг telemt
+# с загруженными секретами и маршрутами, чтобы обновить таймауты masking relay.
+_panel_selfmask_sync_engine() {
+    [ "${MTPROXYL_MODE:-manager}" = "manager" ] || return 0
+    [ "${SUPEREXPERT_ENABLED:-false}" != "true" ] || return 0
+    [ "${SELFMASK_ENABLED:-false}" = "true" ] || return 0
+    type engine_is_mtdd &>/dev/null && engine_is_mtdd && return 0
+    type generate_telemt_config &>/dev/null && type engine_config_path &>/dev/null || return 0
+    local _cfg _before="" _after=""
+    _cfg=$(engine_config_path)
+    [ -f "$_cfg" ] || return 0
+    _before=$(sha256sum "$_cfg" 2>/dev/null | awk '{print $1}')
+    type load_secrets &>/dev/null && load_secrets
+    type load_upstreams &>/dev/null && load_upstreams
+    generate_telemt_config || { log_warn "Не удалось обновить таймауты маскировки в конфиге движка"; return 0; }
+    _after=$(sha256sum "$_cfg" 2>/dev/null | awk '{print $1}')
+    if [ "$_before" != "$_after" ] && type restart_target &>/dev/null; then
+        restart_target || log_warn "Конфиг движка обновлён — перезапустите прокси: mtproxyl restart"
+    fi
+    return 0
+}
+
 panel_selfmask_enable() {
     check_root || return 1
     panel_installed || { log_error "Панель не установлена"; return 1; }
@@ -1398,6 +1420,7 @@ panel_selfmask_enable() {
                         log_error "Не удалось обновить маршрут панели в nginx"
                         return 1
                     }
+                    _panel_selfmask_sync_engine
                     log_success "Общий маршрут панели обновлён"
                     _panel_log_public_urls
                     log_info "Путь панели: ${PANEL_SELFMASK_PATH}"
@@ -1479,6 +1502,7 @@ panel_selfmask_enable() {
         return 1
     fi
 
+    _panel_selfmask_sync_engine
     log_success "Панель доступна по общему пути Selfmask / WEB"
     _panel_log_public_urls
     log_info "Путь панели: ${PANEL_SELFMASK_PATH}"
@@ -1526,6 +1550,7 @@ panel_selfmask_disable() {
         log_error "Панель не приняла восстановленные настройки — общий путь оставлен"
         return 1
     fi
+    _panel_selfmask_sync_engine
     log_success "Общий путь панели через Selfmask / WEB выключен"
     _panel_log_public_urls
 }

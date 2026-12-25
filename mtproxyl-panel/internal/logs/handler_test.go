@@ -59,3 +59,42 @@ func TestLogStreamUsesOneSourceAndStopsOnExpiry(t *testing.T) {
 		t.Error("log stream outlived session")
 	}
 }
+
+func TestWsHandlerSendsPing(t *testing.T) {
+	old := wsPingInterval
+	wsPingInterval = 40 * time.Millisecond
+	t.Cleanup(func() { wsPingInterval = old })
+
+	f := &fakeSource{started: make(chan struct{}), stopped: make(chan struct{})}
+	h := NewWsHandler(f, 2)
+	s := httptest.NewServer(h)
+	defer s.Close()
+
+	c, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(s.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	pinged := make(chan struct{}, 1)
+	c.SetPingHandler(func(appData string) error {
+		select {
+		case pinged <- struct{}{}:
+		default:
+		}
+		return c.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(time.Second))
+	})
+	go func() {
+		for {
+			if _, _, err := c.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-pinged:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected websocket ping frame on idle log stream")
+	}
+}

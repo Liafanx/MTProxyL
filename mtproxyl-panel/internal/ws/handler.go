@@ -102,6 +102,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	active := make(map[string]subscription)
 	var writer sync.Mutex
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writer.Lock()
+				if ctx.Err() == nil {
+					if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+						cancel()
+					}
+				}
+				writer.Unlock()
+			}
+		}
+	}()
 	poll := func(sub context.Context, endpoint string, interval time.Duration) {
 		send := func(msg ServerMessage) {
 			writer.Lock()

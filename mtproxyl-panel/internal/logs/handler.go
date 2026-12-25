@@ -18,6 +18,8 @@ var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: wsorigin.Allowed,
 }
 
+var wsPingInterval = 20 * time.Second
+
 // ClientMsg is a message from the client.
 type ClientMsg struct {
 	Action string `json:"action"` // "start", "stop", "history"
@@ -145,6 +147,26 @@ func (h *WsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defer stopStream()
+
+	// Поддерживаем тихое WebSocket-соединение живым через reverse proxy и masking relay.
+	go func() {
+		ticker := time.NewTicker(wsPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case <-ticker.C:
+				mu.Lock()
+				if connCtx.Err() == nil {
+					if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+						connCancel()
+					}
+				}
+				mu.Unlock()
+			}
+		}
+	}()
 
 	// Разрыв соединения отменяет и ещё загружаемую историю.
 	messages := make(chan []byte, 4)

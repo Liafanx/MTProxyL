@@ -564,6 +564,14 @@ TOML_EOF
         sed -i "/^\[general\]$/a proxy_config_v6_url = \"${PROXY_CONFIG_V6_URL}\"" "$tmp"
     [ "$mask_enabled" = "true" ] && [ -n "$mask_host" ] && \
         sed -i "/^\[censorship\]$/a mask_host = \"${mask_host}\"" "$tmp"
+    # Панель через Selfmask идёт сквозь masking relay telemt: штатные 5с idle / 60с max / 5 MiB
+    # обрывают долгие запросы (Doctor, бэкапы) и тихий WebSocket логов.
+    if [ "$mask_enabled" = "true" ] && [ "${PANEL_SELFMASK_ENABLED:-false}" = "true" ] && [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
+        sed -i "/^\[censorship\]$/a mask_relay_idle_timeout_ms = 120000" "$tmp"
+        sed -i "/^\[censorship\]$/a mask_relay_timeout_ms = 3600000" "$tmp"
+        [ -n "${MASKING_RELAY_MAX_BYTES:-}" ] || \
+            sed -i "/^\[censorship\]$/a mask_relay_max_bytes = 33554432" "$tmp"
+    fi
     [ -n "${MASKING_RELAY_MAX_BYTES:-}" ] && \
         sed -i "/^\[censorship\]$/a mask_relay_max_bytes = ${MASKING_RELAY_MAX_BYTES}" "$tmp"
 
