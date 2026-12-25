@@ -956,6 +956,15 @@ def me_section(me, dcs):
             "\u043f\u043e\u0442\u0435\u0440\u044f\u043d\u043e {}".format(num(dropped)),
             "\u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043e\u0442\u0432\u0435\u0442 {} \u043d\u0430\u0437\u0430\u0434".format(human_duration(age)),
         ])
+    waiting = sum(int(dc.get("waiting_clients", 0)) for dc in dcs)
+    cap_ref = sum(int(dc.get("writer_cap_refusals_total", 0)) for dc in dcs)
+    fam_fb = sum(int(dc.get("family_fallbacks_total", 0)) for dc in dcs)
+    if waiting or cap_ref or fam_fb:
+        extra_me = []
+        if waiting: extra_me.append("\u043e\u0436\u0438\u0434\u0430\u044e\u0442 writer: {}".format(num(waiting)))
+        if cap_ref: extra_me.append("\u043e\u0442\u043a\u0430\u0437\u043e\u0432 \u043b\u0438\u043c\u0438\u0442\u0430 writer: {}".format(num(cap_ref)))
+        if fam_fb: extra_me.append("\u043f\u0435\u0440\u0435\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0439 IPv6/IPv4: {}".format(num(fam_fb)))
+        out += wrap_items(extra_me)
     return out
 
 
@@ -989,6 +998,16 @@ def connections_section(data, prom):
     if reasons:
         out += wrap_items(["\u043f\u0440\u0438\u0447\u0438\u043d\u044b \u043e\u0442\u043a\u0430\u0437\u0430: " + ", ".join(
             "{} {}".format(name, num(value)) for name, value in sorted(reasons.items()))])
+    revoked = {}
+    for labels, value in prom.get("mtdd_handshake_revoked_total", []):
+        if int(value):
+            revoked[labels.get("reason", "other")] = int(value)
+    if revoked:
+        out += wrap_items(["\u043e\u0442\u043e\u0437\u0432\u0430\u043d\u043d\u044b\u0435 \u0441\u0435\u043a\u0440\u0435\u0442\u044b: " + ", ".join(
+            "{} {}".format(name, num(value)) for name, value in sorted(revoked.items()))])
+    extra_socks = prom_scalar(prom, "mtdd_client_extra_sockets_open")
+    if extra_socks:
+        out += wrap_items(["\u0434\u043e\u043f. \u043a\u043b\u0438\u0435\u043d\u0442\u0441\u043a\u0438\u0445 \u0441\u043e\u043a\u0435\u0442\u043e\u0432: {}".format(num(extra_socks))])
     return out
 
 
@@ -998,7 +1017,7 @@ def buffers_section(data, me, dcs, prom):
     clients = sum(int(dc.get("ready_queue_clients", 0)) for dc in dcs)
     frames = sum(int(dc.get("frames_queued_bytes", 0)) for dc in dcs)
     outgoing = sum(int(dc.get("out_queued_bytes", 0)) for dc in dcs)
-    return [section("\u0411\u0443\u0444\u0435\u0440\u044b \u0438 \u043e\u0447\u0435\u0440\u0435\u0434\u0438")] + pairs([
+    out_buf = [section("\u0411\u0443\u0444\u0435\u0440\u044b \u0438 \u043e\u0447\u0435\u0440\u0435\u0434\u0438")] + pairs([
         ("relay", human(buffers.get("relay"))),
         ("pending write", human(buffers.get("pending_write"))),
         ("queued", human(buffers.get("queued"))),
@@ -1008,6 +1027,15 @@ def buffers_section(data, me, dcs, prom):
         ("\u0431\u044e\u0434\u0436\u0435\u0442 \u0431\u0443\u0444\u0435\u0440\u043e\u0432", human(prom_scalar(prom, "mtdd_buffer_budget_bytes"))),
         ("\u043f\u0443\u043b \u043a\u043b\u0438\u0435\u043d\u0442\u043e\u0432", pnum(prom, "mtdd_client_pool_objects")),
     ])
+    q_err = int(data.get("quota_checkpoint_failures") or 0)
+    m_err = int(data.get("metadata_refresh_failures") or 0)
+    m6_err = int(data.get("metadata_ipv6_failures") or 0)
+    if q_err or m_err or m6_err:
+        out_buf += wrap_items([
+            "\u0441\u0431\u043e\u0438: \u043a\u0432\u043e\u0442\u044b {}, \u043c\u0435\u0442\u0430\u0434\u0430\u043d\u043d\u044b\u0435 {}, IPv6 {}".format(
+                num(q_err), num(m_err), num(m6_err))
+        ])
+    return out_buf
 
 
 def traffic_section(dcs):

@@ -1,3 +1,7 @@
+# MTProxyL-Panel 1.5.2
+
+- Завершена поддержка `mtdd 1.1.0`: в каталог экспертных параметров, поиск по меню и конструктор установки (`--mtdd-tune`) добавлен параметр `ja4` (145 ключей `mtdd`) и уточнена подсказка по `accept_steering`.
+
 # MTProxyL-Panel 1.5.1
 
 - Поддержка новых возможностей `mtdd` (`dev` / `1.0.4+` / `1.1.0+`): в экспертных параметрах, поиске и конструкторе (`--mtdd-tune`) добавлены 13 новых ключей (`reactor_backend`, `worker_cpus`, `accept_steering`, параметры пула ME, `revoked_secrets_retention_days`, `hello_throttle_scan_interval_ms`, `web.idle_grace_seconds`, `web.queue_high_water_bytes`, `web.tls_session_tickets`, `web.node_id`).

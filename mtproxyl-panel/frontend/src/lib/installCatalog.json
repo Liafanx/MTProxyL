@@ -955,6 +955,7 @@
     "me_output_progress",
     "hello_throttle_scan_interval_ms",
     "revoked_secrets_retention_days",
+    "ja4",
     "web.idle_grace_seconds",
     "web.queue_high_water_bytes",
     "web.tls_session_tickets",
