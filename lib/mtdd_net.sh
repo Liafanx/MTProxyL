@@ -167,34 +167,108 @@ def stop():
         save()
     return not failed
 
+def memory_restricted(ram):
+    # В контейнере с лимитом cgroup общие лимиты ядра хоста по MemTotal не подбираем.
+    root = sysfs / 'fs/cgroup'
+    paths = {root: '', root / 'memory': ''}
+    try:
+        groups = (proc / 'self/cgroup').read_text().splitlines()
+    except FileNotFoundError:
+        groups = []
+    for line in groups:
+        parts = line.split(':', 2)
+        if len(parts) != 3:
+            continue
+        _, names, rel = parts
+        if not names or 'memory' in names.split(','):
+            if '..' in Path(rel).parts:
+                return True
+            paths[root / 'memory' if names else root] = rel.lstrip('/')
+    for base, relative in paths.items():
+        filename = 'memory.max' if base == root else 'memory.limit_in_bytes'
+        directory = base / relative
+        while True:
+            try:
+                limit = (directory / filename).read_text().strip()
+                if limit != 'max' and int(limit) <= ram:
+                    return True
+            except (FileNotFoundError, OSError, ValueError):
+                pass
+            if directory == base:
+                break
+            directory = directory.parent
+    return False
+
 def start():
     if config.exists() and hashlib.sha256(config.read_bytes()).hexdigest() not in (state.get('conf_sha256'), state.get('conf_previous_sha256')):
         raise ValueError(f'{config} не принадлежит текущему журналу; файл не изменён')
     pages = 0
-    for line in (proc / 'meminfo').read_text().splitlines():
-        if line.startswith('MemTotal:'): pages = int(line.split()[1]) * 1024 // os.sysconf('SC_PAGE_SIZE')
+    ram_mib = 0
+    try:
+        ram = 0
+        for line in (proc / 'meminfo').read_text().splitlines():
+            if line.startswith('MemTotal:'):
+                ram = int(line.split()[1]) * 1024
+                break
+        page_size = os.sysconf('SC_PAGE_SIZE')
+        if ram > 0 and page_size > 0 and not memory_restricted(ram):
+            pages = ram // page_size
+            ram_mib = ram // (1024 * 1024)
+    except (OSError, ValueError, IndexError):
+        pages = 0
+        ram_mib = 0
     wanted = {
         'net.core.netdev_budget': ('max', [600]),
+        'net.core.netdev_budget_usecs': ('max', [8000]),
         'net.core.default_qdisc': ('set', ['fq']),
         'net.core.somaxconn': ('max', [16384]),
         'net.ipv4.tcp_max_syn_backlog': ('max', [16384]),
         'net.core.netdev_max_backlog': ('max', [16384]),
-        'net.ipv4.tcp_max_orphans': ('max', [max(65536, min(pages // 2, 262144)) if pages else 65536]),
         'net.ipv4.tcp_orphan_retries': ('low', [3]),
         'net.ipv4.tcp_fin_timeout': ('min', [15]),
         'net.ipv4.tcp_tw_reuse': ('reuse', [2]),
+        'net.ipv4.tcp_slow_start_after_idle': ('zero', [0]),
+        'net.ipv4.tcp_notsent_lowat': ('low', [32768]),
+        'net.ipv4.tcp_mtu_probing': ('reuse', [1]),
+        'net.ipv4.tcp_syncookies': ('reuse', [1]),
+        'net.ipv4.ip_local_port_range': ('range', [10240, 65535]),
     }
-    if pages: wanted['net.ipv4.tcp_mem'] = ('max', [pages // 16, pages // 8, pages // 4])
+    if pages:
+        wanted['net.ipv4.tcp_max_orphans'] = ('max', [max(16384, min(ram_mib * 32, 262144))])
+        wanted['net.ipv4.tcp_max_tw_buckets'] = ('max', [max(65536, min(ram_mib * 64, 262144))])
+        wanted['net.ipv4.tcp_mem'] = ('max', [pages // 16, pages // 8, pages // 4])
+        buffer_max = 4 << 20 if ram_mib >= 1024 else 2 << 20
+        wanted['net.core.rmem_max'] = ('max', [buffer_max])
+        wanted['net.core.wmem_max'] = ('max', [buffer_max])
     for key, (mode, values) in wanted.items():
         target = proc / 'sys' / key.replace('.', '/')
         current = read(target)
         if current is None or len(current) != len(values): continue
-        if mode == 'max': desired = [max(c, v) for c, v in zip(current, values)]
+        record = state['sysctl'].get(key)
+        base = record['old'] if (record and current == record['new'] and len(record['old']) == len(values)) else current
+        if mode == 'max': desired = [max(c, v) for c, v in zip(base, values)]
         elif mode == 'set': desired = values
-        elif mode == 'min': desired = [min(current[0], values[0])]
-        elif mode == 'low': desired = values if current[0] == 0 or current[0] > values[0] else current
-        else: desired = values if current[0] == 0 else current
+        elif mode == 'min': desired = [min(base[0], values[0])]
+        elif mode == 'low': desired = [v if c == 0 or c > v else c for c, v in zip(base, values)]
+        elif mode == 'zero': desired = [0]
+        elif mode == 'range': desired = [min(base[0], values[0]), max(base[1], values[1])]
+        else: desired = values if base[0] == 0 else base
+        if record and current == record['new'] and desired != record['new']:
+            write(target, desired)
+            if desired == record['old'] and key != 'net.core.default_qdisc':
+                del state['sysctl'][key]
+            else:
+                state['sysctl'][key]['new'] = desired
+            save()
+            continue
         setting('sysctl', key, target, desired)
+    for key, record in list(state['sysctl'].items()):
+        if key in wanted: continue
+        target = proc / 'sys' / key.replace('.', '/')
+        if read(target) == record['new']:
+            write(target, record['old'])
+        del state['sysctl'][key]
+        save()
     devices = set(forced_ifaces.split(',')) if forced_ifaces else set()
     if not forced_ifaces:
         for family in ('-4', '-6'):

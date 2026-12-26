@@ -1110,14 +1110,18 @@ mtproxyl install --mode manager --engine mtdd --sni example.org \
 
 Профиль использует параметры [оригинального установщика mtdd](https://github.com/ugDeDe/mtdd/blob/main/install.sh):
 очереди `somaxconn`, `tcp_max_syn_backlog`, `netdev_max_backlog` не ниже 16384;
-`tcp_max_orphans` и пороги `tcp_mem` по RAM; `tcp_orphan_retries` до 3,
-`tcp_fin_timeout` до 15 секунд, `tcp_tw_reuse=2` только при исходном нуле.
+по объёму RAM (пропускаются при ограничении памяти cgroup) — `tcp_max_orphans`
+(`16384..262144`), `tcp_max_tw_buckets` (`65536..262144`), пороги `tcp_mem` и
+потолки буферов `rmem_max`/`wmem_max` (4 МиБ от 1 ГиБ RAM, 2 МиБ на меньших VPS);
+`tcp_orphan_retries` до 3, `tcp_fin_timeout` до 15 секунд, `tcp_notsent_lowat` до
+32 КиБ, `tcp_slow_start_after_idle=0`, `ip_local_port_range` не уже `10240–65535`,
+а `tcp_tw_reuse=2`, `tcp_mtu_probing=1` и `tcp_syncookies=1` только при исходном нуле.
 NAPI: `napi_defer_hard_irqs=2` и `gro_flush_timeout=1000000` нс (1 мс), только
 при исходных нулевых значениях на интерфейсах маршрутов по умолчанию IPv4/IPv6.
 Существующие большие очереди и собственные ненулевые настройки NAPI сохраняются.
 
-Профиль поднимает `net.core.netdev_budget` до 600, если значение было ниже,
-и задаёт `net.core.default_qdisc = fq`. На интерфейсах маршрутов по умолчанию
+Профиль поднимает `net.core.netdev_budget` до 600 и `net.core.netdev_budget_usecs`
+до 8000, если значения были ниже, и задаёт `net.core.default_qdisc = fq`. На интерфейсах маршрутов по умолчанию
 `tc` заменяет `fq_codel` и `pfifo_fast` на `fq`. У многоканального `mq` меняются
 только дочерние очереди. Шейперы HTB сохраняются. Для уже включённого профиля
 после обновления выполните `mtproxyl engine net-opt on`, чтобы применить изменения сразу.
@@ -1131,7 +1135,7 @@ NAPI: `napi_defer_hard_irqs=2` и `gro_flush_timeout=1000000` нс (1 мс), т�
 для повторного отключения. При удалении MTProxyL, удалении цели mtdd и смене движка на telemt
 профиль снимается. Для telemt включение отклоняется.
 
-MTU и алгоритм управления перегрузкой этот профиль не меняет. BBR включает
+MTU интерфейса и алгоритм управления перегрузкой этот профиль не меняет. BBR включает
 базовая оптимизация By-MEKO. При установке цели через MTProxyL автоматические вызовы
 `tune_kernel` / `tune_network` оригинального установщика подавляются; вместо
 них используется этот необязательный профиль. Ранее сделанные независимые

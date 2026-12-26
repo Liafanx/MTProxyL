@@ -51,10 +51,13 @@ from pathlib import Path
 import json,sys
 p=Path(sys.argv[1]);(p/'proc').mkdir()
 (p/'proc/meminfo').write_text('MemTotal: 2097152 kB\n')
-base={'net.core.default_qdisc':'fq_codel','net.core.netdev_budget':'300','net.core.somaxconn':'4096','net.ipv4.tcp_max_syn_backlog':'4096',
- 'net.core.netdev_max_backlog':'1000','net.ipv4.tcp_max_orphans':'16384',
- 'net.ipv4.tcp_orphan_retries':'0','net.ipv4.tcp_fin_timeout':'60',
- 'net.ipv4.tcp_tw_reuse':'0','net.ipv4.tcp_mem':'100 200 300'}
+base={'net.core.default_qdisc':'fq_codel','net.core.netdev_budget':'300','net.core.netdev_budget_usecs':'4000',
+ 'net.core.somaxconn':'4096','net.ipv4.tcp_max_syn_backlog':'4096','net.core.netdev_max_backlog':'1000',
+ 'net.ipv4.tcp_max_orphans':'16384','net.ipv4.tcp_max_tw_buckets':'16384',
+ 'net.ipv4.tcp_orphan_retries':'0','net.ipv4.tcp_fin_timeout':'60','net.ipv4.tcp_tw_reuse':'0',
+ 'net.ipv4.tcp_slow_start_after_idle':'1','net.ipv4.tcp_notsent_lowat':'4294967295',
+ 'net.ipv4.tcp_mtu_probing':'0','net.ipv4.tcp_syncookies':'0','net.ipv4.ip_local_port_range':'32768 60999',
+ 'net.ipv4.tcp_mem':'100 200 300','net.core.rmem_max':'212992','net.core.wmem_max':'212992'}
 for key,value in base.items():
  f=p/'proc/sys'/key.replace('.','/');f.parent.mkdir(parents=True,exist_ok=True);f.write_text(value+'\n')
 for dev,napi,gro in [('eth0',0,0),('eth1',7,500),('lo',0,0)]:
@@ -98,8 +101,17 @@ assert s['sysctl']['net.core.default_qdisc']['new']==['fq']
 assert s['sysctl']['net.core.netdev_budget']['new']==[600]
 assert s['qdiscs']['eth0/root']['new']['kind']=='fq' and len(s['qdiscs'])==1
 assert 'net.core.default_qdisc = fq' in (p/'etc/sysctl.d/99-mtproxyl-mtdd-net.conf').read_text()
-assert len(s['sysctl'])==10 and len(s['interfaces'])==2
-for key,expected in [('net.core.somaxconn',[16384]),('net.ipv4.tcp_mem',[32768,65536,131072]),('net.ipv4.tcp_max_orphans',[262144]),('net.ipv4.tcp_fin_timeout',[15])]:assert s['sysctl'][key]['new']==expected
+assert len(s['sysctl'])==19 and len(s['interfaces'])==2
+for key,expected in [
+    ('net.core.somaxconn',[16384]),('net.core.netdev_budget_usecs',[8000]),
+    ('net.ipv4.tcp_mem',[32768,65536,131072]),('net.ipv4.tcp_max_orphans',[65536]),
+    ('net.ipv4.tcp_max_tw_buckets',[131072]),('net.ipv4.tcp_fin_timeout',[15]),
+    ('net.ipv4.tcp_slow_start_after_idle',[0]),('net.ipv4.tcp_notsent_lowat',[32768]),
+    ('net.ipv4.tcp_mtu_probing',[1]),('net.ipv4.tcp_syncookies',[1]),
+    ('net.ipv4.ip_local_port_range',[10240,65535]),
+    ('net.core.rmem_max',[4194304]),('net.core.wmem_max',[4194304]),
+]:
+    assert s['sysctl'][key]['new']==expected, (key, s['sysctl'].get(key))
 assert s['sysctl']['net.ipv4.tcp_orphan_retries']['old']==[0]
 assert (p/'sys/class/net/eth0/gro_flush_timeout').read_text().strip()=='1000000'
 assert (p/'sys/class/net/eth1/napi_defer_hard_irqs').read_text().strip()=='7'
@@ -220,4 +232,66 @@ _mtdd_fetch_installer() { echo "$t/installer.sh"; }
 _mtdd_run_installer() { assert_baseline && [ ! -e "$MTDD_NET_UNIT" ]; }
 uninstall_original_mtdd > "$t/uninstall.log" 2>&1 || fail 'профиль не снят до удаления цели'
 [ ! -e "$MTDD_NET_STATE" ] || fail 'журнал остался после удаления цели'
+# Малый VPS (512 МиБ RAM): буферы 2 МиБ, tcp_max_orphans не завышается, tw_buckets 65536.
+fixture
+printf 'MemTotal: 524288 kB\n' > "$t/proc/meminfo"
+_mtdd_net_worker start || fail 'малый VPS 512 МиБ'
+python3 - "$t" <<'PY' || fail 'значения для 512 МиБ'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1]);s=json.loads((p/'state/state.json').read_text())
+assert 'net.ipv4.tcp_max_orphans' not in s['sysctl']
+assert (p/'proc/sys/net/ipv4/tcp_max_orphans').read_text().strip()=='16384'
+assert s['sysctl']['net.ipv4.tcp_max_tw_buckets']['new']==[65536]
+assert s['sysctl']['net.core.rmem_max']['new']==[2097152]
+assert s['sysctl']['net.core.wmem_max']['new']==[2097152]
+PY
+_mtdd_net_worker stop && assert_baseline || fail 'откат для 512 МиБ'
+
+# Ограничение памяти cgroup: RAM-зависимые лимиты ядра хоста пропускаются.
+fixture
+mkdir -p "$t/proc/self" "$t/sys/fs/cgroup/lxc"
+printf '0::/lxc\n' > "$t/proc/self/cgroup"
+printf '1073741824\n' > "$t/sys/fs/cgroup/lxc/memory.max"
+_mtdd_net_worker start || fail 'контейнер с лимитом cgroup'
+python3 - "$t" <<'PY' || fail 'RAM-лимиты применены под cgroup'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1]);s=json.loads((p/'state/state.json').read_text())
+for k in ('net.ipv4.tcp_max_orphans','net.ipv4.tcp_max_tw_buckets','net.ipv4.tcp_mem','net.core.rmem_max','net.core.wmem_max'):
+    assert k not in s['sysctl'], k
+assert s['sysctl']['net.ipv4.tcp_notsent_lowat']['new']==[32768]
+assert s['sysctl']['net.ipv4.ip_local_port_range']['new']==[10240,65535]
+PY
+_mtdd_net_worker stop && assert_baseline || fail 'откат под cgroup'
+
+# Собственные настройки оператора для новых параметров не перетираются.
+fixture
+printf '16384\n' > "$t/proc/sys/net/ipv4/tcp_notsent_lowat"
+printf '2\n' > "$t/proc/sys/net/ipv4/tcp_mtu_probing"
+printf '2\n' > "$t/proc/sys/net/ipv4/tcp_syncookies"
+printf '1024 65535\n' > "$t/proc/sys/net/ipv4/ip_local_port_range"
+printf '12000\n' > "$t/proc/sys/net/core/netdev_budget_usecs"
+_mtdd_net_worker start || fail 'новые параметры оператора'
+[ "$(cat "$t/proc/sys/net/ipv4/tcp_notsent_lowat")" = 16384 ] || fail 'lowat увеличен'
+[ "$(cat "$t/proc/sys/net/ipv4/tcp_mtu_probing")" = 2 ] || fail 'mtu_probing изменён'
+[ "$(cat "$t/proc/sys/net/ipv4/tcp_syncookies")" = 2 ] || fail 'syncookies изменён'
+[ "$(cat "$t/proc/sys/net/ipv4/ip_local_port_range")" = "1024 65535" ] || fail 'port_range сужен'
+[ "$(cat "$t/proc/sys/net/core/netdev_budget_usecs")" = 12000 ] || fail 'budget_usecs уменьшен'
+
+# Обновление активного профиля с прежней формулы tcp_max_orphans (262144 -> 65536 на 2 ГиБ).
+fixture
+_mtdd_net_worker start || fail 'подготовка обновления профиля'
+python3 - "$t" <<'PY'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1]);st=p/'state/state.json';s=json.loads(st.read_text())
+s['sysctl']['net.ipv4.tcp_max_orphans']={'old':[16384],'new':[262144]}
+st.write_text(json.dumps(s,indent=2)+'\n')
+(p/'proc/sys/net/ipv4/tcp_max_orphans').write_text('262144\n')
+PY
+_mtdd_net_worker start || fail 'переприменение обновлённого профиля'
+[ "$(cat "$t/proc/sys/net/ipv4/tcp_max_orphans")" = 65536 ] || fail 'tcp_max_orphans не пересчитан по RAM'
+_mtdd_net_worker stop && assert_baseline || fail 'откат после обновления профиля'
+
 echo 'OK mtdd_net'
