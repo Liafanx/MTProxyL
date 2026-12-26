@@ -95,14 +95,14 @@ tui_nft_menu() {
 
         local -a _m=(back)
         tui_section "Быстрые режимы"
-        tui_menu_item _m dec2026 "$GREEN"       "${BOLD}★ Smart Limiter December 2026${NC} ${DIM}(чистый nftables — нормально работает только с WEB)${NC}"
-        tui_menu_item _m zapret2 "$BRIGHT_CYAN" "${BOLD}Zapret2 MTProto fix${NC}           ${DIM}(v3.1 по умолчанию / v6 / v5 только для WEB)${NC}"
+        tui_menu_item _m dec2026 "$GREEN"       "${BOLD}★ Smart Limiter Dec 2026${NC} ${DIM}(nftables — лучше с WEB)${NC}"
+        tui_menu_item _m zapret2 "$BRIGHT_CYAN" "${BOLD}Zapret2 MTProto fix${NC}      ${DIM}(v3.1 / v6 / v5 для WEB)${NC}"
         echo ""
         tui_section "NFT лимитер"
         tui_menu_item _m apply    "$GREEN" "Применить NFT правила"
         tui_menu_item _m remove   "$RED"   "Удалить NFT правила"
-        tui_menu_item _m presets  "$CYAN"  "Режим лимитера           ${DIM}(December 2026 / Classic / Smart By-MEKO)${NC}"
-        tui_menu_item _m settings "$CYAN"  "Настройки NFT            ${DIM}(параметры активного режима / IP)${NC}"
+        tui_menu_item _m presets  "$CYAN"  "Режим лимитера       ${DIM}(Dec 2026 / Classic / Smart By-MEKO)${NC}"
+        tui_menu_item _m settings "$CYAN"  "Настройки NFT        ${DIM}(параметры режима / IP)${NC}"
         local _counter_label="Счётчик правил"
         if nft list table ip "${ZAPRET2_NFT_TABLE:-MTProtoL}" &>/dev/null 2>&1; then
             if nft list table inet "${NFT_TABLE:-mtproxyl_limit}" &>/dev/null 2>&1; then
@@ -125,8 +125,12 @@ tui_nft_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
 
         case "$_act" in
             zapret2) tui_zapret2_menu ;;
@@ -1927,8 +1931,12 @@ tui_zapret2_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
         case "$_act" in
             profile) tui_zapret2_profile_menu ;;
             params)  tui_zapret2_profile_params ;;
@@ -2129,8 +2137,12 @@ tui_zapret2_settings() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
         case "$_act" in
             main_port)
                 local _mp

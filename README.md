@@ -2397,7 +2397,7 @@ mtproxyl certs apply           # Применить сертификаты с д
 mtproxyl certs renew           # Продлить сертификаты Let's Encrypt и применить
 mtproxyl certs renew --force   # Принудительно перевыпустить (расходует лимиты LE)
 mtproxyl certs repair-renew    # Обновить deploy-hook (rev 2) и расписание certbot
-mtproxyl certs menu            # Интерактивное меню (также Selfmask → Обслуживание сертификатов)
+mtproxyl certs menu            # Интерактивное меню (также [c] в главном меню, Управление прокси и Настройки)
 ```
 
 Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата). Предупреждения по сертификатам отображаются в центре уведомлений веб-панели (`/notifications`) и отправляются через `mtproxyl-tgbot` (`notify.certs`, период `intervals.certs`).
@@ -2797,7 +2797,7 @@ mtproxyl install              # Мастер установки
 mtproxyl install --mode manager --port 443 --secret vpn:0123…ef
                               # установка аргументами, без вопросов
 mtproxyl install --help       # список аргументов установки
-mtproxyl menu                 # Интерактивное меню
+mtproxyl menu                 # Интерактивное меню ([/] поиск, [d] Doctor, [c] Сертификаты, [Enter] обновить, [0]/[q] выход)
 mtproxyl uninstall            # Полное удаление
 mtproxyl version              # Версия
 mtproxyl help                 # Справка

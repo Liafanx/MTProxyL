@@ -15,9 +15,14 @@ tui_addons_menu() {
         fi
 
         if [ "$_pq_available" = "true" ]; then
-            local _ver
+            local _ver _src
             _ver=$("$_pq_bin" version 2>/dev/null | awk '{print $2}')
-            echo -e "  ${BOLD}PQ OpenSSL:${NC} ${GREEN}есть${NC} — $(_pq_openssl_source) (${_ver:-?})"
+            _src=$(_pq_openssl_source)
+            if [ -n "$_ver" ] && [[ "$_src" != *"$_ver"* ]]; then
+                echo -e "  ${BOLD}PQ OpenSSL:${NC} ${GREEN}есть${NC} — ${_src} (${_ver})"
+            else
+                echo -e "  ${BOLD}PQ OpenSSL:${NC} ${GREEN}есть${NC} — ${_src:-${_ver:-?}}"
+            fi
         else
             echo -e "  ${BOLD}PQ OpenSSL:${NC} ${DIM}нет${NC}"
             echo -e "  ${DIM}Нужен системный OpenSSL ${SELFMASK_MIN_SYSTEM_OPENSSL}+ либо сборка из состава MTProxyL.${NC}"
@@ -50,7 +55,7 @@ tui_addons_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1)
@@ -108,7 +113,8 @@ tui_addons_menu() {
                 geoip_install
                 press_any_key
                 ;;
-            0|"") return ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}" ;;
         esac
     done
 }

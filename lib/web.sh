@@ -237,7 +237,7 @@ web_server_ip() {
 _web_doh_ipv4() {
     local _d="$1" _json _endpoint _answered="false"
     for _endpoint in "https://dns.google/resolve" "https://cloudflare-dns.com/dns-query"; do
-        _json=$(curl -fsSL --max-time 5 -G -H 'accept: application/dns-json' \
+        _json=$(curl -fsSL --connect-timeout 2 --max-time 3 -G -H 'accept: application/dns-json' \
             --data-urlencode "name=${_d}" --data-urlencode 'type=A' "$_endpoint" 2>/dev/null) || continue
         grep -q '"Status"' <<< "$_json" || continue
         _answered="true"
@@ -284,16 +284,46 @@ web_domain_ip() {
 # public_addr движок принимает только IP-литералом. Берём A-запись домена — она
 # и есть тот публичный адрес, на который придёт клиент; если её нет, отдаём
 # адрес сервера, чтобы конфиг хотя бы собрался.
+_WEB_CACHE_ACTIVE=0
+_WEB_CACHE_SERVER_IP=""
+_WEB_CACHE_DOMAIN_IPS=""
+
+# Прогрев DNS/IP на один рендер статуса или сессию TUI WEB без повторных DoH-запросов.
+_web_cache_prime() {
+    _WEB_CACHE_ACTIVE=0
+    _WEB_CACHE_SERVER_IP=$(web_server_ip 2>/dev/null || true)
+    if ! web_dns_check_disabled; then
+        _WEB_CACHE_DOMAIN_IPS=$(web_domain_ips 2>/dev/null || true)
+    else
+        _WEB_CACHE_DOMAIN_IPS=""
+    fi
+    _WEB_CACHE_ACTIVE=1
+}
+
+_web_cache_clear() {
+    _WEB_CACHE_ACTIVE=0
+    _WEB_CACHE_SERVER_IP=""
+    _WEB_CACHE_DOMAIN_IPS=""
+}
+
 web_public_ip() {
     local _ip _ips _server
-    _server=$(web_server_ip 2>/dev/null)
+    if [ "${_WEB_CACHE_ACTIVE:-0}" = 1 ]; then
+        _server="$_WEB_CACHE_SERVER_IP"
+    else
+        _server=$(web_server_ip 2>/dev/null)
+    fi
     # За CDN адреса домена меняются, а public_addr входит в identity профиля:
     # берём стабильный адрес самого сервера.
     if web_dns_check_disabled && [ -n "$_server" ]; then
         echo "$_server"
         return 0
     fi
-    _ips=$(web_domain_ips 2>/dev/null)
+    if [ "${_WEB_CACHE_ACTIVE:-0}" = 1 ]; then
+        _ips="$_WEB_CACHE_DOMAIN_IPS"
+    else
+        _ips=$(web_domain_ips 2>/dev/null)
+    fi
     if [ -n "$_server" ] && grep -Fxq "$_server" <<< "$_ips"; then
         echo "$_server"
         return 0
@@ -1835,8 +1865,13 @@ web_preflight_problems() {
     # backend MTProxyL: там проверяем только наличие публичной A-записи.
     if [ -n "$_d" ] && ! web_dns_check_disabled; then
         local _dips _dip_label _sip _sips
-        _dips=$(web_domain_ips 2>/dev/null)
-        _sip=$(web_server_ip 2>/dev/null)
+        if [ "${_WEB_CACHE_ACTIVE:-0}" = 1 ]; then
+            _dips="$_WEB_CACHE_DOMAIN_IPS"
+            _sip="$_WEB_CACHE_SERVER_IP"
+        else
+            _dips=$(web_domain_ips 2>/dev/null)
+            _sip=$(web_server_ip 2>/dev/null)
+        fi
         # Любой из выбранных адресов сервера годится.
         _sips=$( { printf '%s\n' "$_sip"; server_ips; } | sed '/^$/d' | awk '!s[$0]++')
         [ -n "${PROXY_BIND_IP:-}" ] && _sips="$PROXY_BIND_IP"
@@ -2093,6 +2128,11 @@ _web_status_print_target() {
 
 web_status_print() {
     _web_target_foreign_shown && { _web_status_print_target; return 0; }
+    local _own_cache=0
+    if [ "${_WEB_CACHE_ACTIVE:-0}" != 1 ]; then
+        _web_cache_prime
+        _own_cache=1
+    fi
     echo ""
     echo -e "  ${BOLD}🌐 WEB Proxy${NC}"
     echo -e "  ──────────────────────────────────────────────"
@@ -2186,6 +2226,8 @@ web_status_print() {
         printf '%s' "$_p" | sed 's/^/    • /'
     fi
     echo ""
+    [ "$_own_cache" = 1 ] && _web_cache_clear
+    return 0
 }
 
 web_links_print() {

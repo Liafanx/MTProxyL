@@ -95,9 +95,12 @@ tui_selfmask_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
         case "$_act" in
             setup) selfmask_setup; press_any_key ;;
             disable) selfmask_disable; press_any_key ;;

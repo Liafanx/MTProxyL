@@ -360,6 +360,16 @@ parse_human_bytes() {
 # Адрес сервера для ссылок и правил. IPv4 в приоритете: tg://-ссылка с голым
 # IPv6 не открывается, а по цепочке через `||` сервис, ответивший пустотой с
 # кодом 0, обрывал перебор — и адрес оставался пустым или приходил IPv6.
+_is_public_ipv4() {
+    local _a="${1:-}"
+    validate_ip_literal "$_a" 2>/dev/null || return 1
+    case "$_a" in
+        127.*|0.*|10.*|192.168.*|169.254.*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
+            return 1 ;;
+    esac
+    return 0
+}
+
 get_public_ip() {
     if [ -n "${CUSTOM_IP}" ]; then
         echo "${CUSTOM_IP}"; return 0
@@ -367,18 +377,35 @@ get_public_ip() {
     if [ -n "${PROXY_BIND_IP:-}" ]; then
         echo "$PROXY_BIND_IP"; return 0
     fi
-    local _svc _ip=""
+    local _ip="" _dev="" _a=""
+    # Сначала проверяем прямой публичный IPv4 на интерфейсе (1 мс вместо внешнего curl и мимо VPN/WARP).
+    if command -v ip >/dev/null 2>&1; then
+        read -r _dev _ip < <(ip -4 route get 1.1.1.1 2>/dev/null | awk '{
+            d=""; s="";
+            for (i=1; i<=NF; i++) {
+                if ($i=="dev" && i<NF) d=$(i+1);
+                if ($i=="src" && i<NF) s=$(i+1);
+            }
+            if (s!="") print d, s;
+            exit
+        }') || true
+        case "$_dev" in
+            lo|docker*|br-*|veth*|wg*|awg*|warp*|tun*|tap*|virbr*|cni*|flannel*) _ip="" ;;
+        esac
+        _is_public_ipv4 "$_ip" && { echo "$_ip"; return 0; }
+        while IFS= read -r _a; do
+            _is_public_ipv4 "$_a" && { echo "$_a"; return 0; }
+        done < <(ip -4 -o addr show scope global 2>/dev/null             | awk '$2 !~ /^(lo|docker|br-|veth|wg|awg|warp|tun|tap|virbr|cni|flannel)/ {split($4,a,"/"); print a[1]}')
+    fi
+    # Сервер за NAT (нет публичного IPv4 на NIC) — спрашиваем внешние сервисы.
+    local _svc
     for _svc in https://api.ipify.org https://ifconfig.me https://icanhazip.com; do
-        _ip=$(curl -4 -s --max-time 3 "$_svc" 2>/dev/null | tr -d '[:space:]')
+        _ip=$(curl -4 -s --connect-timeout 2 --max-time 3 "$_svc" 2>/dev/null | tr -d '[:space:]')
         validate_ip_literal "$_ip" && { echo "$_ip"; return 0; }
     done
-    # Наружу не достучались — берём свой глобальный IPv4, мимо docker-мостов.
-    _ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
-        | grep -vE '^(172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)' | head -1)
-    validate_ip_literal "$_ip" && { echo "$_ip"; return 0; }
     # IPv4 нет вовсе — отдаём IPv6: ссылка неудобна, но адрес верный.
     for _svc in https://api64.ipify.org https://ifconfig.me; do
-        _ip=$(curl -s --max-time 3 "$_svc" 2>/dev/null | tr -d '[:space:]')
+        _ip=$(curl -s --connect-timeout 2 --max-time 3 "$_svc" 2>/dev/null | tr -d '[:space:]')
         [ -n "$_ip" ] && { echo "$_ip"; return 0; }
     done
     echo ""
@@ -737,11 +764,35 @@ tui_menu_item() {
     fi
 }
 
-# Вернуть имя действия по введённому номеру (0 или пусто → back).
+# Обновить ширину терминала перед перерисовкой экрана или таблицы.
+refresh_term_width() {
+    local _c=""
+    if [ -t 1 ] || [ -t 0 ]; then
+        _c=$(tput cols 2>/dev/null || true)
+    fi
+    [[ "$_c" =~ ^[0-9]+$ ]] || _c="${COLUMNS:-80}"
+    [[ "$_c" =~ ^[0-9]+$ ]] || _c=80
+    [ "$_c" -lt 40 ] && _c=80
+    TERM_COLS="$_c"
+    TERM_WIDTH="$_c"
+    [ "$TERM_WIDTH" -gt 80 ] && TERM_WIDTH=80
+    return 0
+}
+
+# Одноразовое уведомление над приглашением ввода (не пропадает из-за clear_screen).
+_TUI_NOTICE=""
+tui_set_notice() { _TUI_NOTICE="${1:-}"; }
+tui_show_notice() {
+    [ -n "${_TUI_NOTICE:-}" ] || return 0
+    echo -e "  ${YELLOW}${SYM_WARN} ${_TUI_NOTICE}${NC}"
+    _TUI_NOTICE=""
+}
+
+# Вернуть имя действия по введённому номеру (0, q или пусто → back).
 tui_menu_action() {
     local -n _tui_arr="$1"
     local _choice="${2:-}"
-    if [ -z "$_choice" ] || [ "$_choice" = "0" ]; then
+    if [ -z "$_choice" ] || [ "$_choice" = "0" ] || [ "$_choice" = "q" ] || [ "$_choice" = "Q" ]; then
         echo "back"
         return 0
     fi
@@ -860,6 +911,7 @@ read_choice() {
 }
 
 clear_screen() {
+    refresh_term_width 2>/dev/null || true
     clear 2>/dev/null || printf '\033[2J\033[H'
     echo -e "${BRIGHT_CYAN}${BOLD}  MTProxyL${NC} ${DIM}v${VERSION}${NC} ${DIM}by LiafanX${NC}"
     echo -e "  ${DIM}$(_repeat '─' 30)${NC}"
@@ -988,17 +1040,23 @@ _github_raw_download() {
 check_for_update() {
     local _remote_ver="" _cache="${INSTALL_DIR:-/opt/mtproxyl}/relay_stats/.update_check_${GITHUB_BRANCH:-main}"
     local _now="${EPOCHSECONDS:-$(date +%s)}" _ts=0 _cached=""
+    local _need_refresh=1
     if [ -r "$_cache" ]; then
         IFS='|' read -r _ts _cached < "$_cache" 2>/dev/null || true
+        [ -n "$_cached" ] && _remote_ver="$_cached"
         if [[ "$_ts" =~ ^[0-9]+$ ]] && [ $(( _now - _ts )) -lt 900 ]; then
-            _remote_ver="$_cached"
+            _need_refresh=0
         fi
     fi
-    if [ -z "$_remote_ver" ]; then
-        _remote_ver=$(_github_raw_fetch "version" 2 | tr -d '[:space:]')
-        if [ -n "$_remote_ver" ] && [ -d "$(dirname "$_cache")" ]; then
-            printf '%s|%s\n' "$_now" "$_remote_ver" > "$_cache" 2>/dev/null || true
-        fi
+    # Сетевой запрос к GitHub уводим в фон, чтобы запуск главного меню не подвисал на 3-4 с.
+    if [ "$_need_refresh" -eq 1 ] && [ -d "$(dirname "$_cache")" ]; then
+        (
+            _v=$(_github_raw_fetch "version" 2 | tr -d '[:space:]')
+            if [ -n "$_v" ]; then
+                printf '%s|%s\n' "$_now" "$_v" > "${_cache}.tmp.$$" 2>/dev/null \
+                    && mv -f "${_cache}.tmp.$$" "$_cache" 2>/dev/null || rm -f "${_cache}.tmp.$$" 2>/dev/null
+            fi
+        ) </dev/null >/dev/null 2>&1 &
     fi
     [ -z "$_remote_ver" ] && return 0
     # Только строго новее: на dev-сборке локальная версия обгоняет ветку, и

@@ -873,45 +873,137 @@ secret_list_json() {
 }
 
 secret_list() {
+    local _page=0 _per_page=0 _filter=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --page)     _page="${2:-1}"; shift 2 ;;
+            --per-page) _per_page="${2:-15}"; shift 2 ;;
+            --filter)   _filter="${2:-}"; shift 2 ;;
+            *) shift ;;
+        esac
+    done
     load_secrets
+    _SECRET_LIST_TOTAL=${#SECRETS_LABELS[@]}
+    _SECRET_LIST_MATCHED=0
+    _SECRET_LIST_PAGE=1
+    _SECRET_LIST_PAGES=1
     if [ ${#SECRETS_LABELS[@]} -eq 0 ]; then
-        log_info "Нет настроенных секретов"
+        log_info "Нет настроенных пользователей"
         echo -e "  ${DIM}Выполните: mtproxyl secret add <метка>${NC}"
         return
     fi
 
+    # Фильтруем индексы (по метке и заметке, без учёта регистра), сохраняя исходные номера #.
+    local -a _idxs=()
+    local i _fl="${_filter,,}" _hay
+    for i in "${!SECRETS_LABELS[@]}"; do
+        if [ -n "$_fl" ]; then
+            _hay="${SECRETS_LABELS[$i],,} ${SECRETS_NOTES[$i]:-}"
+            _hay="${_hay,,}"
+            [[ "$_hay" == *"$_fl"* ]] || continue
+        fi
+        _idxs+=("$i")
+    done
+    _SECRET_LIST_MATCHED=${#_idxs[@]}
+
+    local _start=0 _end=${#_idxs[@]}
+    if [ "$_per_page" -gt 0 ] && [ "$_page" -gt 0 ]; then
+        _SECRET_LIST_PAGES=$(( (_SECRET_LIST_MATCHED + _per_page - 1) / _per_page ))
+        [ "$_SECRET_LIST_PAGES" -lt 1 ] && _SECRET_LIST_PAGES=1
+        [ "$_page" -gt "$_SECRET_LIST_PAGES" ] && _page=$_SECRET_LIST_PAGES
+        _SECRET_LIST_PAGE=$_page
+        _start=$(( (_page - 1) * _per_page ))
+        _end=$(( _start + _per_page ))
+        [ "$_end" -gt "$_SECRET_LIST_MATCHED" ] && _end=$_SECRET_LIST_MATCHED
+    fi
+
+    local _cols=100 _compact=0 _tbl_w=100
+    if [ "$_page" -gt 0 ] || [ -t 1 ]; then
+        declare -F refresh_term_width >/dev/null && refresh_term_width
+        _cols="${TERM_COLS:-80}"
+        [ "$_cols" -lt 100 ] && _compact=1
+        _tbl_w=$(( _cols - 4 ))
+        [ "$_tbl_w" -gt 100 ] && _tbl_w=100
+        [ "$_tbl_w" -lt 56 ] && _tbl_w=56
+    fi
+
     echo ""
-    draw_header "СЕКРЕТЫ"
+    draw_header "ПОЛЬЗОВАТЕЛИ (СЕКРЕТЫ)"
     echo ""
+    if [ "$_SECRET_LIST_MATCHED" -eq 0 ]; then
+        echo -e "  ${DIM}По фильтру «${_filter}» ничего не найдено (всего пользователей: ${_SECRET_LIST_TOTAL}).${NC}"
+        echo ""
+        return
+    fi
     # Ширины считаем в символах (_pad), а не байтах: с printf %-Ns
     # кириллица в шапке разъезжалась относительно строк.
-    echo -e "  ${BOLD}$(_pad '#' 3) $(_pad 'МЕТКА' 16) $(_pad 'СТАТУС' 9) $(_pad 'СОЗДАН' 11) $(_pad 'СКАЧАНО' 11) $(_pad 'ОТПРАВЛЕНО' 11) ЛИМИТЫ${NC}"
-    echo -e "  ${DIM}$(_repeat '─' 100)${NC}"
+    if [ "$_compact" -eq 1 ]; then
+        echo -e "  ${BOLD}$(_pad '#' 3) $(_pad 'МЕТКА' 14) $(_pad 'СТ' 4) $(_pad 'СКАЧАНО' 9) $(_pad 'ОТПРАВЛЕНО' 10) ЛИМИТЫ${NC}"
+    else
+        echo -e "  ${BOLD}$(_pad '#' 3) $(_pad 'МЕТКА' 16) $(_pad 'СТАТУС' 9) $(_pad 'СОЗДАН' 11) $(_pad 'СКАЧАНО' 11) $(_pad 'ОТПРАВЛЕНО' 11) ЛИМИТЫ${NC}"
+    fi
+    echo -e "  ${DIM}$(_repeat '─' "$_tbl_w")${NC}"
 
     # Строки собираем без подшеллов: статистика всех пользователей — одним
     # проходом, форматирование — в переменные.
     _user_stats_bulk || return 1
     declare -F mtdd_devices_load >/dev/null && mtdd_devices_load
-    local i label status_plain status_color created_fmt u_in u_out _num _lbl _fin _fout _out=""
-    for i in "${!SECRETS_LABELS[@]}"; do
+    local _pos label status_plain status_color created_fmt u_in u_out _num _lbl _fin _fout _note _max_note _out=""
+    _max_note=$(( _tbl_w - 7 ))
+    [ "$_max_note" -lt 24 ] && _max_note=24
+    for (( _pos=_start; _pos<_end; _pos++ )); do
+        i="${_idxs[$_pos]}"
         label="${SECRETS_LABELS[$i]}"
-        if [ "${SECRETS_ENABLED[$i]}" = "true" ]; then
-            status_plain="активен  "; status_color="$GREEN"
-        else
-            status_plain="выключен "; status_color="$RED"
-        fi
-        printf -v created_fmt '%-11(%Y-%m-%d)T' "${SECRETS_CREATED[$i]}" 2>/dev/null || created_fmt="?          "
         u_in="${_US_TOT_IN[$label]:-0}"; u_out="${_US_TOT_OUT[$label]:-0}"
         _secret_limits_text_v "$i" "$(( u_in + u_out ))"
-        _lbl="$label"; [ "${#_lbl}" -gt 16 ] && _lbl="${_lbl:0:15}…"
-        _pad_v "$_lbl" 16; _lbl="$_PAD_OUT"
         printf -v _num '%-3s' "$((i+1))"
-        _fmt_bytes_v "$u_in"; _pad_v "$_FB_OUT" 11; _fin="$_PAD_OUT"
-        _fmt_bytes_v "$u_out"; _pad_v "$_FB_OUT" 11; _fout="$_PAD_OUT"
-        _out+="  ${_num} ${_lbl} ${status_color}${status_plain}${NC} ${created_fmt} ${_fin} ${_fout} ${DIM}${_SLT_OUT}${NC}"$'\n'
-        [ -n "${SECRETS_NOTES[$i]:-}" ] && _out+="      ${DIM}📝 ${SECRETS_NOTES[$i]}${NC}"$'\n'
+        if [ "$_compact" -eq 1 ]; then
+            if [ "${SECRETS_ENABLED[$i]}" = "true" ]; then
+                status_plain="вкл "; status_color="$GREEN"
+            else
+                status_plain="выкл"; status_color="$RED"
+            fi
+            _lbl="$label"; [ "${#_lbl}" -gt 14 ] && _lbl="${_lbl:0:13}…"
+            _pad_v "$_lbl" 14; _lbl="$_PAD_OUT"
+            _fmt_bytes_v "$u_in"; _pad_v "$_FB_OUT" 9; _fin="$_PAD_OUT"
+            _fmt_bytes_v "$u_out"; _pad_v "$_FB_OUT" 10; _fout="$_PAD_OUT"
+            local _lim_show="$_SLT_OUT"
+            if [ "$_page" -gt 0 ]; then
+                local _max_lim=$(( _cols - 47 ))
+                [ "$_max_lim" -lt 16 ] && _max_lim=16
+                if [ "${#_lim_show}" -gt "$_max_lim" ]; then
+                    _lim_show="${_lim_show:0:$((_max_lim - 1))}…"
+                fi
+            fi
+            _out+="  ${_num} ${_lbl} ${status_color}${status_plain}${NC} ${_fin} ${_fout} ${DIM}${_lim_show}${NC}"$'\n'
+        else
+            if [ "${SECRETS_ENABLED[$i]}" = "true" ]; then
+                status_plain="активен  "; status_color="$GREEN"
+            else
+                status_plain="выключен "; status_color="$RED"
+            fi
+            printf -v created_fmt '%-11(%Y-%m-%d)T' "${SECRETS_CREATED[$i]}" 2>/dev/null || created_fmt="?          "
+            _lbl="$label"; [ "${#_lbl}" -gt 16 ] && _lbl="${_lbl:0:15}…"
+            _pad_v "$_lbl" 16; _lbl="$_PAD_OUT"
+            _fmt_bytes_v "$u_in"; _pad_v "$_FB_OUT" 11; _fin="$_PAD_OUT"
+            _fmt_bytes_v "$u_out"; _pad_v "$_FB_OUT" 11; _fout="$_PAD_OUT"
+            _out+="  ${_num} ${_lbl} ${status_color}${status_plain}${NC} ${created_fmt} ${_fin} ${_fout} ${DIM}${_SLT_OUT}${NC}"$'\n'
+        fi
+        if [ -n "${SECRETS_NOTES[$i]:-}" ]; then
+            _note="${SECRETS_NOTES[$i]}"
+            if [ "$_compact" -eq 1 ] && [ "${#_note}" -gt "$_max_note" ]; then
+                _note="${_note:0:$((_max_note - 1))}…"
+            fi
+            _out+="      ${DIM}📝 ${_note}${NC}"$'\n'
+        fi
     done
     printf '%b' "$_out"
+    if [ "$_per_page" -gt 0 ] && [ "$_page" -gt 0 ] && { [ "$_SECRET_LIST_PAGES" -gt 1 ] || [ -n "$_filter" ]; }; then
+        local _shown_from=$(( _start + 1 )) _shown_to=$_end
+        local _info="Стр. ${_SECRET_LIST_PAGE}/${_SECRET_LIST_PAGES} (${_shown_from}–${_shown_to} из ${_SECRET_LIST_MATCHED})"
+        [ -n "$_filter" ] && _info+=" · фильтр: «${_filter}»"
+        echo -e "  ${DIM}${_info}${NC}"
+    fi
     echo ""
 }
 # Все рабочие ссылки секрета — по одной в строке. С выключенной маскировкой

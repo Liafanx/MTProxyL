@@ -31,9 +31,11 @@ readonly SYM_ARROW='►'
 readonly SYM_UP='↑'
 readonly SYM_DOWN='↓'
 
-# Terminal width
+# Terminal width (обновляется динамически через refresh_term_width в utils.sh)
 # tput может отработать успешно и напечатать пусто (TERM=dumb) — проверяем.
-TERM_WIDTH=$(tput cols 2>/dev/null || echo 60)
-[[ "$TERM_WIDTH" =~ ^[0-9]+$ ]] || TERM_WIDTH=60
-[ "$TERM_WIDTH" -gt 80 ] && TERM_WIDTH=80
-[ "$TERM_WIDTH" -lt 40 ] && TERM_WIDTH=60
+TERM_COLS=$(tput cols 2>/dev/null || echo "${COLUMNS:-80}")
+[[ "$TERM_COLS" =~ ^[0-9]+$ ]] || TERM_COLS=80
+[ "$TERM_COLS" -lt 40 ] && TERM_COLS=80 || true
+TERM_WIDTH="$TERM_COLS"
+[ "$TERM_WIDTH" -gt 80 ] && TERM_WIDTH=80 || true
+[ "$TERM_WIDTH" -lt 40 ] && TERM_WIDTH=60 || true

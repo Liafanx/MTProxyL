@@ -656,6 +656,7 @@ tui_certs_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local _c; _c=$(read_choice "выбор" "0")
         case "$_c" in
             1) certs_check || true; press_any_key ;;
@@ -667,7 +668,8 @@ tui_certs_menu() {
                 [[ "${_y,,}" == y || "${_y,,}" == yes ]] && { certs_renew --force || true; }
                 press_any_key ;;
             5) certs_repair_renew || true; press_any_key ;;
-            0|"") return ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${_c}" ;;
         esac
     done
 }

@@ -210,11 +210,18 @@ _tui_web_item() {
 }
 
 tui_web_menu() {
+    local _web_need_prime=1 _web_status_buf=""
     while true; do
         clear_screen
         draw_header "WEB PROXY"
         load_secrets 2>/dev/null || true
-        web_status_print
+        if [ "$_web_need_prime" = 1 ]; then
+            declare -F _web_cache_prime >/dev/null && _web_cache_prime
+            _web_status_buf=$(web_status_print)
+            _web_need_prime=0
+        fi
+        [ -n "$_web_status_buf" ] && printf '%s
+' "$_web_status_buf"
 
         if _web_target_foreign_shown; then
             echo -e "  ${CYAN}[1]${NC}  Ссылки tg://webproxy"
@@ -222,11 +229,13 @@ tui_web_menu() {
             echo ""
             echo -e "  ${DIM}[0]${NC}  Назад"
             echo ""
+            declare -F tui_show_notice >/dev/null && tui_show_notice
             local _fc; _fc=$(read_choice "выбор" "0")
             case "$_fc" in
                 1) web_links_print; press_any_key ;;
-                2) web_sync_profiles; press_any_key ;;
-                0|"") return 0 ;;
+                2) web_sync_profiles; _web_need_prime=1; press_any_key ;;
+                0|""|q|Q) declare -F _web_cache_clear >/dev/null && _web_cache_clear; return 0 ;;
+                *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${_fc}" ;;
             esac
             continue
         fi
@@ -253,7 +262,7 @@ tui_web_menu() {
                 _tui_web_item layout "${CYAN}" "Раскладка портов           ${DIM}(${WEB_LAYOUT:-shared})${NC}"
             fi
         fi
-        _tui_web_item carrier "${CYAN}" "Транспорт carrier          ${DIM}($(web_carriers_chain))${NC}"
+        _tui_web_item carrier "${CYAN}" "Транспорт carrier       ${DIM}($(web_carriers_chain))${NC}"
         [ "$_rean" = false ] && _tui_web_item frontend "${CYAN}" "Frontend                   ${DIM}($(web_frontend_title))${NC}"
         _tui_web_item domain "${CYAN}" "Домен                      ${DIM}($(web_domain 2>/dev/null || echo '—'))${NC}"
         _tui_web_item hosts "${CYAN}" "Дополнительные WEB-домены  ${DIM}(${WEB_HOSTS:-нет})${NC}"
@@ -285,37 +294,51 @@ tui_web_menu() {
             mtdd_supports webrtc && _tui_web_item webrtc "${CYAN}" "WebRTC для Android (${WEB_MTDD_RTC:-off})"
         else
             _tui_web_item expert_or_debug "${CYAN}" "Диагностика /web-status    ${DIM}($([ "${WEB_DEBUG:-false}" = "true" ] && echo "включена" || echo "выключена"))${NC}"
-            _tui_web_item tls_or_reports "${CYAN}" "Отчёты bridge в /web-status ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
+            _tui_web_item tls_or_reports "${CYAN}" "Отчёты bridge /web-status  ${DIM}($([ "${WEB_DEBUG_SIDEBAND:-false}" = "true" ] && echo "включены" || echo "выключены"))${NC}"
         fi
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local _c; _c=$(read_choice "выбор" "0")
 
-        [ -n "$_c" ] && [ "$_c" != 0 ] || return 0
-        [[ "$_c" =~ ^[1-9][0-9]?$ ]] || continue
+        if [ -z "$_c" ] || [ "$_c" = "0" ] || [ "$_c" = "q" ] || [ "$_c" = "Q" ]; then
+            declare -F _web_cache_clear >/dev/null && _web_cache_clear
+            return 0
+        fi
+        if ! [[ "$_c" =~ ^[1-9][0-9]?$ ]] || [ -z "${_web_actions[_c]:-}" ]; then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${_c}"
+            continue
+        fi
         case "${_web_actions[_c]:-}" in
             toggle)
+                declare -F _web_cache_clear >/dev/null && _web_cache_clear
                 if web_is_enabled && ! web_can_disable; then web_enable
                 elif web_is_enabled; then web_disable
                 else
                     [ "$_rean" = false ] && ! web_frontend_has_haproxy && front_pick_tui
                     web_enable
                 fi
-                press_any_key ;;
-            apply) web_is_enabled && web_enable; press_any_key ;;
+                _web_need_prime=1; press_any_key ;;
+            apply) declare -F _web_cache_clear >/dev/null && _web_cache_clear; web_is_enabled && web_enable; _web_need_prime=1; press_any_key ;;
             links) web_links_print; press_any_key ;;
             mode)
                 [ "$_rean" = false ] || continue
                 echo ""
                 echo -e "  ${CYAN}[1]${NC} Только WEB"
                 echo -e "  ${CYAN}[2]${NC} MTProto + WEB"
-                local _m; _m=$(read_choice "выбор" "$([ "${PROXY_MODE:-mtproto}" = web ] && echo 1 || echo 2)")
-                case "$_m" in 1) web_set_proxy_mode web ;; 2) web_set_proxy_mode combined ;; esac
+                echo -e "  ${DIM}[0]${NC} Отмена"
+                local _m; _m=$(read_choice "выбор" "0")
+                case "$_m" in
+                    1) declare -F _web_cache_clear >/dev/null && _web_cache_clear; web_set_proxy_mode web; _web_need_prime=1 ;;
+                    2) declare -F _web_cache_clear >/dev/null && _web_cache_clear; web_set_proxy_mode combined; _web_need_prime=1 ;;
+                    0|""|q|Q) continue ;;
+                    *) log_warn "Неверный выбор: ${_m}" ;;
+                esac
                 press_any_key ;;
-            layout) [ "$_rean" = false ] || continue; mtproto_is_enabled && _tui_web_layout_menu; press_any_key ;;
-            carrier) _tui_web_carrier_menu; press_any_key ;;
-            frontend) [ "$_rean" = false ] || continue; _tui_web_frontend_menu; press_any_key ;;
+            layout) [ "$_rean" = false ] || continue; declare -F _web_cache_clear >/dev/null && _web_cache_clear; mtproto_is_enabled && _tui_web_layout_menu; _web_need_prime=1; press_any_key ;;
+            carrier) _tui_web_carrier_menu; _web_need_prime=1; press_any_key ;;
+            frontend) [ "$_rean" = false ] || continue; declare -F _web_cache_clear >/dev/null && _web_cache_clear; _tui_web_frontend_menu; _web_need_prime=1; press_any_key ;;
             domain)
                 echo ""
                 if [ "${SELFMASK_ENABLED:-false}" = "true" ]; then
@@ -324,16 +347,19 @@ tui_web_menu() {
                     echo -e "  ${DIM}Без Selfmask нужен собственный домен с A-записью на сервер.${NC}"
                 fi
                 local _d; read_line _d "  ${BOLD}Домен WEB [$(web_domain 2>/dev/null)]:${NC} "
+                declare -F _web_cache_clear >/dev/null && _web_cache_clear
                 web_set_param WEB_DOMAIN "$_d"
-                press_any_key ;;
+                _web_need_prime=1; press_any_key ;;
             hosts)
                 local _hosts
                 read_line _hosts "  ${BOLD}Домены через запятую, пусто — убрать дополнительные:${NC} "
+                declare -F _web_cache_clear >/dev/null && _web_cache_clear
                 web_set_param WEB_HOSTS "$_hosts"
-                press_any_key ;;
-            path) _tui_web_base_path_menu; press_any_key ;;
+                _web_need_prime=1; press_any_key ;;
+            path) _tui_web_base_path_menu; _web_need_prime=1; press_any_key ;;
             dns)
                 [ "$_rean" = false ] || continue
+                declare -F _web_cache_clear >/dev/null && _web_cache_clear
                 if web_dns_check_disabled; then
                     web_set_param WEB_DNS_CHECK true
                 else
@@ -341,8 +367,8 @@ tui_web_menu() {
                     echo -e "  ${DIM}Они должны пропускать HTTPS (и для сертификата — HTTP :80) на этот сервер.${NC}"
                     web_set_param WEB_DNS_CHECK false
                 fi
-                press_any_key ;;
-            decoy) _tui_web_decoy_menu; press_any_key ;;
+                _web_need_prime=1; press_any_key ;;
+            decoy) _tui_web_decoy_menu; _web_need_prime=1; press_any_key ;;
             config)
                 if web_frontend_has_haproxy; then
                     echo ""
@@ -405,8 +431,9 @@ tui_web_menu() {
                 press_any_key ;;
             direct)
                 mtdd_mgr_active || continue
+                declare -F _web_cache_clear >/dev/null && _web_cache_clear
                 if mtdd_web_direct_requested; then mtdd_web_direct_command off; else mtdd_web_direct_command on; fi
-                press_any_key ;;
+                _web_need_prime=1; press_any_key ;;
         esac
     done
 }

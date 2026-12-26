@@ -20,6 +20,8 @@ _check_helpers() {
     tui_menu_item m gamma "" "Третий" >/dev/null
     [ "$(tui_menu_action m 0)" = "back" ]
     [ "$(tui_menu_action m "")" = "back" ]
+    [ "$(tui_menu_action m q)" = "back" ]
+    [ "$(tui_menu_action m Q)" = "back" ]
     [ "$(tui_menu_action m 1)" = "alpha" ]
     [ "$(tui_menu_action m 2)" = "beta" ]
     [ "$(tui_menu_action m 3)" = "gamma" ]
@@ -234,6 +236,21 @@ for has_docker in false true; do
         tui_engine_menu
     )
     assert_seq "tui_engine_menu (docker=$has_docker)" "$out"
+done
+
+# 9) tui_proxy_menu (manager и reanimator — без пропуска [5]->[7])
+for mode in manager reanimator; do
+    out=$(
+        set +u
+        source "$ROOT/lib/utils.sh"
+        source "$ROOT/lib/tui_proxy.sh"
+        clear_screen() { :; }; read_choice() { echo "0"; }
+        is_proxy_running() { return 0; }; draw_status() { echo "РАБОТАЕТ"; }
+        own_container_state() { echo "running"; }; engine_is_binary() { return 0; }
+        ENGINE_SERVICE=mtproxyl-telemt; MTPROXYL_MODE="$mode"
+        tui_proxy_menu
+    )
+    assert_seq "tui_proxy_menu ($mode)" "$out"
 done
 
 echo "tui_numbering: ALL OK"

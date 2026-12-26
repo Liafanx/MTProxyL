@@ -23,40 +23,44 @@ tui_proxy_menu() {
             fi
         fi
         echo ""
+        local -a _m=(back)
         tui_section "Управление"
-        echo -e "  ${GREEN}[1]${NC}  Запустить"
-        echo -e "  ${YELLOW}[2]${NC}  Остановить"
-        echo -e "  ${CYAN}[3]${NC}  Перезапустить"
+        tui_menu_item _m start   "$GREEN"  "Запустить"
+        tui_menu_item _m stop    "$YELLOW" "Остановить"
+        tui_menu_item _m restart "$CYAN"   "Перезапустить"
         echo ""
         tui_section "Диагностика и обслуживание"
-        echo -e "  ${CYAN}[4]${NC}  Логи"
-        echo -e "  ${CYAN}[5]${NC}  Диагностика"
+        tui_menu_item _m logs    "$CYAN"   "Логи"
+        tui_menu_item _m health  "$CYAN"   "Диагностика"
         if [ "$_manager" = "true" ]; then
             if engine_is_binary; then
-                echo -e "  ${RED}[6]${NC}  Снять службу движка ${DIM}(бинарник и конфиг сохранятся)${NC}"
+                tui_menu_item _m remove "$RED" "Снять службу движка ${DIM}(бинарник и конфиг сохранятся)${NC}"
             else
-                echo -e "  ${RED}[6]${NC}  Удалить контейнер ${DIM}(образ и конфиг сохранятся)${NC}"
+                tui_menu_item _m remove "$RED" "Удалить контейнер ${DIM}(образ и конфиг сохранятся)${NC}"
             fi
         fi
-        echo -e "  ${CYAN}[7]${NC}  MTProxyL Doctor — проверка сервера"
-        echo -e "  ${CYAN}[8]${NC}  Журнал изменений"
+        tui_menu_item _m doctor  "$CYAN"   "MTProxyL Doctor — проверка сервера"
+        tui_menu_item _m certs   "$CYAN"   "Сертификаты TLS ${DIM}(сроки, продление, хук)${NC}"
+        tui_menu_item _m changes "$CYAN"   "Журнал изменений"
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
-        local choice; choice=$(read_choice "выбор" "0")
-        case "$choice" in
-            1) start_target || true; press_any_key ;;
-            2) stop_target || true; press_any_key ;;
-            3) restart_target || true; press_any_key ;;
-            4) echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30 || true; press_any_key ;;
-            5) health_check || true; press_any_key ;;
-            8) changes_show; press_any_key ;;
-            7) doctor_run || true; press_any_key ;;
-            6)
-                if [ "$_manager" != "true" ]; then
-                    log_error "Пункт доступен только в режиме manager"
-                    press_any_key; continue
-                fi
+        declare -F tui_show_notice >/dev/null && tui_show_notice
+        local choice _act; choice=$(read_choice "выбор" "0")
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
+        case "$_act" in
+            start)   start_target || true; press_any_key ;;
+            stop)    stop_target || true; press_any_key ;;
+            restart) restart_target || true; press_any_key ;;
+            logs)    echo -e "  ${DIM}Ctrl+C для остановки...${NC}"; show_target_logs 30 || true; press_any_key ;;
+            health)  health_check || true; press_any_key ;;
+            doctor)  doctor_run || true; press_any_key ;;
+            certs)   tui_certs_menu ;;
+            changes) changes_show; press_any_key ;;
+            remove)
                 echo ""
                 if engine_is_binary; then
                     echo -e "  ${DIM}Служба будет остановлена и снята. Бинарник, конфиг и секреты${NC}"
@@ -65,9 +69,9 @@ tui_proxy_menu() {
                 fi
                 echo -e "  ${DIM}сохранятся — прокси поднимется заново пунктом [1].${NC}"
                 local _yn; read_line _yn "  ${BOLD}Продолжить? [y/N]:${NC} "
-                [[ "$_yn" =~ ^[yY] ]] && { remove_own_container || true; } || log_info "Отменено"
+                [[ "$_yn" =~ ^[yYдД] ]] && { remove_own_container || true; } || log_info "Отменено"
                 press_any_key ;;
-            0|"") return ;;
+            back)    return ;;
         esac
     done
 }

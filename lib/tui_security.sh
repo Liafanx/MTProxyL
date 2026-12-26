@@ -59,8 +59,12 @@ tui_security_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
         case "$_act" in
             geoblock) tui_geoblock_menu ;;
             ipblock)  tui_ipblock_menu ;;
@@ -91,6 +95,7 @@ tui_security_menu() {
                 echo -e "  ${DIM}[2]${NC} ${RED}Drop${NC}              — молча закрывать соединение"
                 echo -e "  ${DIM}[3]${NC} ${YELLOW}Accept${NC}            — пропускать как есть, разбирается backend"
                 echo -e "  ${DIM}[4]${NC} ${GREEN}Reject handshake${NC}  — отвечать TLS-алертом, как обычный сервер (по умолчанию)"
+                echo -e "  ${DIM}[0] Назад (без изменений)${NC}"
                 echo -e "  ${DIM}Mask нужен, когда за mask backend стоит свой веб-сервер или${NC}"
                 echo -e "  ${DIM}Nginx Proxy Manager с другими доменами: reject их отрежет.${NC}"
                 local sc; sc=$(read_choice "выбор" "0")
@@ -100,6 +105,8 @@ tui_security_menu() {
                     2) _new="drop" ;;
                     3) _new="accept" ;;
                     4) _new="reject_handshake" ;;
+                    0|""|q|Q) continue ;;
+                    *) log_warn "Неверный выбор: ${sc}"; press_any_key; continue ;;
                 esac
                 if [ -n "$_new" ]; then
                     UNKNOWN_SNI_ACTION="$_new"; save_settings
@@ -147,6 +154,7 @@ tui_geoblock_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1) local _next="blacklist"
@@ -169,8 +177,15 @@ tui_geoblock_menu() {
             3) echo -en "  ${BOLD}Код:${NC} "; local cc; read_line cc
                [ -n "$cc" ] && handle_geoblock_command remove "$cc"; press_any_key ;;
             4) handle_geoblock_command reapply; press_any_key ;;
-            5) handle_geoblock_command clear; press_any_key ;;
-            0|"") return ;;
+            5) local _yn; read_line _yn "  ${YELLOW}Очистить все правила геоблокировки? [y/N]:${NC} "
+               if [[ "$_yn" =~ ^[yYдД] ]]; then
+                   handle_geoblock_command clear
+               else
+                   log_info "Отменено"
+               fi
+               press_any_key ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}" ;;
         esac
     done
 }
@@ -187,12 +202,22 @@ tui_upstream_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
-            1) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n
-               echo -e "  ${DIM}[1] SOCKS5  [2] SOCKS4  [3] Direct  [4] Shadowsocks${NC}"
-               local tc; read -erp "  > " tc
-               local t; case "$tc" in 1) t="socks5" ;; 2) t="socks4" ;; 4) t="shadowsocks" ;; *) t="direct" ;; esac
+            1) echo -en "  ${BOLD}Имя (Enter — отмена):${NC} "; local n; read_line n
+               if [ -z "$n" ]; then continue; fi
+               echo -e "  ${DIM}[1] SOCKS5  [2] SOCKS4  [3] Direct  [4] Shadowsocks  [0] Отмена${NC}"
+               local tc; tc=$(read_choice "тип" "0")
+               local t=""
+               case "$tc" in
+                   1) t="socks5" ;;
+                   2) t="socks4" ;;
+                   3) t="direct" ;;
+                   4) t="shadowsocks" ;;
+                   0|""|q|Q) continue ;;
+                   *) log_warn "Неверный выбор: ${tc}"; press_any_key; continue ;;
+               esac
                local a="" us="" ps="" ifc=""
                case "$t" in
                    shadowsocks)
@@ -212,10 +237,20 @@ tui_upstream_menu() {
                echo -e "  ${DIM}Область — теги через запятую. Пусто = маршрут для всего трафика.${NC}"
                echo -en "  ${BOLD}Область (можно пусто):${NC} "; local sc; read_line sc
                upstream_add "$n" "$t" "$a" "$us" "$ps" "$w" "$ifc" "$sc" || true; press_any_key ;;
-            2) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n; [ -n "$n" ] && upstream_remove "$n" || true; press_any_key ;;
+            2) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n
+               if [ -n "$n" ]; then
+                   local _yn; read_line _yn "  ${YELLOW}Удалить маршрут '${n}'? [y/N]:${NC} "
+                   if [[ "$_yn" =~ ^[yYдД] ]]; then
+                       upstream_remove "$n" || true
+                   else
+                       log_info "Отменено"
+                   fi
+               fi
+               press_any_key ;;
             3) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n; [ -n "$n" ] && upstream_toggle "$n" || true; press_any_key ;;
             4) echo -en "  ${BOLD}Имя:${NC} "; local n; read_line n; [ -n "$n" ] && upstream_test "$n" || true; press_any_key ;;
-            0|"") return ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}" ;;
         esac
     done
 }

@@ -33,6 +33,7 @@ tui_target_users_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice; choice=$(read_choice "выбор" "0")
         local l
         case "$choice" in
@@ -41,7 +42,15 @@ tui_target_users_menu() {
                 [ -n "$l" ] && { target_user_add "$l" || true; }; press_any_key ;;
             2)
                 echo -en "  ${BOLD}Метка:${NC} "; read_line l
-                [ -n "$l" ] && { target_user_remove "$l" || true; }; press_any_key ;;
+                if [ -n "$l" ]; then
+                    local _yn; read_line _yn "  ${YELLOW}Удалить пользователя '${l}'? [y/N]:${NC} "
+                    if [[ "$_yn" =~ ^[yYдД] ]]; then
+                        target_user_remove "$l" || true
+                    else
+                        log_info "Отменено"
+                    fi
+                fi
+                press_any_key ;;
             3)
                 echo -en "  ${BOLD}Метка:${NC} "; read_line l
                 [ -n "$l" ] && { target_user_rotate "$l" || true; }; press_any_key ;;
@@ -111,7 +120,8 @@ tui_target_users_menu() {
                     mtdd_user_devices "$l" || true
                 fi
                 press_any_key ;;
-            0)  return ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}" ;;
         esac
     done
 }
@@ -119,7 +129,7 @@ tui_target_users_menu() {
 tui_secrets_menu() {
     if _superexpert_active; then
         clear_screen
-        draw_header "УПРАВЛЕНИЕ СЕКРЕТАМИ"
+        draw_header "ПОЛЬЗОВАТЕЛИ (СЕКРЕТЫ)"
         echo ""
         log_warn "Включён режим супер эксперта — пользователями управляете вы"
         echo -e "  ${DIM}Секреты живут в секции [access.users] вашего конфига:${NC}"
@@ -130,12 +140,35 @@ tui_secrets_menu() {
         press_any_key
         return
     fi
+    local _page=1 _per_page=15 _filter="" _show_all=false
     while true; do
         clear_screen
-        secret_list
+        if [ "$_show_all" = true ]; then
+            secret_list --filter "$_filter"
+        else
+            secret_list --page "$_page" --per-page "$_per_page" --filter "$_filter"
+            _page="${_SECRET_LIST_PAGE:-1}"
+        fi
+        if [ "${_SECRET_LIST_TOTAL:-0}" -gt "$_per_page" ] || [ -n "$_filter" ]; then
+            local _nav=""
+            if [ "$_show_all" != true ] && [ "${_SECRET_LIST_PAGES:-1}" -gt 1 ]; then
+                _nav+="${CYAN}[n]${NC} след.  ${CYAN}[p]${NC} пред.  "
+            fi
+            _nav+="${CYAN}[f]${NC} фильтр  "
+            [ -n "$_filter" ] && _nav+="${YELLOW}[c]${NC} сброс  "
+            if [ "${_SECRET_LIST_MATCHED:-0}" -gt "$_per_page" ]; then
+                if [ "$_show_all" = true ]; then
+                    _nav+="${DIM}[a] по стр.${NC}"
+                else
+                    _nav+="${DIM}[a] все${NC}"
+                fi
+            fi
+            echo -e "  ${_nav}"
+            echo ""
+        fi
         tui_section "Пользователи"
-        echo -e "  ${GREEN}[1]${NC}  Добавить секрет"
-        echo -e "  ${RED}[2]${NC}  Удалить секрет"
+        echo -e "  ${GREEN}[1]${NC}  Добавить пользователя"
+        echo -e "  ${RED}[2]${NC}  Удалить пользователя"
         echo -e "  ${CYAN}[3]${NC}  Обновить ключ (ротация)"
         echo -e "  ${CYAN}[4]${NC}  Включить / выключить"
         echo -e "  ${CYAN}[5]${NC}  Установить лимиты"
@@ -148,8 +181,8 @@ tui_secrets_menu() {
         echo -e "  ${CYAN}[10]${NC} Изменить ключ на свой"
         echo ""
         tui_section "Перенос и заметки"
-        echo -e "  ${CYAN}[11]${NC} Экспорт секретов"
-        echo -e "  ${CYAN}[12]${NC} Импорт секретов"
+        echo -e "  ${CYAN}[11]${NC} Экспорт пользователей"
+        echo -e "  ${CYAN}[12]${NC} Импорт пользователей"
         echo -e "  ${CYAN}[13]${NC} Рекламная метка пользователя"
         echo -e "  ${CYAN}[14]${NC} Заметка к пользователю"
         if mtdd_mgr_active; then
@@ -161,6 +194,7 @@ tui_secrets_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice; choice=$(read_choice "выбор" "0")
         case "$choice" in
             1)
@@ -286,7 +320,23 @@ tui_secrets_menu() {
                     secret_show_devices "$l" || true
                 fi
                 press_any_key ;;
-            0|"") return ;;
+            n|N)
+                if [ "$_show_all" != true ] && [ "${_SECRET_LIST_PAGES:-1}" -gt 1 ]; then
+                    if [ "$_page" -lt "${_SECRET_LIST_PAGES:-1}" ]; then _page=$((_page + 1)); else _page=1; fi
+                fi ;;
+            p|P)
+                if [ "$_show_all" != true ] && [ "${_SECRET_LIST_PAGES:-1}" -gt 1 ]; then
+                    if [ "$_page" -gt 1 ]; then _page=$((_page - 1)); else _page="${_SECRET_LIST_PAGES:-1}"; fi
+                fi ;;
+            f|F|/)
+                local _q; read_line _q "  ${BOLD}Фильтр по метке или заметке (пусто — сбросить):${NC} "
+                _filter="$_q"; _page=1 ;;
+            c|C)
+                _filter=""; _page=1 ;;
+            a|A)
+                [ "$_show_all" = true ] && _show_all=false || _show_all=true; _page=1 ;;
+            0|""|q|Q) return ;;
+            *) declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}" ;;
         esac
     done
 }

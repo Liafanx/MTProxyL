@@ -55,6 +55,7 @@ tui_settings_menu() {
         tui_menu_item _m sni_policy  "$CYAN" "SNI-политика                ${DIM}(${UNKNOWN_SNI_ACTION})${NC}"
         tui_menu_item _m proxy_proto "$CYAN" "PROXY protocol вкл/выкл     ${DIM}(${PROXY_PROTOCOL})${NC}"
         tui_menu_item _m selfmask    "$CYAN" "Selfmask (заглушка + сертификат)"
+        tui_menu_item _m certs       "$CYAN" "Сертификаты TLS             ${DIM}(сроки, продление, хук)${NC}"
         echo ""
         tui_section "Движок, порты и диагностика"
         tui_menu_item _m engine      "$CYAN" "Управление движком"
@@ -67,8 +68,12 @@ tui_settings_menu() {
         echo ""
         echo -e "  ${DIM}[0]${NC}  Назад"
         echo ""
+        declare -F tui_show_notice >/dev/null && tui_show_notice
         local choice _act; choice=$(read_choice "выбор" "0")
-        _act=$(tui_menu_action _m "$choice") || continue
+        if ! _act=$(tui_menu_action _m "$choice"); then
+            declare -F tui_set_notice >/dev/null && tui_set_notice "Неверный выбор: ${choice}"
+            continue
+        fi
         # У mtdd нет SNI-политики, своих URL Telegram и уровня логов.
         if mtdd_mgr_active; then
             case "$_act" in
@@ -223,13 +228,18 @@ tui_settings_menu() {
             sni_policy)
                 echo -e "  ${DIM}[1] Mask (перенаправлять)      [2] Drop (закрывать)${NC}"
                 echo -e "  ${DIM}[3] Accept (пропускать как есть) [4] Reject handshake (TLS-отказ)${NC}"
-                local sc; sc=$(read_choice "выбор" "4")
+                echo -e "  ${DIM}[0] Назад (без изменений)${NC}"
+                local sc _new=""
+                sc=$(read_choice "выбор" "0")
                 case "$sc" in
-                    1) UNKNOWN_SNI_ACTION="mask" ;;
-                    2) UNKNOWN_SNI_ACTION="drop" ;;
-                    3) UNKNOWN_SNI_ACTION="accept" ;;
-                    *) UNKNOWN_SNI_ACTION="reject_handshake" ;;
+                    1) _new="mask" ;;
+                    2) _new="drop" ;;
+                    3) _new="accept" ;;
+                    4) _new="reject_handshake" ;;
+                    0|""|q|Q) continue ;;
+                    *) log_warn "Неверный выбор: ${sc}"; press_any_key; continue ;;
                 esac
+                UNKNOWN_SNI_ACTION="$_new"
                 _change_menu_apply UNKNOWN_SNI_ACTION settings_set_param UNKNOWN_SNI_ACTION "$UNKNOWN_SNI_ACTION" || true
                 press_any_key ;;
             proxy_proto)
@@ -247,6 +257,7 @@ tui_settings_menu() {
                 _change_menu_apply PROXY_PROTOCOL _tui_protocol_apply "$PROXY_PROTOCOL" "$PROXY_PROTOCOL_TRUSTED_CIDRS" || true
                 press_any_key ;;
             selfmask) tui_selfmask_menu ;;
+            certs) tui_certs_menu ;;
             engine) tui_engine_menu ;;
             metrics)
                 echo ""
