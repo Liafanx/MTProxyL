@@ -1,4 +1,6 @@
 import { Input } from '@/components/ui/input';
+import { Toggle } from '@/components/ui/toggle';
+import { cn } from '@/lib/utils';
 
 /**
  * Минимум, который нужен полю: строка валидатора из каталога MTProxyL.
@@ -35,11 +37,17 @@ export function ParamField({
     'h-10 w-full min-w-0 sm:max-w-sm rounded-lg border border-border bg-surface-2 px-3 text-base sm:text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed';
 
   if (param.validator === 'bool') {
+    const checked = value === 'true';
     return (
-      <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={selectClass}>
-        <option value="true">включено</option>
-        <option value="false">выключено</option>
-      </select>
+      <label className={cn('inline-flex min-h-10 items-center gap-3 select-none', disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+        <Toggle
+          checked={checked}
+          disabled={disabled}
+          aria-label={label || 'Переключатель'}
+          onChange={(next) => onChange(next ? 'true' : 'false')}
+        />
+        <span className="text-sm text-text-secondary">{checked ? 'Включено' : 'Выключено'}</span>
+      </label>
     );
   }
 

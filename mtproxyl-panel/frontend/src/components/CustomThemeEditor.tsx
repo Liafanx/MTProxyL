@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useTheme } from '@/hooks/useTheme'
+import { useConfirm } from '@/hooks/useConfirm'
 import {
   CUSTOM_THEME_GROUPS,
   type ThemeColorKey,
@@ -50,9 +51,15 @@ function ColorField({ colorKey, label, value, onChange }: {
 
 export function CustomThemeEditor() {
   const { customColors, setCustomColor, copyThemeColors } = useTheme()
+  const confirm = useConfirm()
 
-  const reset = () => {
-    if (window.confirm('Заменить свою палитру стандартными цветами тёмной темы?')) {
+  const reset = async () => {
+    if (await confirm({
+      title: 'Сбросить палитру',
+      message: 'Заменить свою палитру стандартными цветами тёмной темы?',
+      confirmLabel: 'Сбросить',
+      variant: 'danger',
+    })) {
       copyThemeColors('dark')
     }
   }

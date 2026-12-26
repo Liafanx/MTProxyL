@@ -22,9 +22,10 @@ export function Shell({ children }: { children: ReactNode }) {
   const [railMoreOpen, setRailMoreOpen] = useState(false);
   const primary = primaryItems(enabled, mode, engineKind, toolsOnly);
   const visiblePanel = panelItems(engineKind, toolsOnly);
+  const visibleMtproxyl = mtproxylItems(enabled, mode, engineKind, toolsOnly);
   const primaryPaths = new Set(primary.map((i) => i.to));
   const secondaryPanel = visiblePanel.filter((i) => !primaryPaths.has(i.to));
-  const secondaryMtproxyl = mtproxylItems(enabled, mode, engineKind, toolsOnly).filter((i) => !primaryPaths.has(i.to));
+  const secondaryMtproxyl = visibleMtproxyl.filter((i) => !primaryPaths.has(i.to));
   const secondaryActive = [...secondaryPanel, ...secondaryMtproxyl].some((i) => isNavItemActive(i.to, pathname));
 
   useEffect(() => {
@@ -44,14 +45,42 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('resize', change);
   }, []);
 
+  useEffect(() => {
+    const focusSearch = () => {
+      const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-nav-search="true"]'));
+      const visible = inputs.find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+      if (visible) {
+        visible.focus();
+        visible.select();
+        return true;
+      }
+      return false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
+      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable && !document.querySelector('[role="dialog"]');
+      if (!isCtrlK && !isSlash) return;
+      e.preventDefault();
+      if (focusSearch()) return;
+      if (window.innerWidth < 600) setMoreOpen(true);
+      else if (window.innerWidth < 1180) setRailMoreOpen(true);
+      window.setTimeout(focusSearch, 40);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div className="flex min-h-dvh min-[600px]:flex-row">
-      <FullSidebar panelItems={visiblePanel} mtproxylItems={mtproxylItems(enabled, mode, engineKind, toolsOnly)} />
+      <FullSidebar panelItems={visiblePanel} mtproxylItems={visibleMtproxyl} />
 
-      <aside className="sticky top-0 z-30 hidden h-dvh w-16 shrink-0 flex-col items-center border-r border-border bg-surface py-3 min-[600px]:flex min-[1180px]:hidden">
+      <aside className="sticky top-0 z-30 hidden h-dvh w-[80px] shrink-0 flex-col items-center border-r border-border bg-surface px-1 py-3 min-[600px]:flex min-[1180px]:hidden">
         <BrandMark compact />
         <div className="mt-2"><NotificationBell /></div>
-        <nav className="mt-3 flex flex-col gap-2" aria-label="Основные разделы">
+        <nav className="mt-3 flex w-full flex-col items-center gap-1.5" aria-label="Основные разделы">
           {primary.map((item) => (
             <RailLink key={item.to} item={item} active={isNavItemActive(item.to, pathname)} />
           ))}
@@ -59,7 +88,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <button
           type="button"
           className={cn(
-            'tap-target mt-auto flex w-11 items-center justify-center rounded-lg text-text-faint transition-colors hover:bg-surface-2 hover:text-text',
+            'tap-target mt-auto flex w-full flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold text-text-faint transition-colors hover:bg-surface-2 hover:text-text',
             (secondaryActive || railMoreOpen) && 'bg-accent/14 text-accent',
           )}
           aria-label="Ещё разделы"
@@ -67,13 +96,20 @@ export function Shell({ children }: { children: ReactNode }) {
           aria-expanded={railMoreOpen}
           onClick={() => setRailMoreOpen((v) => !v)}
         >
-          <MoreHorizontal size={20} />
+          <MoreHorizontal size={20} aria-hidden="true" />
+          <span aria-hidden="true">Ещё</span>
         </button>
         {railMoreOpen && (
           <>
             <button type="button" className="fixed inset-0 z-30 cursor-default" aria-label="Закрыть" onClick={() => setRailMoreOpen(false)} />
-            <div ref={railRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Разделы" className="fixed bottom-3 left-[72px] z-40 max-h-[85dvh] w-72 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-2xl">
-              <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} onNavigate={() => setRailMoreOpen(false)} />
+            <div ref={railRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Разделы" className="fixed bottom-3 left-[88px] z-40 max-h-[85dvh] w-72 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-2 shadow-2xl">
+              <SecondaryLinks
+                panelItems={secondaryPanel}
+                mtproxylItems={secondaryMtproxyl}
+                allPanel={visiblePanel}
+                allBridge={visibleMtproxyl}
+                onNavigate={() => setRailMoreOpen(false)}
+              />
             </div>
           </>
         )}
@@ -106,7 +142,7 @@ export function Shell({ children }: { children: ReactNode }) {
             onClick={() => setMoreOpen(true)}
           >
             <span className={cn('flex h-7 min-w-10 items-center justify-center rounded-lg', (secondaryActive || moreOpen) && 'bg-accent/14')}>
-              <MoreHorizontal size={20} />
+              <MoreHorizontal size={20} aria-hidden="true" />
             </span>
             Ещё
           </button>
@@ -118,10 +154,16 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-[15px] font-bold text-text">Разделы</h2>
             <button type="button" onClick={() => setMoreOpen(false)} className="tap-target -mr-2 flex items-center justify-center rounded-lg text-text-muted hover:bg-surface-2 hover:text-text" aria-label="Закрыть">
-              <X size={18} />
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
-          <SecondaryLinks panelItems={secondaryPanel} mtproxylItems={secondaryMtproxyl} onNavigate={() => setMoreOpen(false)} />
+          <SecondaryLinks
+            panelItems={secondaryPanel}
+            mtproxylItems={secondaryMtproxyl}
+            allPanel={visiblePanel}
+            allBridge={visibleMtproxyl}
+            onNavigate={() => setMoreOpen(false)}
+          />
         </DialogContent>
       </Dialog>
     </div>
@@ -173,8 +215,8 @@ function SidebarFooter() {
   return (
     <div className="mt-2 flex shrink-0 flex-col gap-0.5 border-t border-border pt-2">
       <div className="truncate px-2.5 text-meta text-text-muted">{username}</div>
-      <label className="flex min-h-[38px] items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-text-muted transition-colors hover:bg-surface-2 hover:text-text">
-        <Palette size={18} className="shrink-0" />
+      <label className="flex min-h-[38px] items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-text-muted transition-colors hover:bg-surface-2 hover:text-text focus-within:ring-2 focus-within:ring-focus-ring/60">
+        <Palette size={18} className="shrink-0" aria-hidden="true" />
         <span className="sr-only">Тема</span>
         <select
           value={theme}
@@ -190,10 +232,11 @@ function SidebarFooter() {
         </select>
       </label>
       <button
+        type="button"
         onClick={logout}
         className="flex min-h-[38px] w-full items-center gap-3 rounded-lg px-2.5 text-[13.5px] text-text-muted transition-colors hover:bg-surface-2 hover:text-error"
       >
-        <LogOut size={18} className="shrink-0" />
+        <LogOut size={18} className="shrink-0" aria-hidden="true" />
         Выйти
       </button>
     </div>
@@ -208,9 +251,13 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
       title={label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      className={cn('tap-target flex w-11 items-center justify-center rounded-lg text-text-faint transition-colors hover:bg-surface-2 hover:text-text', active && 'bg-accent/14 text-accent')}
+      className={cn(
+        'tap-target flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold leading-tight text-text-faint transition-colors hover:bg-surface-2 hover:text-text',
+        active && 'bg-accent/14 text-accent',
+      )}
     >
-      <Icon size={20} />
+      <Icon size={19} aria-hidden="true" />
+      <span aria-hidden="true" className="text-center leading-tight">{label}</span>
     </Link>
   );
 }
@@ -224,17 +271,29 @@ function BottomLink({ item, active }: { item: NavItem; active: boolean }) {
       aria-current={active ? 'page' : undefined}
     >
       <span className={cn('flex h-7 min-w-10 items-center justify-center rounded-lg', active && 'bg-accent/14')}>
-        <Icon size={20} />
+        <Icon size={20} aria-hidden="true" />
       </span>
       <span className="max-w-full truncate px-1">{label}</span>
     </Link>
   );
 }
 
-function SecondaryLinks({ panelItems, mtproxylItems: mtItems, onNavigate }: { panelItems: NavItem[]; mtproxylItems: NavItem[]; onNavigate: () => void }) {
+function SecondaryLinks({
+  panelItems,
+  mtproxylItems: mtItems,
+  allPanel,
+  allBridge,
+  onNavigate,
+}: {
+  panelItems: NavItem[];
+  mtproxylItems: NavItem[];
+  allPanel: NavItem[];
+  allBridge: NavItem[];
+  onNavigate: () => void;
+}) {
   return (
     <div className="flex flex-col gap-1">
-      <SectionList panel={panelItems} bridge={mtItems} onNavigate={onNavigate} compact />
+      <SectionList panel={panelItems} bridge={mtItems} allPanel={allPanel} allBridge={allBridge} onNavigate={onNavigate} compact />
       <SidebarFooter />
     </div>
   );

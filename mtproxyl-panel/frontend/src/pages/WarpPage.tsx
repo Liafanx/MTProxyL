@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { CollapsibleSection } from '@/components/CollapsibleSection';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
+import { useConfirm } from '@/hooks/useConfirm';
 import { useMtproxylOperation } from '@/hooks/useMtproxyl';
 import {
   egressApi,
@@ -34,6 +35,7 @@ type EnableReview = {
 
 /** Маршрут до Telegram через WARP. */
 export function WarpPage() {
+  const confirm = useConfirm();
   const [status, setStatus] = useState<WarpStatus | null>(null);
   const [scan, setScan] = useState<WarpScanResult | null>(null);
   const [unsupported, setUnsupported] = useState<string | null>(null);
@@ -111,7 +113,12 @@ export function WarpPage() {
     try {
       const eg = await egressApi.get().catch(() => null);
       const other = otherEgress(eg?.egress, 'warp');
-      if (other && !window.confirm(`Сейчас включён ${other}. Выключить его и включить WARP?`)) return;
+      if (other && !await confirm({
+        title: 'Переключить выход на WARP',
+        message: `Сейчас включён ${other}. Выключить его и включить WARP?`,
+        confirmLabel: 'Переключить на WARP',
+        variant: 'default',
+      })) return;
       const replace = Boolean(other);
       const preflight = await warpApi.preflight(mode);
       if (preflight.middle_proxy_enabled || preflight.default_upstreams.length || preflight.manual_engine_config) {

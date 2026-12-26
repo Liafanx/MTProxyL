@@ -60,10 +60,10 @@ export function NotificationBell() {
 
   const badgeCls =
     severity === 'error'
-      ? 'bg-error text-white'
+      ? 'bg-error-strong text-error-text'
       : severity === 'warn'
-        ? 'bg-warning text-bg'
-        : 'bg-accent text-white';
+        ? 'bg-warn text-bg'
+        : 'bg-accent-strong text-accent-text';
 
   const label = unread > 0 ? `Уведомления (${unread})` : 'Уведомления';
 
@@ -72,12 +72,12 @@ export function NotificationBell() {
       to="/notifications"
       aria-label={label}
       title={label}
-      className="relative tap-target flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text"
+      className="relative tap-target flex shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text"
     >
-      <Bell size={18} />
+      <Bell size={18} aria-hidden="true" />
       {unread > 0 && (
         <span
-          className={`absolute -right-0.5 -top-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none ${badgeCls}`}
+          className={`absolute right-0.5 top-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none ${badgeCls}`}
         >
           {unread > 99 ? '99+' : unread}
         </span>

@@ -83,15 +83,19 @@ function SortableHead({ label, sortKey, active, dir, onSort }: {
 }) {
   const isActive = active === sortKey;
   return (
-    <TableHead className="cursor-pointer select-none" onClick={() => onSort(sortKey)}>
-      <span className="inline-flex items-center gap-1">
-        {label}
+    <TableHead aria-sort={isActive ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className="inline-flex items-center gap-1 rounded px-0.5 py-0.5 text-left hover:text-text-primary transition-colors"
+      >
+        <span>{label}</span>
         {isActive ? (
-          dir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
+          dir === 'asc' ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />
         ) : (
-          <ArrowUpDown size={12} className="text-text-secondary/40" />
+          <ArrowUpDown size={12} aria-hidden="true" className="text-text-secondary/40" />
         )}
-      </span>
+      </button>
     </TableHead>
   );
 }

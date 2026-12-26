@@ -1,4 +1,4 @@
-import { useRef, useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -12,6 +12,10 @@ export function LoginPage() {
   const location = useLocation();
   const { username, login } = useAuth();
   const sending = useRef(false);
+  const userInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (window.matchMedia('(pointer: fine)').matches) userInputRef.current?.focus();
+  }, []);
   const [user, setUser] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [password, setPassword] = useState('');
@@ -45,7 +49,7 @@ export function LoginPage() {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center bg-background bg-cover bg-center px-4"
+      className="min-h-dvh flex items-center justify-center bg-background bg-cover bg-center px-4"
       style={backgroundURL ? {
         backgroundImage: `linear-gradient(rgba(8, 11, 18, 0.68), rgba(8, 11, 18, 0.78)), url("${backgroundURL}")`,
       } : undefined}
@@ -69,14 +73,16 @@ export function LoginPage() {
           <div className="space-y-2">
             <Label htmlFor="username">Имя пользователя</Label>
             <Input
+              ref={userInputRef}
               id="username"
               name="username"
               autoComplete="username"
               autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={user}
               onChange={(e) => setUser(e.target.value)}
               placeholder="admin"
-              autoFocus
               required
             />
           </div>
@@ -101,7 +107,7 @@ export function LoginPage() {
                 aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
                 onClick={() => setShowPassword(shown => !shown)}
               >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </button>
             </div>
           </div>

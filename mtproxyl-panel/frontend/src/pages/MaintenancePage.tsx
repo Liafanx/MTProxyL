@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { MAINTENANCE_KEYS } from './settingsKeys';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -85,6 +86,7 @@ export function MaintenancePage() {
     () => Object.keys(edits).filter((k) => edits[k] !== byKey.get(k)?.value),
     [edits, byKey],
   );
+  useUnsavedChanges(dirty.length > 0);
 
   const save = async () => {
     if (dirty.length === 0) return;

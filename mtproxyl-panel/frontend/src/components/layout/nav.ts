@@ -1,10 +1,22 @@
 import type { LucideIcon } from 'lucide-react';
 import { LayoutDashboard, Users, Activity, Shield, Network, Settings, ArrowUpCircle, ScrollText, ToggleLeft, Globe, Globe2, Archive, ShieldAlert, MapPin, Route, SlidersHorizontal, Gauge, FileCode, Puzzle, Radar, Wrench, Bot, Waypoints, ShieldBan, PanelTop, Cable, KeyRound, Router, Fingerprint, ScanSearch, History, WandSparkles, Stethoscope, Link2, ShieldCheck, Bell } from 'lucide-react';
 
+export type NavGroup = 'Доступ и WEB' | 'Защита и скорость' | 'Туннели и маршруты' | 'Диагностика' | 'Система';
+
+export const MTPROXYL_GROUP_ORDER: NavGroup[] = [
+  'Доступ и WEB',
+  'Защита и скорость',
+  'Туннели и маршруты',
+  'Диагностика',
+  'Система',
+];
+
 export interface NavItem {
   to: string;
   icon: LucideIcon;
   label: string;
+  /** Группа в боковом меню MTProxyL. */
+  group?: NavGroup;
   /** Раздел требует владения конфигом движка (режим Manager). */
   managerOnly?: boolean;
   /** Раздел имеет смысл только для движка telemt: у mtdd его нет. */
@@ -32,36 +44,40 @@ export const PANEL_NAV_ITEMS: NavItem[] = [
 
 // Показываются только при включённом мосте MTProxyL.
 export const MTPROXYL_NAV_ITEMS: NavItem[] = [
-  { to: '/mode', icon: ToggleLeft, label: 'Режим работы' },
-  { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor' },
-  { to: '/notifications', icon: Bell, label: 'Уведомления' },
-  { to: '/availability', icon: Radar, label: 'Доступность из России' },
-  { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', managerOnly: true, telemtOnly: true, mtddManager: true },
-  { to: '/selfmask', icon: Globe, label: 'Selfmask' },
-  { to: '/web', icon: Globe2, label: 'WEB Proxy' },
-  { to: '/certs', icon: ShieldCheck, label: 'Сертификаты' },
-  { to: '/traffic', icon: Gauge, label: 'Трафик', primary: true },
-  { to: '/mtdd-ips', icon: Fingerprint, label: 'Уникальные IP (mtdd)', mtddOnly: true },
-  { to: '/mtdd-suspects', icon: ScanSearch, label: 'Подозрительные адреса (mtdd)', mtddOnly: true },
-  { to: '/mtdd-events', icon: History, label: 'Журнал движка (mtdd)', mtddOnly: true },
-  { to: '/vless', icon: Link2, label: 'Telegram через VLESS', managerOnly: true, mtddManager: true },
-  { to: '/shaping', icon: Gauge, label: 'Ограничение скорости' },
-  { to: '/nft', icon: ShieldAlert, label: 'Лимитер и защита' },
-  { to: '/geoblock', icon: MapPin, label: 'Блокировка стран' },
-  { to: '/ipblock', icon: ShieldBan, label: 'Блокировка IP адресов' },
-  { to: '/warp', icon: Waypoints, label: 'Telegram через WARP', telemtOnly: true, mtddManager: true },
-  { to: '/donor', icon: Cable, label: 'Туннель AWG до донора', telemtOnly: true, mtddManager: true },
-  { to: '/awg', icon: Router, label: 'Telegram через свой AWG', telemtOnly: true, mtddManager: true },
-  { to: '/backups', icon: Archive, label: 'Бэкапы', managerOnly: true },
-  { to: '/routes', icon: Route, label: 'Маршруты', managerOnly: true, telemtOnly: true, mtddManager: true },
-  { to: '/expert', icon: SlidersHorizontal, label: 'Экспертные параметры', managerOnly: true, telemtOnly: true, mtddAny: true },
-  { to: '/superexpert', icon: FileCode, label: 'Супер эксперт', managerOnly: true, telemtOnly: true },
-  { to: '/maintenance', icon: Wrench, label: 'Обслуживание' },
-  { to: '/control-api', icon: KeyRound, label: 'API управления' },
-  { to: '/tgbot', icon: Bot, label: 'Телеграм-бот' },
-  { to: '/builder', icon: WandSparkles, label: 'Конструктор установки' },
-  { to: '/changes', icon: History, label: 'Журнал изменений' },
-  { to: '/addons', icon: Puzzle, label: 'Дополнения' },
+  { to: '/mode', icon: ToggleLeft, label: 'Режим работы', group: 'Доступ и WEB' },
+  { to: '/proxy-settings', icon: SlidersHorizontal, label: 'Настройки прокси', group: 'Доступ и WEB', managerOnly: true, telemtOnly: true, mtddManager: true },
+  { to: '/selfmask', icon: Globe, label: 'Selfmask', group: 'Доступ и WEB' },
+  { to: '/web', icon: Globe2, label: 'WEB Proxy', group: 'Доступ и WEB' },
+  { to: '/certs', icon: ShieldCheck, label: 'Сертификаты', group: 'Доступ и WEB' },
+  { to: '/traffic', icon: Gauge, label: 'Трафик', group: 'Доступ и WEB', primary: true },
+
+  { to: '/nft', icon: ShieldAlert, label: 'Лимитер и защита', group: 'Защита и скорость' },
+  { to: '/shaping', icon: Gauge, label: 'Ограничение скорости', group: 'Защита и скорость' },
+  { to: '/geoblock', icon: MapPin, label: 'Блокировка стран', group: 'Защита и скорость' },
+  { to: '/ipblock', icon: ShieldBan, label: 'Блокировка IP адресов', group: 'Защита и скорость' },
+  { to: '/mtdd-ips', icon: Fingerprint, label: 'Уникальные IP (mtdd)', group: 'Защита и скорость', mtddOnly: true },
+  { to: '/mtdd-suspects', icon: ScanSearch, label: 'Подозрительные адреса (mtdd)', group: 'Защита и скорость', mtddOnly: true },
+
+  { to: '/vless', icon: Link2, label: 'Telegram через VLESS', group: 'Туннели и маршруты', managerOnly: true, mtddManager: true },
+  { to: '/warp', icon: Waypoints, label: 'Telegram через WARP', group: 'Туннели и маршруты', telemtOnly: true, mtddManager: true },
+  { to: '/donor', icon: Cable, label: 'Туннель AWG до донора', group: 'Туннели и маршруты', telemtOnly: true, mtddManager: true },
+  { to: '/awg', icon: Router, label: 'Telegram через свой AWG', group: 'Туннели и маршруты', telemtOnly: true, mtddManager: true },
+  { to: '/routes', icon: Route, label: 'Маршруты', group: 'Туннели и маршруты', managerOnly: true, telemtOnly: true, mtddManager: true },
+
+  { to: '/doctor', icon: Stethoscope, label: 'MTProxyL Doctor', group: 'Диагностика' },
+  { to: '/notifications', icon: Bell, label: 'Уведомления', group: 'Диагностика' },
+  { to: '/availability', icon: Radar, label: 'Доступность из России', group: 'Диагностика' },
+  { to: '/mtdd-events', icon: History, label: 'Журнал движка (mtdd)', group: 'Диагностика', mtddOnly: true },
+  { to: '/changes', icon: History, label: 'Журнал изменений', group: 'Диагностика' },
+
+  { to: '/backups', icon: Archive, label: 'Бэкапы', group: 'Система', managerOnly: true },
+  { to: '/expert', icon: SlidersHorizontal, label: 'Экспертные параметры', group: 'Система', managerOnly: true, telemtOnly: true, mtddAny: true },
+  { to: '/superexpert', icon: FileCode, label: 'Супер эксперт', group: 'Система', managerOnly: true, telemtOnly: true },
+  { to: '/maintenance', icon: Wrench, label: 'Обслуживание', group: 'Система' },
+  { to: '/control-api', icon: KeyRound, label: 'API управления', group: 'Система' },
+  { to: '/tgbot', icon: Bot, label: 'Телеграм-бот', group: 'Система' },
+  { to: '/builder', icon: WandSparkles, label: 'Конструктор установки', group: 'Система' },
+  { to: '/addons', icon: Puzzle, label: 'Дополнения', group: 'Система' },
 ];
 
 export function isNavItemActive(to: string, pathname: string): boolean {

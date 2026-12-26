@@ -75,6 +75,7 @@ interface DcsData {
 interface UserTrafficData {
   total_octets: number;
   active_unique_ips: number;
+  current_connections?: number;
 }
 
 const ENDPOINTS = [
@@ -317,9 +318,10 @@ function EngineDashboard() {
               caption={probeDelta === null ? undefined : `+${formatNumber(probeDelta)} за 15 мин`}
             />
             <MetricCard
-              label="Пользователей"
-              value={summary.configured_users}
+              label="Онлайн сейчас"
+              value={usersData ? formatNumber(usersData.filter((u) => (u.current_connections ?? 0) > 0 || u.active_unique_ips > 0).length) : '—'}
               icon={<Users size={14} />}
+              caption={`из ${formatNumber(summary.configured_users)} польз.`}
             />
             <MetricCard
               label="Активных IP"

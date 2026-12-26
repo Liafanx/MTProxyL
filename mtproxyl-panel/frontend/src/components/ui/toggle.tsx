@@ -27,8 +27,8 @@ export function Toggle({ checked, onChange, disabled, className, ...rest }: Togg
       <span
         aria-hidden="true"
         className={cn(
-          'absolute top-[2.5px] h-5 w-5 rounded-full bg-control-knob shadow-sm transition-[left]',
-          checked ? 'left-[19.5px]' : 'left-[2.5px]',
+          'pointer-events-none absolute left-[2.5px] top-[2.5px] h-5 w-5 rounded-full bg-control-knob shadow-sm transition-transform duration-150',
+          checked ? 'translate-x-[17px]' : 'translate-x-0',
         )}
       />
     </button>

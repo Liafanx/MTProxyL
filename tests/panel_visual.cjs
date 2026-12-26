@@ -589,8 +589,8 @@ async function checkEnhancements(page, state, width) {
   await page.getByRole('button', { name: 'Скачать оформление', exact: true }).click();
   assert.equal((await download).suggestedFilename(), 'mtproxyl-panel-appearance.zip');
   await page.getByText('Архив оформления сохранён', { exact: true }).waitFor();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByLabel('Архив оформления ZIP').setInputFiles({ name: 'appearance.zip', mimeType: 'application/zip', buffer: Buffer.from('PK-test-appearance') });
+  await page.getByRole('dialog').getByRole('button', { name: 'Заменить', exact: true }).click();
   await page.getByText('Оформление загружено и сохранено на сервере', { exact: true }).waitFor();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'matrix');
   await page.evaluate(() => localStorage.clear());
@@ -674,22 +674,22 @@ async function checkMtddVersions(page,state,width) {
   await page.getByText('Установлена последняя опубликованная версия',{exact:true}).first().waitFor();
   const row=page.getByText(/^mtdd 1\.0\.1 ·/).locator('../..');
   assert.deepEqual(state.engineVersionPosts,[]);
-  page.once('dialog',dialog=>dialog.dismiss());
   await row.getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Отмена',exact:true}).click();
   assert.deepEqual(state.engineVersionPosts,[],'cancel installed version');
-  page.once('dialog',dialog=>dialog.accept());
   await row.getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Установить',exact:true}).click();
   await page.waitForTimeout(100);
   assert.deepEqual(state.engineVersionPosts,[{tag:'1.0.1'}]);
   const input=page.getByPlaceholder('Версия mtdd, например 1.0.1; пусто — последняя');
   await input.fill('1.0.0');
-  page.once('dialog',dialog=>dialog.accept());
   await input.locator('..').getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Установить',exact:true}).click();
   await page.waitForTimeout(100);
   assert.deepEqual(state.engineVersionPosts.at(-1),{tag:'1.0.0'});
   await input.fill('');
-  page.once('dialog',dialog=>dialog.accept());
   await input.locator('..').getByRole('button',{name:'Поставить',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Установить',exact:true}).click();
   await page.waitForTimeout(100);
   assert.deepEqual(state.engineVersionPosts.at(-1),{tag:'latest'});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),`mtdd versions overflow ${width}`);
@@ -1081,8 +1081,6 @@ async function checkMtdd(page, state, width) {
 }
 
 async function checkListenIp(page, state, width) {
-  const onDialog = (d) => d.accept();
-  page.on('dialog', onDialog);
   await page.goto(`${base}/proxy-settings`);
   const row = page.getByText('PROXY_BIND_IP', { exact: true }).locator('../..');
   await row.getByRole('textbox').waitFor();
@@ -1098,6 +1096,7 @@ async function checkListenIp(page, state, width) {
   }
   await page.screenshot({path: path.join(output, `listen-ip-${width}.png`), fullPage:true});
   await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Применить', exact: true}).click();
   await page.getByText(/Сохранено настроек: 1/).waitFor();
   assert.deepEqual(state.bindPosts, [{key:'PROXY_BIND_IP',value:'203.0.113.12'}]);
   await page.reload();
@@ -1105,6 +1104,7 @@ async function checkListenIp(page, state, width) {
   assert.equal(await row.getByRole('textbox').inputValue(), '203.0.113.12');
   await row.getByRole('textbox').fill('');
   await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Применить', exact: true}).click();
   await page.getByText(/Сохранено настроек: 1/).waitFor();
   assert.deepEqual(state.bindPosts.at(-1), {key:'PROXY_BIND_IP',value:''});
   const v6row = page.getByText('PROXY_IPV6', { exact: true }).locator('../..');
@@ -1112,10 +1112,10 @@ async function checkListenIp(page, state, width) {
   await page.getByText(/Zapret2 и SYN-лимитер перезапустятся/).waitFor();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `ipv6 setting overflow ${width}`);
   await page.getByRole('button', {name: /Сохранить/}).click();
+  await page.getByRole('dialog').getByRole('button', {name: 'Применить', exact: true}).click();
   await page.getByText(/Сохранено настроек: 1/).waitFor();
   assert.deepEqual(state.bindPosts.at(-1), {key:'PROXY_IPV6',value:'true'});
   await page.screenshot({path: path.join(output, `ipv6-settings-${width}.png`), fullPage:true});
-  page.off('dialog', onDialog);
   console.log(`panel listen IP + IPv6 ${width}: ok`);
 }
 
@@ -1462,7 +1462,7 @@ async function checkZapret2(page, width) {
           await page.getByText('WEB_MTDD_HTTP2', {exact:true}).waitFor();
           await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();
           await page.getByText('web.long_poll_seconds', {exact:true}).waitFor();
-          assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').locator('select').isDisabled());
+          assert(await page.getByText('web.enabled', {exact:true}).locator('../../..').getByRole('switch').isDisabled());
           await page.getByRole('button', { name: 'Включить прямой режим' }).click();
           await page.getByRole('button', { name: 'Включить', exact: true }).click();
           await page.getByRole('button', { name: 'Отключить прямой режим' }).waitFor();

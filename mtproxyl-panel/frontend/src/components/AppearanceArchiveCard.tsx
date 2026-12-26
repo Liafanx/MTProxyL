@@ -3,12 +3,14 @@ import { Download, Upload } from 'lucide-react';
 import { appearanceApi } from '@/lib/api';
 import { useTheme } from '@/hooks/useTheme';
 import { useBranding } from '@/hooks/useBranding';
+import { useConfirm } from '@/hooks/useConfirm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 
 export function AppearanceArchiveCard() {
   const { flush, acceptSettings, syncStatus } = useTheme();
   const { apply } = useBranding();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -34,11 +36,16 @@ export function AppearanceArchiveCard() {
           setNotice('Архив оформления сохранён');
         }); }}><Download size={15} />Скачать оформление</Button>
         <Button variant="outline" disabled={busy || syncStatus === 'loading'} onClick={() => input.current?.click()}><Upload size={15} />Загрузить оформление</Button>
-        <input ref={input} className="hidden" type="file" accept=".zip,application/zip" aria-label="Архив оформления ZIP" onChange={(event) => {
+        <input ref={input} className="hidden" type="file" accept=".zip,application/zip" aria-label="Архив оформления ZIP" onChange={async (event) => {
           const file = event.target.files?.[0]; event.target.value = '';
           if (!file) return;
           if (file.size > 25 * 1024 * 1024) { setError('Архив больше 25 МБ'); return; }
-          if (!window.confirm('Заменить тему, название, тексты входа, фоны и иконку оформлением из архива? Отсутствующие в архиве изображения будут удалены.')) return;
+          if (!await confirm({
+            title: 'Загрузить оформление из архива',
+            message: 'Заменить тему, название, тексты входа, фоны и иконку оформлением из архива? Отсутствующие в архиве изображения будут удалены.',
+            confirmLabel: 'Заменить',
+            variant: 'danger',
+          })) return;
           void run(async () => {
             await flush();
             const result = await appearanceApi.import(file);

@@ -1,4 +1,6 @@
 import { useParameterTarget } from '@/hooks/useParameterTarget';
+import { useConfirm } from '@/hooks/useConfirm';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ChevronDown, ChevronUp, CheckCircle2, XCircle, ExternalLink, Target, Activity } from 'lucide-react';
@@ -411,6 +413,7 @@ function ParamsForm({
 
   const valueOf = (key: string) => edits[key] ?? params.find((p) => p.key === key)?.value ?? '';
   const dirty = Object.keys(edits).filter((k) => edits[k] !== params.find((p) => p.key === k)?.value);
+  useUnsavedChanges(dirty.length > 0);
   const cost = scheduleCost(Number(valueOf('AVAILABILITY_INTERVAL')), Number(valueOf('AVAILABILITY_PROBES')));
 
   const save = exclusive(async () => {
@@ -822,15 +825,19 @@ function AvailabilityHistoryCard({
     setSelected(visible[visible.length - 1] ?? null);
   }, [visible]);
 
+  const confirm = useConfirm();
   const saveLimit = exclusive(async () => {
     const next = Number(limitValue);
     if (!Number.isInteger(next) || next < 1 || next > 100000) {
       setSaveError('Укажите целое число от 1 до 100000');
       return;
     }
-    if (next < limit && ordered.length > next && !window.confirm(
-      `Оставить только ${next} последних проверок? Более старые точки будут удалены без возможности восстановления.`,
-    )) {
+    if (next < limit && ordered.length > next && !await confirm({
+      title: 'Сократить историю проверок',
+      message: `Оставить только ${next} последних проверок? Более старые точки будут удалены без возможности восстановления.`,
+      confirmLabel: 'Сократить и удалить',
+      variant: 'danger',
+    })) {
       return;
     }
     setSaveError(null);

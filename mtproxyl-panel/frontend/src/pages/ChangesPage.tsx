@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { changesApi, type Changes } from '@/lib/api';
+import { useConfirm } from '@/hooks/useConfirm';
 
 const sources: Record<string,string> = {
   panel:'Панель', cli:'CLI', menu:'Меню', bot:'Telegram', api:'API', timer:'Таймер',
@@ -21,6 +22,7 @@ export default function ChangesPage() {
   const [data,setData] = useState<Changes>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
+  const confirm = useConfirm();
   const [notice,setNotice] = useState('');
   const [source,setSource] = useState('');
   const [problems,setProblems] = useState(false);
@@ -31,7 +33,12 @@ export default function ChangesPage() {
 
   async function load(action?: 'confirm' | 'undo') {
     if (request.current) return;
-    if (action === 'undo' && !window.confirm('Вернуть прежний адрес и перезапустить панель?')) return;
+    if (action === 'undo' && !await confirm({
+      title: 'Вернуть прежний адрес панели',
+      message: 'Вернуть прежний адрес и перезапустить панель?',
+      confirmLabel: 'Вернуть адрес',
+      variant: 'danger',
+    })) return;
     const c = new AbortController();
     request.current = c;
     setBusy(true);

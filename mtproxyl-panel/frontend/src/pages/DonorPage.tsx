@@ -10,6 +10,7 @@ import { CopyButton } from '@/components/CopyButton';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
 import { useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useConfirm } from '@/hooks/useConfirm';
 import {
   donorApi,
   egressApi,
@@ -27,6 +28,7 @@ type OnAct = (fn: (replace: boolean) => Promise<MtproxylOperation>, routing?: bo
 
 /** Туннель AmneziaWG до сервера-донора: движок выходит к Telegram через него. */
 export function DonorPage() {
+  const confirm = useConfirm();
   const [status, setStatus] = useState<DonorStatus | null>(null);
   const [unsupported, setUnsupported] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,8 +79,15 @@ export function DonorPage() {
 
   const run: OnAct = (fn, routing = false) => {
     const replace = routing && other !== null;
-    if (replace && !window.confirm(`Сейчас включён ${other}. Выключить его и включить туннель до донора?`)) return;
-    void act(() => fn(replace));
+    void (async () => {
+      if (replace && !await confirm({
+        title: 'Переключить выход на донор',
+        message: `Сейчас включён ${other}. Выключить его и включить туннель до донора?`,
+        confirmLabel: 'Переключить',
+        variant: 'default',
+      })) return;
+      await act(() => fn(replace));
+    })();
   };
 
   const check = async () => {

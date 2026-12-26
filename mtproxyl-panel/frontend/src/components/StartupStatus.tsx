@@ -119,7 +119,7 @@ export function StartupStatus({ status, stage, progressPct }: StartupStatusProps
               </div>
               <div className="w-full bg-background rounded-full h-2 overflow-hidden">
                 <div
-                  className="bg-accent h-full transition-all duration-300"
+                  className="bg-accent h-full transition-[width] duration-300"
                   style={{ width: `${progressPct || 0}%` }}
                 />
               </div>

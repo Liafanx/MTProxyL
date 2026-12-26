@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -58,7 +59,7 @@ export function NftPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<{ action: NftAction; title: string; message: string } | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{ action: NftAction; title: string; message: string; confirmLabel?: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,6 +85,7 @@ export function NftPage() {
     () => Object.keys(edits).filter((k) => edits[k] !== status?.params.find((p) => p.key === k)?.value),
     [edits, status],
   );
+  useUnsavedChanges(dirty.length > 0);
 
   // Обновление настроек привязано к выбранной подсистеме.
   const applyActionFor = (keys: string[]): NftAction | null => {
@@ -265,7 +267,8 @@ export function NftPage() {
                         setConfirmAction({
                           action: 'zapret2-rm',
                           title: 'Удалить Zapret2',
-                          message: 'Служба и правила Zapret2 будут удалены. Продолжить?',
+                          message: 'Служба и правила Zapret2 будут удалены.',
+                          confirmLabel: 'Удалить Zapret2',
                         })
                       }
                     >
@@ -310,7 +313,8 @@ export function NftPage() {
                           action: 'remove',
                           title: 'Снять правила лимитера',
                           message:
-                            'Правила nftables будут сняты, ограничение SYN перестанет действовать. Продолжить?',
+                            'Правила nftables будут сняты, ограничение SYN перестанет действовать.',
+                          confirmLabel: 'Снять правила',
                         })
                       }
                     >
@@ -498,7 +502,7 @@ export function NftPage() {
         }}
         title={confirmAction?.title ?? ''}
         message={confirmAction?.message ?? ''}
-        confirmLabel="Продолжить"
+        confirmLabel={confirmAction?.confirmLabel ?? 'Применить'}
         loadingLabel="Выполнение…"
       />
     </div>

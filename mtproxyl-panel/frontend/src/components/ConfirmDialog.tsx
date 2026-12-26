@@ -34,7 +34,7 @@ export function ConfirmDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <p className="text-sm text-text-secondary leading-relaxed">{message}</p>
+        <p className="text-sm text-text-secondary leading-relaxed whitespace-pre-line">{message}</p>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>
             Отмена

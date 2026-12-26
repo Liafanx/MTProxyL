@@ -1,10 +1,12 @@
 import { panelApi } from '@/lib/api';
 import { usePolling } from '@/hooks/usePolling';
+import { useMtproxyl } from '@/hooks/useMtproxyl';
 import { ErrorAlert } from '@/components/ErrorAlert';
+import { Button } from '@/components/ui/button';
 import { useState, useEffect, useRef, useCallback, memo, useMemo } from 'react';
 import { useLogStream } from '@/hooks/useLogStream';
 import { parseLogLineParts, type LogPartKind } from '@/pages/logsPage.helpers';
-import { Play, Square, Pause, Download, Trash2, Search } from 'lucide-react';
+import { Play, Square, Pause, Download, Trash2, Search, X } from 'lucide-react';
 
 interface LogSourceStatus {
   available: boolean;
@@ -115,6 +117,7 @@ const LogRow = memo(function LogRow({ text }: { text: string }) {
 });
 
 export function LogsPage() {
+  const { engineKind } = useMtproxyl();
   const { data: status, loading: statusLoading, error: statusError, refresh } = usePolling(
     signal => panelApi.get<LogSourceStatus>('/logs/status', signal), 0,
   );
@@ -166,10 +169,11 @@ export function LogsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `telemt-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.log`;
+    const prefix = engineKind === 'mtdd' ? 'mtdd' : 'telemt';
+    a.download = `${prefix}-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.log`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [lines]);
+  }, [lines, engineKind]);
 
   const filteredLines = useMemo(() => {
     const query = search.toLowerCase();
@@ -178,16 +182,16 @@ export function LogsPage() {
 
   if (statusLoading) {
     return (
-      <div className="p-6">
+      <div className="p-4 lg:p-6">
         <h1 className="text-xl font-semibold text-text-primary mb-4">Логи</h1>
-        <div className="text-text-secondary">Загрузка…</div>
+        <div role="status" className="text-text-secondary">Загрузка…</div>
       </div>
     );
   }
 
   if (statusError || (status && !status.available)) {
     return (
-      <div className="p-6">
+      <div className="p-4 lg:p-6">
         <h1 className="text-xl font-semibold text-text-primary mb-4">Логи</h1>
         <ErrorAlert message={statusError?.message || status?.error || 'Источник логов недоступен'} onRetry={refresh} />
       </div>
@@ -195,136 +199,157 @@ export function LogsPage() {
   }
 
   return (
-    <div className="p-6 flex flex-col h-[calc(100vh-var(--header-height,64px))]">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3">
+    <div className="p-4 lg:p-6 flex flex-col h-[calc(100dvh-7.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-[600px]:h-dvh">
+      <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
           <h1 className="text-xl font-semibold text-text-primary">Логи</h1>
           {status && (
-            <span className="text-xs px-2 py-1 rounded bg-surface-secondary text-text-secondary">
+            <span className="text-xs px-2 py-1 rounded-md bg-surface-secondary text-text-secondary truncate max-w-full">
               {status.source}: {status.target}
             </span>
           )}
         </div>
+        {search && lines.length > 0 && (
+          <span role="status" className="text-xs text-text-secondary tabular-nums">
+            Найдено: {filteredLines.length} из {lines.length}
+          </span>
+        )}
       </div>
 
       {/* Controls */}
       <div className="flex items-center gap-2 mb-3 flex-wrap">
         {!streaming ? (
-          <button
-            onClick={() => start(initialLines, since)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent-strong text-accent-text rounded hover:bg-accent-hover"
-          >
-            <Play className="w-3.5 h-3.5" />
+          <Button size="sm" onClick={() => start(initialLines, since)}>
+            <Play className="w-3.5 h-3.5" aria-hidden="true" />
             Старт
-          </button>
+          </Button>
         ) : (
-          <button
+          <Button
+            size="sm"
             onClick={stop}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-error-strong text-error-text rounded hover:bg-error-strong/85"
+            className="bg-error-strong text-error-text hover:bg-error-strong/85"
           >
-            <Square className="w-3.5 h-3.5" />
+            <Square className="w-3.5 h-3.5" aria-hidden="true" />
             Остановить
-          </button>
+          </Button>
         )}
 
         {streaming && (
-          <button
-            onClick={paused ? resume : pause}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-surface-secondary text-text-primary rounded hover:bg-surface-secondary/80"
-          >
-            <Pause className="w-3.5 h-3.5" />
+          <Button size="sm" variant="outline" onClick={paused ? resume : pause}>
+            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
             {paused ? `Продолжить (${bufferedCount})` : 'Пауза'}
-          </button>
+          </Button>
         )}
 
         <select
+          aria-label="Количество строк"
           value={initialLines}
           onChange={(e) => setInitialLines(Number(e.target.value))}
           disabled={streaming}
-          className="px-2 py-1.5 text-sm bg-surface-secondary text-text-primary rounded border border-border"
+          className="min-h-10 sm:min-h-9 px-2.5 py-1.5 text-sm bg-surface-secondary text-text-primary rounded-lg border border-border disabled:opacity-50"
         >
           {LINE_OPTIONS.map((n) => (
-            <option key={n} value={n}>{n} lines</option>
+            <option key={n} value={n}>{n} строк</option>
           ))}
         </select>
 
         <select
+          aria-label="Период"
           value={since}
           onChange={(e) => setSince(e.target.value)}
           disabled={streaming}
-          className="px-2 py-1.5 text-sm bg-surface-secondary text-text-primary rounded border border-border"
+          className="min-h-10 sm:min-h-9 px-2.5 py-1.5 text-sm bg-surface-secondary text-text-primary rounded-lg border border-border disabled:opacity-50"
         >
           {SINCE_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
 
-        <div className="relative flex-1 min-w-[200px] max-w-[400px]">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-text-secondary" />
+        <div className="relative flex-1 min-w-[180px] max-w-[400px]">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-secondary" aria-hidden="true" />
           <input
-            type="text"
+            type="search"
+            aria-label="Фильтр логов"
             placeholder="Фильтр логов…"
+            autoComplete="off"
+            spellCheck={false}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 text-sm bg-surface-secondary text-text-primary rounded border border-border placeholder:text-text-secondary"
+            className="min-h-10 sm:min-h-9 w-full pl-8 pr-9 py-1.5 text-sm bg-surface-secondary text-text-primary rounded-lg border border-border placeholder:text-text-secondary [&::-webkit-search-cancel-button]:hidden"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Очистить фильтр логов"
+              className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-lg text-text-secondary hover:text-text-primary"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 ml-auto">
           <button
+            type="button"
             onClick={handleDownload}
             disabled={lines.length === 0}
-            className="p-1.5 text-text-secondary hover:text-text-primary rounded disabled:opacity-30"
+            className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-2 rounded-lg transition-colors disabled:opacity-30"
             title="Скачать логи"
+            aria-label="Скачать логи"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={clear}
             disabled={lines.length === 0}
-            className="p-1.5 text-text-secondary hover:text-text-primary rounded disabled:opacity-30"
-            title="Очистить"
+            className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-2 rounded-lg transition-colors disabled:opacity-30"
+            title="Очистить логи"
+            aria-label="Очистить логи"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {/* Error */}
       {error && (
-        <div className="mb-3 bg-error/10 border border-error/30 rounded px-3 py-2 text-sm text-error">
+        <div role="alert" className="mb-3 bg-error/10 border border-error/30 rounded-lg px-3 py-2 text-sm text-error">
           {error}
         </div>
       )}
 
       {/* Log output */}
-      <div
-        ref={logContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-auto bg-surface text-text-primary rounded-lg border border-border font-mono text-xs leading-5 p-3 relative"
-      >
-        {filteredLines.length === 0 && !streaming ? (
-          <div className="text-text-secondary text-center py-8">
-            {lines.length === 0
-              ? 'Нажмите «Старт», чтобы начать поток логов'
-              : 'Нет строк, подходящих под фильтр'}
-          </div>
-        ) : (
-          filteredLines.map((line) => (
-            <LogRow key={line.id} text={line.text} />
-          ))
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={logContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-auto overscroll-contain bg-surface text-text-primary rounded-lg border border-border font-mono text-xs leading-5 p-3"
+        >
+          {filteredLines.length === 0 && !streaming ? (
+            <div className="text-text-secondary text-center py-8">
+              {lines.length === 0
+                ? 'Нажмите «Старт», чтобы начать поток логов'
+                : 'Нет строк, подходящих под фильтр'}
+            </div>
+          ) : (
+            filteredLines.map((line) => (
+              <LogRow key={line.id} text={line.text} />
+            ))
+          )}
+        </div>
+
+        {showScrollButton && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            className="absolute bottom-3 right-3 px-3 py-2 text-xs font-semibold bg-accent-strong text-accent-text rounded-full shadow-lg z-10 hover:bg-accent-hover transition-colors"
+          >
+            Новые строки ↓
+          </button>
         )}
       </div>
-
-      {/* Scroll to bottom indicator */}
-      {showScrollButton && (
-        <button
-          onClick={scrollToBottom}
-          className="fixed bottom-8 right-8 px-3 py-1.5 text-xs bg-accent-strong text-accent-text rounded-full shadow-lg z-50"
-        >
-          Новые строки ↓
-        </button>
-      )}
     </div>
   );
 }

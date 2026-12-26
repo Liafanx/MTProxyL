@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { formatNumber } from '@/lib/utils';
 
 interface UserFormData {
   username: string;
@@ -30,38 +31,15 @@ interface UserFormDialogProps {
   onSubmit: (data: Record<string, unknown>) => Promise<void>;
   initialData?: Partial<UserFormData>;
   mode: 'create' | 'edit';
-  /**
-   * Действующий секрет пользователя.
-   *
-   * Список пользователей его не отдаёт — он есть только внутри ссылок
-   * tg://, поэтому вызывающий достаёт его оттуда. Поле ввода остаётся
-   * пустым (пустое = «оставить как есть»), а текущее значение показывается
-   * рядом, только для чтения: иначе форма выглядит так, будто секрет
-   * потерялся.
-   */
   currentSecret?: string;
-  /**
-   * В режиме Manager пользователями владеет MTProxyL, а он умеет только
-   * перевыпустить секрет — задать произвольный при правке нельзя. Поле ввода
-   * в этом случае заменяется на явный флажок: иначе форма обещает то, чего
-   * не сделает.
-   */
   secretRotateOnly?: boolean;
-  /** Переименование выполняет MTProxyL: API самого telemt его не поддерживает. */
   usernameEditable?: boolean;
-  /** Текущая скорость в бит/с — для правки. */
   initialRate?: { up: number; down: number };
-  /** Заметки хранит MTProxyL в режиме Manager; у движка такого поля нет. */
   notesEditable?: boolean;
-  /** false — движок не поддерживает метку на пользователя (mtdd): поле скрыто. */
   adTagEditable?: boolean;
-  /** Движок: у mtdd свои пределы полей и лимит устройств. */
   engine?: string;
-  /** Текущий лимит устройств mtdd (0 — без лимита). */
   initialDevices?: number;
-  /** Текущий персональный домен mtdd (пусто — общий). */
   initialDomain?: string;
-  /** Текущая ловушка mtdd. */
   initialCanary?: boolean;
 }
 
@@ -71,11 +49,57 @@ const MTDD_MAX_COUNT = 1_000_000;
 const MTDD_NOTE_BYTES = 256;
 const MTDD_MAX_QUOTA = 2 ** 60;
 
+type QuotaUnit = 'B' | 'KB' | 'MB' | 'GB' | 'TB';
+const QUOTA_UNITS: { id: QuotaUnit; label: string; factor: number }[] = [
+  { id: 'B', label: 'Б', factor: 1 },
+  { id: 'KB', label: 'КБ', factor: 1024 },
+  { id: 'MB', label: 'МБ', factor: 1024 ** 2 },
+  { id: 'GB', label: 'ГБ', factor: 1024 ** 3 },
+  { id: 'TB', label: 'ТБ', factor: 1024 ** 4 },
+];
+const QUOTA_FACTOR: Record<QuotaUnit, number> = {
+  B: 1,
+  KB: 1024,
+  MB: 1024 ** 2,
+  GB: 1024 ** 3,
+  TB: 1024 ** 4,
+};
+const QUOTA_PRESETS: { label: string; amount: string; unit: QuotaUnit }[] = [
+  { label: '10 ГБ', amount: '10', unit: 'GB' },
+  { label: '50 ГБ', amount: '50', unit: 'GB' },
+  { label: '100 ГБ', amount: '100', unit: 'GB' },
+  { label: 'Безлимит', amount: '', unit: 'GB' },
+];
+const EXPIRATION_PRESETS: { label: string; days: number }[] = [
+  { label: '+7 дней', days: 7 },
+  { label: '+30 дней', days: 30 },
+  { label: '+90 дней', days: 90 },
+  { label: '+1 год', days: 365 },
+];
+
 function utf8Bytes(s: string): number {
   return new TextEncoder().encode(s).length;
 }
 
-/** Байты трудно читать глазами — показываем, сколько это на самом деле. */
+/** Подбирает крупную единицу без потери точности для существующей квоты. */
+function splitQuotaBytes(value: number | '' | undefined): { amount: string; unit: QuotaUnit } {
+  const n = Number(value);
+  if (!value || !Number.isFinite(n) || n <= 0) return { amount: '', unit: 'GB' };
+  for (let i = QUOTA_UNITS.length - 1; i >= 0; i--) {
+    const u = QUOTA_UNITS[i];
+    if (n >= u.factor && n % u.factor === 0) return { amount: String(n / u.factor), unit: u.id };
+  }
+  return { amount: String(Math.round(n)), unit: 'B' };
+}
+
+function quotaToBytes(amount: string, unit: QuotaUnit): number | '' {
+  const trimmed = amount.trim().replace(',', '.');
+  if (!trimmed) return '';
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return Math.round(n * QUOTA_FACTOR[unit]);
+}
+
 function quotaHint(value: number | '' | undefined): string {
   const n = Number(value);
   if (!value || !Number.isFinite(n) || n <= 0) return 'Пустое поле или 0 — без ограничения.';
@@ -86,7 +110,28 @@ function quotaHint(value: number | '' | undefined): string {
     v /= 1024;
     i++;
   }
-  return `Это ${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}.`;
+  const readable = `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+  return i > 0 ? `Это ${readable} (${formatNumber(Math.round(n))} Б).` : `Это ${formatNumber(Math.round(n))} Б.`;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function rfc3339ToLocalInput(value: string | undefined): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '';
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return '';
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}T${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
+function localInputToRfc3339(localValue: string): string {
+  const trimmed = localValue.trim();
+  if (!trimmed) return '';
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return '';
+  return dt.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 const emptyForm: UserFormData = {
@@ -105,11 +150,13 @@ const emptyForm: UserFormData = {
 
 const MBIT = 1_000_000;
 
-/** «Без ограничения» или пусто → 0, иначе Мбит/с → бит/с. */
 function mbpsToBps(v: number | '' | undefined): number {
   const n = Number(v);
   return v === '' || v === undefined || !Number.isFinite(n) || n <= 0 ? 0 : Math.round(n * MBIT);
 }
+
+const presetChipCls =
+  'rounded-md border border-border bg-surface-2 px-2.5 py-1 text-xs font-medium text-text-secondary hover:border-border-strong hover:text-text-primary transition-colors';
 
 export function UserFormDialog({
   open,
@@ -130,6 +177,9 @@ export function UserFormDialog({
 }: UserFormDialogProps) {
   const isMtdd = engine === 'mtdd';
   const [form, setForm] = useState<UserFormData>(emptyForm);
+  const [quotaAmount, setQuotaAmount] = useState('');
+  const [quotaUnit, setQuotaUnit] = useState<QuotaUnit>('GB');
+  const [expLocal, setExpLocal] = useState('');
   const submitting = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -138,8 +188,6 @@ export function UserFormDialog({
   useEffect(() => {
     if (open) {
       const init = { ...emptyForm, ...initialData };
-      // Treat 0 as "not set" for numeric limit fields so the form shows empty
-      // and PATCH will not send 0 (which telemt interprets as "block user")
       if (init.max_tcp_conns === 0) init.max_tcp_conns = '';
       if (init.data_quota_bytes === 0) init.data_quota_bytes = '';
       if (init.max_unique_ips === 0) init.max_unique_ips = '';
@@ -148,11 +196,35 @@ export function UserFormDialog({
       init.max_devices = initialDevices ? initialDevices : '';
       init.tls_domain = initialDomain ?? '';
       init.canary = Boolean(initialCanary);
+      const split = splitQuotaBytes(init.data_quota_bytes);
+      setQuotaAmount(split.amount);
+      setQuotaUnit(split.unit);
+      setExpLocal(rfc3339ToLocalInput(init.expiration_rfc3339));
       setForm(init);
       setError('');
       setSecretShown(false);
     }
   }, [open, initialData, initialRate, initialDevices, initialDomain, initialCanary]);
+
+  const updateQuota = (nextAmount: string, nextUnit: QuotaUnit) => {
+    setQuotaAmount(nextAmount);
+    setQuotaUnit(nextUnit);
+    setForm((prev) => ({ ...prev, data_quota_bytes: quotaToBytes(nextAmount, nextUnit) }));
+  };
+
+  const applyExpirationDays = (days: number) => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + days);
+    dt.setHours(23, 59, 0, 0);
+    const localVal = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}T23:59`;
+    setExpLocal(localVal);
+    setForm((prev) => ({ ...prev, expiration_rfc3339: localInputToRfc3339(localVal) }));
+  };
+
+  const clearExpiration = () => {
+    setExpLocal('');
+    setForm((prev) => ({ ...prev, expiration_rfc3339: '' }));
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -164,8 +236,6 @@ export function UserFormDialog({
     try {
       const payload: Record<string, unknown> = {};
 
-      // У mtdd пределы уже, чем у telemt: проверяем до отправки, чтобы не
-      // получить отказ API на полпути (лимиты, затем скорость, затем заметка).
       if (isMtdd) {
         for (const [v, name] of [[form.max_tcp_conns, 'Соединений'], [form.max_unique_ips, 'Уникальных IP'], [form.max_devices, 'Устройств']] as const) {
           if (v !== '' && v !== undefined && Number(v) > MTDD_MAX_COUNT) throw new Error(`${name}: у mtdd не больше 1 000 000`);
@@ -189,15 +259,11 @@ export function UserFormDialog({
         payload.username = username;
       }
       if (form.secret) payload.secret = form.secret;
-      // Пустое поле у telemt — ошибка «must be exactly 32 hex characters»,
-      // снимает метку только null. Ключ шлём, лишь когда он реально изменился:
-      // отсутствие ключа означает «оставить как есть».
       const adTag = String(form.user_ad_tag ?? '').trim();
       if (adTagEditable && (mode === 'create' ? !!adTag : adTag !== (initialData?.user_ad_tag ?? ''))) {
         payload.user_ad_tag = adTag || null;
       }
 
-      // В Merge Patch пропущенное поле сохраняет лимит, null снимает его.
       for (const key of ['max_tcp_conns', 'max_unique_ips', 'data_quota_bytes'] as const) {
         const value = Number(form[key]) || 0;
         const before = mode === 'edit' ? Number(initialData?.[key]) || 0 : 0;
@@ -208,8 +274,6 @@ export function UserFormDialog({
         payload.expiration_rfc3339 = expires || null;
       }
 
-      // Скорость шлём, только если её задали или сняли: так её не трогают
-      // движки старше 3.4.1, где этих полей нет.
       const up = mbpsToBps(form.rate_up_mbps);
       const down = mbpsToBps(form.rate_down_mbps);
       const prevUp = initialRate?.up ?? 0;
@@ -252,11 +316,18 @@ export function UserFormDialog({
           <DialogTitle>{mode === 'create' ? 'Создание пользователя' : 'Редактирование пользователя'}</DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-4">
+        <form onSubmit={handleSubmit} className="space-y-4 py-4" autoComplete="off">
           <div className="space-y-1.5">
             <Label htmlFor="username">Имя пользователя *</Label>
             <Input
               id="username"
+              name="mtproxyl-client-name"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
               value={form.username}
               onChange={set('username')}
               placeholder="user1"
@@ -311,6 +382,13 @@ export function UserFormDialog({
               <>
                 <Input
                   id="secret"
+                  name="mtproxyl-client-secret"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   value={form.secret}
                   onChange={set('secret')}
                   placeholder={mode === 'edit' ? 'оставьте пустым — секрет не изменится' : 'создастся автоматически'}
@@ -329,6 +407,9 @@ export function UserFormDialog({
             <Label htmlFor="ad_tag">Рекламная метка</Label>
             <Input
               id="ad_tag"
+              name="mtproxyl-client-adtag"
+              autoComplete="off"
+              spellCheck={false}
               value={form.user_ad_tag}
               onChange={set('user_ad_tag')}
               placeholder="необязательно"
@@ -387,6 +468,10 @@ export function UserFormDialog({
               <Label htmlFor="tls_domain">Свой домен FakeTLS</Label>
               <Input
                 id="tls_domain"
+                name="mtproxyl-client-domain"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={form.tls_domain ?? ''}
                 onChange={set('tls_domain')}
                 placeholder="example.org"
@@ -411,16 +496,42 @@ export function UserFormDialog({
           )}
 
           <div className="space-y-1.5">
-            <Label htmlFor="quota">Квота трафика, байт</Label>
-            <Input
-              id="quota"
-              type="number"
-              value={form.data_quota_bytes}
-              onChange={set('data_quota_bytes')}
-              min={0}
-              max={isMtdd ? MTDD_MAX_QUOTA : undefined}
-              placeholder="без ограничения"
-            />
+            <Label htmlFor="quota">Квота трафика</Label>
+            <div className="flex gap-2">
+              <Input
+                id="quota"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                value={quotaAmount}
+                onChange={(e) => updateQuota(e.target.value, quotaUnit)}
+                min={0}
+                placeholder="без ограничения"
+                className="flex-1 min-w-0"
+              />
+              <select
+                aria-label="Единица квоты"
+                value={quotaUnit}
+                onChange={(e) => updateQuota(quotaAmount, e.target.value as QuotaUnit)}
+                className="h-10 rounded-lg border border-border bg-surface-2 px-2.5 text-sm text-text focus:outline-none focus:ring-2 focus:ring-focus-ring/50"
+              >
+                {QUOTA_UNITS.map((u) => (
+                  <option key={u.id} value={u.id}>{u.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {QUOTA_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => updateQuota(p.amount, p.unit)}
+                  className={presetChipCls}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
             <p className="text-xs text-text-secondary">
               {quotaHint(form.data_quota_bytes)}
             </p>
@@ -462,12 +573,33 @@ export function UserFormDialog({
             <Label htmlFor="expiration">Действует до</Label>
             <Input
               id="expiration"
-              value={form.expiration_rfc3339}
-              onChange={set('expiration_rfc3339')}
-              placeholder="2026-12-31T23:59:59Z"
+              type="datetime-local"
+              value={expLocal}
+              onChange={(e) => {
+                const next = e.target.value;
+                setExpLocal(next);
+                setForm((prev) => ({ ...prev, expiration_rfc3339: localInputToRfc3339(next) }));
+              }}
             />
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {EXPIRATION_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => applyExpirationDays(p.days)}
+                  className={presetChipCls}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button type="button" onClick={clearExpiration} className={presetChipCls}>
+                Бессрочно
+              </button>
+            </div>
             <p className="text-xs text-text-secondary">
-              Формат RFC3339: ГГГГ-ММ-ДДTЧЧ:ММ:ССZ. Пустое поле — бессрочно.
+              {form.expiration_rfc3339
+                ? `В движок уйдёт UTC: ${form.expiration_rfc3339}`
+                : 'Пустое поле — бессрочно.'}
             </p>
           </div>
 
@@ -489,7 +621,7 @@ export function UserFormDialog({
             </div>
           )}
 
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
           <DialogFooter>
             <Button variant="outline" type="button" onClick={onClose} disabled={loading}>

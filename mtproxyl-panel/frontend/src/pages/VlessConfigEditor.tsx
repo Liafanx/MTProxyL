@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useState } from 'react';
 import { Braces, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,7 @@ export function VlessConfigEditor({ busy, onSaved }: { busy: boolean; onSaved: (
   const [notice, setNotice] = useState('');
   const parsed = parseDraft(draft);
   const dirty = saved && draft !== editorText(saved);
+  useUnsavedChanges(Boolean(dirty));
   const disabled = busy || !!pending;
 
   const edit = (value: string) => {

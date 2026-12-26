@@ -15,6 +15,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useBranding } from '@/hooks/useBranding';
+import { useConfirm } from '@/hooks/useConfirm';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import {
   activePanelBackgroundURL,
   brandingApi,
@@ -44,6 +46,7 @@ interface TextSettings {
 }
 
 export function PanelSettingsPage() {
+  const confirm = useConfirm();
   const { branding, loading, error: loadError, apply, refresh } = useBranding();
   const { theme, setTheme, customColors, copyThemeColors, syncStatus, syncError, retrySave } = useTheme();
   const { layout, setLayout } = useNavLayout();
@@ -78,6 +81,7 @@ export function PanelSettingsPage() {
       || form.login_subtitle.trim() !== branding.login_subtitle,
     [form, branding],
   );
+  useUnsavedChanges(dirty);
   const backgroundURL = branding.has_background
     ? brandingApi.backgroundURL(branding.background_revision)
     : '';
@@ -263,9 +267,13 @@ export function PanelSettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  if (Object.keys(customColors).length > 0 &&
-                      !window.confirm('Заменить свою сохранённую палитру цветами выбранной темы?')) return;
+                onClick={async () => {
+                  if (Object.keys(customColors).length > 0 && !await confirm({
+                    title: 'Заменить свою палитру',
+                    message: 'Заменить свою сохранённую палитру цветами выбранной темы?',
+                    confirmLabel: 'Заменить',
+                    variant: 'danger',
+                  })) return;
                   copyThemeColors(theme);
                 }}
               >

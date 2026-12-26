@@ -5,6 +5,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
 import { mtproxylApi, type MtproxylEngineVersions, type MtproxylEngineCleanup } from '@/lib/api';
 import { useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useConfirm } from '@/hooks/useConfirm';
 import { cn } from '@/lib/utils';
 
 /** Версии движка (telemt или mtdd): что стоит, что лежит на диске, что опубликовано. */
@@ -13,6 +14,7 @@ export function MtproxylEngineCard() {
   const [info, setInfo] = useState<MtproxylEngineVersions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const confirm = useConfirm();
   const [loading, setLoading] = useState(false);
   const [tag, setTag] = useState('');
   const [cleanup, setCleanup] = useState<MtproxylEngineCleanup | null>(null);
@@ -56,12 +58,18 @@ export function MtproxylEngineCard() {
   }
 
   const update = async (t: string) => {
-    if (isMtdd && !window.confirm(
-      `Поставить сборку mtdd ${t}? Движок перезапустится, конфиг и пользователи не изменятся.`,
-    )) return;
-    if (!isMtdd && isTarget && !window.confirm(
-      `Поставить telemt ${t} на цель? Движок перезапустится, конфиг цели не изменится.`,
-    )) return;
+    if (isMtdd && !await confirm({
+      title: 'Установить сборку mtdd',
+      message: `Поставить сборку mtdd ${t}? Движок перезапустится, конфиг и пользователи не изменятся.`,
+      confirmLabel: 'Установить',
+      variant: 'default',
+    })) return;
+    if (!isMtdd && isTarget && !await confirm({
+      title: 'Установить telemt на цель',
+      message: `Поставить telemt ${t} на цель? Движок перезапустится, конфиг цели не изменится.`,
+      confirmLabel: 'Установить',
+      variant: 'default',
+    })) return;
     try {
       setActionError(null);
       start(await mtproxylApi.engineUpdate(t));
@@ -71,7 +79,12 @@ export function MtproxylEngineCard() {
   };
 
   const rollback = async (t = '') => {
-    if ((isTarget || isMtdd) && !window.confirm('Вернуть предыдущую версию движка? Он перезапустится.')) return;
+    if ((isTarget || isMtdd) && !await confirm({
+      title: 'Откатить движок',
+      message: 'Вернуть предыдущую версию движка? Он перезапустится.',
+      confirmLabel: 'Откатить',
+      variant: 'default',
+    })) return;
     try {
       setActionError(null);
       start(await mtproxylApi.engineRollback(t));
@@ -84,7 +97,12 @@ export function MtproxylEngineCard() {
     const msg = naming === 'random'
       ? 'Выдать службе движка новое случайное имя? Движок перезапустится.'
       : 'Вернуть службе движка стандартное имя mtproxyl-telemt? Движок перезапустится.';
-    if (!window.confirm(msg)) return;
+    if (!await confirm({
+      title: 'Переименовать службу движка',
+      message: msg,
+      confirmLabel: 'Переименовать',
+      variant: 'default',
+    })) return;
     try {
       setActionError(null);
       start(await mtproxylApi.engineServiceName(naming));
@@ -103,7 +121,12 @@ export function MtproxylEngineCard() {
     finally { setCleanupLoading(false); }
   };
   const applyCleanup = async () => {
-    if (!cleanup?.candidates.length || !window.confirm('Удалить показанные неиспользуемые теги образов? Для этих версий потребуется повторное скачивание.')) return;
+    if (!cleanup?.candidates.length || !await confirm({
+      title: 'Удалить неиспользуемые образы',
+      message: 'Удалить показанные неиспользуемые теги образов? Для этих версий потребуется повторное скачивание.',
+      confirmLabel: 'Удалить образы',
+      variant: 'danger',
+    })) return;
     try { start(await mtproxylApi.engineCleanup()); }
     catch (e) { setActionError(e instanceof Error ? e.message : 'Не удалось запустить очистку'); }
   };

@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, RotateCcw, Search, Zap } from 'lucide-react';
@@ -100,6 +101,7 @@ export function ExpertPage({ sectionPrefix = '' }: { sectionPrefix?: string } = 
       }),
     [edits, params],
   );
+  useUnsavedChanges(dirty.length > 0);
 
   const visible = useMemo(
     () => params.filter((p) => matches(p, search) && (!onlyOverridden || p.has_override)),

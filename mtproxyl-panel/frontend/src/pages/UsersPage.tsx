@@ -735,44 +735,31 @@ export function UsersPage() {
               </colgroup>
               <TableHeader className="[&_th]:font-medium [&_th]:normal-case [&_th]:tracking-normal [&_th]:text-text-secondary">
                 <TableRow>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('username')}>
-                    <span className="inline-flex items-center gap-1">
-                      Имя
-                      {sortKey === 'username' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
-                  <TableHead>Ссылки</TableHead>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('current_connections')}>
-                    <span className="inline-flex items-center gap-1">
-                      Соединения
-                      {sortKey === 'current_connections' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('active_unique_ips')}>
-                    <span className="inline-flex items-center gap-1">
-                      Активные IP
-                      {sortKey === 'active_unique_ips' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('total_octets')}>
-                    <span className="inline-flex items-center gap-1">
-                      Трафик (сессия)
-                      {sortKey === 'total_octets' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('total_bytes')}>
-                    <span className="inline-flex items-center gap-1">
-                      Накоплено
-                      {sortKey === 'total_bytes' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
-                  <TableHead>Квота</TableHead>
-                  <TableHead className="cursor-pointer select-none" onClick={() => toggleSort('expiration_rfc3339')}>
-                    <span className="inline-flex items-center gap-1">
-                      Срок действия
-                      {sortKey === 'expiration_rfc3339' ? (sortDir === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="text-text-secondary/40" />}
-                    </span>
-                  </TableHead>
+                  {([
+                    ['username', 'Имя'],
+                    [null, 'Ссылки'],
+                    ['current_connections', 'Соединения'],
+                    ['active_unique_ips', 'Активные IP'],
+                    ['total_octets', 'Трафик (сессия)'],
+                    ['total_bytes', 'Накоплено'],
+                    [null, 'Квота'],
+                    ['expiration_rfc3339', 'Срок действия'],
+                  ] as const).map(([key, label]) =>
+                    key ? (
+                      <TableHead key={key} aria-sort={sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(key)}
+                          className="inline-flex items-center gap-1 rounded px-0.5 py-0.5 text-left hover:text-text-primary transition-colors"
+                        >
+                          <span>{label}</span>
+                          {sortKey === key ? (sortDir === 'asc' ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />) : <ArrowUpDown size={12} aria-hidden="true" className="text-text-secondary/40" />}
+                        </button>
+                      </TableHead>
+                    ) : (
+                      <TableHead key={label}>{label}</TableHead>
+                    )
+                  )}
                   <TableHead className="text-right">Действия</TableHead>
                 </TableRow>
               </TableHeader>

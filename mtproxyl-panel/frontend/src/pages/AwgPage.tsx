@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
 import { useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useConfirm } from '@/hooks/useConfirm';
 import { awgApi, type AwgScanFile, type AwgStatus, type MtproxylOperation } from '@/lib/api';
 import { formatBytes } from '@/lib/utils';
 
@@ -27,6 +28,7 @@ export function humanSec(sec: number): string {
 
 /** Импорт клиентского конфига AmneziaWG/WireGuard: Telegram через свой сервер. */
 export function AwgPage() {
+  const confirm = useConfirm();
   const [status, setStatus] = useState<AwgStatus | null>(null);
   const [unsupported, setUnsupported] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -147,8 +149,13 @@ export function AwgPage() {
           <ConfigsCard
             status={status}
             locked={locked}
-            onEnable={(names, mtu, allowMe) => {
-              if (other && !window.confirm(`Сейчас включён ${other}. Выключить его и включить AWG?`)) return;
+            onEnable={async (names, mtu, allowMe) => {
+              if (other && !await confirm({
+                title: 'Переключить выход на AWG',
+                message: `Сейчас включён ${other}. Выключить его и включить AWG?`,
+                confirmLabel: 'Переключить на AWG',
+                variant: 'default',
+              })) return;
               void act(() => awgApi.enable(names, mtu, allowMe, Boolean(other)));
             }}
             onOrder={(names) => void act(() => awgApi.order(names))}
@@ -175,6 +182,7 @@ function StateCard({ status, locked, onCheck, onDisable }: {
   onCheck: () => void;
   onDisable: () => void;
 }) {
+  const confirm = useConfirm();
   const active = status.configs.find((c) => c.name === status.active);
   const endpointFamily = active?.endpoint_family ?? (active?.endpoint.startsWith('[')
     ? 'ipv6' : /^[\d.]+:/.test(active?.endpoint ?? '') ? 'ipv4' : 'hostname');
@@ -244,8 +252,13 @@ function StateCard({ status, locked, onCheck, onDisable }: {
         <Button variant="outline" size="sm" disabled={locked} onClick={onCheck}>
           <RefreshCw size={14} className="mr-1.5" /> Проверить
         </Button>
-        <Button variant="outline" size="sm" disabled={locked} onClick={() => {
-          if (window.confirm('Выключить выход через AWG? Движок пойдёт к Telegram напрямую.')) onDisable();
+        <Button variant="outline" size="sm" disabled={locked} onClick={async () => {
+          if (await confirm({
+            title: 'Выключить AWG',
+            message: 'Выключить выход через AWG? Движок пойдёт к Telegram напрямую.',
+            confirmLabel: 'Выключить',
+            variant: 'danger',
+          })) onDisable();
         }}>
           Выключить
         </Button>
@@ -270,6 +283,7 @@ function ConfigsCard({ status, locked, onEnable, onOrder, onRemove }: {
   onOrder: (names: string[]) => void;
   onRemove: (name: string) => void;
 }) {
+  const confirm = useConfirm();
   const [selected, setSelected] = useState<string[]>(() => initialSelection(status));
   const [mtu, setMtu] = useState('');
   const [allowMe, setAllowMe] = useState(false);
@@ -345,7 +359,15 @@ function ConfigsCard({ status, locked, onEnable, onOrder, onRemove }: {
                   )}
                   <button type="button" className="px-1 text-text-secondary hover:text-danger disabled:opacity-30"
                     title="Удалить конфиг" disabled={locked || isActive}
-                    onClick={() => { if (window.confirm(`Удалить конфиг «${name}»?`)) onRemove(name); }}>
+                    aria-label={`Удалить конфиг ${name}`}
+                    onClick={async () => {
+                      if (await confirm({
+                        title: 'Удалить конфиг AWG',
+                        message: `Удалить конфиг «${name}»?`,
+                        confirmLabel: 'Удалить',
+                        variant: 'danger',
+                      })) onRemove(name);
+                    }}>
                     <Trash2 size={14} />
                   </button>
                 </span>

@@ -367,6 +367,13 @@
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
   }
+  a, button, input, select, textarea, summary, [role="button"], [role="switch"] {
+    touch-action: manipulation;
+  }
+  option {
+    background-color: rgb(var(--surface));
+    color: rgb(var(--text));
+  }
   :root[data-theme="matrix"] body {
     background-image: repeating-linear-gradient(
       to bottom,
@@ -422,6 +429,7 @@ main h1 {
   letter-spacing: -0.02em;
   line-height: 1.25;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 main :is(h2, h3, label, [role="alert"]) {

@@ -7,6 +7,7 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { formatBytes } from '@/lib/utils';
 import { mtproxylApi, type MtproxylStats, type MtproxylStatsScope } from '@/lib/api';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
+import { useConfirm } from '@/hooks/useConfirm';
 
 /**
  * Сброс накопленного. Уходят только счётчики трафика и история адресов —
@@ -14,6 +15,7 @@ import { useMtproxyl } from '@/hooks/useMtproxyl';
  */
 export function StatsResetCard() {
   const { enabled } = useMtproxyl();
+  const confirm = useConfirm();
   const [stats, setStats] = useState<MtproxylStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function StatsResetCard() {
   if (!enabled) return null;
 
   const reset = async (scope: MtproxylStatsScope, confirmText: string, arg = '') => {
-    if (!window.confirm(confirmText)) return;
+    if (!await confirm({ title: 'Сбросить статистику', message: confirmText, confirmLabel: 'Сбросить', variant: 'danger' })) return;
     setBusy(true);
     try {
       const res = await mtproxylApi.statsReset(scope, arg);

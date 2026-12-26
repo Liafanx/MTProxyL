@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -82,6 +83,7 @@ export function SelfmaskPage() {
     () => Object.keys(edits).filter((k) => edits[k] !== params.find((p) => p.key === k)?.value),
     [edits, params],
   );
+  useUnsavedChanges(dirty.length > 0);
 
   // certMode decides whether the Let's Encrypt fields are meaningful at all.
   const certMode = valueOf('SELFMASK_CERT_MODE') || 'letsencrypt';

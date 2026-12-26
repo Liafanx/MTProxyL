@@ -6,18 +6,25 @@ import { ErrorAlert } from '@/components/ErrorAlert';
 import { OperationProgress } from '@/components/OperationProgress';
 import { mtproxylApi } from '@/lib/api';
 import { useMtproxylOperation } from '@/hooks/useMtproxyl';
+import { useConfirm } from '@/hooks/useConfirm';
 
 export function MtddWebTLSCard() {
   const [cert, setCert] = useState('');
   const [key, setKey] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const confirm = useConfirm();
   const { operation, start, dismiss, running } = useMtproxylOperation(undefined, ['web:tls']);
 
   const apply = async (off = false) => {
-    const message = off
-      ? 'Вернуть завершение TLS во frontend? WEB будет переприменён.'
-      : 'Включить встроенный TLS mtdd? WEB будет переприменён.';
-    if (!window.confirm(message)) return;
+    const ok = await confirm({
+      title: off ? 'Отключить встроенный TLS mtdd' : 'Включить встроенный TLS mtdd',
+      message: off
+        ? 'Вернуть завершение TLS во frontend? WEB будет переприменён.'
+        : 'Включить встроенный TLS mtdd? WEB будет переприменён.',
+      confirmLabel: off ? 'Отключить' : 'Включить',
+      variant: 'default',
+    });
+    if (!ok) return;
     try {
       setError(null);
       start(await mtproxylApi.webTLS(cert, key, off));

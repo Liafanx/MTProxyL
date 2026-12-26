@@ -60,7 +60,7 @@ export function LoadCard({ connections, activeUsers, uniqueIPs, telemetryOff, lo
         </div>
       ) : (
         <>
-          <div className="mb-2 grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="mb-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             <Stat label="Сейчас" value={now === null ? '—' : formatNumber(now)} />
             <Stat label="Пик за окно" value={peak === null ? '—' : formatNumber(peak)} />
             <Stat label="Пользователей" value={users === null ? '—' : formatNumber(users)} />

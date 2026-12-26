@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useParameterTarget } from '@/hooks/useParameterTarget';
 import { useActionLock, usePageRead, remainingEdits } from '@/hooks/usePageRequests';
 import { MtddWebTLSCard } from '@/components/MtddWebTLSCard';
@@ -117,6 +118,7 @@ export function WebPage() {
     if (decoyMode !== 'http_upstream' && k === 'WEB_DECOY_UPSTREAM') return false;
     return edits[k] !== params.find((p) => p.key === k)?.value;
   });
+  useUnsavedChanges(dirty.length > 0);
 
   // В shared публичный порт задаёт сам прокси, поэтому поле не показываем.
   const layout = status?.reanimator ? status.layout : valueOf('WEB_LAYOUT') || 'shared';

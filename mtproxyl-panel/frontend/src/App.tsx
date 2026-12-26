@@ -15,6 +15,7 @@ import { WebPage } from '@/pages/WebPage';
 import { TrafficPage } from '@/pages/TrafficPage';
 import { MtproxylContext, useMtproxylAvailability } from '@/hooks/useMtproxyl';
 import { BrandingContext, useBrandingProvider } from '@/hooks/useBranding';
+import { ConfirmProvider } from '@/hooks/useConfirm';
 
 const UserDetailPage = lazy(() => import('@/pages/UserDetailPage').then(m => ({ default: m.UserDetailPage })));
 const RuntimePage = lazy(() => import('@/pages/RuntimePage').then(m => ({ default: m.RuntimePage })));
@@ -142,10 +143,12 @@ export default function App() {
       <ThemeContext.Provider value={themeCtx}>
       <NavLayoutContext.Provider value={navCtx}>
         <AuthContext.Provider value={auth}>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="*" element={<AuthenticatedApp />} />
-          </Routes>
+          <ConfirmProvider>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="*" element={<AuthenticatedApp />} />
+            </Routes>
+          </ConfirmProvider>
         </AuthContext.Provider>
       </NavLayoutContext.Provider>
       </ThemeContext.Provider>

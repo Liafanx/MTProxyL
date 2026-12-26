@@ -150,49 +150,49 @@ export function UserCard({
           </div>
         </div>
 
-        {/* Компактные иконки действий в правом верхнем углу */}
-        <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-0.5">
+        {/* Компактные иконки действий в правом верхнем углу; удаление отделено от правки */}
+        <div className="flex items-center gap-1 shrink-0 -mr-1 -mt-1">
           {onResetQuota && (
             <button
               type="button"
               onClick={onResetQuota}
-              className="h-8 w-8 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
+              className="h-9 w-9 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
               title="Сбросить квоту"
               aria-label="Сбросить квоту"
             >
-              <RotateCcw size={15} />
+              <RotateCcw size={15} aria-hidden="true" />
             </button>
           )}
           {onToggle && (
             <button
               type="button"
               onClick={onToggle}
-              className="h-8 w-8 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
+              className="h-9 w-9 rounded-lg text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors flex items-center justify-center"
               title={disabled ? 'Включить' : 'Выключить'}
               aria-label={disabled ? 'Включить' : 'Выключить'}
             >
-              {disabled ? <Power size={15} /> : <PowerOff size={15} />}
+              {disabled ? <Power size={15} aria-hidden="true" /> : <PowerOff size={15} aria-hidden="true" />}
             </button>
           )}
           {onEdit && (
             <button
               type="button"
               onClick={onEdit}
-              className="h-8 w-8 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors flex items-center justify-center"
+              className="h-9 w-9 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors flex items-center justify-center"
               title="Изменить"
               aria-label="Изменить"
             >
-              <Pencil size={15} />
+              <Pencil size={15} aria-hidden="true" />
             </button>
           )}
           <button
             type="button"
             onClick={onDelete}
-            className="h-8 w-8 rounded-lg text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors flex items-center justify-center"
+            className="ml-1.5 h-9 w-9 rounded-lg text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors flex items-center justify-center"
             title="Удалить"
             aria-label="Удалить"
           >
-            <Trash2 size={15} />
+            <Trash2 size={15} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -225,7 +225,7 @@ export function UserCard({
             title="Срок действия"
           >
             <CalendarClock size={12} className="shrink-0" />
-            <span>до {expDate.toLocaleDateString()}</span>
+            <span>до {expDate.toLocaleDateString('ru-RU')}</span>
           </span>
         )}
       </div>

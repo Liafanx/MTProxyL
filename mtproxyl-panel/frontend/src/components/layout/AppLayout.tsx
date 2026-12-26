@@ -67,6 +67,34 @@ export function AppLayout() {
       href="#panel-content">К содержимому</a>
   );
 
+  useEffect(() => {
+    if (layout !== 'classic') return;
+    const focusSearch = () => {
+      const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-nav-search="true"]'));
+      const visible = inputs.find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+      if (visible) {
+        visible.focus();
+        visible.select();
+        return true;
+      }
+      return false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
+      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable && !document.querySelector('[role="dialog"]');
+      if (!isCtrlK && !isSlash) return;
+      e.preventDefault();
+      if (focusSearch()) return;
+      setSidebarOpen(true);
+      window.setTimeout(focusSearch, 60);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [layout]);
+
   if (layout === 'modern') {
     return (
       <div className={`min-h-dvh ${backgroundClass}`} style={backgroundStyle}>

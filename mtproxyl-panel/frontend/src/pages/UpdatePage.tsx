@@ -194,7 +194,7 @@ function AutoUpdateCard({
             disabled={saving}
             className="px-3 py-1.5 text-sm rounded-lg bg-accent-strong text-accent-text hover:bg-accent-hover disabled:opacity-50 transition-colors"
           >
-            {saving ? 'Сохранение...' : 'Сохранить'}
+            {saving ? 'Сохранение…' : 'Сохранить'}
           </button>
         )}
       </div>
@@ -221,7 +221,7 @@ function VersionSelect({
   currentVersion: string;
 }) {
   if (loading) {
-    return <div className="text-sm text-text-secondary">Загрузка релизов...</div>;
+    return <div className="text-sm text-text-secondary">Загрузка релизов…</div>;
   }
   if (error) {
     return (
@@ -277,7 +277,7 @@ function ProgressSteps({ phase, currentStep }: { phase: string; currentStep: num
             <div className="flex flex-col items-center flex-1 min-w-0">
               <div
                 className={cn(
-                  'w-8 h-8 rounded-full flex items-center justify-center text-xs border-2 transition-all shrink-0',
+                  'w-8 h-8 rounded-full flex items-center justify-center text-xs border-2 transition-colors shrink-0',
                   isCompleted && 'bg-success/20 border-success text-success',
                   isActive && !isFailed && 'bg-accent/20 border-accent text-accent',
                   isFailed && 'bg-danger/20 border-danger text-danger',
@@ -468,7 +468,10 @@ export function UpdatePage() {
     }
   };
 
+  const [autoError, setAutoError] = useState('');
+
   const handleAutoUpdateConfig = async (component: 'panel' | 'telemt', cfg: AutoUpdateConfig) => {
+    setAutoError('');
     try {
       const fallback: AutoUpdateConfig = { enabled: false, check_interval: '1h', auto_apply: false };
       const payload = {
@@ -478,7 +481,7 @@ export function UpdatePage() {
       const res = await panelApi.put<AutoUpdateStatus>('/auto-update/config', payload);
       setAutoStatus(res);
     } catch (e: any) {
-      alert('Ошибка: ' + (e.message || 'Не удалось сохранить настройки'));
+      setAutoError(e?.message || 'Не удалось сохранить настройки автообновления');
     }
   };
 
@@ -572,6 +575,11 @@ export function UpdatePage() {
         {autoStatus && (
           <div className="bg-surface rounded-lg p-4 lg:p-5 border border-border">
             <h2 className="text-xs lg:text-sm font-semibold text-text-primary mb-3 lg:mb-4">Автообновление</h2>
+            {autoError && (
+              <div role="alert" className="mb-3 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">
+                {autoError}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:gap-4">
               <AutoUpdateCard
                 title="Panel"

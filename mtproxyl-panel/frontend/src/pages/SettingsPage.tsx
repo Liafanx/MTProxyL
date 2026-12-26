@@ -9,6 +9,9 @@ import { MtddAdTagCard } from '@/components/MtddAdTagCard';
 import { ParamField } from '@/components/ParamField';
 import { ManagerOnlyNotice } from '@/components/ManagerOnlyNotice';
 import { useManagerOnly, useMtproxyl } from '@/hooks/useMtproxyl';
+import { useNavLayout } from '@/hooks/useNavLayout';
+import { useConfirm } from '@/hooks/useConfirm';
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { mtproxylSettingsApi, type MtproxylSetting } from '@/lib/api';
 import { MAINTENANCE_KEYS, AVAILABILITY_KEYS } from './settingsKeys';
 
@@ -79,6 +82,8 @@ export function SettingsPage() {
 
   const { allowed, loading: modeLoading } = useManagerOnly();
   const { engineKind } = useMtproxyl();
+  const { layout } = useNavLayout();
+  const confirm = useConfirm();
   const isMtdd = engineKind === 'mtdd';
 
   const beginRead = usePageRead();
@@ -119,15 +124,21 @@ export function SettingsPage() {
     () => Object.keys(edits).filter((k) => edits[k] !== byKey.get(k)?.value),
     [edits, byKey],
   );
+  useUnsavedChanges(dirty.length > 0);
 
   const save = exclusive(async () => {
     if (!dirty.length || loading || reloading) return;
     const risky = dirty.filter(k => ['PROXY_PORT', 'PROXY_API_PORT', 'PROXY_DOMAIN', 'PROXY_BIND_IP', 'PROXY_IPV6', 'PROXY_PROTOCOL'].includes(k));
-    if (risky.length && !window.confirm([
-      'Изменения могут прервать соединения. Проверьте настройки перед применением.',
-      ...risky.map(k => k + ' — ' + (byKey.get(k)?.value || 'авто') + ' → ' + (edits[k] || 'авто')),
-      'Настройки применяются по очереди. При ошибке предыдущие успешные изменения сохранятся.',
-    ].join('\n'))) return;
+    if (risky.length && !await confirm({
+      title: 'Применить изменения прокси',
+      message: [
+        'Изменения могут прервать активные соединения. Проверьте параметры перед применением:',
+        ...risky.map(k => `• ${byKey.get(k)?.description || k}: ${byKey.get(k)?.value || 'авто'} → ${edits[k] || 'авто'}`),
+        'Настройки применяются по очереди. При ошибке предыдущие успешные изменения сохранятся.',
+      ].join('\n'),
+      confirmLabel: 'Применить',
+      variant: 'default',
+    })) return;
     setNotice(null);
     try {
       // Последовательно: смена порта перезапускает контейнер, и параллельные
@@ -267,7 +278,7 @@ export function SettingsPage() {
           )}
 
           {dirty.length > 0 && (
-            <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-4 z-10 max-h-[45dvh] overflow-y-auto bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg">
+            <div className={`sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] ${layout === 'modern' ? 'min-[600px]:bottom-4' : 'lg:bottom-4'} z-10 max-h-[45dvh] overflow-y-auto bg-surface border border-accent/40 rounded-lg p-3 space-y-2 shadow-lg`}>
               {dirtyWarnings.length > 0 && (
                 <ul className="text-xs text-warning space-y-0.5">
                   {dirtyWarnings.map((wtext) => (

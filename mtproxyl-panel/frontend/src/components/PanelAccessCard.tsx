@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
 import { mtproxylPanelAccessApi, type PanelAccessInfo } from '@/lib/api';
+import { useConfirm } from '@/hooks/useConfirm';
 
 const REDIRECT_MS = 3500;
 
@@ -20,6 +21,7 @@ export function PanelAccessCard({ onError, onNotice }: {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
+  const confirm = useConfirm();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -52,7 +54,12 @@ export function PanelAccessCard({ onError, onNotice }: {
     targetUrl?: string,
   ) => {
     const guarded = info.guarded && (payload.action === 'port' || payload.action === 'path');
-    if (guarded && !window.confirm('Панель перезапустится. В течение 120 секунд войдите по новому адресу и подтвердите доступ в журнале изменений. Иначе вернётся прежний адрес. Продолжить?')) return;
+    if (guarded && !await confirm({
+      title: 'Сменить адрес панели',
+      message: 'Панель перезапустится. В течение 120 секунд войдите по новому адресу и подтвердите доступ в журнале изменений. Иначе вернётся прежний адрес.',
+      confirmLabel: 'Применить и перезапустить',
+      variant: 'default',
+    })) return;
     if (guarded) {
       payload.guarded = true;
       targetUrl = new URL('changes', targetUrl || buildNextUrl(null, info.base_path)).toString();

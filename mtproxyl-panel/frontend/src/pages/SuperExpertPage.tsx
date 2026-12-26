@@ -1,3 +1,4 @@
+import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { useCallback, useEffect, useState } from 'react';
 import { CodeEditor } from '@/components/ui/CodeEditor';
 import { AlertTriangle } from 'lucide-react';
@@ -65,6 +66,7 @@ export function SuperExpertPage() {
   }, [load]);
 
   const dirty = content !== savedContent;
+  useUnsavedChanges(dirty);
 
   const save = async () => {
     setSaving(true);
