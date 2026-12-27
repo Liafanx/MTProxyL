@@ -11,7 +11,7 @@ mtdd_net_is_enabled() {
 _mtdd_net_worker() {
     python3 -I - "$1" "$MTDD_NET_STATE" "${MTDD_NET_PROC_ROOT:-/proc}" \
         "${MTDD_NET_SYS_ROOT:-/sys}" "$MTDD_NET_CONF" "${MTDD_NET_IFACES:-}" <<'PY'
-import fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import errno, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 action, directory, proc, sysfs, config, forced_ifaces = sys.argv[1:]
@@ -25,8 +25,10 @@ fcntl.flock(lock, fcntl.LOCK_EX)
 path = directory / 'state.json'
 try:
     state = json.loads(path.read_text()) if path.exists() else {'sysctl': {}, 'interfaces': {}}
-    if isinstance(state, dict): state.setdefault('qdiscs', {})
-    if not isinstance(state, dict) or any(not isinstance(state.get(k), dict) for k in ('sysctl', 'interfaces', 'qdiscs')):
+    if isinstance(state, dict):
+        state.setdefault('qdiscs', {})
+        state.setdefault('skipped', {})
+    if not isinstance(state, dict) or any(not isinstance(state.get(k), dict) for k in ('sysctl', 'interfaces', 'qdiscs', 'skipped')):
         raise ValueError('неверный формат журнала')
 except (OSError, ValueError) as error:
     sys.exit(f'Сетевая оптимизация mtdd: не удалось прочитать {path}: {error}')
@@ -55,22 +57,50 @@ def read(target):
     except FileNotFoundError: return None
 
 def write(target, values):
-    target.write_text(' '.join(map(str, values)) + '\n')
+    try:
+        target.write_text(' '.join(map(str, values)) + '\n')
+    except OSError as error:
+        # write(2) в /proc/sys возвращает errno без имени файла (напр. ENOENT без модуля sch_fq).
+        if not error.filename:
+            raise OSError(error.errno, error.strerror, str(target)) from error
+        raise
 
 def setting(group, key, target, desired):
     current = read(target)
-    if current is None: return
+    if current is None: return True
     record = state[group].get(key)
     if record:
-        if current == record['new']: return
+        if current == record['new']: return True
         if current != record['old']:
             del state[group][key]
             save()
-            return
-    if current == desired and key != 'net.core.default_qdisc': return
+            return True
+    if current == desired and key != 'net.core.default_qdisc': return True
+    prev = dict(record) if record else None
     state[group][key] = {'old': record['old'] if record else current, 'new': desired}
     save()
-    if current != desired: write(target, desired)
+    if current != desired:
+        try:
+            write(target, desired)
+        except OSError as error:
+            if key == 'net.core.default_qdisc' and desired == ['fq'] and error.errno in (errno.ENOENT, errno.EINVAL, errno.EOPNOTSUPP):
+                if prev is not None: state[group][key] = prev
+                else: state[group].pop(key, None)
+                state['skipped']['sch_fq'] = 'модуль ядра sch_fq недоступен'
+                save()
+                print('Сетевая оптимизация mtdd: модуль ядра sch_fq недоступен — очередь fq пропущена (на Ubuntu: apt install linux-modules-extra-$(uname -r)); остальные параметры применяются', file=sys.stderr)
+                return False
+            if group == 'interfaces' and error.errno in (errno.EOPNOTSUPP, errno.EINVAL, errno.ENOENT, errno.EACCES, errno.EROFS):
+                if prev is not None: state[group][key] = prev
+                else: state[group].pop(key, None)
+                save()
+                print(f'Сетевая оптимизация mtdd: {key} пропущен ({error.strerror})', file=sys.stderr)
+                return False
+            raise
+    if key == 'net.core.default_qdisc' and desired == ['fq']:
+        if state['skipped'].pop('sch_fq', None) is not None:
+            save()
+    return True
 
 def interface_path(key):
     dev, knob = key.split('/', 1)
@@ -91,7 +121,10 @@ def qdiscs(dev):
 
 def replace(dev, parent, args):
     where = ['root'] if parent == 'root' else ['parent', parent]
-    subprocess.run(['tc', 'qdisc', 'replace', 'dev', dev, *where, *args], check=True)
+    res = subprocess.run(['tc', 'qdisc', 'replace', 'dev', dev, *where, *args], capture_output=True, text=True)
+    if res.returncode != 0:
+        err = (res.stderr or '').strip()
+        raise subprocess.CalledProcessError(res.returncode, res.args, output=res.stdout, stderr=err)
 
 def restore_args(row):
     args = []
@@ -112,7 +145,13 @@ def restore_args(row):
         if 'ecn' not in options: args.append('noecn')
     return args
 
+def _is_missing_fq_error(error):
+    msg = (getattr(error, 'stderr', '') or '').lower()
+    return any(s in msg for s in ('specified qdisc kind is unknown', 'qdisc kind is unknown', 'no such file or directory', 'not found'))
+
 def apply_fq(dev):
+    if 'sch_fq' in state['skipped']:
+        return
     for parent, row in qdiscs(dev).items():
         key = f'{dev}/{parent}'
         record = state['qdiscs'].get(key)
@@ -125,7 +164,16 @@ def apply_fq(dev):
             continue
         state['qdiscs'][key] = {'old': row, 'args': args}
         save()
-        replace(dev, parent, ['fq'])
+        try:
+            replace(dev, parent, ['fq'])
+        except subprocess.CalledProcessError as error:
+            if _is_missing_fq_error(error):
+                state['qdiscs'].pop(key, None)
+                state['skipped']['sch_fq'] = 'модуль ядра sch_fq недоступен'
+                save()
+                print(f'Сетевая оптимизация mtdd: {dev}: модуль ядра sch_fq недоступен — очередь fq пропущена (на Ubuntu: apt install linux-modules-extra-$(uname -r))', file=sys.stderr)
+                return
+            raise
         current = qdiscs(dev).get(parent)
         if not current or current['kind'] != 'fq':
             raise ValueError(f'{dev}: не удалось применить fq')
@@ -164,6 +212,7 @@ def stop():
     if not failed:
         state.pop('conf_sha256', None)
         state.pop('conf_previous_sha256', None)
+        state['skipped'].clear()
         save()
     return not failed
 
@@ -272,7 +321,10 @@ def start():
     devices = set(forced_ifaces.split(',')) if forced_ifaces else set()
     if not forced_ifaces:
         for family in ('-4', '-6'):
-            rows = json.loads(subprocess.check_output(['ip', family, '-j', 'route', 'show', 'default'], text=True))
+            try:
+                rows = json.loads(subprocess.check_output(['ip', family, '-j', 'route', 'show', 'default'], text=True, stderr=subprocess.DEVNULL))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
             devices.update(row['dev'] for row in rows if row.get('dev'))
     for dev in sorted(devices):
         for knob, value in (('napi_defer_hard_irqs', 2), ('gro_flush_timeout', 1000000)):
@@ -292,7 +344,7 @@ def start():
     save()
 
 def show_status():
-    if not any(state[k] for k in ('sysctl', 'interfaces', 'qdiscs')):
+    if not any(state[k] for k in ('sysctl', 'interfaces', 'qdiscs', 'skipped')):
         print('  Нет сохранённых изменений параметров.')
         return
     width = max(40, shutil.get_terminal_size((80, 24)).columns)
@@ -314,6 +366,8 @@ def show_status():
             row(key, record)
     for key, record in sorted(state['qdiscs'].items()):
         print(f"    tc {key}: {record['old']['kind']} → fq")
+    if state['skipped'].get('sch_fq'):
+        print('  ! Пропущено: fq (модуль ядра sch_fq недоступен; на Ubuntu: apt install linux-modules-extra-$(uname -r))')
     cc_path = proc / 'sys/net/ipv4/tcp_congestion_control'
     cc_val = cc_path.read_text().strip() if cc_path.exists() else ''
     if cc_val == 'bbr' and shutil.which('tc'):
@@ -353,7 +407,8 @@ try:
         show_status()
     else: raise ValueError('Команда: start, stop или status')
 except (OSError, ValueError, subprocess.SubprocessError) as error:
-    print(f'Сетевая оптимизация mtdd: {error}', file=sys.stderr)
+    detail = f' ({error.stderr})' if isinstance(error, subprocess.CalledProcessError) and getattr(error, 'stderr', '') else ''
+    print(f'Сетевая оптимизация mtdd: {error}{detail}', file=sys.stderr)
     sys.exit(1)
 PY
 }
@@ -385,6 +440,9 @@ EOF
         mtdd_net_disable || true
         log_error 'Оптимизация mtdd не применена; проверьте journalctl -u mtproxyl-mtdd-net.service'
         return 1
+    fi
+    if grep -q '"sch_fq"' "${MTDD_NET_STATE}/state.json" 2>/dev/null; then
+        log_warn 'Модуль ядра sch_fq недоступен — очередь fq пропущена (на Ubuntu: apt install linux-modules-extra-$(uname -r)); остальные параметры применены'
     fi
     log_success 'Сетевая оптимизация mtdd включена'
 }

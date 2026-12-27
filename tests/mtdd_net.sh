@@ -33,6 +33,10 @@ case "$*" in
     "-j qdisc show dev eth0"|"-j qdisc show dev eth1")
         cat "$NET_TEST_ROOT/$5.json" ;;
     "qdisc replace dev eth0 root fq")
+        if [ -e "$NET_TEST_ROOT/fail-tc-nofq" ]; then
+            echo 'Error: Specified qdisc kind is unknown.' >&2
+            exit 2
+        fi
         [ ! -e "$NET_TEST_ROOT/fail-tc" ] || exit 1
         echo '[{"kind":"fq","root":true,"handle":"8001:","options":{}}]' > "$NET_TEST_ROOT/eth0.json" ;;
     "qdisc replace dev eth0 root fq_codel limit 9999 ecn")
@@ -293,5 +297,55 @@ PY
 _mtdd_net_worker start || fail 'переприменение обновлённого профиля'
 [ "$(cat "$t/proc/sys/net/ipv4/tcp_max_orphans")" = 65536 ] || fail 'tcp_max_orphans не пересчитан по RAM'
 _mtdd_net_worker stop && assert_baseline || fail 'откат после обновления профиля'
+
+# Отсутствие модуля ядра sch_fq (Ubuntu minimal без linux-modules-extra):
+# 1) write() в default_qdisc возвращает ENOENT без имени файла — профиль пропускает fq и применяет остальные 18 параметров.
+fixture
+python3 - "$t" <<'PY' || fail 'пропуск sch_fq при ENOENT на default_qdisc'
+import errno, json, re, sys
+from pathlib import Path
+
+t = Path(sys.argv[1])
+src = Path('lib/mtdd_net.sh').read_text(encoding='utf-8')
+m = re.search(r"<<'PY'\n(.*?)\nPY\n}", src, re.S)
+assert m, 'python worker not found'
+orig_write_text = Path.write_text
+
+def fake_write_text(self, data, *a, **kw):
+    if self.name == 'default_qdisc' and data.strip() == 'fq':
+        raise OSError(errno.ENOENT, 'No such file or directory')
+    return orig_write_text(self, data, *a, **kw)
+
+Path.write_text = fake_write_text
+old_argv = sys.argv[:]
+sys.argv = ['worker', 'start', str(t / 'state'), str(t / 'proc'), str(t / 'sys'),
+            str(t / 'etc/sysctl.d/99-mtproxyl-mtdd-net.conf'), 'eth0,eth1']
+try:
+    exec(compile(m.group(1), 'mtdd_net_worker', 'exec'), {'__name__': '__main__'})
+finally:
+    Path.write_text = orig_write_text
+    sys.argv = old_argv
+
+s = json.loads((t / 'state/state.json').read_text())
+assert 'net.core.default_qdisc' not in s['sysctl'], 'default_qdisc не должен сохраняться при ENOENT'
+assert not s['qdiscs'], 'tc fq не должен применяться без sch_fq'
+assert 'sch_fq' in s['skipped'], 'пропуск sch_fq не зафиксирован'
+assert s['sysctl']['net.core.somaxconn']['new'] == [16384]
+assert s['sysctl']['net.core.rmem_max']['new'] == [4194304]
+assert 'net.core.default_qdisc' not in (t / 'etc/sysctl.d/99-mtproxyl-mtdd-net.conf').read_text()
+PY
+_mtdd_net_worker status > "$t/nofq-status.log" || fail 'статус без sch_fq'
+grep -q 'linux-modules-extra' "$t/nofq-status.log" || fail 'нет подсказки про linux-modules-extra в статусе'
+_mtdd_net_worker stop && assert_baseline || fail 'откат после пропуска sch_fq (ENOENT)'
+
+# 2) Отсутствует default_qdisc, а tc возвращает Specified qdisc kind is unknown — профиль также пропускает fq.
+fixture
+rm "$t/proc/sys/net/core/default_qdisc"
+touch "$t/fail-tc-nofq"
+_mtdd_net_worker start 2>"$t/nofq-tc.err" || fail 'пропуск sch_fq по ошибке tc'
+rm "$t/fail-tc-nofq"
+grep -q 'sch_fq' "$t/nofq-tc.err" || fail 'нет предупреждения о sch_fq из tc'
+[ "$(cat "$t/proc/sys/net/core/somaxconn")" = 16384 ] || fail 'остальные sysctl не применились без sch_fq'
+_mtdd_net_worker stop || fail 'откат после пропуска sch_fq (tc)'
 
 echo 'OK mtdd_net'
