@@ -9,14 +9,25 @@
 </p>
 
 <p>
-  <a href="https://github.com/Liafanx/MTProxyL/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/Liafanx/MTProxyL?style=flat&amp;label=release&amp;color=238548&amp;labelColor=212b25&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/Liafanx/MTProxyL/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/Liafanx/MTProxyL?style=flat&amp;label=&amp;color=217946&amp;logo=github&amp;logoColor=white"></a>
   <a href="https://github.com/Liafanx/MTProxyL/releases"><img alt="Загрузки" src="https://img.shields.io/github/downloads/Liafanx/MTProxyL/total?style=flat&amp;label=downloads&amp;labelColor=242d33&amp;color=276d63"></a>
   <a href="https://github.com/Liafanx/MTProxyL/stargazers"><img alt="Звёзды на GitHub" src="https://img.shields.io/github/stars/Liafanx/MTProxyL?style=flat&amp;label=%E2%98%85%20Stars&amp;color=efbd45&amp;labelColor=302b20"></a>
+  <a href="LICENSE" title="Лицензия MIT"><img alt="Лицензия MIT" src="https://img.shields.io/github/license/Liafanx/MTProxyL?style=flat&amp;label=&amp;color=21543b&amp;logo=opensourceinitiative&amp;logoColor=97EDAA"></a>
+  <br>
+  <a href="mtproxyl.sh"><img alt="Bash" src="https://img.shields.io/badge/Bash-1b2926?style=flat&amp;logo=gnubash&amp;logoColor=79DF87"></a>
+  <a href="mtproxyl-panel/frontend/src"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-1b2926?style=flat&amp;logo=typescript&amp;logoColor=64B4FF"></a>
+  <a href="mtproxyl-panel/main.go"><img alt="Go" src="https://img.shields.io/badge/Go-1b2926?style=flat&amp;logo=go&amp;logoColor=58DBE8"></a>
+  <a href="mtproxyl-tgbot/bot"><img alt="Python" src="https://img.shields.io/badge/Python-1b2926?style=flat&amp;logo=python&amp;logoColor=FFDB66"></a>
+  <a href="lib/zapret2_lua.sh"><img alt="Lua" src="https://img.shields.io/badge/Lua-1b2926?style=flat&amp;logo=lua&amp;logoColor=9DADFF"></a>
+  <a href="templates_html/mekodoom/play.js"><img alt="JavaScript" src="https://img.shields.io/badge/JavaScript-1b2926?style=flat&amp;logo=javascript&amp;logoColor=F7DF1E"></a>
+  <a href="templates_html"><img alt="HTML" src="https://img.shields.io/badge/HTML-1b2926?style=flat&amp;logo=html5&amp;logoColor=FF8A65"></a>
+  <a href="mtproxyl-panel/frontend/src/index.css"><img alt="CSS" src="https://img.shields.io/badge/CSS-1b2926?style=flat&amp;logo=css&amp;logoColor=CC98FF"></a>
 </p>
 
-MTProxyL управляет MTProto- и WEB-прокси на базе [telemt](https://github.com/telemt/telemt) и [mtdd](https://github.com/ugDeDe/mtdd).
+**MTProxyL** — менеджер MTProto-прокси на базе [telemt](https://github.com/telemt/telemt) или [mtdd](https://github.com/ugDeDe/mtdd).<br>
+Обычный вход и [WEB](#web-details) можно использовать по отдельности или вместе.
 
-[Установка](#install) · [Быстрый старт](#quickstart) · [Панель](#panel) · [CLI](#cli) · [API](api.md) · [Поддержать](#donate)
+[Установка](#install) · [Быстрый старт](#quickstart) · [Панель](#panel) · [CLI](#cli) · [API](api.md) · [Поддержать проект](#donate)
 
 ---
 
@@ -95,7 +106,7 @@ MTProxyL управляет MTProto- и WEB-прокси на базе [telemt](
 - [Требования](#requirements)
 - [Удаление](#uninstall)
 - [Благодарности](#thanks)
-- [Поддержать автора](#donate)
+- [Поддержать проект](#donate)
 
 ---
 
@@ -157,13 +168,14 @@ mtproxyl
    Для службы можно оставить случайное имя или выбрать стандартное.
 2. **Подкачка.** Если памяти мало и подкачки нет, мастер предложит создать
    swap-файл. Это запас памяти на диске для пиков нагрузки при установке и сборке.
-3. **Транспорт.** `1` — только MTProto, обычные ссылки Telegram (по умолчанию).
-   `2` — только WEB, ссылки `tg://webproxy`. `3` — оба вида ссылок.
+3. **Транспорт прокси.** Выберите `1` для обычных ссылок `tg://proxy`
+   (по умолчанию), `2` для [WEB-ссылок](#web-details) `tg://webproxy` или `3`
+   для обоих вариантов сразу. Во всех трёх режимах Telegram использует MTProto.
    Для WEB подготовьте домен и действующий сертификат или возможность выпустить
    его через Let's Encrypt. Для проверки HTTP-01 нужен доступ к порту 80.
 4. **Адрес и порт.** Если у сервера несколько IPv4, можно привязать службы
    к одному адресу или оставить все. Для MTProto выберите свободный TCP-порт
-   (по умолчанию `443`). WEB занимает `443`. Если оба транспорта делят этот
+   (по умолчанию `443`). WEB занимает `443`. Если оба входа делят этот
    порт, им нужны разные домены. При другом порте MTProto мастер разделит порты.
 5. **Метрики и API.** Мастер подбирает свободные локальные порты. Первый нужен
    для статистики, второй — для управления движком из панели. Обычно достаточно
@@ -233,7 +245,8 @@ mtproxyl
 
 Откройте выданную ссылку в Telegram и подтвердите подключение. Ссылки содержат
 секрет пользователя. Посмотреть их снова можно в разделе «Ссылки на прокси»
-или командами `mtproxyl secret link` и `mtproxyl web links` для соответствующего транспорта.
+или командой `mtproxyl secret link alice` для пользователя `alice`.
+Команда `mtproxyl web links` показывает только WEB-ссылки.
 
 Для повторного входа выполните `mtproxyl`. В Manager большинство настроек
 можно изменить без переустановки.
@@ -628,7 +641,7 @@ mtproxyl install --mode manager --engine mtdd --mtdd-channel main \
 
 | Аргумент | Значения | По умолчанию | Что делает |
 | --- | --- | --- | --- |
-| `--proxy-mode` | `mtproto`, `web`, `combined` | `mtproto` | Обычный MTProto, только WEB либо оба транспорта. Интерактивная новая установка предлагает `web` и `combined`; `mtproto` сохранён для совместимости и установки аргументами. |
+| `--proxy-mode` | `mtproto`, `web`, `combined` | `mtproto` | Какие подключения принимать в Manager — только обычные (`tg://proxy`), только WEB (`tg://webproxy`) или оба вида. Все три режима доступны и в мастере установки. |
 | `--port` | 1–65535 | `443` | Порт обычного MTProto. В режиме `web` сохраняется как резерв для будущего переключения в `combined`. |
 | `--server-ips` | `all` или IPv4 через запятую | все IP | Публичные адреса для правил NFT. Адрес привязки служб задаётся отдельно. |
 | `--listen-ip` | локальный IPv4 или `all` | все IP | Manager: адрес MTProto, WEB и HTTP-01 сертификатов в telemt и mtdd. На установленном прокси: `PROXY_BIND_IP`. |
@@ -1748,11 +1761,10 @@ mtproxyl block import list.txt append     # добавить к текущему
   `mask` — его дополнительные сайты получают :443 через маскировку
 
 ### WEB Proxy *(новое в v1.6.0)*
-- Тип прокси **WEB**: MTProto внутри обычного HTTPS
-- Работает самостоятельно либо вместе с обычным MTProto
-- Сам поднимает сайт, получает сертификат и обслуживает публичный домен;
-  включать Selfmask для этого не нужно
-- Четыре транспорта: `https`, `https-lanes`, `websocket`, `websocket-lanes`
+- Telegram передаёт MTProto через WEB-сессию, обычно по HTTPS или защищённому WebSocket.
+- WEB можно включить отдельно или вместе с обычным входом `tg://proxy`.
+- MTProxyL может настроить сайт и получить сертификат для WEB без Selfmask.
+- Для telemt доступны варианты `*-lanes`, для совместимых сборок mtdd — дополнительный транспорт WebRTC. [Подробнее о WEB](#web-details).
 
 ### Держатель заглушки: nginx, Caddy или HAProxy *(новое в v1.7.0)*
 - Сайт Selfmask, публичный TLS WEB Proxy и порт 80 для сертификата держит на выбор
@@ -2863,15 +2875,24 @@ telemt, делает резервную копию и сохраняет вла�
 
 ## WEB Proxy — подробнее
 
-Начиная с telemt 3.5.1 движок умеет тип прокси **WEB**:
-MTProto едет внутри обычного HTTPS или WebSocket. MTProxyL поднимает такой
-режим одной командой — `mtproxyl web enable`. На новой установке менеджера
-мастер сразу предлагает три транспорта:
+Оба способа подключения передают **MTProto**. Разница в том, как клиент
+Telegram устанавливает соединение с прокси.
 
-- **Только MTProto** — обычный прокси без WEB, WEB-домен и сайт не требуются.
-- **Только WEB** — в конфиге нет обычного MTProto listener; выбранный frontend
-  принимает HTTPS на 443 и передаёт его WEB listener движка на loopback.
-- **MTProto + WEB** — работают обычные `tg://proxy` и WEB-ссылки.
+- **Обычный вход** (`tg://proxy`). Клиент подключается к указанному адресу
+  и TCP-порту. Например, ссылка с секретом `ee` использует FakeTLS.
+- **WEB** (`tg://webproxy`). Telegram загружает страницу-мост во встроенном
+  браузере (WebView). Через одну WEB-сессию могут идти несколько соединений
+  MTProto. Обычно мост использует HTTPS или защищённый WebSocket. Для WEB
+  нужны домен, действующий TLS-сертификат и клиент с поддержкой WEB-ссылок.
+  [Описание протокола WEB в проекте Telegram Desktop](https://github.com/telegramdesktop/tproxy-server/blob/master/PROTOCOL.md).
+
+В режиме **«Только WEB»** отключается обычный вход `tg://proxy`.
+В режиме **«MTProto + WEB»** доступны оба входа. У каждого свой формат
+ссылки, поэтому простой замены `proxy` на `webproxy` недостаточно.
+В Manager команда `mtproxyl secret link alice` выдаёт доступные ссылки
+пользователя `alice`, а `mtproxyl web links` показывает список WEB-ссылок.
+
+Чтобы добавить WEB к работающему прокси, выполните `mtproxyl web enable`.
 
 Для сайта WEB мастер предлагает встроенный шаблон, прямой URL файла
 `index.html` либо абсолютный путь к папке с готовым сайтом на сервере. Видимая
@@ -2893,14 +2914,17 @@ mtproxyl nft smart           # Включение Smart SYN-лимитера н�
 одновременно на разных портах. Один порт нельзя назначить двум экземплярам
 Zapret2 или одновременно экземпляру Zapret2 и SYN-лимитеру.
 
-Выбранный транспорт виден в главном меню, панели и боте. Переключить его можно
-через меню WEB Proxy либо командами `mtproxyl web mode web|combined`. В
-WEB-only выключить WEB нельзя: сначала нужно вернуться в `combined`.
+Выбранный режим виден в главном меню, панели и боте. Для переключения
+используйте меню WEB Proxy или команды `mtproxyl web mode web` и
+`mtproxyl web mode combined`. Чтобы отключить WEB в режиме «Только WEB»,
+сначала вернитесь в `combined`.
 
 ### Раскладки совместного режима
 
-TLS движок не терминирует — публичный порт держит nginx MTProxyL либо внешний
-HAProxy. Как поделить порты, выбирает `WEB_LAYOUT`.
+Настройка `WEB_LAYOUT` определяет, используют ли оба входа один порт.
+Ниже показаны примеры с nginx или HAProxy. На общем порту в Manager
+можно также включить [прямой WEB/TLS на mtdd](#manager-mtdd).
+Тогда mtdd сам принимает оба вида подключений и завершает TLS для WEB.
 
 **`shared` — один порт на двоих (по умолчанию).** Frontend слушает публичный
 `:443`, разбирает SNI и разводит трафик:
@@ -3228,9 +3252,15 @@ mtproxyl web links                        # новые ссылки
 
 ### Транспорт
 
+При установке `--proxy-mode` задаёт доступные входы, а `--web-carrier`
+и `--web-carriers` определяют, как передавать данные внутри WEB. Оба движка поддерживают
+`websocket` и `https`. Варианты `*-lanes` доступны в telemt.
+В [совместимых сборках mtdd](#manager-mtdd) можно дополнительно включить
+WebRTC. В Manager он выключен по умолчанию. В таблице приведены варианты для telemt.
+
 | Carrier | Когда брать |
 | --- | --- |
-| `websocket` | **По умолчанию.** Самый стабильный вариант, один WebSocket на все потоки |
+| `websocket` | **По умолчанию.** Один WebSocket на все потоки |
 | `websocket-lanes` | Отдельный сокет на каждый поток |
 | `https-lanes` | Потоки не блокируют друг друга, нужен HTTP/2 на фронте |
 | `https` | Максимальная совместимость, потоки сериализованы |
@@ -5369,7 +5399,7 @@ Docker, сертификаты Let's Encrypt и Zapret2 NFT-таблица оч�
 
 <a id="donate"></a>
 
-## Поддержать автора
+## Поддержать проект
 
 - [Cloudtips](https://pay.cloudtips.ru/p/ad2f7e4d)
 - [Cryptobot (USDT, TON, BTC, SOL, TRX, ETH)](http://t.me/send?start=IV1vdRpwXI0S)
