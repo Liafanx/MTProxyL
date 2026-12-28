@@ -1,14 +1,22 @@
-# MTProxyL
-
-**MTProxyL** — менеджер Telegram MTProto прокси на базе движков **[telemt](https://github.com/telemt/telemt)** (Rust) и **[mtdd](https://github.com/ugDeDe/mtdd)** (C++20).
-
-А также реанимация уже существующего прокси.
-
-Установка в один клик. Полный контроль.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Liafanx/MTProxyL/main/mtproxyl.png" alt="MTProxyL" width="600">
+<a id="mtproxyl"></a>
+<p>
+  <a href="#donate" title="Перейти к разделу поддержки">
+    <picture>
+      <source media="(max-width: 560px)" srcset="./docs/mtproxyl-banner-small.svg">
+      <img src="./docs/mtproxyl-banner.svg" width="1120" alt="MTProxyL — менеджер прокси для Telegram">
+    </picture>
+  </a>
 </p>
+
+<p>
+  <a href="https://github.com/Liafanx/MTProxyL/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/Liafanx/MTProxyL?style=flat&amp;label=release&amp;color=238548&amp;labelColor=212b25&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/Liafanx/MTProxyL/releases"><img alt="Загрузки" src="https://img.shields.io/github/downloads/Liafanx/MTProxyL/total?style=flat&amp;label=downloads&amp;labelColor=242d33&amp;color=276d63"></a>
+  <a href="https://github.com/Liafanx/MTProxyL/stargazers"><img alt="Звёзды на GitHub" src="https://img.shields.io/github/stars/Liafanx/MTProxyL?style=flat&amp;label=%E2%98%85%20Stars&amp;color=efbd45&amp;labelColor=302b20"></a>
+</p>
+
+MTProxyL управляет MTProto- и WEB-прокси на базе [telemt](https://github.com/telemt/telemt) и [mtdd](https://github.com/ugDeDe/mtdd).
+
+[Установка](#install) · [Быстрый старт](#quickstart) · [Панель](#panel) · [CLI](#cli) · [API](api.md) · [Поддержать](#donate)
 
 ---
 
