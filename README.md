@@ -1,6 +1,6 @@
 <a id="mtproxyl"></a>
 <p>
-  <a href="#donate" title="Перейти к разделу поддержки">
+  <a href="./docs/mtproxyl-banner.svg">
     <picture>
       <source media="(max-width: 560px)" srcset="./docs/mtproxyl-banner-small.svg">
       <img src="./docs/mtproxyl-banner.svg" width="1120" alt="MTProxyL — менеджер прокси для Telegram">
