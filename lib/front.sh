@@ -132,20 +132,36 @@ _front_caddy_bin() {
     fi
 }
 
+_front_static_sha256() {
+    case "${1:-}" in
+        amd64) echo "$_FRONT_STATIC_SHA256_AMD64" ;;
+        arm64) echo "$_FRONT_STATIC_SHA256_ARM64" ;;
+        *) return 1 ;;
+    esac
+}
+
 _front_download() {
     local _tag="$1" _asset="$2" _dest="$3" _want_sha="${4:-}"
     local _url="https://github.com/${GITHUB_REPO}/releases/download/${_tag}/${_asset}"
-    curl -fsSL --max-time 300 "$_url" -o "$_dest" 2>/dev/null || return 1
+    if [ -z "$_want_sha" ]; then
+        case "${_tag}:${_asset}" in
+            "${FRONT_HAPROXY_RELEASE_TAG}:mtproxyl-static-linux-amd64") _want_sha="$_FRONT_STATIC_SHA256_AMD64" ;;
+            "${FRONT_HAPROXY_RELEASE_TAG}:mtproxyl-static-linux-arm64") _want_sha="$_FRONT_STATIC_SHA256_ARM64" ;;
+        esac
+    fi
+    curl -fsSL --max-time 300 "$_url" -o "$_dest" 2>/dev/null || { rm -f "$_dest"; return 1; }
     if [ -z "$_want_sha" ]; then
         _want_sha=$(curl -fsSL --max-time 30 "${_url}.sha256" 2>/dev/null | awk '{print $1}')
     fi
     if ! [[ "$_want_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        rm -f "$_dest"
         log_error "Не удалось получить контрольную сумму SHA-256 для ${_asset}"
         return 1
     fi
     local _got_sha
     _got_sha=$(sha256sum "$_dest" 2>/dev/null | awk '{print $1}')
     if [ "${_got_sha,,}" != "${_want_sha,,}" ]; then
+        rm -f "$_dest"
         log_error "Контрольная сумма ${_asset} не совпала (ожидали ${_want_sha}, получили ${_got_sha})"
         return 1
     fi

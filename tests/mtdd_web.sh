@@ -293,4 +293,40 @@ engine_web_restore mtdd
 [ "$WEB_CARRIER" = websocket ] && [ "$WEB_CARRIERS" = websocket ] && [ "$WEB_SECRET_MODE" = dd ]
 engine_web_restore telemt
 [ "$WEB_CARRIER" = stream ] && [ "$WEB_CARRIERS" = stream,websocket ] && [ "$WEB_SECRET_MODE" = plain ]
+# mtdd_web_prepare_decoy передаёт закреплённый SHA-256 для mtproxyl-static (в релизе нет .sha256-файла).
+for _a in amd64 arm64; do
+    (
+        _want=$(_front_static_sha256 "$_a")
+        [[ "$_want" =~ ^[0-9a-f]{64}$ ]]
+        _bin="$t/static-bin-$_a/mtproxyl-static"
+        _got_args="$t/dl-args-$_a"
+        _front_download() { printf '%s|%s|%s\n' "$1" "$2" "${4:-}" > "$_got_args"; printf '#!/bin/sh\n' > "$3"; }
+        mkdir -p "${_bin%/*}"
+        _ssha=$(_front_static_sha256 "$_a")
+        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_a}" "$_bin" "$_ssha"
+        [ "$(cat "$_got_args")" = "${FRONT_HAPROXY_RELEASE_TAG}|mtproxyl-static-linux-${_a}|${_want}" ]
+        awk '/^mtdd_web_prepare_decoy\(\)/,/^}/' lib/mtdd_web.sh | grep -Fq '"$_bin" "$_ssha"'
+    ) || { echo "FAIL: mtdd_web_prepare_decoy sha256 check ($_a)" >&2; exit 1; }
+done
+# Резервный подбор в _front_download находит закреплённый SHA-256 без .sha256-файла и удаляет файл при несовпадении.
+(
+    GITHUB_REPO=Liafanx/MTProxyL
+    _dst="$t/fallback-static"
+    _payload="$t/payload"
+    printf 'fake-static-binary' > "$_payload"
+    _FRONT_STATIC_SHA256_AMD64=$(sha256sum "$_payload" | awk '{print $1}')
+    curl() {
+        local _u="" _o=""
+        while [ $# -gt 0 ]; do
+            case "$1" in -o) _o="$2"; shift 2 ;; http*) _u="$1"; shift ;; *) shift ;; esac
+        done
+        [[ "$_u" == *.sha256 ]] && return 22
+        cp "$_payload" "$_o"
+    }
+    _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-amd64" "$_dst"
+    [ -f "$_dst" ]
+    _FRONT_STATIC_SHA256_AMD64="0000000000000000000000000000000000000000000000000000000000000000"
+    ! _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-amd64" "$_dst" 2>/dev/null
+    [ ! -e "$_dst" ]
+) || { echo "FAIL: _front_download fallback sha256 & cleanup" >&2; exit 1; }
 printf 'OK mtdd_web%s\n' "${MTPROXYL_TEST_MTDD_BIN:+ (real binary)}"

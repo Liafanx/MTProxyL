@@ -174,9 +174,11 @@ mtdd_web_prepare_decoy() {
     _arch=$(_front_arch) || return 1
     _bin=$(_front_static_bin)
     if [ ! -x "$_bin" ]; then
+        local _ssha=""
+        _ssha=$(_front_static_sha256 "$_arch" 2>/dev/null) || true
         mkdir -p "${_bin%/*}" || return 1
-        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$_bin" \
-            && chmod 755 "$_bin" || return 1
+        _front_download "$FRONT_HAPROXY_RELEASE_TAG" "mtproxyl-static-linux-${_arch}" "$_bin" "$_ssha" \
+            && chmod 755 "$_bin" || { rm -f "$_bin"; return 1; }
     fi
     # Пути проверяются WEB-валидатором до записи unit.
     [[ "$_root" != *$'\n'* && "$_root" != *'"'* && "$_root" != *'%'* && "$_root" != *'\\'* ]] || return 1
