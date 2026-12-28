@@ -22,8 +22,10 @@ export function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
 }
 
+const numberFormat = new Intl.NumberFormat('ru-RU')
+
 export function formatNumber(n: number): string {
-  return new Intl.NumberFormat('ru-RU').format(n)
+  return numberFormat.format(n)
 }
 
 /** Русская форма слова по числу: plural(5, ['запись', 'записи', 'записей']). */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, FormEvent } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, ArrowRight, Terminal } from 'lucide-react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
@@ -49,32 +49,32 @@ export function LoginPage() {
 
   return (
     <div
-      className="min-h-dvh flex items-center justify-center bg-background bg-cover bg-center px-4"
+      className="min-h-dvh flex items-center justify-center bg-background bg-cover bg-center px-4 py-8"
       style={backgroundURL ? {
         backgroundImage: `linear-gradient(rgba(8, 11, 18, 0.68), rgba(8, 11, 18, 0.78)), url("${backgroundURL}")`,
       } : undefined}
     >
-      <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <h1 className={backgroundURL ? 'text-2xl font-bold text-white drop-shadow break-words' : 'text-2xl font-bold text-text-primary break-words'}>
-            {branding.login_title}
-          </h1>
-          {branding.login_subtitle && (
-            <p className={backgroundURL ? 'text-sm text-white/80 mt-1 drop-shadow' : 'text-sm text-text-secondary mt-1'}>
-              {branding.login_subtitle}
-            </p>
-          )}
-        </div>
-
+      <div className="w-full max-w-[404px]">
         <form
           onSubmit={handleSubmit}
-          className="bg-surface/95 backdrop-blur-sm border border-border rounded-xl p-5 sm:p-6 space-y-5 shadow-lg"
+          aria-busy={loading}
+          className="space-y-5 rounded-2xl border border-border-strong bg-surface p-6 shadow-xl sm:p-8"
         >
+          <div className="flex items-start gap-3 pb-1">
+            <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/12 text-accent">
+              <Terminal size={24} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="wrap-anywhere text-xl font-bold tracking-tight text-text">{branding.login_title}</h1>
+              {branding.login_subtitle && <p className="mt-1 wrap-anywhere text-sm text-text-muted">{branding.login_subtitle}</p>}
+            </div>
+          </div>
           <div className="space-y-2">
-            <Label htmlFor="username">Имя пользователя</Label>
+            <Label className="block text-text" htmlFor="username">Имя пользователя</Label>
             <Input
               ref={userInputRef}
               id="username"
+              className="h-11"
               name="username"
               autoComplete="username"
               autoCapitalize="none"
@@ -88,14 +88,14 @@ export function LoginPage() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="password">Пароль</Label>
+            <Label className="block text-text" htmlFor="password">Пароль</Label>
             <div className="relative">
               <Input
                 id="password"
                 name="password"
                 autoComplete="current-password"
                 type={showPassword ? 'text' : 'password'}
-                className="pr-12"
+                className="h-11 pr-12"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -116,8 +116,9 @@ export function LoginPage() {
             <p role="alert" className="text-sm text-danger">{error}</p>
           )}
 
-          <Button type="submit" className="w-full" disabled={loading}>
+          <Button type="submit" size="lg" className="w-full" disabled={loading}>
             {loading ? 'Вход…' : 'Войти'}
+            {!loading && <ArrowRight size={17} aria-hidden="true" />}
           </Button>
         </form>
       </div>

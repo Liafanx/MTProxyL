@@ -12,6 +12,8 @@ export class ApiError extends Error {
 }
 
 let sessionVersion = 0;
+// Сразу после изменения списка или движка нужен прямой снимок, даже если история ещё не обновилась.
+let readUsersLiveUntil = 0;
 export const sessionExpiredEvent = 'mtproxyl:session-expired';
 
 function request<T>(base: string, path: string, options?: RequestInit): Promise<T> {
@@ -23,7 +25,10 @@ function request<T>(base: string, path: string, options?: RequestInit): Promise<
   if (method === 'GET') return fetchJSON(options?.signal);
   if (base === AUTH_BASE) sessionVersion++;
   forgetReads();
-  return fetchJSON(options?.signal).finally(forgetReads);
+  return fetchJSON(options?.signal).finally(() => {
+    if (base === TELEMT_BASE || base === MTPROXYL_BASE) readUsersLiveUntil = Date.now() + 10_000;
+    forgetReads();
+  });
 }
 
 async function send<T>(base: string, path: string, options: RequestInit): Promise<T> {
@@ -938,11 +943,11 @@ export const mtproxylApi = {
   certsRepairRenew: () =>
     request<MtproxylOperation>(MTPROXYL_BASE, '/certs/repair-renew', { method: 'POST' }),
 
-  notifications: (refresh = false) =>
+  notifications: (refresh = false, signal?: AbortSignal) =>
     request<NotificationsResponse>(
       MTPROXYL_BASE,
       refresh ? '/notifications?refresh=1' : '/notifications',
-      { cache: 'no-store' },
+      { cache: 'no-store', signal },
     ),
   ackNotification: (payload: {
     id?: string;
@@ -2328,7 +2333,14 @@ export interface HistorySeries {
   points: HistoryPoint[];
 }
 
+export interface DashboardUsers {
+  online: number;
+  active_unique_ips: number;
+  total_octets: number;
+}
+
 export interface HistoryResponse {
+  users?: DashboardUsers;
   range: HistoryRange;
   requested_from_epoch_secs: number;
   retention_secs: number;
@@ -2338,8 +2350,10 @@ export interface HistoryResponse {
 const HISTORY_BASE = `${BASE}/api`;
 
 export const historyApi = {
-  get: (metrics: HistoryMetric[], range: HistoryRange = '30m') =>
-    request<HistoryResponse>(HISTORY_BASE, `/history?metric=${metrics.join(',')}&range=${range}`),
+  get: (metrics: HistoryMetric[], range: HistoryRange = '30m', signal?: AbortSignal, includeUsers = false) => {
+    const extra = includeUsers && Date.now() >= readUsersLiveUntil ? '&include=users' : '';
+    return request<HistoryResponse>(HISTORY_BASE, `/history?metric=${metrics.join(',')}&range=${range}${extra}`, { signal });
+  },
 };
 
 export type TrafficHistoryRange = '24h' | '7d' | '30d' | '1y' | 'month';

@@ -73,6 +73,11 @@ export function SectionList({ panel, bridge, allPanel, allBridge, onNavigate, co
     : [];
   const activeIndex = matches.length ? Math.min(highlight, matches.length - 1) : -1;
   const highlightedTo = activeIndex >= 0 ? matches[activeIndex] : '';
+  useEffect(() => {
+    if (!highlightedTo) return;
+    listRef.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [highlightedTo]);
+
   const first = top[0] ?? orderedBridgeItems[0] ?? links[0];
 
   const done = () => {
@@ -82,18 +87,18 @@ export function SectionList({ panel, bridge, allPanel, allBridge, onNavigate, co
   };
   const group = (title: string, items: NavItem[]) => items.length > 0 && (
     <nav key={title} aria-label={title} className="mb-3 last:mb-0">
-      <p className="px-2.5 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-text-faint">{title}</p>
+      <p className="px-2.5 pb-1.5 pt-1 text-[12px] font-semibold tracking-wide text-text-faint">{title}</p>
       <div className="flex flex-col gap-0.5">
         {items.map(({ to, label, icon: Icon }) => {
           const isCurrent = isNavItemActive(to, pathname);
           const isHighlighted = Boolean(trimmed) && highlightedTo === to;
           return (
-            <Link key={to} to={to} aria-current={isCurrent ? 'page' : undefined}
+            <Link key={to} to={to} data-highlighted={isHighlighted || undefined} aria-current={isCurrent ? 'page' : undefined}
               onClick={done}
               className={cn(
-                'flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-row font-medium transition-colors',
+                'flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[14px] font-medium transition-colors',
                 compact && 'min-h-11 text-sm',
-                isCurrent ? 'bg-accent/12 font-semibold text-accent' : 'text-text-muted hover:bg-surface-2 hover:text-text',
+                isCurrent ? 'bg-accent/12 font-semibold text-accent shadow-[inset_3px_0_rgb(var(--accent))]' : 'text-text-muted hover:bg-surface-2 hover:text-text',
                 isHighlighted && 'ring-1 ring-accent/60 bg-surface-2 text-text',
               )}>
               <Icon size={17} className="shrink-0" aria-hidden="true" />
@@ -109,7 +114,7 @@ export function SectionList({ panel, bridge, allPanel, allBridge, onNavigate, co
     <>
       <div className={cn('relative mb-3 shrink-0', compact && 'sticky top-0 z-10 bg-surface pt-1 pb-1')}>
         <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-        <input type="search" name="mtproxyl-nav-search" data-nav-search="true" aria-label="Поиск разделов" placeholder="Разделы и параметры"
+        <input type="search" name="mtproxyl-nav-search" data-nav-search="true" aria-label="Поиск разделов" placeholder="Поиск…"
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
           data-lpignore="true" data-1p-ignore="true" data-form-type="other"
           className="h-10 w-full min-w-0 rounded-lg border border-border bg-bg pl-9 pr-14 text-sm text-text placeholder:text-text-faint [&::-webkit-search-cancel-button]:hidden"
@@ -122,10 +127,10 @@ export function SectionList({ panel, bridge, allPanel, allBridge, onNavigate, co
               setHighlight(0);
             } else if (event.key === 'ArrowDown' && matches.length > 0) {
               event.preventDefault();
-              setHighlight(i => (i + 1) % matches.length);
+              setHighlight((activeIndex + 1) % matches.length);
             } else if (event.key === 'ArrowUp' && matches.length > 0) {
               event.preventDefault();
-              setHighlight(i => (i - 1 + matches.length) % matches.length);
+              setHighlight((activeIndex - 1 + matches.length) % matches.length);
             } else if (event.key === 'Enter' && (highlightedTo || first)) {
               event.preventDefault();
               const target = highlightedTo || first!.to;
@@ -154,7 +159,7 @@ export function SectionList({ panel, bridge, allPanel, allBridge, onNavigate, co
         {groupedBridge.map(g => group(g.title, g.items))}
         {!!links.length && <nav aria-label="Параметры">
           <p className="px-2 pt-1 text-xs text-text-muted">Параметры · {results.length}</p>
-          {links.map(entry => <Link key={entry.to} to={entry.to} onClick={done}
+          {links.map(entry => <Link key={entry.to} to={entry.to} data-highlighted={highlightedTo === entry.to || undefined} onClick={done}
             className={cn(
               'block rounded-lg px-2.5 py-2 hover:bg-surface-2 wrap-anywhere',
               Boolean(trimmed) && highlightedTo === entry.to && 'ring-1 ring-accent/60 bg-surface-2',

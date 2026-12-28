@@ -33,11 +33,9 @@ export function AvailabilityCard({ data, loading, error: failure }: {
   if (!enabled && !loading) return null;
 
   return (
-    <div className="bg-surface border border-border rounded-lg p-4">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs text-text-secondary uppercase tracking-wider">
-          Доступность из РФ
-        </span>
+    <div className="bg-surface border border-border rounded-xl p-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[15px] font-semibold text-text">Доступность из РФ</h2>
         <div className="flex items-center gap-2">
           {!loading && (
             <span className={cn('text-xs', autoCheck ? 'text-text-secondary' : 'text-warning')}>

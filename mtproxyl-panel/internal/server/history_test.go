@@ -250,3 +250,50 @@ func TestFingerprintRoutes(t *testing.T) {
 		t.Fatalf("clear without store: %d", w.Code)
 	}
 }
+
+type dashboardFetcher struct{ reads int }
+
+func (d *dashboardFetcher) GetJSON(_ context.Context, path string, out any) error {
+	d.reads++
+	if path != "/v1/users" {
+		return json.Unmarshal([]byte("[]"), out)
+	}
+	return json.Unmarshal([]byte(`[
+		{"username":"fixture-a","current_connections":2,"active_unique_ips":0,"total_octets":10},
+		{"username":"fixture-b","current_connections":0,"active_unique_ips":4,"total_octets":3},
+		{"username":"fixture-c","current_connections":1,"active_unique_ips":3,"total_octets":0},
+		{"username":"fixture-d","current_connections":0,"active_unique_ips":0,"total_octets":1}]`), out)
+}
+
+func TestDashboardTotalsOptIn(t *testing.T) {
+	f := &dashboardFetcher{}
+	rec := history.NewRecorder(f)
+	mux := newHistoryMux(t, rec)
+	const path = "/api/history?metric=traffic&range=30m"
+	serve := func(q string) map[string]json.RawMessage {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, authedRequest(t, http.MethodGet, path+q, ""))
+		var body struct{ Data map[string]json.RawMessage }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("bad response: %s", w.Body)
+		}
+		return body.Data
+	}
+	if serve("&include=users")["users"] != nil {
+		t.Fatal("empty history must omit totals")
+	}
+	rec.PollUsers(context.Background())
+	before := f.reads
+	if serve("")["users"] != nil {
+		t.Fatal("legacy history changed")
+	}
+	raw := serve("&include=users")["users"]
+	var totals map[string]int
+	if json.Unmarshal(raw, &totals) != nil || len(totals) != 3 || totals["online"] != 3 || totals["active_unique_ips"] != 7 || totals["total_octets"] != 14 {
+		t.Fatalf("unexpected summary: %s", raw)
+	}
+	if f.reads != before {
+		t.Fatal("new engine request on history read")
+	}
+}

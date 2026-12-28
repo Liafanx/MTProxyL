@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { lazy, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthContext, useAuthProvider, useAuth } from '@/hooks/useAuth';
 import { WsContext, useWsProvider } from '@/hooks/useWebSocket';
@@ -8,15 +8,15 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { UsersPage } from '@/pages/UsersPage';
-import { ModePage } from '@/pages/ModePage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { SelfmaskPage } from '@/pages/SelfmaskPage';
-import { WebPage } from '@/pages/WebPage';
-import { TrafficPage } from '@/pages/TrafficPage';
 import { MtproxylContext, useMtproxylAvailability } from '@/hooks/useMtproxyl';
 import { BrandingContext, useBrandingProvider } from '@/hooks/useBranding';
 import { ConfirmProvider } from '@/hooks/useConfirm';
 
+const ModePage = lazy(() => import('@/pages/ModePage').then(m => ({ default: m.ModePage })));
+const SettingsPage = lazy(() => import('@/pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const SelfmaskPage = lazy(() => import('@/pages/SelfmaskPage').then(m => ({ default: m.SelfmaskPage })));
+const WebPage = lazy(() => import('@/pages/WebPage').then(m => ({ default: m.WebPage })));
+const TrafficPage = lazy(() => import('@/pages/TrafficPage').then(m => ({ default: m.TrafficPage })));
 const UserDetailPage = lazy(() => import('@/pages/UserDetailPage').then(m => ({ default: m.UserDetailPage })));
 const RuntimePage = lazy(() => import('@/pages/RuntimePage').then(m => ({ default: m.RuntimePage })));
 const SecurityPage = lazy(() => import('@/pages/SecurityPage').then(m => ({ default: m.SecurityPage })));
@@ -79,10 +79,15 @@ function Panel() {
   );
 }
 
-function PanelRoutes() {
+// Обновления сокета получают подписчики, без пересборки дерева маршрутов.
+function LiveData({ children }: { children: ReactNode }) {
   const ws = useWsProvider();
+  return <WsContext.Provider value={ws}>{children}</WsContext.Provider>;
+}
+
+function PanelRoutes() {
   return (
-    <WsContext.Provider value={ws}>
+    <LiveData>
       <Routes>
         <Route element={<AppLayout />}>
           <Route path="/" element={<DashboardPage />} />
@@ -128,7 +133,7 @@ function PanelRoutes() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-    </WsContext.Provider>
+    </LiveData>
   );
 }
 

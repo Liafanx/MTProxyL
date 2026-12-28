@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HistoryPoint } from '@/lib/api';
 import { formatNumber } from '@/lib/utils';
 import { niceScaleTicks } from '@/lib/history';
@@ -20,17 +20,21 @@ function pathOf(points: Array<{ x: number; y: number }>): string {
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 }
 
-function pointTime(ts: number): string {
-  return new Date(ts * 1000).toLocaleString('ru-RU', {
-    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  });
+const pointFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+const pointTime = (ts: number) => pointFormat.format(ts * 1000);
+
+function sample(points: HistoryPoint[], ts: number | null, ttl: number) {
+  if (ts === null) return;
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].ts <= ts) return ts - points[i].ts <= ttl ? points[i] : undefined;
+  }
 }
 
-/** Две линии за окно: текущие соединения (заливка) и активные пользователи. */
-export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs = 1800, label, emptyLabel }: LoadChartProps) {
-  const [hoverTs, setHoverTs] = useState<number | null>(null);
-  const [pinnedTs, setPinnedTs] = useState<number | null>(null);
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
+const noIPs: HistoryPoint[] = [];
+
+function plot(connections: HistoryPoint[], activeUsers: HistoryPoint[], uniqueIPs: HistoryPoint[], windowSecs: number) {
   const latestTs = Math.max(
     0,
     connections.length ? connections[connections.length - 1].ts : 0,
@@ -54,25 +58,61 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
   const connPts = project(connections);
   const userPts = project(activeUsers);
   const ipPts = project(uniqueIPs);
-  const baseline = H - PAD;
   const connPath = pathOf(connPts);
+  const userPath = pathOf(userPts);
+  const ipPath = pathOf(ipPts);
   const timestamps = [...new Set([...connections, ...activeUsers, ...uniqueIPs]
     .filter((p) => p.ts >= startTs && p.ts <= latestTs)
     .map((p) => p.ts))].sort((a, b) => a - b);
+  return { startTs, ticks, maximum, empty, connPts, userPts, ipPts, connPath, userPath, ipPath, timestamps };
+}
+
+export function LoadChart({ connections, activeUsers, uniqueIPs = noIPs, windowSecs = 1800, label, emptyLabel }: LoadChartProps) {
+  const area = useRef<HTMLDivElement>(null);
+  const boundsRef = useRef<DOMRect | null>(null);
+  useEffect(() => {
+    const invalidate = () => { boundsRef.current = null; };
+    const observer = new ResizeObserver(invalidate);
+    if (area.current) observer.observe(area.current);
+    window.addEventListener('scroll', invalidate, true);
+    return () => { observer.disconnect(); window.removeEventListener('scroll', invalidate, true); };
+  }, []);
+  const [hoverTs, setHoverTs] = useState<number | null>(null);
+  const [pinnedTs, setPinnedTs] = useState<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const baseline = H - PAD;
+  const { startTs, ticks, maximum, empty, connPts, userPts, ipPts, connPath, userPath, ipPath, timestamps } = useMemo(
+    () => plot(connections, activeUsers, uniqueIPs, windowSecs), [connections, activeUsers, uniqueIPs, windowSecs],
+  );
+  useEffect(() => {
+    if (pinnedTs !== null && !timestamps.includes(pinnedTs)) setPinnedTs(null);
+  }, [timestamps, pinnedTs]);
   const selectedTs = (pinnedTs !== null && timestamps.includes(pinnedTs) ? pinnedTs : null)
     ?? (hoverTs !== null && timestamps.includes(hoverTs) ? hoverTs : null);
   const selectedX = selectedTs === null ? null : ((selectedTs - startTs) / windowSecs) * W;
-  const selectedConn = selectedTs === null ? undefined : [...connections].reverse().find((p) => p.ts <= selectedTs && selectedTs - p.ts <= 10);
-  const selectedUsers = selectedTs === null ? undefined : [...activeUsers].reverse().find((p) => p.ts <= selectedTs && selectedTs - p.ts <= 10);
-  // IP опрашиваются реже соединений: берём ближайший предшествующий замер, не старше 15 с.
-  const selectedIPs = selectedTs === null ? undefined : [...uniqueIPs].reverse().find((p) => p.ts <= selectedTs && selectedTs - p.ts <= 15);
+  const selectedConn = sample(connections, selectedTs, 10);
+  const selectedUsers = sample(activeUsers, selectedTs, 10);
+  const selectedIPs = sample(uniqueIPs, selectedTs, 15);
+  const readings = [
+    { label: 'Соединения', data: connections, point: selectedConn, color: 'bg-accent' },
+    { label: 'Пользователи', data: activeUsers, point: selectedUsers, color: 'bg-ok' },
+    { label: 'Уникальные IP', data: uniqueIPs, point: selectedIPs, color: 'bg-warn' },
+  ].filter(row => row.data.length > 0);
   const pointY = (value: number) => PAD + (1 - value / Math.max(1, maximum)) * (H - PAD * 2);
   const selectAt = (clientX: number, element: HTMLDivElement, pin: boolean, touch = false) => {
     if (empty || timestamps.length === 0) return;
-    const bounds = element.getBoundingClientRect();
+    const bounds = (boundsRef.current ??= element.getBoundingClientRect());
     const ratio = Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
     const target = startTs + ratio * windowSecs;
-    const nearest = timestamps.reduce((best, ts) => Math.abs(ts - target) < Math.abs(best - target) ? ts : best);
+    let low = 0;
+    let high = timestamps.length - 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (timestamps[mid] < target) low = mid + 1;
+      else high = mid;
+    }
+    const nearest = low > 0 && target - timestamps[low - 1] <= timestamps[low] - target
+      ? timestamps[low - 1] : timestamps[low];
     if (pin) {
       setPinnedTs((previous) => previous === nearest ? null : nearest);
       setHoverTs(touch ? null : nearest);
@@ -82,19 +122,20 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
   };
 
   return (
-    <div
+    <div ref={area}
       className={`relative ${empty ? '' : 'cursor-crosshair rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'}`}
       role={empty ? undefined : 'button'}
       tabIndex={empty ? -1 : 0}
       aria-label={selectedTs === null
-        ? `${label}. Наведите курсор или коснитесь графика, чтобы узнать значения; стрелки переключают точки.`
-        : `${label}. ${pointTime(selectedTs)}: соединения ${selectedConn ? formatNumber(selectedConn.v) : 'нет данных'}, пользователи ${selectedUsers ? formatNumber(selectedUsers.v) : 'нет данных'}, уникальные IP ${selectedIPs ? formatNumber(selectedIPs.v) : 'нет данных'}.`}
+        ? `${label}. Наведите курсор или коснитесь графика, чтобы узнать значения. Стрелки переключают точки.`
+        : `${label}. ${pointTime(selectedTs)}: ${readings.map(({label, point}) =>
+          label.charAt(0).toLowerCase() + label.slice(1) + ' ' + (point ? formatNumber(point.v) : 'нет данных')).join(', ')}.`}
       onPointerMove={(event) => {
         if ((event.pointerType === 'mouse' || event.pointerType === 'pen') && pinnedTs === null) {
           selectAt(event.clientX, event.currentTarget, false);
         }
       }}
-      onPointerLeave={() => setHoverTs(null)}
+      onPointerLeave={() => { boundsRef.current = null; setHoverTs(null); }}
       onPointerDown={(event) => {
         if (event.pointerType === 'touch') {
           touchStart.current = { x: event.clientX, y: event.clientY };
@@ -133,7 +174,7 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
-        className="block h-[190px] w-full md:h-[230px]"
+        className="block h-[166px] w-full md:h-[214px]"
         role="img"
         aria-label={`${label}. 0–${formatNumber(maximum)}`}
       >
@@ -178,7 +219,7 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
         )}
         {userPts.length > 1 && (
           <path
-            d={pathOf(userPts)}
+            d={userPath}
             fill="none"
             stroke="rgb(var(--ok))"
             strokeWidth={1.75}
@@ -188,7 +229,7 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
             vectorEffect="non-scaling-stroke"
           />
         )}
-        {ipPts.length > 1 && <path d={pathOf(ipPts)} fill="none" stroke="rgb(var(--warn))" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+        {ipPts.length > 1 && <path d={ipPath} fill="none" stroke="rgb(var(--warn))" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
         {selectedX !== null && (
           <g pointerEvents="none" aria-hidden="true">
             <line x1={selectedX} x2={selectedX} y1={PAD} y2={baseline}
@@ -202,17 +243,20 @@ export function LoadChart({ connections, activeUsers, uniqueIPs = [], windowSecs
       {selectedTs !== null && (
         <div aria-hidden="true" className={`pointer-events-none absolute top-2 z-10 w-[190px] max-w-[calc(100%-1rem)] rounded-lg border border-border-strong bg-surface px-3 py-2 text-[11px] text-text shadow-lg ${selectedX !== null && selectedX > W / 2 ? 'left-2' : 'right-2'}`}>
           <div className="mb-1 font-mono tabular-nums text-text-muted">{pointTime(selectedTs)}</div>
-          <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-accent" />Соединения</span><strong className="font-mono tabular-nums">{selectedConn ? formatNumber(selectedConn.v) : '—'}</strong></div>
-          <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-ok" />Пользователи</span><strong className="font-mono tabular-nums">{selectedUsers ? formatNumber(selectedUsers.v) : '—'}</strong></div>
-          <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full bg-warn" />Уникальные IP</span><strong className="font-mono tabular-nums">{selectedIPs ? formatNumber(selectedIPs.v) : '—'}</strong></div>
+          {readings.map(({ label, point, color }) => (
+            <div key={label} className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-1.5"><i className={`size-2 rounded-full ${color}`} />{label}</span>
+              <strong className="font-mono tabular-nums">{point ? formatNumber(point.v) : '—'}</strong>
+            </div>
+          ))}
         </div>
       )}
       {connPts.length > 1 && <EndDot point={connPts[connPts.length - 1]} tone="accent" size={7} />}
       {userPts.length > 1 && <EndDot point={userPts[userPts.length - 1]} tone="ok" size={6} />}
       {ipPts.length > 1 && <EndDot point={ipPts[ipPts.length - 1]} tone="warn" size={6} />}
-      {!empty && <div className="pointer-events-none absolute inset-y-[7.8%] left-0 flex flex-col justify-between" aria-hidden="true">
+      {!empty && <div className="pointer-events-none absolute inset-y-[7.8%] -left-10 flex w-9 flex-col items-end justify-between" aria-hidden="true">
         {ticks.map((tick) => (
-          <span key={tick} className="rounded bg-surface/80 px-1 font-mono text-[10px] leading-none tabular-nums text-text-faint">
+          <span key={tick} className="font-mono text-[11px] leading-none tabular-nums text-text-faint">
             {formatNumber(tick)}
           </span>
         ))}

@@ -1,3 +1,4 @@
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { NotificationBell } from '@/components/NotificationBell';
 import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigationType } from 'react-router-dom';
@@ -21,6 +22,7 @@ export function AppLayout() {
   const { apiMismatch } = useMtproxyl();
   const { branding } = useBranding();
   const { layout } = useNavLayout();
+  const desktop = useMediaQuery('(min-width: 64rem)');
   const backgroundURL = activePanelBackgroundURL(branding);
 
   // При переходе в другой раздел сбрасываем прокрутку наверх, чтобы новая
@@ -35,6 +37,36 @@ export function AppLayout() {
     document.body.scrollTop = 0;
     document.getElementById('panel-content')?.focus({ preventScroll: true });
   }, [pathname, navigationType, state]);
+
+  useEffect(() => {
+    if (layout !== 'classic') return;
+    const focusSearch = () => {
+      const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-nav-search="true"]'));
+      const visible = inputs.find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+      if (visible) {
+        visible.focus();
+        visible.select();
+        return true;
+      }
+      return false;
+    };
+    let pendingFocus: number | undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
+      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable && !document.querySelector('[role="dialog"]');
+      if ((!isCtrlK && !isSlash) || document.querySelector('[aria-modal="true"]:not(aside)')) return;
+      e.preventDefault();
+      if (focusSearch()) return;
+      setSidebarOpen(true);
+      window.clearTimeout(pendingFocus);
+      pendingFocus = window.setTimeout(focusSearch, 60);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.clearTimeout(pendingFocus); window.removeEventListener('keydown', onKeyDown); };
+  }, [layout]);
 
   if (loading) {
     return (
@@ -67,34 +99,6 @@ export function AppLayout() {
       href="#panel-content">К содержимому</a>
   );
 
-  useEffect(() => {
-    if (layout !== 'classic') return;
-    const focusSearch = () => {
-      const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-nav-search="true"]'));
-      const visible = inputs.find((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
-      if (visible) {
-        visible.focus();
-        visible.select();
-        return true;
-      }
-      return false;
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
-      const target = e.target as HTMLElement | null;
-      const inEditable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
-      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable && !document.querySelector('[role="dialog"]');
-      if (!isCtrlK && !isSlash) return;
-      e.preventDefault();
-      if (focusSearch()) return;
-      setSidebarOpen(true);
-      window.setTimeout(focusSearch, 60);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [layout]);
-
   if (layout === 'modern') {
     return (
       <div className={`min-h-dvh ${backgroundClass}`} style={backgroundStyle}>
@@ -124,7 +128,7 @@ export function AppLayout() {
           <span className="text-[15px] font-bold text-text truncate flex-1" title={branding.panel_name}>
             {branding.panel_name}
           </span>
-          <NotificationBell />
+          {!desktop && <NotificationBell />}
         </div>
 
         {mismatch}
@@ -132,7 +136,7 @@ export function AppLayout() {
         <EngineGuardedOutlet />
       </main>
 
-      <BottomNav />
+      {!desktop && <BottomNav />}
     </div>
   );
 }

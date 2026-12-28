@@ -1,39 +1,54 @@
-import { useState } from 'react';
-import { Copy, Check } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Copy, Check, AlertTriangle } from 'lucide-react';
 
 export function CopyButton({ text, label }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<'idle' | 'done' | 'error'>('idle');
+  const attempt = useRef(0);
+
+  useEffect(() => {
+    setResult('idle');
+    return () => { attempt.current++; };
+  }, [text]);
+  useEffect(() => {
+    if (result === 'idle') return;
+    const timer = window.setTimeout(() => setResult('idle'), 2000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
 
   const handleCopy = async () => {
+    const id = ++attempt.current;
     try {
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(text);
       } else {
-        // Fallback for non-secure contexts (HTTP)
         const textarea = document.createElement('textarea');
         textarea.value = text;
         textarea.style.position = 'fixed';
         textarea.style.opacity = '0';
         document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
+        try {
+          textarea.select();
+          if (!document.execCommand('copy')) throw new Error();
+        } finally { textarea.remove(); }
       }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (id === attempt.current) setResult('done');
     } catch {
-      // Ignore copy failures
+      if (id === attempt.current) setResult('error');
     }
   };
 
+  const status = result === 'done' ? 'Скопировано' : result === 'error' ? 'Не удалось скопировать' : '';
+  const Icon = result === 'done' ? Check : result === 'error' ? AlertTriangle : Copy;
   return (
     <button
-      onClick={handleCopy}
-      className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-background hover:bg-surface-hover text-text-secondary hover:text-text-primary transition-colors"
-      title={label || 'Копировать'}
+      type="button" onClick={handleCopy}
+      className="inline-flex min-h-7 items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-xs text-text-secondary transition-colors hover:bg-accent/15 hover:text-accent"
+      title={status || label || 'Копировать'}
+      aria-label={status || label || 'Копировать'}
     >
-      {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
-      {label && <span>{copied ? 'Скопировано' : label}</span>}
+      <Icon aria-hidden="true" size={12} className={result === 'done' ? 'text-ok' : result === 'error' ? 'text-error' : ''} />
+      {label && <span>{label}</span>}
+      {status && <span className="sr-only" role="status">{status}</span>}
     </button>
   );
 }

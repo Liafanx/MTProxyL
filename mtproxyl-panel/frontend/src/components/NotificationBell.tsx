@@ -11,7 +11,8 @@ export function emitNotificationsUpdate(data: NotificationsResponse) {
 }
 
 export function NotificationBell() {
-  const { enabled } = useMtproxyl();
+  const { enabled: connected, toolsOnly } = useMtproxyl();
+  const enabled = connected && !toolsOnly;
   const [unread, setUnread] = useState(0);
   const [severity, setSeverity] = useState<'error' | 'warn' | 'info' | 'none'>('none');
 
@@ -21,26 +22,36 @@ export function NotificationBell() {
       setSeverity('none');
       return;
     }
-    let alive = true;
+    let active: AbortController | null = null;
 
     const apply = (data: NotificationsResponse) => {
-      if (!alive) return;
       setUnread(data.unread || 0);
       setSeverity(data.max_severity || 'none');
     };
 
     const load = () => {
-      if (document.visibilityState === 'hidden') return;
-      mtproxylApi.notifications(false).then(apply).catch(() => {});
+      if (document.hidden || active) return;
+      const request = new AbortController();
+      active = request;
+      mtproxylApi.notifications(false, request.signal).then(data => {
+        if (!request.signal.aborted) apply(data);
+      }).catch(() => {}).finally(() => {
+        if (active === request) active = null;
+      });
+    };
+
+    const cancel = () => {
+      active?.abort();
+      active = null;
     };
 
     const onEvent = (ev: Event) => {
       const detail = (ev as CustomEvent<NotificationsResponse>).detail;
-      if (detail) apply(detail);
+      if (detail) { cancel(); apply(detail); }
     };
 
     const onVis = () => {
-      if (document.visibilityState === 'visible') load();
+      if (document.hidden) cancel(); else load();
     };
 
     load();
@@ -49,7 +60,7 @@ export function NotificationBell() {
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
-      alive = false;
+      cancel();
       window.clearInterval(timer);
       window.removeEventListener(NOTIF_EVENT, onEvent);
       document.removeEventListener('visibilitychange', onVis);

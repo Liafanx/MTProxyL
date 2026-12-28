@@ -52,6 +52,8 @@ type Recorder struct {
 	refusals     counter
 	probes       counter
 	trafficTotal counter
+	userTotals   *UserTotals
+	sampledAt    time.Time
 	lastLog      map[string]time.Time
 	edge         gateState
 }
@@ -209,10 +211,28 @@ type connectionsSummary struct {
 	} `json:"data"`
 }
 
-type userRow struct {
-	Username        string `json:"username"`
-	TotalOctets     uint64 `json:"total_octets"`
+// UserTotals содержит только три счётчика для дашборда без данных профилей.
+type UserTotals struct {
+	Online          int    `json:"online"`
 	ActiveUniqueIPs int64  `json:"active_unique_ips"`
+	TotalOctets     uint64 `json:"total_octets"`
+}
+
+func (r *Recorder) RecentUsers() *UserTotals {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if age := r.now().Sub(r.sampledAt); r.userTotals == nil || age < 0 || age > UsersInterval {
+		return nil
+	}
+	v := *r.userTotals
+	return &v
+}
+
+type userRow struct {
+	CurrentConnections int64  `json:"current_connections"`
+	Username           string `json:"username"`
+	TotalOctets        uint64 `json:"total_octets"`
+	ActiveUniqueIPs    int64  `json:"active_unique_ips"`
 }
 
 // PollStats пишет счётчики соединений и доступность движка.
@@ -268,29 +288,37 @@ func (r *Recorder) PollStats(ctx context.Context) {
 
 // PollUsers пишет активные IP и суммарный трафик по пользователям.
 func (r *Recorder) PollUsers(ctx context.Context) {
-	ts := r.now().Unix()
+	started := r.now()
+	ts := started.Unix()
 	var users []userRow
 	if err := r.fetch.GetJSON(ctx, "/v1/users", &users); err != nil {
+		r.mu.Lock()
+		r.userTotals = nil
+		r.mu.Unlock()
 		r.warn("users", err)
 		return
 	}
-	var ips int64
-	var octets uint64
+	var totals UserTotals
 	perUser := make(map[string]uint64, len(users))
 	for _, u := range users {
-		ips += u.ActiveUniqueIPs
-		octets += u.TotalOctets
+		if u.CurrentConnections > 0 || u.ActiveUniqueIPs > 0 {
+			totals.Online++
+		}
+		totals.ActiveUniqueIPs += u.ActiveUniqueIPs
+		totals.TotalOctets += u.TotalOctets
 		if u.Username != "" {
 			perUser[u.Username] += u.TotalOctets
 		}
 	}
 	r.mu.Lock()
-	traffic := r.trafficTotal.observe(octets, 0)
+	// Текущая сумма по профилям и накопительный счётчик графика различаются при сбросе.
+	r.userTotals, r.sampledAt = &totals, started
+	traffic := r.trafficTotal.observe(totals.TotalOctets, 0)
 	r.mu.Unlock()
 	if r.traffic != nil {
 		r.traffic.Observe(ts, perUser)
 	}
-	r.ring.Append(MetricActiveIPs, Point{TS: ts, V: float64(ips)})
+	r.ring.Append(MetricActiveIPs, Point{TS: ts, V: float64(totals.ActiveUniqueIPs)})
 	r.ring.Append(MetricTraffic, Point{TS: ts, V: traffic})
 	var rows []struct {
 		ActiveIPs []string `json:"active_ips"`

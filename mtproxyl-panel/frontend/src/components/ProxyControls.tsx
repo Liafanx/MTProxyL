@@ -44,21 +44,21 @@ export function ProxyControls() {
   const down = status?.running === false;
 
   return (
-    <div className="bg-surface border border-border rounded-lg p-4 space-y-3">
+    <div className="bg-surface border border-border rounded-xl p-4 space-y-3">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h3 className="text-sm font-medium text-text-secondary">
+          <h2 className="text-[15px] font-semibold text-text">
             Управление прокси
             {!isManager && <span className="ml-2 text-xs">(обнаруженная цель)</span>}
-          </h3>
+          </h2>
           {status && (
             <div className="text-xs text-text-secondary mt-0.5">
               {isManager
                 ? status.engine === 'binary'
                   ? `Свой движок ${engineKind === 'mtdd' ? 'mtdd' : 'Telemt'}`
                   : 'Свой контейнер MTProxyL'
-                : `Цель: ${status.detected_mode}`}{' '}
-              · {status.proxy_mode === 'web' ? 'WEB :443' : `порт ${status.port}`}
+                : status.detected_mode || 'Обнаруженная цель'}
+              {status.proxy_mode === 'web' ? ' · WEB :443' : status.port ? ` · порт ${status.port}` : ''}
             </div>
           )}
         </div>

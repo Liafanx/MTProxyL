@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { Sparkline, type SparklineTone } from '@/components/charts/Sparkline'
@@ -10,6 +12,7 @@ interface MetricCardProps {
   status?: 'ok' | 'warn' | 'error'
   caption?: string
   series?: number[]
+  to?: string
   className?: string
 }
 
@@ -28,49 +31,31 @@ const TONE_TEXT: Record<SparklineTone, string> = {
   muted: 'text-text-muted',
 }
 
-const CHART_FADE = 'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.55) 42%, #000 72%)'
-
-/** KPI-плитка: подпись, крупное значение, при наличии серии — спарклайн фоном. */
-export function MetricCard({ label, value, icon, variant = 'default', status, caption, series, className }: MetricCardProps) {
+/** График занимает отдельную полосу и не закрывает число или подпись. */
+export function MetricCard({ label, value, icon, variant = 'default', status, caption, series, to, className }: MetricCardProps) {
   const tone = status === 'warn' ? 'warn' : status === 'error' ? 'error' : TONE[variant]
   const hasSeries = (series?.length ?? 0) >= 2
   return (
-    <div
-      className={cn(
-        'relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface p-3 md:p-3.5',
-        className,
-      )}
-    >
+    <div className={cn('metric relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface px-3 pt-3', hasSeries ? 'pb-7' : 'pb-3', to && 'transition-colors hover:border-accent/60 hover:bg-surface-2', className)}>
+      <div className="flex items-start gap-1.5 text-meta font-medium leading-tight text-text-muted">
+        {icon && <span aria-hidden="true" className={cn('mt-px shrink-0', TONE_TEXT[tone])}>{icon}</span>}
+        <span className="min-w-0 wrap-anywhere">{label}</span>
+        {to && (
+          <Link to={to} aria-label={to === '/users' ? 'Перейти к пользователям' : 'Открыть статистику трафика'}
+            className="ml-auto shrink-0 text-text-muted after:absolute after:inset-0 after:z-10 after:rounded-xl hover:text-accent focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent">
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </Link>
+        )}
+      </div>
+      <span className="metric-value mt-2.5 block wrap-anywhere font-bold leading-tight tracking-tight text-text tabular-nums" title={String(value)}>
+        {value}
+      </span>
+      {caption && <span className="mt-1 wrap-anywhere text-micro text-text-muted">{caption}</span>}
       {hasSeries && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[64%]"
-          style={{ maskImage: CHART_FADE, WebkitMaskImage: CHART_FADE }}
-        >
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-6">
           <Sparkline values={series!} tone={tone} area />
         </span>
       )}
-      <span className="relative flex items-start gap-1.5">
-        {status && (
-          <span
-            className={cn(
-              'inline-block h-2 w-2 shrink-0 rounded-full',
-              status === 'ok' && 'bg-ok',
-              status === 'warn' && 'bg-warn',
-              status === 'error' && 'bg-error',
-            )}
-            aria-hidden="true"
-          />
-        )}
-        {icon && <span className={cn('shrink-0', TONE_TEXT[tone])}>{icon}</span>}
-        <span className="line-clamp-2 min-h-[26px] min-w-0 flex-1 break-words text-[10.5px] font-semibold uppercase leading-[1.25] tracking-[0.02em] text-text-muted">
-          {label}
-        </span>
-      </span>
-      <span className="relative mt-auto block truncate pt-2 font-mono text-[22px] font-bold leading-none tabular-nums text-text md:text-[24px]">
-        {value}
-      </span>
-      {caption && <span className="relative mt-1.5 truncate text-micro text-text-muted">{caption}</span>}
     </div>
   )
 }

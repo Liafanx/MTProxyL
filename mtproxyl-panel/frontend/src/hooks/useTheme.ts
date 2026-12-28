@@ -39,7 +39,7 @@ const SCHEME: Record<Exclude<Theme, 'system' | 'custom'>, ColorScheme> = {
 }
 
 const THEME_COLOR: Record<Exclude<Theme, 'system' | 'custom'>, string> = {
-  dark: '#12171d',
+  dark: '#10161f',
   light: '#f3f5f8',
   mocha: '#211e1a',
   parchment: '#f3ead9',

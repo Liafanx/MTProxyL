@@ -3,25 +3,25 @@
 /* Токены — RGB-триплеты, чтобы работали модификаторы прозрачности (bg-ok/15).
    Тёмная тема по умолчанию на :root, остальные — через [data-theme]. */
 :root {
-  --bg: 18 23 29;
+  --bg: 16 22 31;
   --surface-sunken: 14 19 25;
-  --surface: 23 30 38;
-  --surface-2: 28 36 46;
+  --surface: 24 33 44;
+  --surface-2: 32 44 58;
   --surface-3: 35 45 56;
 
-  --border: 31 39 49;
+  --border: 39 53 69;
   --border-strong: 42 53 66;
 
   --text: 238 243 248;
-  --text-muted: 143 160 176;
-  --text-faint: 128 144 160;
+  --text-muted: 165 183 200;
+  --text-faint: 144 163 182;
 
   --accent: 94 166 225;
   --accent-strong: 43 113 174;
   --accent-hover: 34 95 153;
   --accent-text: 255 255 255;
 
-  --ok: 94 201 126;
+  --ok: 96 215 153;
   --warn: 224 166 63;
   --error: 230 131 122;
   --error-strong: 197 78 67;
@@ -448,4 +448,34 @@ main :is(h2, h3, label, [role="alert"]) {
 
 .secret-mask {
   -webkit-text-security: disc;
+}
+
+.metric { container-type: inline-size; }
+.metric-value { font-size: clamp(16px, 15cqi, 25px); }
+@media (prefers-reduced-motion: no-preference) {
+  main > div > header, main > div > div:first-child > h1 { animation: section-enter 130ms ease-out; }
+  @keyframes section-enter {
+    from { opacity: .7; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+.users-table > div { border-radius: inherit; }
+.users-table th { padding-inline: 6px; font-size: 11.5px; }
+.users-table th svg { flex-shrink: 0; width: 10px; }
+.users-table td { padding-inline: 7px; overflow-wrap: anywhere; }
+.users-table :is(button, a) { scroll-margin-inline-end: 146px; }
+.users-table td:last-child button { scroll-margin-inline-end: 0; }
+.users-table :is(td, th):last-child { box-shadow: -1px 0 rgb(var(--border)); }
+.users-table :is(td, th):first-child { padding-left: 14px; }
+.users-table td:nth-child(2) button { padding-inline: 5px; }
+.users-table tr:hover td:last-child { background: rgb(var(--surface-2)); }
+.users-table td:last-child button:last-child { color: rgb(var(--error)); }
+.users-table td:last-child button:last-child:hover { background: rgb(var(--error) / .12); }
+@media (min-width: 1330px) {
+  .dashboard-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.user-cards > div {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 190px;
 }

@@ -28,6 +28,10 @@ module.exports = async function work(page, state, width, base) {
   const visit = async path => {
     calls.length=0;
     await page.goto(base+path);
+    // Загрузка модуля и первый кадр с ответом API могут закончиться после networkidle.
+    const main = page.locator('main');
+    if (path === '/mode') await main.getByText('7443', {exact:true}).waitFor();
+    if (path === '/' && !tools) await main.getByText(/Состояния расходятся/).first().waitFor();
     await page.waitForLoadState('networkidle');
   };
   await visit('/mode');
@@ -62,6 +66,7 @@ module.exports = async function work(page, state, width, base) {
   }
   const sockets=state.sockets.length;
   await visit('/');
+  check(!get('mtproxyl/notifications'), 'tools notifications poll');
   check(state.sockets.length===sockets && !calls.some(c=>/^telemt\/|^history/.test(c)), 'tools API or socket');
   check(await page.locator('main a[href$="/mode"]').count()>0, 'tools mode unavailable');
   await visit('/nft');

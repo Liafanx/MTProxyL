@@ -41,6 +41,8 @@ export function useWsProvider(): WsContextValue {
   const active = useRef(false);
   const connectionStarted = useRef(0);
   const responses = useRef<Map<string, number>>(new Map());
+  const frame = useRef<number | null>(null);
+  const pending = useRef(new Map<string, { data?: unknown; error?: string }>());
 
   const getAggregated = useCallback(() => {
     const endpointIntervals = new Map<string, number>();
@@ -67,6 +69,9 @@ export function useWsProvider(): WsContextValue {
     wsRef.current = null;
     lastSubscription.current = '';
     responses.current.clear();
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    pending.current.clear();
     previous?.close();
     setConnected(false);
   }, []);
@@ -99,6 +104,32 @@ export function useWsProvider(): WsContextValue {
       setConnected(true);
       sendSubscriptions();
     };
+    // Снимки всех метрик за кадр обновляют React вместе. Очередь ограничена подписками.
+    const flush = () => {
+      frame.current = null;
+      if (!current()) return;
+      const batch = [...pending.current];
+      pending.current.clear();
+      if (!batch.length) return;
+      const updates = batch.filter(([, entry]) => 'data' in entry);
+      if (updates.length) {
+        setData(prev => {
+          const next = { ...prev };
+          for (const [endpoint, entry] of updates) next[endpoint] = entry.data;
+          return next;
+        });
+      }
+      setErrors(prev => {
+        let next = prev;
+        for (const [endpoint, entry] of batch) {
+          if (prev[endpoint] === entry.error) continue;
+          if (next === prev) next = { ...prev };
+          if (entry.error) next[endpoint] = entry.error;
+          else delete next[endpoint];
+        }
+        return next;
+      });
+    };
     ws.onmessage = event => {
       if (!current()) return;
       let msg: ServerMessage;
@@ -106,16 +137,14 @@ export function useWsProvider(): WsContextValue {
       if (!msg || !responses.current.has(msg.endpoint)) return;
       responses.current.set(msg.endpoint, Date.now());
       if (msg.type === 'data') {
-        setData(prev => ({ ...prev, [msg.endpoint]: msg.data }));
-        setErrors(prev => {
-          if (!prev[msg.endpoint]) return prev;
-          const next = { ...prev };
-          delete next[msg.endpoint];
-          return next;
-        });
+        pending.current.set(msg.endpoint, { data: msg.data });
       } else if (msg.type === 'error') {
-        setErrors(prev => ({ ...prev, [msg.endpoint]: msg.error || 'Не удалось получить данные' }));
-      }
+        pending.current.set(msg.endpoint, {
+          ...pending.current.get(msg.endpoint),
+          error: msg.error || 'Не удалось получить данные',
+        });
+      } else return;
+      if (frame.current === null) frame.current = requestAnimationFrame(flush);
     };
     ws.onclose = () => {
       if (!current()) return;
@@ -172,6 +201,9 @@ export function useWsProvider(): WsContextValue {
     subscribers.current.delete(id);
     if (!active.current) return;
     const wanted = getAggregated();
+    for (const endpoint of pending.current.keys()) {
+      if (!wanted.has(endpoint)) pending.current.delete(endpoint);
+    }
     const prune = <T,>(obj: Record<string, T>) => Object.fromEntries(
       Object.entries(obj).filter(([ep]) => wanted.has(ep)),
     );

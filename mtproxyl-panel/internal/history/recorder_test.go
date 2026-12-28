@@ -289,3 +289,36 @@ func TestRecorderRunStops(t *testing.T) {
 		t.Fatal("Run must poll once before waiting")
 	}
 }
+
+func TestRecentUsersSnapshot(t *testing.T) {
+	f := newFakeTelemt(t)
+	r, now := newTestRecorder(t, f, time.Unix(100, 0))
+	if r.RecentUsers() != nil {
+		t.Fatal("snapshot before first sample")
+	}
+	f.octets.Store(100)
+	f.activeIPs.Store(3)
+	r.PollUsers(context.Background())
+	got := r.RecentUsers()
+	if got == nil || got.TotalOctets != 110 || got.ActiveUniqueIPs != 4 || got.Online != 2 {
+		t.Fatalf("unexpected totals: %+v", got)
+	}
+	got.TotalOctets = 1
+	if r.RecentUsers().TotalOctets != 110 {
+		t.Fatal("shared writable data")
+	}
+	*now = now.Add(UsersInterval + time.Millisecond)
+	if r.RecentUsers() != nil {
+		t.Fatal("expired sample")
+	}
+	f.octets.Store(20)
+	r.PollUsers(context.Background())
+	if r.RecentUsers().TotalOctets != 30 {
+		t.Fatal("must report live bytes after reset")
+	}
+	f.fail.Store(true)
+	r.PollUsers(context.Background())
+	if r.RecentUsers() != nil {
+		t.Fatal("sample survived a failed read")
+	}
+}

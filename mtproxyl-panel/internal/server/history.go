@@ -10,10 +10,11 @@ import (
 )
 
 type historyResponse struct {
-	Range         string           `json:"range"`
-	RequestedFrom int64            `json:"requested_from_epoch_secs"`
-	RetentionSecs int64            `json:"retention_secs"`
-	Series        []history.Series `json:"series"`
+	Users         *history.UserTotals `json:"users,omitempty"`
+	Range         string              `json:"range"`
+	RequestedFrom int64               `json:"requested_from_epoch_secs"`
+	RetentionSecs int64               `json:"retention_secs"`
+	Series        []history.Series    `json:"series"`
 }
 
 // registerHistoryRoutes: GET /api/history?metric=a,b&range=30m.
@@ -49,6 +50,9 @@ func (s *Server) registerHistoryRoutes(mux *http.ServeMux, jwtSecret []byte, rec
 			resp.RequestedFrom = series.RequestedFrom
 			resp.RetentionSecs = series.RetentionSecs
 			resp.Series = append(resp.Series, series)
+		}
+		if r.URL.Query().Get("include") == "users" {
+			resp.Users = rec.RecentUsers()
 		}
 		writeJSON(w, http.StatusOK, jsonResponse{OK: true, Data: resp})
 	})))

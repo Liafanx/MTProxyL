@@ -1,3 +1,4 @@
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useRef, useEffect } from 'react';
 import { SectionList } from './SectionList';
 import { useOverlay } from '@/hooks/useOverlay';
@@ -17,6 +18,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
+  const desktop = useMediaQuery('(min-width: 64rem)');
   const { logout, username } = useAuth();
   const { theme, setTheme } = useTheme();
   const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind, toolsOnly } = useMtproxyl();
@@ -30,6 +32,8 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
     screen.addEventListener('change', onDesktop);
     return () => screen.removeEventListener('change', onDesktop);
   }, [isOpen, onClose]);
+
+  if (!desktop && !isOpen) return null;
 
   return (
     <>
@@ -63,7 +67,7 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
               </div>
             )}
           </div>
-          <NotificationBell />
+          {desktop && <NotificationBell />}
           <button
             type="button"
             onClick={onClose}

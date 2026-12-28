@@ -1,9 +1,10 @@
+import { memo } from 'react'
 import { cn } from '@/lib/utils'
 
 export type SparklineTone = 'accent' | 'ok' | 'warn' | 'error' | 'muted'
 
 export const SPARKLINE_AREA_ALPHA = 0.08
-const LINE_ALPHA = 0.5
+const LINE_ALPHA = 0.8
 
 interface SparklineProps {
   values: number[]
@@ -16,7 +17,7 @@ interface SparklineProps {
 }
 
 /** Чистый SVG без библиотек: линия рядом со значением или фон плитки. */
-export function Sparkline({ values, width = 96, height = 28, className, tone = 'accent', area = false }: SparklineProps) {
+export const Sparkline = memo(function Sparkline({ values, width = 96, height = 28, className, tone = 'accent', area = false }: SparklineProps) {
   if (values.length < 2) {
     return <svg width={width} height={height} className={className} aria-hidden="true" />
   }
@@ -59,4 +60,4 @@ export function Sparkline({ values, width = 96, height = 28, className, tone = '
       />
     </svg>
   )
-}
+})

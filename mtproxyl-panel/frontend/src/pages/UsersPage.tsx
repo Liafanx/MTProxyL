@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from '@/components/ui/table';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { usePolling } from '@/hooks/usePolling';
 import { telemt, panelApi, ApiError, mtproxylUsersApi, mtproxylApi } from '@/lib/api';
 import { useMtproxyl } from '@/hooks/useMtproxyl';
@@ -85,7 +86,7 @@ async function applyMtproxylLimits(label: string, data: Record<string, unknown>,
 function QuotaCell({ user, entry }: { user: UserInfo; entry?: QuotaEntry }) {
   const limit = entry?.data_quota_bytes || user.data_quota_bytes || 0;
   if (entry && limit > 0) {
-    return <QuotaBar used={entry.used_bytes} limit={limit} />;
+    return <QuotaBar className="min-w-0 [&>span]:whitespace-normal [&>span]:wrap-anywhere" used={entry.used_bytes} limit={limit} />;
   }
   if (user.data_quota_bytes) {
     return <Badge variant="outline">{formatBytes(user.data_quota_bytes)}</Badge>;
@@ -94,6 +95,7 @@ function QuotaCell({ user, entry }: { user: UserInfo; entry?: QuotaEntry }) {
 }
 
 export function UsersPage() {
+  const desktop = useMediaQuery('(min-width: 64rem)');
   const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind } = useMtproxyl();
   const { data: users, error, loading, refreshing, refresh: refreshLive } = usePolling<UserInfo[]>(
     signal => telemt.get('/v1/users', signal),
@@ -147,6 +149,7 @@ export function UsersPage() {
   const [prefs, setPrefs] = useState(loadUsersPrefs);
   const { sortKey, sortDir, perPage, statusFilter, desktopView } = prefs;
 
+  const tableView = desktop && desktopView === 'table';
   const updatePrefs = useCallback((patch: Partial<typeof prefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -177,7 +180,7 @@ export function UsersPage() {
     const clamped = Math.max(1, next);
     if (clamped !== page) {
       setUrlParams(clamped, search);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
   }, [page, search, setUrlParams]);
 
@@ -574,7 +577,7 @@ export function UsersPage() {
     <div className="min-h-screen">
       <Header title="Пользователи" refreshing={loading || refreshing} onRefresh={refresh} />
 
-      <div className="p-4 lg:p-6 space-y-4">
+      <div className="p-4 lg:px-6 space-y-3.5">
         {['max_unique_ips','max_tcp_conns','data_quota_bytes','expiration_rfc3339'].includes(target) &&
           <p {...mark(target)} className="text-sm p-3 bg-surface rounded-lg">Выберите пользователя и откройте редактирование. Лимиты IP и TCP, квота и срок действия задаются отдельно для каждого пользователя.</p>}
         {storedError && <ErrorAlert message={storedError.message} onRetry={refreshStored} />}
@@ -587,11 +590,11 @@ export function UsersPage() {
           <div className="relative flex-1 max-w-md">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
             <input
-              type="text"
+              type="search" name="user-search" aria-label="Поиск пользователей" autoComplete="off" spellCheck={false}
               placeholder="Поиск пользователей…"
               value={search}
               onChange={(e) => handleSearchChange(e.target.value)}
-              className="w-full pl-9 pr-9 py-2 min-h-[42px] rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-accent/50"
+              className="w-full pl-9 pr-9 py-2 [&::-webkit-search-cancel-button]:hidden min-h-[42px] rounded-lg border border-border bg-surface text-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-accent/50"
             />
             {search && (
               <button
@@ -604,7 +607,7 @@ export function UsersPage() {
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:[&>button]:flex-1">
             {quotaSupported && quotaUsers.length > 0 && (
               <Button variant="outline" onClick={() => setResetAllOpen(true)}>
                 <RotateCcw size={16} className="mr-1.5" />
@@ -616,7 +619,7 @@ export function UsersPage() {
               <Button variant="outline" onClick={() => setTransferOpen((v) => !v)}>
                 <ArrowLeftRight size={16} className="mr-1.5" />
                 <span className="hidden sm:inline">Экспорт и импорт</span>
-                <span className="sm:hidden">Файл</span>
+                <span className="sm:hidden">Перенос</span>
               </Button>
             )}
             <Button onClick={openCreate} disabled={openingForm} aria-busy={openingForm}>
@@ -648,7 +651,7 @@ export function UsersPage() {
                   onClick={() => handleStatusFilterChange(tab.id)}
                   aria-pressed={active}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums',
+                    'inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors tabular-nums',
                     active
                       ? 'border-accent/50 bg-accent/15 text-accent'
                       : 'border-border bg-surface text-text-secondary hover:text-text-primary hover:bg-surface-hover',
@@ -725,15 +728,15 @@ export function UsersPage() {
         {mtproxylEnabled && transferOpen && <UsersTransfer onImported={refresh} />}
 
         {/* Desktop Table */}
-        <div className={cn('border border-border rounded-lg overflow-hidden', desktopView === 'table' ? 'hidden lg:block' : 'hidden')}>
-          <div className="overflow-x-auto">
-            <Table className="table-fixed min-w-[1320px] [&_th]:whitespace-nowrap [&_td]:tabular-nums">
+        {tableView ? (
+          <div className="users-table rounded-xl border border-border bg-surface">
+            <Table aria-label="Пользователи" className="table-fixed min-w-[1096px] text-row [&_td]:tabular-nums">
               <colgroup>
-                {[165, 220, 130, 130, 160, 115, 150, 150, 100].map((width, index) => (
+                {[121, 206, 117, 98, 102, 110, 102, 96, 142].map((width, index) => (
                   <col key={index} style={{ width }} />
                 ))}
               </colgroup>
-              <TableHeader className="[&_th]:font-medium [&_th]:normal-case [&_th]:tracking-normal [&_th]:text-text-secondary">
+              <TableHeader className="bg-surface-2/70 [&_th]:text-xs [&_th]:font-semibold [&_th]:normal-case [&_th]:tracking-normal [&_th]:text-text-muted">
                 <TableRow>
                   {([
                     ['username', 'Имя'],
@@ -750,7 +753,7 @@ export function UsersPage() {
                         <button
                           type="button"
                           onClick={() => toggleSort(key)}
-                          className="inline-flex items-center gap-1 rounded px-0.5 py-0.5 text-left hover:text-text-primary transition-colors"
+                          className="inline-flex min-h-9 w-full items-center gap-0.5 rounded text-left hover:text-text-primary transition-colors"
                         >
                           <span>{label}</span>
                           {sortKey === key ? (sortDir === 'asc' ? <ArrowUp size={12} aria-hidden="true" /> : <ArrowDown size={12} aria-hidden="true" />) : <ArrowUpDown size={12} aria-hidden="true" className="text-text-secondary/40" />}
@@ -760,7 +763,7 @@ export function UsersPage() {
                       <TableHead key={label}>{label}</TableHead>
                     )
                   )}
-                  <TableHead className="text-right">Действия</TableHead>
+                  <TableHead className="sticky right-0 bg-surface-2 text-right">Действия</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -776,15 +779,18 @@ export function UsersPage() {
                     const off = !u.enabled;
 
                     return (
-                      <TableRow key={u.username} className={off ? 'opacity-60' : hasConns ? 'bg-success/5 hover:bg-success/10' : ''}>
-                        <TableCell className="font-medium">
+                      <TableRow key={u.username} className={cn('group', off && 'text-text-muted')}>
+                        <TableCell className="font-semibold">
                           {off ? (
                             <span title={u.username} className="flex items-center gap-1.5 min-w-0">
                               <span className="truncate">{u.username}</span>
                               <Badge variant="outline">выкл</Badge>
                             </span>
                           ) : (
-                            <Link to={`/users/${u.username}`} state={{ from: usersListUrl }} onClick={saveScrollPosition} title={u.username} className="block truncate text-accent hover:underline">{u.username}</Link>
+                            <Link to={`/users/${u.username}`} state={{ from: usersListUrl }} onClick={saveScrollPosition} title={u.username} className="flex min-w-0 items-center gap-2 text-text hover:text-accent hover:underline">
+                              <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', hasConns ? 'bg-ok' : 'bg-muted/40')} />
+                              <span className="truncate">{u.username}</span>
+                            </Link>
                           )}
                           {u.notes && (
                             <span title={u.notes} className="block truncate text-xs font-normal text-text-secondary">{u.notes}</span>
@@ -809,7 +815,7 @@ export function UsersPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">{formatBytes(u.total_octets)}</Badge>
+                          <span>{formatBytes(u.total_octets)}</span>
                         </TableCell>
                         <TableCell>
                           {u.total_bytes !== undefined ? (
@@ -823,16 +829,17 @@ export function UsersPage() {
                         </TableCell>
                         <TableCell>
                           {u.expiration_rfc3339 ? (
-                            <span className="text-xs">{new Date(u.expiration_rfc3339).toLocaleDateString()}</span>
+                            <span className="text-xs">{new Date(u.expiration_rfc3339).toLocaleDateString('ru-RU')}</span>
                           ) : (
                             <span className="text-text-secondary">-</span>
                           )}
                         </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-1">
+                        <TableCell className="sticky right-0 bg-surface text-right">
+                          <div className="flex justify-end [&>button]:grid [&>button]:size-8 [&>button]:place-items-center">
                             {quotaSupported && !!u.data_quota_bytes && (
                               <button
                                 onClick={() => setResetUser(u.username)}
+                                aria-label="Сбросить квоту"
                                 title="Сбросить квоту"
                                 className="p-1.5 rounded text-text-secondary hover:text-accent hover:bg-surface-hover"
                               >
@@ -843,6 +850,7 @@ export function UsersPage() {
                               <button
                                 onClick={() => (off ? handleToggle(u.username, true) : setDisableUser(u.username))}
                                 disabled={toggling}
+                                aria-label={off ? 'Включить' : 'Выключить'}
                                 title={off ? 'Включить' : 'Выключить'}
                                 className="p-1.5 rounded text-text-secondary hover:text-accent hover:bg-surface-hover disabled:opacity-40"
                               >
@@ -852,6 +860,7 @@ export function UsersPage() {
                             {(!off || usersOwnedByMtproxyl) && (
                               <button
                                 onClick={() => setEditUser(u)}
+                                aria-label="Изменить"
                                 title="Изменить"
                                 className="p-1.5 rounded text-text-secondary hover:text-accent hover:bg-surface-hover"
                               >
@@ -860,6 +869,7 @@ export function UsersPage() {
                             )}
                             <button
                               onClick={() => setDeleteUser(u.username)}
+                              aria-label="Удалить"
                               title="Удалить"
                               className="p-1.5 rounded text-text-secondary hover:text-danger hover:bg-surface-hover"
                             >
@@ -874,13 +884,8 @@ export function UsersPage() {
               </TableBody>
             </Table>
           </div>
-        </div>
-
-        {/* Cards (всегда на мобильных/планшетах, на десктопе — в режиме «Карточки») */}
-        <div className={cn(
-          'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3',
-          desktopView === 'table' && 'lg:hidden',
-        )}>
+        ) : (
+        <div className="user-cards grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {pagedUsers.length === 0 ? (
             <div className="col-span-full text-center text-text-secondary py-8 bg-surface border border-border rounded-xl">
               {search || statusFilter !== 'all' ? 'Пользователи не найдены' : 'Пользователи не заданы'}
@@ -922,6 +927,7 @@ export function UsersPage() {
             })
           )}
         </div>
+        )}
 
         {/* Pagination */}
         {sortedUsers.length > 0 && (

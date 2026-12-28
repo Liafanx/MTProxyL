@@ -1,3 +1,4 @@
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useOverlay } from '@/hooks/useOverlay';
 import { SectionList } from './SectionList';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -18,6 +19,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const { enabled, mode, engineKind, toolsOnly } = useMtproxyl();
   const keyboardInset = useKeyboardInset();
+  const desktop = useMediaQuery('(min-width: 1180px)');
+  const mobile = !useMediaQuery('(min-width: 600px)');
   const [moreOpen, setMoreOpen] = useState(false);
   const [railMoreOpen, setRailMoreOpen] = useState(false);
   const primary = primaryItems(enabled, mode, engineKind, toolsOnly);
@@ -37,13 +40,9 @@ export function Shell({ children }: { children: ReactNode }) {
   useOverlay(railRef, railMoreOpen, () => setRailMoreOpen(false));
 
   useEffect(() => {
-    const change = () => {
-      if (window.innerWidth >= 600) setMoreOpen(false);
-      if (window.innerWidth < 600 || window.innerWidth >= 1180) setRailMoreOpen(false);
-    };
-    window.addEventListener('resize', change);
-    return () => window.removeEventListener('resize', change);
-  }, []);
+    if (!mobile) setMoreOpen(false);
+    if (mobile || desktop) setRailMoreOpen(false);
+  }, [mobile, desktop]);
 
   useEffect(() => {
     const focusSearch = () => {
@@ -56,6 +55,7 @@ export function Shell({ children }: { children: ReactNode }) {
       }
       return false;
     };
+    let pendingFocus: number | undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       const isCtrlK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
@@ -63,21 +63,24 @@ export function Shell({ children }: { children: ReactNode }) {
       const inEditable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable));
       const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable && !document.querySelector('[role="dialog"]');
       if (!isCtrlK && !isSlash) return;
+      const modal = document.querySelector('[aria-modal="true"]');
+      if (modal && !modal.querySelector('[data-nav-search]')) return;
       e.preventDefault();
       if (focusSearch()) return;
       if (window.innerWidth < 600) setMoreOpen(true);
       else if (window.innerWidth < 1180) setRailMoreOpen(true);
-      window.setTimeout(focusSearch, 40);
+      window.clearTimeout(pendingFocus);
+      pendingFocus = window.setTimeout(focusSearch, 40);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    return () => { window.clearTimeout(pendingFocus); window.removeEventListener('keydown', onKeyDown); };
+  }, [pathname]);
 
   return (
     <div className="flex min-h-dvh min-[600px]:flex-row">
-      <FullSidebar panelItems={visiblePanel} mtproxylItems={visibleMtproxyl} />
+      {desktop && <FullSidebar panelItems={visiblePanel} mtproxylItems={visibleMtproxyl} />}
 
-      <aside className="sticky top-0 z-30 hidden h-dvh w-[80px] shrink-0 flex-col items-center border-r border-border bg-surface px-1 py-3 min-[600px]:flex min-[1180px]:hidden">
+      {!mobile && !desktop && <aside className="sticky top-0 z-30 hidden h-dvh w-[96px] shrink-0 flex-col items-center border-r border-border bg-surface px-1 py-3 min-[600px]:flex min-[1180px]:hidden">
         <BrandMark compact />
         <div className="mt-2"><NotificationBell /></div>
         <nav className="mt-3 flex w-full flex-col items-center gap-1.5" aria-label="Основные разделы">
@@ -102,7 +105,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {railMoreOpen && (
           <>
             <button type="button" className="fixed inset-0 z-30 cursor-default" aria-label="Закрыть" onClick={() => setRailMoreOpen(false)} />
-            <div ref={railRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Разделы" className="fixed bottom-3 left-[88px] z-40 max-h-[85dvh] w-72 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-2 shadow-2xl">
+            <div ref={railRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Разделы" className="fixed bottom-3 left-[104px] z-40 max-h-[85dvh] w-72 overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-2 shadow-2xl">
               <SecondaryLinks
                 panelItems={secondaryPanel}
                 mtproxylItems={secondaryMtproxyl}
@@ -113,16 +116,16 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           </>
         )}
-      </aside>
+      </aside>}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface px-4 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] min-[600px]:hidden">
+        {mobile && <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-border bg-surface px-4 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] min-[600px]:hidden">
           <BrandMark compact />
           <PanelTitle />
           <NotificationBell />
-        </div>
+        </div>}
         <main id="panel-content" tabIndex={-1} className="min-w-0 flex-1 pb-[76px] min-[600px]:pb-0">{children}</main>
-        <nav
+        {mobile && <nav
           className="fixed inset-x-0 bottom-0 z-40 flex min-h-[60px] border-t border-border bg-surface pb-safe min-[600px]:hidden"
           style={{ bottom: keyboardInset }}
           aria-label="Основные разделы"
@@ -146,7 +149,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
             Ещё
           </button>
-        </nav>
+        </nav>}
       </div>
 
       <Dialog open={moreOpen} onClose={() => setMoreOpen(false)}>
@@ -257,7 +260,7 @@ function RailLink({ item, active }: { item: NavItem; active: boolean }) {
       )}
     >
       <Icon size={19} aria-hidden="true" />
-      <span aria-hidden="true" className="text-center leading-tight">{label}</span>
+      <span aria-hidden="true" className="max-w-full text-center leading-tight wrap-anywhere">{label}</span>
     </Link>
   );
 }
@@ -267,6 +270,7 @@ function BottomLink({ item, active }: { item: NavItem; active: boolean }) {
   return (
     <Link
       to={to}
+      aria-label={label}
       className={cn('tap-target flex flex-auto flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold', active ? 'text-accent' : 'text-text-faint')}
       aria-current={active ? 'page' : undefined}
     >

@@ -124,45 +124,45 @@ function EngineDashboard() {
   const { enabled: mtproxylEnabled, mode: mtproxylMode, engineKind, details, refresh: refreshStatus } = useMtproxyl();
   const engineName = engineKind === 'mtdd' ? 'mtdd' : 'Telemt';
 
-  const { data: usersData } = usePolling<UserTrafficData[]>(
-    signal => telemt.get('/v1/users', signal),
-    10000
-  );
-
   const availabilityPoll = usePolling<AvailabilityStatusResponse>(availabilityApi.status, 60000, undefined, mtproxylEnabled);
   const { data: availability } = availabilityPoll;
 
   const { data: egressData } = usePolling(egressApi.get, 30000, undefined, mtproxylEnabled);
   const egress = mtproxylEnabled && egressData?.supported ? egressData.egress ?? null : null;
 
-  const totalTraffic = useMemo(() => {
-    if (!usersData) return 0;
-    return usersData.reduce((sum, u) => sum + u.total_octets, 0);
-  }, [usersData]);
-
-  const totalActiveIPs = useMemo(() => {
-    if (!usersData) return 0;
-    return usersData.reduce((sum, u) => sum + u.active_unique_ips, 0);
-  }, [usersData]);
-
   const history = useHistorySeries(
     ['connections', 'refusals', 'probes', 'active_ips', 'unique_ips', 'traffic', 'current_connections', 'active_users'],
     '30m',
-    10_000,
+    10_000, true,
   );
-  const connectionsSeries = rateValues(history.series.connections);
-  const badSeries = rateValues(history.series.refusals);
-  const trafficSeries = rateValues(history.series.traffic);
-  const ipsSeries = gaugeValues(history.series.active_ips);
-  const connectionsDelta = windowDelta(history.series.connections);
-  const badDelta = windowDelta(history.series.refusals);
-  const probeSeries = rateValues(history.series.probes);
-  const probeDelta = windowDelta(history.series.probes);
-  const trafficDelta = windowDelta(history.series.traffic);
+  // Если история отключена или ещё нет свежего замера, читаем живые данные движка.
+  const live = usePolling(async signal => {
+    const users = await telemt.get<UserTrafficData[]>('/v1/users', signal);
+    const totals = { online: 0, active_unique_ips: 0, total_octets: 0 };
+    for (const user of users) {
+      if ((user.current_connections ?? 0) > 0 || user.active_unique_ips > 0) totals.online++;
+      totals.active_unique_ips += user.active_unique_ips ?? 0;
+      totals.total_octets += user.total_octets ?? 0;
+    }
+    return totals;
+  }, 10_000, undefined, !history.loading && !history.users);
+  const totals = history.users ?? live.data;
+  const { connectionsSeries, badSeries, trafficSeries, ipsSeries, connectionsDelta, badDelta, probeSeries, probeDelta, trafficDelta } = useMemo(() => {
+    const connectionsSeries = rateValues(history.series.connections);
+    const badSeries = rateValues(history.series.refusals);
+    const trafficSeries = rateValues(history.series.traffic);
+    const ipsSeries = gaugeValues(history.series.active_ips);
+    const connectionsDelta = windowDelta(history.series.connections);
+    const badDelta = windowDelta(history.series.refusals);
+    const probeSeries = rateValues(history.series.probes);
+    const probeDelta = windowDelta(history.series.probes);
+    const trafficDelta = windowDelta(history.series.traffic);
+    return { connectionsSeries, badSeries, trafficSeries, ipsSeries, connectionsDelta, badDelta, probeSeries, probeDelta, trafficDelta };
+  }, [history.series]);
   const telemetryOff = history.series.current_connections?.state === 'disabled';
 
   const isHealthy = health?.status === 'ok';
-  const firstError = Object.values(errors)[0];
+  const firstError = Object.values(errors)[0] || (!history.users && live.error?.message);
 
   const dcThreshold = useDcThreshold(mtproxylEnabled && mtproxylMode === 'manager');
   const dcSummary = useMemo(() => summarizeDcs(dcs, dcThreshold.value), [dcs, dcThreshold.value]);
@@ -198,7 +198,7 @@ function EngineDashboard() {
   }
 
   const problems: ProblemItem[] = [];
-  if (!connected) {
+  if (!connected && (health || summary || firstError)) {
     problems.push({ key: 'ws', severity: 'warn', label: 'Нет живого соединения с панелью', detail: 'Данные обновятся после переподключения WebSocket.' });
   }
   if (connected && health && !isHealthy) {
@@ -263,12 +263,19 @@ function EngineDashboard() {
     });
   }
 
+  function refreshAll() {
+    refresh();
+    history.refresh();
+    if (!history.users) live.refresh();
+    void refreshStatus?.();
+  }
+
   return (
     <div>
-      <Header title="Дашборд" refreshing={!connected} onRefresh={() => { refresh(); void refreshStatus?.(); }} />
+      <Header title="Дашборд" refreshing={!connected} onRefresh={refreshAll} />
 
-      <div className="p-4 lg:p-6 space-y-4 lg:space-y-5">
-        {firstError && <ErrorAlert message={firstError} onRetry={refresh} />}
+      <div className="p-4 lg:px-6 lg:py-4 space-y-3 lg:space-y-4">
+        {firstError && <ErrorAlert message={firstError} onRetry={refreshAll} />}
 
         <MtproxylUpdateBanner />
         <PanelUpdateBanner />
@@ -292,9 +299,9 @@ function EngineDashboard() {
 
         {/* Metric Cards */}
         {summary && (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 lg:gap-4">
+          <div className="dashboard-metrics grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:gap-3">
             <MetricCard
-              label="Всего соединений"
+              label="Соединения"
               value={formatNumber(summary.connections_total)}
               icon={<Activity size={14} />}
               variant="success"
@@ -302,10 +309,10 @@ function EngineDashboard() {
               caption={connectionsDelta === null ? undefined : `+${formatNumber(connectionsDelta)} за 15 мин`}
             />
             <MetricCard
-              label="Ошибочных соединений"
+              label="Ошибки связи"
               value={formatNumber(badTotal)}
               icon={<ShieldAlert size={14} />}
-              variant={badTotal > 0 ? 'warning' : 'default'}
+              variant={badRecent > 0 ? 'warning' : 'default'}
               status={badRecent > 0 ? 'warn' : 'ok'}
               series={badSeries}
               caption={badDelta === null ? undefined : `+${formatNumber(badDelta)} за 15 мин`}
@@ -318,20 +325,21 @@ function EngineDashboard() {
               caption={probeDelta === null ? undefined : `+${formatNumber(probeDelta)} за 15 мин`}
             />
             <MetricCard
-              label="Онлайн сейчас"
-              value={usersData ? formatNumber(usersData.filter((u) => (u.current_connections ?? 0) > 0 || u.active_unique_ips > 0).length) : '—'}
+              label="Онлайн сейчас" to="/users"
+              value={totals ? formatNumber(totals.online) : '—'}
               icon={<Users size={14} />}
-              caption={`из ${formatNumber(summary.configured_users)} польз.`}
+              caption={`из ${formatNumber(summary.configured_users)} профилей`}
             />
             <MetricCard
-              label="Активных IP"
-              value={formatNumber(totalActiveIPs)}
+              label="Активные IP"
+              value={totals ? formatNumber(totals.active_unique_ips) : '—'}
               icon={<Globe size={14} />}
+              caption="По профилям"
               series={ipsSeries}
             />
             <MetricCard
-              label="Всего трафика"
-              value={formatBytes(totalTraffic)}
+              label="Всего трафика" to={mtproxylEnabled ? '/traffic' : undefined}
+              value={totals ? formatBytes(totals.total_octets) : '—'}
               icon={<ArrowUpDown size={14} />}
               series={trafficSeries}
               caption={trafficDelta === null ? undefined : `+${formatBytes(trafficDelta)} за 15 мин`}
@@ -339,7 +347,7 @@ function EngineDashboard() {
           </div>
         )}
 
-        <ProblemsCard items={problems} />
+        {problems.length > 0 && <ProblemsCard items={problems} />}
 
         {!history.disabled && (
           <LoadCard
@@ -388,7 +396,7 @@ function EngineDashboard() {
 
         {/* System Info */}
         {system && (
-          <CollapsibleSection title="Информация о системе">
+          <CollapsibleSection title="Информация о системе" defaultOpen={false}>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2 lg:gap-3">
               {Object.entries(system)
                 // mtdd: путь — в config_file, пустой config_path не дублируем.
@@ -675,7 +683,7 @@ function DcThresholdForm({
 
   const submit = async () => {
     const n = Number(draft.trim());
-    if (!Number.isInteger(n) || n < 0 || n > 100) {
+    if (!/^\d+$/.test(draft.trim()) || !Number.isInteger(n) || n < 0 || n > 100) {
       setError('Порог: целое число от 0 до 100');
       return;
     }
@@ -694,19 +702,20 @@ function DcThresholdForm({
 
   return (
     <div className="mt-3 flex items-center gap-2 flex-wrap text-xs text-text-secondary">
-      <span>Порог, %:</span>
+      <label htmlFor="dc-threshold">Порог, %</label>
       <Input
+        id="dc-threshold" name="dc-threshold" autoComplete="off"
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => { setDraft(e.target.value); setSaved(false); setError(null); }}
         inputMode="numeric"
         className="w-20 h-8"
       />
       <Button onClick={submit} disabled={saving || draft === String(threshold)} size="sm" variant="outline">
         {saving ? 'Сохраняем…' : 'Сохранить'}
       </Button>
-      <span>0 — не предупреждать; тот же порог использует телеграм-бот.</span>
-      {saved && !error && <span className="text-success">Сохранено</span>}
-      {error && <span className="text-danger">{error}</span>}
+      <span>При нуле уведомления отключены. Порог общий с Telegram-ботом.</span>
+      {saved && !error && <span role="status" className="text-success">Сохранено</span>}
+      {error && <span role="alert" className="text-danger">{error}</span>}
     </div>
   );
 }

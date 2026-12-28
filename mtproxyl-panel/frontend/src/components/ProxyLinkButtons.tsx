@@ -23,7 +23,7 @@ function ProxyLinkGroupButtons({ group }: { group: ProxyLinkGroup }) {
     : undefined;
 
   return (
-    <div className="flex flex-col items-start gap-1.5">
+    <div className="flex min-w-0 max-w-full flex-col items-start gap-1.5">
       <div className="flex items-center gap-1">
         <CopyButton text={selected.url} label={group.label} />
         {webUrl && <CopyButton text={webUrl} label="t.me" />}
@@ -33,7 +33,7 @@ function ProxyLinkGroupButtons({ group }: { group: ProxyLinkGroup }) {
           value={idx}
           onChange={(e) => setIdx(Number(e.target.value))}
           aria-label="Выбор TLS-домена прокси"
-          className="max-w-[200px] min-w-0 truncate rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+          className="max-w-full w-[200px] min-w-0 truncate rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
         >
           {group.links.map((l, i) => (
             <option key={i} value={i}>
@@ -53,7 +53,7 @@ export function ProxyLinkButtons({ links }: { links: ProxyLinkGroup[] }) {
   // Кнопки протоколов идут одной строкой и переносятся только по нехватке
   // ширины: столбиком они раздували высоту строки в списке пользователей.
   return (
-    <div className="flex flex-wrap items-start gap-x-2 gap-y-1.5">
+    <div className="flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-1.5">
       {links.map((group) => (
         <ProxyLinkGroupButtons key={group.label} group={group} />
       ))}
