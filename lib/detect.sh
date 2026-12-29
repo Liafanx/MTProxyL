@@ -1123,7 +1123,7 @@ apply_target_tuning() {
 
     local _tv_out="$value"
     case "$param" in
-        client_mss|client_mss_bulk) _tv_out="\"$value\"" ;;
+        client_mss|client_mss_bulk|client_mss_prefix) _tv_out="\"$value\"" ;;
         *)
             case "$value" in
                 # Массив TOML и уже закавыченную строку оборачивать нельзя —

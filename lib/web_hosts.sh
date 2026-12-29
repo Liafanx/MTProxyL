@@ -108,13 +108,12 @@ _expert_min_engine() {
 }
 
 _expert_supported() {
-    # В сборках main ключ появился после тега 3.5.17 без смены номера.
-    if [ "$1.$2" = server.client_mss_prefix ] && [ -x "${ENGINE_BIN_PATH:-}" ] &&
-        declare -F engine_is_binary >/dev/null && engine_is_binary && LC_ALL=C grep -aFq client_mss_prefix "$ENGINE_BIN_PATH"; then
-        return 0
-    fi
     local _min; _min=$(_expert_min_engine "$1" "$2")
-    [ -z "$_min" ] || web_engine_at_least "$_min"
+    if [ -z "$_min" ] || web_engine_at_least "$_min"; then return 0; fi
+    # В сборках main ключ появился до 3.5.18. Не проверяем бинарник Manager для чужой цели.
+    [ "$1.$2" = server.client_mss_prefix ] && [ "${MTPROXYL_MODE:-manager}" = manager ] &&
+        [ -x "${ENGINE_BIN_PATH:-}" ] && declare -F engine_is_binary >/dev/null &&
+        engine_is_binary && LC_ALL=C grep -aFq client_mss_prefix "$ENGINE_BIN_PATH"
 }
 
 _validate_quota_periods() {

@@ -2141,7 +2141,7 @@ mtproxyl settings set PROXY_LOG_LEVEL normal
 mtproxyl engine status                 # Носитель и текущая версия
 mtproxyl engine list                   # Все версии
 mtproxyl engine update                 # Обновить
-mtproxyl engine update 3.4.24          # До конкретной версии
+mtproxyl engine update 3.5.18          # До конкретной версии
 mtproxyl engine rollback               # Откатить (спросит подтверждение)
 mtproxyl engine rollback --yes         # Откатить без вопроса
 mtproxyl engine rollback 3.4.24        # На версию, которая уже лежит на диске
@@ -2200,11 +2200,21 @@ mtproxyl engine custom <ссылка>        # Свой бинарник telemt 
 Имена таблиц и старые псевдонимы не дублируются. Директиву `include`
 можно задать вручную в режиме «Супер эксперт».
 
-В telemt 3.5.17 при `general.config_strict=true` используйте `network.prefer`
+В Telemt 3.5.17 и 3.5.18 при `general.config_strict=true` используйте `network.prefer`
 вместо `upstreams.prefer`. В строгом режиме для `access.user_source_deny`
-нужен telemt 3.5.17 или новее. Параметр `server.client_mss_prefix` появился
-в исходниках после релиза 3.5.17 и требует `client_mss_bulk`. Для неподдерживаемой
-сборки скрипт сохраняет значение и пропускает его при генерации конфига.
+нужен Telemt 3.5.17 или новее.
+
+**Telemt 3.5.18.** Существующие конфиги менять не требуется. Параметр
+`server.client_mss_prefix` задаёт начальную часть ответа. Возможны `full`
+(по умолчанию), `server-hello` или число байт от 1 до 65535. Сначала задайте
+`client_mss` хотя бы для одного входа и `server.client_mss_bulk` больше
+каждого действующего `client_mss`. После изменения перезапустите прокси.
+При генерации конфига для старой сборки без поддержки параметра MTProxyL
+сохранит его в настройках и пропустит в TOML.
+
+Значения `general.me_c2me_channel_capacity` от 1 до 127 остаются в конфиге,
+но движок выделяет 128 мест. В 3.5.18 у ожидания байтов и места в очереди
+один общий срок `general.me_c2me_send_timeout_ms` (по умолчанию 4000 мс).
 
 ```bash
 mtproxyl expert set censorship mask_relay_max_bytes 5242880
@@ -2838,6 +2848,7 @@ mtproxyl help                 # Справка
 ```bash
 mtproxyl tune list
 mtproxyl tune set tg_connect 30
+mtproxyl tune set client_mss_prefix full  # Telemt 3.5.18+, если уже задан client_mss_bulk
 mtproxyl tune clear all
 ```
 

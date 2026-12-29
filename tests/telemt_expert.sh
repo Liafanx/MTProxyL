@@ -100,6 +100,7 @@ grep -q user_source_deny "$d/error"
 engine=3.5.18
 fails _apply_expert_overrides "$d/base"
 grep -q client_mss_bulk "$d/error"
+put server client_mss 512
 put server client_mss_bulk 1400
 put server client_mss_prefix 256
 cp "$d/base" "$d/new"

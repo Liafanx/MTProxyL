@@ -98,9 +98,9 @@ _catalog "general" "middle_proxy_nat_stun_servers" "string[]" "" "✘" "typed:en
 _catalog "general" "me_writer_cmd_channel_capacity" "usize" "4096" "✘" "range:1:16384" "1..16384" "Размер очереди команд на одно соединение с Middle Proxy"
 _catalog "general" "me_writer_byte_budget_bytes" "usize" "33570816" "✘" "typed:writer" "кратно 16384, до 268435456" "Бюджет записи в Middle Proxy, зависит от max_client_frame"
 _catalog "general" "me_route_channel_capacity" "usize" "768" "✘" "range:1:8192" "1..8192" "Размер очереди сообщений одного маршрута"
-_catalog "general" "me_c2me_channel_capacity" "usize" "1024" "✘" "range:1:8192" "1..8192" "Размер очереди от клиента к Middle Proxy"
-_catalog "general" "me_c2me_send_timeout_ms" "u64" "4000" "✘" "range:0:60000" "0..60000" "Ожидание отправки в Middle Proxy, мс"
-_catalog "general" "me_reader_route_data_wait_ms" "u64" "2" "✔" "range:0:20" "0..20" "Ожидание свободного места в очереди маршрута, мс"
+_catalog "general" "me_c2me_channel_capacity" "usize" "1024" "✘" "range:1:8192" "1..8192, фактический минимум 128" "Размер очереди от клиента к Middle Proxy. При 1..127 Telemt использует 128 мест, сохраняя исходное значение"
+_catalog "general" "me_c2me_send_timeout_ms" "u64" "4000" "✘" "range:0:60000" "0..60000 мс, 0 отключает таймер" "В Telemt 3.5.18+ это общий таймаут ожидания свободного места в очереди и доступного объёма данных для одной отправки в Middle Proxy"
+_catalog "general" "me_reader_route_data_wait_ms" "u64" "2" "✔" "range:0:20" "0..20" "Ожидание байтов и места в очереди на каждой попытке передачи данных от Middle Proxy, мс"
 _catalog "general" "me_d2c_flush_batch_max_frames" "usize" "32" "✔" "range:1:512" "1..512" "Максимум кадров за одну запись клиенту"
 _catalog "general" "me_d2c_flush_batch_max_bytes" "usize" "131072" "✔" "range:4096:2097152" "4096..2097152" "Максимальный размер пакета записи клиенту, байт"
 _catalog "general" "me_d2c_flush_batch_max_delay_us" "u64" "500" "✔" "range:0:5000" "0..5000" "Задержка накопления данных перед записью клиенту, мкс"
@@ -207,7 +207,7 @@ _catalog "server" "listen_unix_sock"             "string" ""      "✘" "any"   
 _catalog "server" "listen_unix_sock_perm"        "string" ""      "✘" "custom:_validate_octal_perm"           "0666/0777/0600 и т.д."              "Права доступа для Unix-сокета (восьмеричная строка)"
 _catalog "server" "listen_tcp"                   "bool"   ""      "✘" "bool"                                  "true/false (или пусто = авто)"      "Явное включение/отключение TCP-прослушивания"
 _catalog "server" "client_mss"                   "string" ""      "✘" "custom:_validate_client_mss"           "extreme-low/tspu/2in8/88..4096"     "MSS для входящих TCP-клиентов"
-_catalog "server" "client_mss_bulk"              "string" ""      "✘" "custom:_validate_client_mss"           "extreme-low/tspu/2in8/88..4096"     "MSS для bulk-фазы после handshake; handshake остаётся на client_mss"
+_catalog "server" "client_mss_bulk"              "string" ""      "✘" "custom:_validate_client_mss"           "extreme-low/tspu/2in8/88..4096"     "MSS для основной передачи. Должен быть больше client_mss каждого входа, где тот задан"
 _catalog "server" "proxy_protocol"               "bool"   "false" "✘" "bool"                                  "true/false"                         "Включить PROXY protocol от HAProxy"
 _catalog "server" "proxy_protocol_header_timeout_ms" "u64" "500"  "✘" "range:1:60000"                         "миллисекунды > 0"                   "Таймаут чтения PROXY-заголовка"
 _catalog "server" "proxy_protocol_trusted_cidrs" "string[]" ""    "✘" "custom:_validate_cidr_list"            "127.0.0.1/32,10.0.0.5/32"          "CIDR, которым разрешено передавать PROXY protocol"
@@ -217,7 +217,7 @@ _catalog "server" "metrics_whitelist"            "string[]" "127.0.0.1/32,::1/12
 _catalog "server" "max_connections"              "u32"    "10000" "✘" "range:0:10000000"                      "0 = без ограничений"                "Макс. одновременных клиентских соединений"
 _catalog "server" "accept_permit_timeout_ms"     "u64"    "250"   "✘" "range:0:60000"                         "0 = без ограничений"                "Таймаут ожидания разрешения на подключение"
 _catalog "server" "listen_backlog"               "u32"    "1024"  "✘" "range:0:65535"                         "0 = системный дефолт"               "Значение backlog для listen(2)"
-_catalog "server" "client_mss_prefix" "string" "" "✘" "typed:prefix" "full, server-hello или 1..65535" "Размер начальной части ответа при заданном client_mss_bulk. Нужна поддержка в сборке telemt"
+_catalog "server" "client_mss_prefix" "string" "" "✘" "typed:prefix" "full, server-hello или 1..65535 байт" "Начальная часть ответа для client_mss в Telemt 3.5.18+. Требуется client_mss_bulk. По умолчанию full"
 
 # ── web.limits ────────────────────────────────────────────────
 # Вся таблица process-owned: применяется только перезапуском движка.
@@ -613,8 +613,8 @@ def parse():
         check(value.strip() and '..' not in value.split('/'), 'Нужен путь без ..')
         return value
     if kind == 'prefix':
-        if value in ('full', 'server-hello'):
-            return value
+        if value.lower() in ('full', 'server-hello'):
+            return value.lower()
         return str(number(value, 1, 65535))
     if kind == 'writer':
         n = number(value, 16384, 268435456)

@@ -252,11 +252,67 @@ _expert_check_pairs() {
     ' "$EXPERT_OVERRIDES_FILE" >&2
 }
 
+# Проверяем итоговые значения из tune и expert до замены config.toml.
+_expert_check_client_mss() {
+    grep -Eq '^[[:space:]]*client_mss(_bulk|_prefix)?[[:space:]]*=' "$1" || return 0
+    local problem
+    problem=$(awk '
+        function mss(v) {
+            if (v == "extreme-low") return 88
+            if (v == "tspu") return 92
+            if (v == "2in8") return 256
+            return v+0
+        }
+        /^\[/ {
+            section=$1
+            if (section == "[[server.listeners]]") n++
+            next
+        }
+        section == "[[server.listeners]]" && /^[[:space:]]*ip[[:space:]]*=/ { has_ip[n]=1 }
+        /^[[:space:]]*client_mss(_bulk|_prefix)?[[:space:]]*=/ {
+            key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
+            v=$0; sub(/^[^=]*=/, "", v); sub(/#.*/, "", v); gsub(/["[:space:]]/, "", v)
+            if (section == "[server]") {
+                if (key == "client_mss") base=mss(v)
+                if (key == "client_mss_bulk") bulk=mss(v)
+                if (key == "client_mss_prefix") prefix=v
+            } else if (section == "[[server.listeners]]" && key == "client_mss") {
+                listener[n]=mss(v)
+            }
+        }
+        END {
+            for (i in listener) if (!has_ip[i]) {
+                print "Для server.listeners.client_mss нужен вход с ip. Для всех входов задайте server.client_mss"
+                exit
+            }
+            if (!bulk) {
+                if (prefix != "") print "server.client_mss_prefix требует server.client_mss_bulk"
+                exit
+            }
+            # Без явного списка Telemt создаёт входы с общим client_mss.
+            for (i=1; i<=(n ? n : 1); i++) {
+                current=(i in listener) ? listener[i] : base
+                if (!current) continue
+                if (current >= bulk) {
+                    printf "server.client_mss_bulk (%d) должен быть больше client_mss (%d) для входа №%d\n", bulk, current, i
+                    exit
+                }
+                active=1
+            }
+            if (!active) print "Для server.client_mss_bulk задайте server.client_mss или client_mss хотя бы для одного входа"
+        }
+    ' "$1") || return 1
+    [ -z "$problem" ] || { log_error "$problem" >&2; return 1; }
+}
+
 # ── Применение expert overrides в config.toml ────────────────
 _apply_expert_overrides() {
     local config_file="$1"
-    [ -f "$EXPERT_OVERRIDES_FILE" ] || return 0
     [ -f "$config_file" ] || return 0
+    if [ ! -s "$EXPERT_OVERRIDES_FILE" ]; then
+        _expert_check_client_mss "$config_file"
+        return $?
+    fi
 
     _expert_check_pairs || return 1
     local section key value
@@ -382,7 +438,8 @@ _apply_expert_overrides() {
                     print key " = " val
                     done = 1
                 }
-                insec = ($0 == sec)
+                # Для массива меняем только первую запись, сохраняя значения остальных.
+                insec = (!done && $0 == sec)
                 print
                 next
             }
@@ -424,11 +481,7 @@ _apply_expert_overrides() {
             rm -f "$work_file"; return 1
         fi
     fi
-    if grep -q '^client_mss_prefix[[:space:]]*=' "$work_file" &&
-        ! grep -q '^client_mss_bulk[[:space:]]*=' "$work_file"; then
-        log_error "server.client_mss_prefix требует server.client_mss_bulk"
-        rm -f "$work_file"; return 1
-    fi
+    _expert_check_client_mss "$work_file" || { rm -f "$work_file"; return 1; }
     mv "$work_file" "$config_file"
 }
 

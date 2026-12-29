@@ -43,6 +43,7 @@ _TUNE_WHITELIST=(
     "mask_relay_idle_timeout_ms:censorship:^[0-9]+$"
     "client_mss:server:^(extreme-low|tspu|2in8|[0-9]+)$"
     "client_mss_bulk:server:^(extreme-low|tspu|2in8|[0-9]+)$"
+    "client_mss_prefix:server:^(full|server-hello|[0-9]+)$"
 )
 
 run_tune_wizard() {
@@ -65,6 +66,23 @@ _tune_lookup() {
         [[ "$entry" == "${param}:"* ]] && { echo "$entry"; return 0; }
     done
     return 1
+}
+
+_tune_check_mss_prefix() {
+    local bulk=""
+    _expert_validate typed:prefix "$1" >/dev/null || {
+        log_error "client_mss_prefix допускает full, server-hello или число от 1 до 65535"; return 1; }
+    _expert_supported server client_mss_prefix || {
+        log_error "Для client_mss_prefix нужен telemt 3.5.18+"; return 1; }
+    if [ "${MTPROXYL_MODE:-manager}" = manager ]; then
+        bulk=$(get_expert_override_value server client_mss_bulk)
+        if [ -z "$bulk" ] && [ -f "$_TUNE_FILE" ]; then
+            bulk=$(awk -F'|' '$1 == "client_mss_bulk" { print $2; exit }' "$_TUNE_FILE")
+        fi
+    else
+        bulk=$(_toml_get_string_in_section server client_mss_bulk "${DETECTED_CONFIG_PATH:-}")
+    fi
+    [ -n "$bulk" ] || { log_error "Сначала задайте server.client_mss_bulk"; return 1; }
 }
 
 handle_tune_command() {
@@ -107,6 +125,9 @@ handle_tune_command() {
             local p sect regex; IFS=':' read -r p sect regex <<< "$entry"
             [ -z "$value" ] && { log_error "Требуется значение"; return 1; }
             [[ "$value" =~ $regex ]] || { log_error "Некорректное значение (ожидается: ${regex})"; return 1; }
+            if [ "$param" = client_mss_prefix ]; then
+                _tune_check_mss_prefix "$value" || return 1
+            fi
             mkdir -p "$INSTALL_DIR"; touch "$_TUNE_FILE"; chmod 600 "$_TUNE_FILE"
             local tmp; tmp=$(_mktemp "$INSTALL_DIR") || return 1
             grep -v "^${param}|" "$_TUNE_FILE" > "$tmp" 2>/dev/null || true
@@ -700,6 +721,13 @@ TOML_EOF
             # Форматируем значение
             local _tv_out
             case "$_tp" in
+                client_mss_prefix)
+                    if ! _expert_supported server client_mss_prefix; then
+                        log_warn "client_mss_prefix сохранён, но для его применения нужен telemt 3.5.18+" >&2
+                        continue
+                    fi
+                    _tv_out=$(_expert_typed_toml prefix "$_tv") || { rm -f "$tmp"; return 1; }
+                    ;;
                 client_mss|client_mss_bulk)
                     _tv_out="\"$_tv\""
                     ;;
