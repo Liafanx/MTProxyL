@@ -2422,15 +2422,15 @@ HTTP-ответ. Заглушка на локальном порту и вход
 ```bash
 mtproxyl certs status          # Сводка по сертификатам, автопродлению и deploy-hook
 mtproxyl certs status --json   # Машинный вывод для веб-панели
-mtproxyl certs check           # Проверка состояния и certbot renew --dry-run
+mtproxyl certs check           # Проверка состояния и dry-run certbot только для сертификатов MTProxyL
 mtproxyl certs apply           # Применить сертификаты с диска во все службы
-mtproxyl certs renew           # Продлить сертификаты Let's Encrypt и применить
-mtproxyl certs renew --force   # Принудительно перевыпустить (расходует лимиты LE)
+mtproxyl certs renew           # Продлить только сертификаты Let's Encrypt MTProxyL и применить
+mtproxyl certs renew --force   # Принудительно перевыпустить только сертификаты MTProxyL (расходует лимиты LE)
 mtproxyl certs repair-renew    # Обновить deploy-hook (rev 2) и расписание certbot
 mtproxyl certs menu            # Интерактивное меню (также [c] в главном меню, Управление прокси и Настройки)
 ```
 
-Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата). Предупреждения по сертификатам отображаются в центре уведомлений веб-панели (`/notifications`) и отправляются через `mtproxyl-tgbot` (`notify.certs`, период `intervals.certs`).
+Команды `certs check` и `certs renew` передают `certbot` только имена собственных сертификатов MTProxyL (`--cert-name` с `--no-directory-hooks --disable-renew-updates`) и пропускают конфиги с плагинами `nginx`/`apache` или внешними `pre_hook`/`post_hook`, чтобы не затрагивать системный веб-сервер и сторонние сайты. Обновлённый deploy-hook (`MTPROXYL_DEPLOY_HOOK_REV=2`) вызывает `mtproxyl certs apply --from-hook "$RENEWED_LINEAGE"`, автоматически перезагружая фронтенд (`nginx`/`Caddy`/`HAProxy`) для Selfmask и отдельного домена WEB, синхронизируя копии `mtdd`, `mtproxyl-api` и сертификат панели (перезапуск панели выполняется только при фактическом изменении отпечатка сертификата). Предупреждения по сертификатам отображаются в центре уведомлений веб-панели (`/notifications`) и отправляются через `mtproxyl-tgbot` (`notify.certs`, период `intervals.certs`).
 
 **Без мастера** — параметры задаются по отдельности и применяются одной
 командой. Так работает веб-панель, и так же можно настраивать из скриптов:

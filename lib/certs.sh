@@ -25,7 +25,224 @@ _certs_record_change() {
 _certs_same_dir() {
     local _a="${1:-}" _b="${2:-}"
     [ -n "$_a" ] && [ -n "$_b" ] || return 1
-    [ "$(readlink -f -- "$_a" 2>/dev/null || printf '%s' "$_a")" = "$(readlink -f -- "$_b" 2>/dev/null || printf '%s' "$_b")" ]
+    [ "$(readlink -f -- "$_a" 2>/dev/null || printf '%s' "${_a%/}")" = "$(readlink -f -- "$_b" 2>/dev/null || printf '%s' "${_b%/}")" ]
+}
+
+_certs_renewal_param() {
+    local _conf="$1" _key="$2"
+    [ -r "$_conf" ] || return 1
+    awk -v k="$_key" '
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        {
+            line=$0
+            sub(/^[[:space:]]+/, "", line)
+            if (index(line, k) == 1) {
+                rest=substr(line, length(k) + 1)
+                if (rest ~ /^[[:space:]]*=/) {
+                    sub(/^[[:space:]]*=[[:space:]]*/, "", rest)
+                    sub(/[[:space:]]+$/, "", rest)
+                    print rest
+                    exit
+                }
+            }
+        }
+    ' "$_conf" 2>/dev/null
+}
+
+_certs_renewal_live_dir() {
+    local _conf="$1" _fc _c _name
+    _fc=$(_certs_renewal_param "$_conf" fullchain || true)
+    if [ -n "$_fc" ]; then
+        dirname -- "$_fc"
+        return 0
+    fi
+    _c=$(_certs_renewal_param "$_conf" cert || true)
+    if [ -n "$_c" ]; then
+        dirname -- "$_c"
+        return 0
+    fi
+    _name=$(basename -- "$_conf" .conf)
+    printf '%s/%s\n' "${CERTS_LE_LIVE_DIR:-/etc/letsencrypt/live}" "$_name"
+}
+
+# Плагины nginx/apache и произвольные pre/post-хуки в конфиге certbot трогают
+# системный веб-сервер (даже при --dry-run) — MTProxyL такие конфиги пропускает.
+_certs_renewal_unsafe_reason() {
+    local _conf="$1" _auth _inst _pre _post _joined=""
+    local -a _reasons=()
+    _auth=$(_certs_renewal_param "$_conf" authenticator || true)
+    _inst=$(_certs_renewal_param "$_conf" installer || true)
+    _pre=$(_certs_renewal_param "$_conf" pre_hook || true)
+    _post=$(_certs_renewal_param "$_conf" post_hook || true)
+    case "${_auth,,}" in
+        nginx|apache) _reasons+=("authenticator=${_auth,,}") ;;
+    esac
+    case "${_inst,,}" in
+        nginx|apache) _reasons+=("installer=${_inst,,}") ;;
+    esac
+    if [ -n "$_pre" ] && [ "${_pre,,}" != none ]; then
+        _reasons+=("pre_hook")
+    fi
+    if [ -n "$_post" ] && [ "${_post,,}" != none ]; then
+        _reasons+=("post_hook")
+    fi
+    if [ "${#_reasons[@]}" -gt 0 ]; then
+        printf -v _joined '%s, ' "${_reasons[@]}"
+        printf '%s\n' "${_joined%, }"
+        return 0
+    fi
+    return 1
+}
+
+_certs_find_renewal_name_for_dir() {
+    local _dir="${1:-}" _le_dir="${CERTS_LE_RENEWAL_DIR:-/etc/letsencrypt/renewal}"
+    local _base _cand _conf _ldir
+    [ -n "$_dir" ] && [ -d "$_le_dir" ] || return 1
+    _base=$(basename -- "${_dir%/}")
+    _cand="${_le_dir}/${_base}.conf"
+    if [ -f "$_cand" ]; then
+        _ldir=$(_certs_renewal_live_dir "$_cand" 2>/dev/null || true)
+        if _certs_same_dir "$_dir" "$_ldir"; then
+            printf '%s\n' "$_base"
+            return 0
+        fi
+    fi
+    for _conf in "$_le_dir"/*.conf; do
+        [ -f "$_conf" ] || continue
+        _ldir=$(_certs_renewal_live_dir "$_conf" 2>/dev/null || true)
+        if _certs_same_dir "$_dir" "$_ldir"; then
+            basename -- "$_conf" .conf
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Собирает только конфиги certbot, относящиеся к MTProxyL (Selfmask, WEB, панель),
+# строками "<cert_name>\t<conf_path>\t<unsafe_reason>". Чужие сайты не попадают.
+_certs_collect_managed_renewals() {
+    local _le_dir="${CERTS_LE_RENEWAL_DIR:-/etc/letsencrypt/renewal}"
+    [ -d "$_le_dir" ] || return 0
+
+    local -a _dirs=()
+    local _sm_dir="" _web_dir=""
+
+    if [ "${SELFMASK_ENABLED:-false}" = true ] && [ -n "${SELFMASK_DOMAIN:-}" ] \
+       && [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then
+        _sm_dir=$(_selfmask_cert_dir 2>/dev/null || true)
+        [ -n "$_sm_dir" ] && _dirs+=("$_sm_dir")
+    fi
+
+    if declare -F web_is_enabled >/dev/null && web_is_enabled 2>/dev/null \
+       && { ! declare -F web_uses_managed_nginx >/dev/null || web_uses_managed_nginx 2>/dev/null; } \
+       && [ -z "${WEB_MTDD_TLS_CERT:-}" ]; then
+        local _web_is_le=false
+        if { declare -F web_needs_separate_cert >/dev/null && web_needs_separate_cert 2>/dev/null; } \
+           || { declare -F web_has_own_cert >/dev/null && web_has_own_cert 2>/dev/null; }; then
+            _web_is_le=true
+        elif [ "${SELFMASK_CERT_MODE:-letsencrypt}" = letsencrypt ]; then
+            _web_is_le=true
+        fi
+        if [ "$_web_is_le" = true ]; then
+            _web_dir=$(web_cert_dir 2>/dev/null || true)
+            [ -n "$_web_dir" ] && _dirs+=("$_web_dir")
+        fi
+    fi
+
+    local -A _seen=()
+    local _dir _name _conf _reason
+
+    for _dir in "${_dirs[@]}"; do
+        _name=$(_certs_find_renewal_name_for_dir "$_dir" 2>/dev/null || true)
+        [ -n "$_name" ] || continue
+        [ -z "${_seen[$_name]:-}" ] || continue
+        _seen[$_name]=1
+        _conf="${_le_dir}/${_name}.conf"
+        _reason=$(_certs_renewal_unsafe_reason "$_conf" 2>/dev/null || true)
+        printf '%s\t%s\t%s\n' "$_name" "$_conf" "$_reason"
+    done
+
+    local _pcfg _pcerts="${PANEL_CERTS_DIR:-/var/lib/mtproxyl-panel/certs}"
+    _pcfg=$(_certs_panel_cfg)
+    if [ -r "$_pcfg" ] && grep -q "^[[:space:]]*cert_file[[:space:]]*=[[:space:]]*\"${_pcerts}/panel.crt\"" "$_pcfg" 2>/dev/null \
+       && [ -f "${_pcerts}/panel.crt" ]; then
+        local _psubj _piss
+        _psubj=$(openssl x509 -in "${_pcerts}/panel.crt" -noout -subject 2>/dev/null | sed 's/^subject=[[:space:]]*//' || true)
+        _piss=$(openssl x509 -in "${_pcerts}/panel.crt" -noout -issuer 2>/dev/null | sed 's/^issuer=[[:space:]]*//' || true)
+        if [ -n "$_piss" ] && [ "$_psubj" != "$_piss" ]; then
+            local _matched_existing=false
+            for _dir in "${_dirs[@]}"; do
+                if _certs_panel_match_source "${_pcerts}/panel.crt" "$_dir"; then
+                    _matched_existing=true; break
+                fi
+            done
+            # Внешний сертификат Selfmask/WEB не отдаём certbot даже если его копия у панели.
+            if [ "$_matched_existing" != true ] && [ "${SELFMASK_CERT_MODE:-}" = external ] && [ -n "${SELFMASK_CERT_DIR:-}" ]; then
+                _certs_panel_match_source "${_pcerts}/panel.crt" "$SELFMASK_CERT_DIR" && _matched_existing=true
+            fi
+            if [ "$_matched_existing" != true ] && [ -n "${WEB_MTDD_TLS_CERT:-}" ]; then
+                _certs_panel_match_source "${_pcerts}/panel.crt" "$(dirname -- "$WEB_MTDD_TLS_CERT")" && _matched_existing=true
+            fi
+            if [ "$_matched_existing" != true ]; then
+                local _pfp _ldir _lfp _liss
+                _pfp=$(openssl x509 -in "${_pcerts}/panel.crt" -noout -fingerprint -sha256 2>/dev/null || true)
+                for _conf in "$_le_dir"/*.conf; do
+                    [ -f "$_conf" ] || continue
+                    _name=$(basename -- "$_conf" .conf)
+                    [ -z "${_seen[$_name]:-}" ] || continue
+                    _ldir=$(_certs_renewal_live_dir "$_conf" 2>/dev/null || true)
+                    [ -n "$_ldir" ] && [ -f "${_ldir}/fullchain.pem" ] || continue
+                    _lfp=$(openssl x509 -in "${_ldir}/fullchain.pem" -noout -fingerprint -sha256 2>/dev/null || true)
+                    _liss=$(openssl x509 -in "${_ldir}/fullchain.pem" -noout -issuer 2>/dev/null | sed 's/^issuer=[[:space:]]*//' || true)
+                    if { [ -n "$_pfp" ] && [ "$_pfp" = "$_lfp" ]; } \
+                       || { [ "$_piss" = "$_liss" ] && _certs_panel_match_source "${_pcerts}/panel.crt" "$_ldir"; }; then
+                        _seen[$_name]=1
+                        _reason=$(_certs_renewal_unsafe_reason "$_conf" 2>/dev/null || true)
+                        printf '%s\t%s\t%s\n' "$_name" "$_conf" "$_reason"
+                        break
+                    fi
+                done
+            fi
+        fi
+    fi
+}
+
+_certs_pid_unit() {
+    local _pid="${1:-}" _u=""
+    [[ "$_pid" =~ ^[0-9]+$ ]] || return 1
+    _u=$(ps -o unit= -p "$_pid" 2>/dev/null | tr -d '[:space:]' || true)
+    if [ -n "$_u" ] && [ "$_u" != "-" ]; then
+        printf '%s\n' "$_u"
+        return 0
+    fi
+    if [ -r "/proc/${_pid}/cgroup" ]; then
+        _u=$(grep -oE '[^/]+\.service' "/proc/${_pid}/cgroup" 2>/dev/null | tail -1 || true)
+        [ -n "$_u" ] && { printf '%s\n' "$_u"; return 0; }
+    fi
+    return 1
+}
+
+_certs_pid_is_mtproxyl_front() {
+    local _pid="${1:-}" _unit="${2:-}" _fsvc=""
+    [[ "$_pid" =~ ^[0-9]+$ ]] || return 1
+    _fsvc=$(front_service 2>/dev/null || echo "${SELFMASK_PQ_SERVICE:-mtproxyl-pq-nginx.service}")
+    if [ -n "$_unit" ]; then
+        case "$_unit" in
+            "$_fsvc"|mtproxyl-pq-nginx.service|mtproxyl-caddy.service|mtproxyl-haproxy.service)
+                return 0 ;;
+            *.service)
+                return 1 ;;
+        esac
+    fi
+    if [ -r "/proc/${_pid}/cmdline" ]; then
+        local _cmd
+        _cmd=$(tr '\0' ' ' < "/proc/${_pid}/cmdline" 2>/dev/null || true)
+        case "$_cmd" in
+            *"${SELFMASK_PQ_PREFIX:-/opt/mtproxyl-nginx}"*|*"${FRONT_CADDY_PREFIX:-/opt/mtproxyl-caddy}"*|*"${FRONT_HAPROXY_PREFIX:-/opt/mtproxyl-haproxy}"*|*"/opt/mtproxyl-"*)
+                return 0 ;;
+        esac
+    fi
+    return 1
 }
 
 _certs_collect_targets() {
@@ -61,6 +278,10 @@ _certs_collect_targets() {
             _wkey="${WEB_MTDD_TLS_KEY:-}"
         else
             _web_dir=$(web_cert_dir 2>/dev/null || true)
+            if ! { declare -F web_needs_separate_cert >/dev/null && web_needs_separate_cert 2>/dev/null; } \
+               && ! { declare -F web_has_own_cert >/dev/null && web_has_own_cert 2>/dev/null; }; then
+                _wmode="${SELFMASK_CERT_MODE:-letsencrypt}"
+            fi
             _wcert="${_web_dir:+${_web_dir}/fullchain.pem}"
             _wkey="${_web_dir:+${_web_dir}/privkey.pem}"
         fi
@@ -114,11 +335,18 @@ _certs_collect_targets() {
 _certs_renewal_json() {
     local _cb=false _sched=none _sched_active=false _next="" _hook="${SELFMASK_DEPLOY_HOOK:-/etc/letsencrypt/renewal-hooks/deploy/mtproxyl-selfmask.sh}"
     local _hook_exists=false _hook_current=false _p80_status=free _p80_holder="" _le_count=0
-    local _le_dir="${CERTS_LE_RENEWAL_DIR:-/etc/letsencrypt/renewal}"
+    local _managed_raw="" _skipped_raw="" _m_name _m_conf _m_reason _managed_list
     command -v certbot >/dev/null 2>&1 && _cb=true
-    if [ -d "$_le_dir" ]; then
-        _le_count=$(find "$_le_dir" -maxdepth 1 -name '*.conf' 2>/dev/null | wc -l | tr -d ' ')
-    fi
+    _managed_list=$(_certs_collect_managed_renewals)
+    while IFS=$'\t' read -r _m_name _m_conf _m_reason; do
+        [ -n "$_m_name" ] || continue
+        if [ -n "$_m_reason" ]; then
+            _skipped_raw+="${_m_name} (${_m_reason})"$'\n'
+        else
+            _le_count=$((_le_count + 1))
+            _managed_raw+="${_m_name}"$'\n'
+        fi
+    done <<< "$_managed_list"
     if systemctl is-enabled certbot.timer &>/dev/null 2>&1; then
         _sched=systemd
         if systemctl is-active certbot.timer &>/dev/null 2>&1; then
@@ -128,24 +356,38 @@ _certs_renewal_json() {
     elif [ -f /etc/cron.d/certbot ]; then
         _sched=cron.d; _sched_active=true; _next="по расписанию /etc/cron.d/certbot"
     elif crontab -l 2>/dev/null | grep -q "certbot renew"; then
-        _sched=crontab; _sched_active=true; _next="ежедневно в 03:00 (crontab)"
+        _sched="crontab"; _sched_active=true; _next="ежедневно в 03:00 (crontab)"
     fi
     if [ -x "$_hook" ]; then
         _hook_exists=true
         grep -q "MTPROXYL_DEPLOY_HOOK_REV=${CERTS_DEPLOY_HOOK_REV}" "$_hook" 2>/dev/null && _hook_current=true
     fi
-    local _ss80
-    _ss80=$(ss -tlnp 'sport = :80' 2>/dev/null | awk 'NR>1 {print}' | head -1 || true)
-    if [ -n "$_ss80" ]; then
+    local _ss_all _ss80="" _p80_pid="" _p80_unit=""
+    _ss_all=$(ss -tlnp 'sport = :80' 2>/dev/null | awk 'NR>1 {print}' || true)
+    if [ -n "$_ss_all" ]; then
+        if [ -n "${PROXY_BIND_IP:-}" ]; then
+            _ss80=$(awk -v ip="${PROXY_BIND_IP}" '$4 == ip":80" || $4 == "0.0.0.0:80" || $4 == "*:80" || $4 == "[::]:80" {print; exit}' <<< "$_ss_all" || true)
+        fi
+        [ -n "$_ss80" ] || _ss80=$(head -1 <<< "$_ss_all")
         _p80_holder=$(sed -n 's/.*users:(("\([^"]*\)".*/\1/p' <<< "$_ss80" | head -1)
-        case "$_p80_holder" in
-            nginx|caddy|haproxy) _p80_status=managed ;;
-            *) _p80_status=busy ;;
-        esac
+        _p80_pid=$(sed -n 's/.*pid=\([0-9]*\).*/\1/p' <<< "$_ss80" | head -1)
+        if [ -n "$_p80_pid" ]; then
+            _p80_unit=$(_certs_pid_unit "$_p80_pid" 2>/dev/null || true)
+        fi
+        if [ -n "$_p80_pid" ] && _certs_pid_is_mtproxyl_front "$_p80_pid" "$_p80_unit"; then
+            _p80_status=managed
+        else
+            _p80_status=busy
+            case "$_p80_holder" in
+                nginx|caddy|haproxy) _p80_holder="${_p80_holder} (системный)" ;;
+            esac
+        fi
     fi
     jq -cn \
         --argjson certbot_installed "$_cb" \
         --argjson renewal_configs "${_le_count:-0}" \
+        --arg managed_raw "$_managed_raw" \
+        --arg skipped_raw "$_skipped_raw" \
         --arg scheduler "$_sched" \
         --argjson scheduler_active "$_sched_active" \
         --arg next_run "$_next" \
@@ -157,6 +399,8 @@ _certs_renewal_json() {
         '{
             certbot_installed: $certbot_installed,
             renewal_configs: $renewal_configs,
+            managed_certs: ($managed_raw | split("\n") | map(select(length > 0))),
+            skipped_certs: ($skipped_raw | split("\n") | map(select(length > 0))),
             scheduler: $scheduler,
             scheduler_active: $scheduler_active,
             next_run: $next_run,
@@ -438,7 +682,12 @@ else:
             print(f"       ! {p}")
 print("")
 print("  Автопродление:")
-print(f"    certbot:     {'установлен' if ren['certbot_installed'] else 'не установлен'} (конфигов renewal: {ren['renewal_configs']})")
+managed = ren.get("managed_certs") or []
+skipped = ren.get("skipped_certs") or []
+m_info = f" — {', '.join(managed)}" if managed else ""
+print(f"    certbot:     {'установлен' if ren['certbot_installed'] else 'не установлен'} (конфигов MTProxyL: {ren['renewal_configs']}{m_info})")
+if skipped:
+    print(f"    Пропущены:   {', '.join(skipped)} (внешний веб-сервер/хуки)")
 print(f"    Расписание:  {ren['scheduler']} ({'активно' if ren['scheduler_active'] else 'не активно'}){(' · ' + ren['next_run']) if ren['next_run'] else ''}")
 hook_st = "актуален" if ren["deploy_hook_current"] else ("устарел — выполните mtproxyl certs repair-renew" if ren["deploy_hook_exists"] else "отсутствует")
 print(f"    Deploy-hook: {hook_st}")
@@ -528,14 +777,21 @@ certs_apply() {
 
     local _pcfg _pcerts="${PANEL_CERTS_DIR:-/var/lib/mtproxyl-panel/certs}"
     _pcfg=$(_certs_panel_cfg)
-    if [ -f "$_pcfg" ] && grep -q "^cert_file *= *\"${_pcerts}/panel.crt\"" "$_pcfg" 2>/dev/null; then
+    if [ -f "$_pcfg" ] && grep -q "^[[:space:]]*cert_file[[:space:]]*=[[:space:]]*\"${_pcerts}/panel.crt\"" "$_pcfg" 2>/dev/null; then
         local _src_dir="" _cand
         if [ -n "$_from_hook" ]; then
             if _certs_panel_match_source "${_pcerts}/panel.crt" "$_from_hook"; then
                 _src_dir="$_from_hook"
             fi
         else
-            for _cand in "$_sm_dir" "$_web_dir"; do
+            local -a _panel_cands=("$_sm_dir" "$_web_dir")
+            local _mn _mc _mr _mld
+            while IFS=$'\t' read -r _mn _mc _mr; do
+                [ -n "$_mn" ] || continue
+                _mld=$(_certs_renewal_live_dir "$_mc" 2>/dev/null || true)
+                [ -n "$_mld" ] && _panel_cands+=("$_mld")
+            done < <(_certs_collect_managed_renewals)
+            for _cand in "${_panel_cands[@]}"; do
                 if _certs_panel_match_source "${_pcerts}/panel.crt" "$_cand"; then
                     _src_dir="$_cand"; break
                 fi
@@ -586,12 +842,29 @@ certs_apply() {
 
 certs_check() {
     certs_show_status
-    local _le_dir="${CERTS_LE_RENEWAL_DIR:-/etc/letsencrypt/renewal}" _has_le=false
-    if [ -d "$_le_dir" ] && [ -n "$(find "$_le_dir" -maxdepth 1 -name '*.conf' 2>/dev/null | head -1)" ]; then
-        _has_le=true
+    local _managed _name _conf _reason
+    local -a _safe=() _skipped=()
+    _managed=$(_certs_collect_managed_renewals)
+    while IFS=$'\t' read -r _name _conf _reason; do
+        [ -n "$_name" ] || continue
+        if [ -n "$_reason" ]; then
+            _skipped+=("${_name} (${_reason})")
+        else
+            _safe+=("$_name")
+        fi
+    done <<< "$_managed"
+
+    if [ "${#_skipped[@]}" -gt 0 ]; then
+        log_warn "Пропущены сертификаты с привязкой к внешнему веб-серверу или хукам: ${_skipped[*]}"
+        log_info "MTProxyL не запускает certbot для таких конфигов, чтобы не затрагивать системный nginx/apache"
     fi
-    if [ "$_has_le" != true ]; then
-        log_info "Конфигураций Let's Encrypt (${_le_dir}/*.conf) нет — dry-run certbot не требуется"
+
+    if [ "${#_safe[@]}" -eq 0 ]; then
+        if [ "${#_skipped[@]}" -gt 0 ]; then
+            log_info "Нет сертификатов Let's Encrypt, управляемых только MTProxyL — dry-run certbot пропущен"
+        else
+            log_info "Сертификатов Let's Encrypt, управляемых MTProxyL, нет — dry-run certbot не требуется"
+        fi
         return 0
     fi
     if ! command -v certbot >/dev/null 2>&1; then
@@ -599,38 +872,82 @@ certs_check() {
         return 1
     fi
     check_root
-    log_info "Запуск пробного продления (certbot renew --dry-run)..."
-    if certbot renew --dry-run; then
-        log_success "Пробное продление Let's Encrypt (dry-run) прошло успешно"
-        return 0
-    fi
-    log_error "Пробное продление (dry-run) завершилось с ошибкой — проверьте DNS, порт 80 и webroot"
-    return 1
+
+    local _ok=true
+    for _name in "${_safe[@]}"; do
+        log_info "Запуск пробного продления для ${_name} (certbot renew --dry-run --cert-name ${_name} --no-directory-hooks)..."
+        if certbot renew --dry-run --cert-name "$_name" --no-directory-hooks --disable-renew-updates --no-random-sleep-on-renew; then
+            log_success "Пробное продление для ${_name} прошло успешно"
+        else
+            log_error "Пробное продление для ${_name} завершилось с ошибкой — проверьте DNS, порт 80 и webroot"
+            _ok=false
+        fi
+    done
+    [ "$_ok" = true ]
 }
 
 certs_renew() {
     check_root
-    local _force=false _le_dir="${CERTS_LE_RENEWAL_DIR:-/etc/letsencrypt/renewal}"
-    [ "${1:-}" != "--force" ] || _force=true
+    local _force=false _force_label=""
+    if [ "${1:-}" = "--force" ]; then
+        _force=true
+        _force_label=" (--force)"
+    fi
     if ! command -v certbot >/dev/null 2>&1; then
         log_error "certbot не установлен"
         return 1
     fi
-    if [ ! -d "$_le_dir" ] || [ -z "$(find "$_le_dir" -maxdepth 1 -name '*.conf' 2>/dev/null | head -1)" ]; then
-        log_error "Нет сертификатов Let's Encrypt для продления"
+
+    local _managed _name _conf _reason
+    local -a _safe=() _skipped=()
+    _managed=$(_certs_collect_managed_renewals)
+    while IFS=$'\t' read -r _name _conf _reason; do
+        [ -n "$_name" ] || continue
+        if [ -n "$_reason" ]; then
+            _skipped+=("${_name} (${_reason})")
+        else
+            _safe+=("$_name")
+        fi
+    done <<< "$_managed"
+
+    if [ "${#_skipped[@]}" -gt 0 ]; then
+        log_warn "Пропущены сертификаты с привязкой к внешнему веб-серверу или хукам: ${_skipped[*]}"
+        log_info "MTProxyL не запускает certbot для таких конфигов, чтобы не затрагивать системный nginx/apache"
+    fi
+
+    if [ "${#_safe[@]}" -eq 0 ]; then
+        if [ "${#_skipped[@]}" -gt 0 ]; then
+            log_error "Нет сертификатов Let's Encrypt, управляемых только MTProxyL (найденные привязаны к системному веб-серверу или внешним хукам)"
+        else
+            log_error "Нет сертификатов Let's Encrypt, управляемых MTProxyL, для продления"
+        fi
         return 1
     fi
+
     _selfmask_install_deploy_hook 2>/dev/null || true
-    local -a _args=(renew)
-    [ "$_force" != true ] || _args+=(--force-renewal)
-    log_info "Запуск certbot ${_args[*]}..."
-    if ! certbot "${_args[@]}"; then
-        _certs_record_change error "certs" "Продление сертификатов Let's Encrypt${_force:+ (--force)}"
-        log_error "Продление certbot завершилось с ошибкой"
+
+    local _ok=true _renewed_any=false
+    for _name in "${_safe[@]}"; do
+        local -a _args=(renew --cert-name "$_name" --no-directory-hooks --disable-renew-updates --no-random-sleep-on-renew)
+        [ "$_force" != true ] || _args+=(--force-renewal)
+        log_info "Запуск certbot ${_args[*]}..."
+        if certbot "${_args[@]}"; then
+            _renewed_any=true
+        else
+            log_error "Продление certbot для ${_name} завершилось с ошибкой"
+            _ok=false
+        fi
+    done
+
+    if [ "$_renewed_any" = true ]; then
+        certs_apply || _ok=false
+    fi
+
+    if [ "$_ok" != true ]; then
+        _certs_record_change error "certs" "Продление сертификатов Let's Encrypt${_force_label}"
         return 1
     fi
-    certs_apply || return 1
-    _certs_record_change ok "certs" "Продление сертификатов Let's Encrypt${_force:+ (--force)}"
+    _certs_record_change ok "certs" "Продление сертификатов Let's Encrypt${_force_label}"
     log_success "Продление сертификатов завершено"
 }
 
