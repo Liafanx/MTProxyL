@@ -1490,6 +1490,27 @@ async function checkZapret2(page, width) {
         else if (process.argv.includes('--awg-ipv6')) await checkAwgIPv6(page, state, width);
         else if (process.argv.includes('--mtdd-web')) {
           await checkWeb(page, state, width);
+          const carriersRow = page.getByText('WEB_CARRIERS', {exact:true}).locator('../..');
+          await carriersRow.getByText('Транспорты WEB по порядку', {exact:true}).waitFor();
+          assert.equal(await carriersRow.locator('input').count(), 0, 'mtdd WEB_CARRIERS should use toggles, not text input');
+          assert.equal(await carriersRow.getByRole('switch').count(), 3, 'mtdd WEB_CARRIERS switches');
+          assert(await carriersRow.getByRole('switch', { name: /WebSocket нужен/ }).isDisabled());
+          assert(await carriersRow.getByRole('button', { name: 'Поднять https выше' }).isDisabled());
+          await carriersRow.getByRole('button', { name: 'Поднять webrtc выше' }).click();
+          await carriersRow.getByRole('button', { name: 'Поднять webrtc выше' }).click();
+          await carriersRow.getByText('1. webrtc').waitFor();
+          await carriersRow.getByRole('switch', { name: 'Убрать webrtc из списка транспортов' }).click();
+          await carriersRow.getByRole('button', { name: 'Поднять https выше' }).click();
+          await carriersRow.getByText('1. https').waitFor();
+          await carriersRow.getByRole('switch', { name: 'Убрать websocket из списка транспортов' }).click();
+          assert(await carriersRow.getByRole('switch', { name: /Должен остаться хотя бы один транспорт/ }).isDisabled());
+          await carriersRow.getByRole('switch', { name: 'Включить webrtc' }).click();
+          await carriersRow.getByText('1. websocket').waitFor();
+          const rtcInput = page.getByText('WEB_MTDD_RTC', {exact:true}).locator('../..').locator('input');
+          await rtcInput.fill('off');
+          await carriersRow.getByText('Чтобы WebRTC заработал, укажите адрес в WEB_MTDD_RTC ниже.').waitFor();
+          await rtcInput.fill('192.0.2.1@0.0.0.0:443,0.0.0.0:3478');
+          assert.equal(await carriersRow.getByText('Чтобы WebRTC заработал, укажите адрес в WEB_MTDD_RTC ниже.').count(), 0);
           await page.getByText('WEB_MTDD_RTC', {exact:true}).waitFor();
           await page.getByText('WEB_MTDD_HTTP2', {exact:true}).waitFor();
           await page.getByText('Встроенный TLS mtdd', {exact:true}).waitFor();

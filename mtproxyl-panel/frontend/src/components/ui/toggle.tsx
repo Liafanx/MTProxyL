@@ -5,16 +5,18 @@ interface ToggleProps {
   onChange: (next: boolean) => void
   disabled?: boolean
   'aria-label': string
+  title?: string
   className?: string
 }
 
-export function Toggle({ checked, onChange, disabled, className, ...rest }: ToggleProps) {
+export function Toggle({ checked, onChange, disabled, title, className, ...rest }: ToggleProps) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={rest['aria-label']}
+      title={title}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(

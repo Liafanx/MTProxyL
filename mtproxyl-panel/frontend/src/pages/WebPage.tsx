@@ -15,7 +15,7 @@ import { NginxCustomConfigCard } from '@/components/NginxCustomConfigCard';
 import { HttpsHeadersCard } from '@/components/HttpsHeadersCard';
 import { SiteSourcePicker, siteSourceLabel } from '@/components/SiteSourcePicker';
 import { CopyButton } from '@/components/CopyButton';
-import { CarrierOrderPicker } from '@/components/CarrierOrderPicker';
+import { CarrierOrderPicker, MtddCarrierOrderPicker } from '@/components/CarrierOrderPicker';
 import { mtproxylApi, mtproxylFrontApi, type SelfmaskStatus, type WebFrontendChoice, type WebParam, type WebStatus } from '@/lib/api';
 import { useManagerOnly, useMtproxyl, useMtproxylOperation } from '@/hooks/useMtproxyl';
 
@@ -507,11 +507,23 @@ export function WebPage() {
                     <div key={p.key} {...mark(p.key)} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                       <div className="min-w-0">
                         <div className="text-sm text-text-primary">
-                          {p.key === 'WEB_FRONTEND' && status.mtdd_direct_enabled ? 'Сервер заглушки' : p.desc}
+                          {p.key === 'WEB_FRONTEND' && status.mtdd_direct_enabled
+                            ? 'Сервер заглушки'
+                            : p.key === 'WEB_CARRIERS' && engineKind === 'mtdd'
+                              ? 'Транспорты WEB по порядку'
+                              : p.desc}
                         </div>
                         <div className="font-mono text-xs text-text-secondary">{p.key}</div>
                       </div>
-                      {p.key === 'WEB_CARRIERS' && engineKind !== 'mtdd' ? (
+                      {p.key === 'WEB_CARRIERS' && engineKind === 'mtdd' ? (
+                        <MtddCarrierOrderPicker
+                          value={valueOf(p.key)}
+                          webrtcSupported={params.some((x) => x.key === 'WEB_MTDD_RTC')}
+                          rtcConfigured={reanimator ? valueOf('WEB_MTDD_RTC') !== 'off' : valueOf('WEB_MTDD_RTC').includes('@')}
+                          onChange={(v) => setEdits((e) => ({ ...e, [p.key]: v }))}
+                          disabled={saving || running}
+                        />
+                      ) : p.key === 'WEB_CARRIERS' ? (
                         <div className="space-y-1">
                           <CarrierOrderPicker
                             value={valueOf(p.key)}
