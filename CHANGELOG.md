@@ -4,7 +4,7 @@
 
 Все изменения проекта документируются в этом файле.
 
-## v1.9.9 — в разработке
+## v1.9.9 — 29.12.2026
 
 - В модуле обслуживания сертификатов (`lib/certs.sh`) команды `mtproxyl certs check` (кнопка «Проверить продление (dry-run)» в панели) и `mtproxyl certs renew [--force]` теперь запускают `certbot renew` только для собственных сертификатов Let's Encrypt MTProxyL (Selfmask, WEB Proxy и отдельная копия панели) по `--cert-name` с флагами `--no-directory-hooks --disable-renew-updates --no-random-sleep-on-renew`, не затрагивая чужие домены и системный `nginx` и без случайной многоминутной задержки при запуске из панели.
 - Конфиги certbot с плагинами системного веб-сервера (`authenticator`/`installer = nginx|apache`) или внешними `pre_hook`/`post_hook` пропускаются с предупреждением; счётчик `renewal_configs` учитывает только собственные безопасные конфиги MTProxyL, а проверка порта 80 отличает системный `nginx.service` (`busy`) от фронтенда MTProxyL (`managed`).
