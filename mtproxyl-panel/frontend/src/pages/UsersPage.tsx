@@ -586,8 +586,8 @@ export function UsersPage() {
         {actionError && <ErrorAlert message={actionError} />}
 
         {/* Поиск + действия */}
-        <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
-          <div className="relative flex-1 max-w-md">
+        <div className="@container flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative min-w-0 flex-[1_1_17rem] @5xl:max-w-md">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
             <input
               type="search" name="user-search" aria-label="Поиск пользователей" autoComplete="off" spellCheck={false}
@@ -607,25 +607,25 @@ export function UsersPage() {
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2 max-sm:[&>button]:flex-1">
+          <div className="user-actions flex max-w-full flex-wrap gap-2 @max-2xl:w-full" role="group" aria-label="Действия с пользователями">
             {quotaSupported && quotaUsers.length > 0 && (
-              <Button variant="outline" onClick={() => setResetAllOpen(true)}>
-                <RotateCcw size={16} className="mr-1.5" />
-                <span className="hidden sm:inline">Сбросить все квоты</span>
-                <span className="sm:hidden">Сбросить всё</span>
+              <Button variant="outline" title="Сбросить все квоты" onClick={() => setResetAllOpen(true)}>
+                <RotateCcw size={16} aria-hidden="true" />
+                <span className="hidden @2xl:inline">Сбросить все квоты</span>
+                <span className="@2xl:hidden">Сброс квот</span>
               </Button>
             )}
             {mtproxylEnabled && (
               <Button variant="outline" onClick={() => setTransferOpen((v) => !v)}>
-                <ArrowLeftRight size={16} className="mr-1.5" />
-                <span className="hidden sm:inline">Экспорт и импорт</span>
-                <span className="sm:hidden">Перенос</span>
+                <ArrowLeftRight size={16} aria-hidden="true" />
+                <span className="hidden @2xl:inline">Экспорт и импорт</span>
+                <span className="@2xl:hidden">Перенос</span>
               </Button>
             )}
             <Button onClick={openCreate} disabled={openingForm} aria-busy={openingForm}>
-              <Plus size={16} className="mr-1.5" />
-              <span className="hidden sm:inline">Создать пользователя</span>
-              <span className="sm:hidden">Создать</span>
+              <Plus size={16} aria-hidden="true" />
+              <span className="hidden @2xl:inline">Создать пользователя</span>
+              <span className="@2xl:hidden">Создать</span>
             </Button>
           </div>
         </div>

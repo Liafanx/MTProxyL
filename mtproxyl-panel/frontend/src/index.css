@@ -460,6 +460,25 @@ main :is(h2, h3, label, [role="alert"]) {
   }
 }
 
+/* В узком блоке переносим кнопки целиком. */
+.user-actions > button { flex: 1 0 auto; gap: .375rem; white-space: nowrap; }
+.user-actions svg { flex: none; }
+@container (width < 42rem) {
+  .user-actions > button {
+    flex-basis: 0;
+    min-width: max-content;
+    min-height: 2.75rem;
+    padding-inline: .5rem;
+  }
+}
+@container (width < 24rem) {
+  .user-actions:has(> :nth-child(3)) > button {
+    flex-direction: column;
+    gap: .25rem;
+    padding-inline: .25rem;
+  }
+}
+
 .users-table > div { border-radius: inherit; }
 .users-table th { padding-inline: 6px; font-size: 11.5px; }
 .users-table th svg { flex-shrink: 0; width: 10px; }

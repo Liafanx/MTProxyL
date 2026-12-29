@@ -327,7 +327,9 @@ async function mock(page) {
       }
       data = state.imported ? { ...branding, panel_name: 'Импортированная панель' } : branding;
     }
-    else if (url.pathname.endsWith('/v1/users')) data = users;
+    else if (url.pathname.endsWith('/v1/users')) data = state.withQuota
+      ? [{ ...users[0], data_quota_bytes: 1e12 }, ...users.slice(1)]
+      : users;
     else if (url.pathname.endsWith('/v1/stats/users/quota')) data = {
       users: [{ username: 'short', data_quota_bytes: 1e12, used_bytes: 7e9, last_reset_epoch_secs: now }],
     };
@@ -845,6 +847,7 @@ async function checkSettings(page, state, width) {
 }
 
 async function checkUsers(page, state, width) {
+  state.withQuota = true;
   let release;
   state.statsWait = new Promise((resolve) => { release = resolve; });
   await page.goto(`${base}/users`);
@@ -881,6 +884,33 @@ async function checkUsers(page, state, width) {
     assert(Math.max(...tops) - Math.min(...tops) < 1, 'links wrap unexpectedly');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `users page overflow at ${width}`);
   }
+  // При заданной квоте рядом с переносом и созданием появляется третье действие.
+  const bar = page.getByRole('group', { name: 'Действия с пользователями' });
+  const reset = bar.getByRole('button', { name: /^Сброс/ });
+  await reset.waitFor();
+  for (const w of width === 390 ? [320, 393, 640, width] : [width]) {
+    await page.setViewportSize({ width: w, height: 1100 });
+    const labels = await bar.locator('button').evaluateAll(buttons => buttons.map(button => {
+      const label = [...button.querySelectorAll('span')].find(el => el.getClientRects().length);
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      const box = button.getBoundingClientRect();
+      return { label: label.innerText, lines: text.getClientRects().length,
+        fits: button.scrollWidth <= button.clientWidth + 1 && box.left >= 0 && box.right <= innerWidth + 1 };
+    }));
+    assert.equal(labels.length, 3, 'missing user action with quotas');
+    assert.deepEqual(labels.filter(item => item.lines !== 1 || !item.fits), [], `user action labels at ${w}px`);
+    assert(await page.getByRole('searchbox', { name: 'Поиск пользователей' }).evaluate(el => el.clientWidth >= 240),
+      `user search squeezed at ${w}px`);
+  }
+  const writes = state.writes.length;
+  await reset.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Сброс всех квот', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(state.writes.length, writes, 'quota reset without confirmation');
+  state.withQuota = false;
   await page.screenshot({ path: path.join(output, `users-${width}.png`), fullPage: true });
   console.log(`panel users ${width}: ok`);
 }
@@ -1435,7 +1465,8 @@ async function checkZapret2(page, width) {
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
         const state = await mock(page);
-        if (process.argv.includes('--overview')) await require('./panel_overview.cjs')(page,state,width,base);
+        if (process.argv.includes('--users')) await checkUsers(page, state, width);
+        else if (process.argv.includes('--overview')) await require('./panel_overview.cjs')(page,state,width,base);
         else if (process.argv.includes('--templates')) await require('./panel_templates.cjs')(page,width,base,output);
         else if (process.argv.includes('--builder')) await require('./panel_builder.cjs')(page,width,base,output);
         else if (process.argv.includes('--changes')) await require('./panel_changes.cjs')(page,width,base,output);
