@@ -2168,7 +2168,7 @@ mtproxyl engine custom <ссылка>        # Свой бинарник telemt 
 ### Режим эксперта
 
 В Manager с telemt скрипт и панель используют общий каталог из **399 параметров**.
-Список сверен со [справочником telemt](https://github.com/telemt/telemt/blob/dac7aeeeda55951cf03a229ee9357e2af558d45e/docs/Config_params/CONFIG_PARAMS.ru.md).
+Список сверен со [справочником Telemt 3.5.18](https://github.com/telemt/telemt/blob/3.5.18/docs/Config_params/CONFIG_PARAMS.ru.md).
 Новые поля появляются в конфиге только после явной настройки. В Reanimator
 доступна настройка лимитов и таймаутов WEB цели. У mtdd отдельный каталог.
 
@@ -2844,6 +2844,10 @@ mtproxyl help                 # Справка
 <a id="cli-tune"></a>
 
 ### Tune (быстрый тюнинг)
+
+В Manager скрипт проверяет параметры MSS вместе с экспертными настройками
+до записи изменений и перезапуска Telemt. Если сочетание недопустимо,
+прежние настройки и работающий прокси сохраняются.
 
 ```bash
 mtproxyl tune list

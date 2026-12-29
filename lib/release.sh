@@ -435,6 +435,18 @@ _release_after_install() {
     # Код бота — из того же архива, что и скрипт.
     if tgbot_installed 2>/dev/null; then
         [ -r "${LIB_DIR}/tgbot.sh" ] && source "${LIB_DIR}/tgbot.sh"
+        # Откат на версию до 1.9.1: возвращаем данные из data/ в корень каталога.
+        if [ "${TGBOT_CONFIG:-}" = "${TGBOT_DIR}/config.json" ]; then
+            local _bf
+            for _bf in config.json state.json; do
+                if [ -f "${TGBOT_DIR}/data/${_bf}" ] && [ ! -f "${TGBOT_DIR}/${_bf}" ]; then
+                    if tgbot_service_active 2>/dev/null; then
+                        systemctl stop "$TGBOT_SERVICE" 2>/dev/null || true
+                    fi
+                    mv -f "${TGBOT_DIR}/data/${_bf}" "${TGBOT_DIR}/${_bf}" 2>/dev/null || true
+                fi
+            done
+        fi
         log_info "Обновляем телеграм-бота..."
         local _src=""
         [ -d "${_root}/mtproxyl-tgbot/bot" ] && _src="${_root}/mtproxyl-tgbot"

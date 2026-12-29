@@ -98,7 +98,19 @@ apply
 grep -Fxq 'client_mss = "512"' "$d/config"
 check18
 # У числового значения в tune также должны остаться кавычки.
-for lib in config detect; do source "$repo/lib/$lib.sh"; done
+for lib in colors settings secrets upstream config detect web binengine selfmask; do
+    # shellcheck source=/dev/null
+    source "$repo/lib/$lib.sh"
+done
+CONFIG_DIR=$d/manager; SECRETS_FILE=$d/users; UPSTREAMS_FILE=$d/routes
+printf 'alice|%s|1|true|0|0|0|0\n' "$(openssl rand -hex 16)" >"$SECRETS_FILE"
+printf 'fixture|direct||||7||true|\n' >"$UPSTREAMS_FILE"
+PROXY_DOMAIN=mask.example.org; PROXY_MODE=mtproto; PROXY_BIND_IP=127.0.0.1
+WEB_ENABLED=false; ENGINE_BACKEND=binary
+web_engine_version() { echo "$engine"; }
+engine_current_version() { echo "$engine"; }
+proxy_public_host() { echo proxy.example.org; }
+draw_header() { :; }
 check_root() { :; }
 engine_is_mtdd() { return 1; }
 _target_is_mtdd() { return 1; }
@@ -119,6 +131,46 @@ for bad in 0 65536 hello; do
     if tune_prefix "$bad" >"$d/err" 2>&1; then exit 1; fi
 done
 grep -Fxq 'client_mss_prefix|256' "$_TUNE_FILE"
+
+# Отказ на этапе проверки не должен заменять ни настройки, ни рабочий TOML.
+(
+    load_secrets; load_upstreams
+    generate_telemt_config
+    cfg=$(engine_config_path)
+    grep -Fxq 'client_mss_prefix = "256"' "$cfg"
+    grep -q '^alice = ' "$cfg"
+    grep -Fxq 'weight = 7' "$cfg"
+    cp "$cfg" "$d/live"; cp "$_TUNE_FILE" "$d/previous"
+    is_proxy_running() { return 0; }
+    read_line() { printf -v "$1" '%s' y; }
+    restart_proxy_container() { touch "$d/stopped"; return 1; }
+    for args in 'set client_mss_bulk 512' 'set client_mss 8192' 'clear client_mss' 'clear client_mss_bulk'; do
+        read -r -a cmd <<< "$args"
+        if handle_tune_command "${cmd[@]}" >"$d/err" 2>&1; then
+            echo "Неверная настройка принята: $args" >&2; exit 1
+        fi
+        grep -q 'client_mss' "$d/err"
+        [ ! -e "$d/stopped" ]
+        cmp "$_TUNE_FILE" "$d/previous"
+        cmp "$cfg" "$d/live"
+    done
+    save_expert_override server client_mss 1100
+    if handle_tune_command set client_mss_bulk 1024 >"$d/err" 2>&1; then exit 1; fi
+    grep -q 'client_mss' "$d/err"
+    [ ! -e "$d/stopped" ]
+    cmp "$_TUNE_FILE" "$d/previous"
+    delete_expert_override server client_mss
+    read_line() { printf -v "$1" '%s' n; }
+    tune_prefix 64 >/dev/null
+    [ ! -e "$d/stopped" ]
+    cmp "$cfg" "$d/live"
+    read_line() { printf -v "$1" '%s' y; }
+    if tune_prefix 128 >/dev/null 2>&1; then exit 1; fi
+    [ -f "$d/stopped" ]
+    handle_tune_command clear all
+    handle_tune_command list >"$d/list"
+    grep -q 'client_mss_prefix' "$d/list"
+)
 
 MTPROXYL_MODE=reanimator
 DETECTED_MODE=local

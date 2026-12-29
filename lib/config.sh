@@ -85,6 +85,32 @@ _tune_check_mss_prefix() {
     [ -n "$bulk" ] || { log_error "Сначала задайте server.client_mss_bulk"; return 1; }
 }
 
+# Проверяем сочетание tune и экспертных настроек до сохранения и остановки движка.
+_tune_commit() {
+    local param="$1" value="${2:-}" candidate
+    mkdir -p "$INSTALL_DIR" || return 1
+    candidate=$(_mktemp "$INSTALL_DIR") || return 1
+    if [ "$param" != all ] && [ -f "$_TUNE_FILE" ]; then
+        awk -F'|' -v key="$param" '$1 != key' "$_TUNE_FILE" > "$candidate" || {
+            rm -f "$candidate"; return 1; }
+    fi
+    if [ -n "$value" ]; then
+        printf '%s|%s\n' "$param" "$value" >> "$candidate" || { rm -f "$candidate"; return 1; }
+    fi
+    if [ "${MTPROXYL_MODE:-manager}" = manager ] && ! _superexpert_active; then
+        if ! load_secrets || ! load_upstreams; then rm -f "$candidate"; return 1; fi
+        if [[ "$param" = client_mss* ]] || grep -qsE '^(server(\.listeners)?\|)?client_mss' "$_TUNE_FILE" "$EXPERT_OVERRIDES_FILE"; then
+            _TUNE_FILE="$candidate" generate_telemt_config --check || {
+                rm -f "$candidate"; return 1; }
+        fi
+    fi
+    if [ "$param" = all ]; then
+        rm -f "$candidate" "$_TUNE_FILE"
+    elif ! mv "$candidate" "$_TUNE_FILE"; then
+        rm -f "$candidate"; return 1
+    fi
+}
+
 handle_tune_command() {
     local sub="${1:-list}"; shift 2>/dev/null || true
     # У mtdd свой набор ключей и JSON-конфиг; tunings.conf telemt не трогаем.
@@ -101,12 +127,12 @@ handle_tune_command() {
                 printf "  %-32s ${DIM}[%s]${NC}\n" "$p" "$s"
             done
             echo ""
-            [ -f "$_TUNE_FILE" ] && [ -s "$_TUNE_FILE" ] && {
+            if [ -s "$_TUNE_FILE" ]; then
                 echo -e "  ${BOLD}Текущие:${NC}"
                 while IFS='|' read -r p v; do
                     [ -z "$p" ] && continue; echo "    ${p} = ${v}"
                 done < "$_TUNE_FILE"; echo ""
-            } ;;
+            fi ;;
         get)
             local param="$1"
             if [ -z "$param" ]; then
@@ -125,19 +151,18 @@ handle_tune_command() {
             local p sect regex; IFS=':' read -r p sect regex <<< "$entry"
             [ -z "$value" ] && { log_error "Требуется значение"; return 1; }
             [[ "$value" =~ $regex ]] || { log_error "Некорректное значение (ожидается: ${regex})"; return 1; }
-            if [ "$param" = client_mss_prefix ]; then
-                _tune_check_mss_prefix "$value" || return 1
-            fi
-            mkdir -p "$INSTALL_DIR"; touch "$_TUNE_FILE"; chmod 600 "$_TUNE_FILE"
-            local tmp; tmp=$(_mktemp "$INSTALL_DIR") || return 1
-            grep -v "^${param}|" "$_TUNE_FILE" > "$tmp" 2>/dev/null || true
-            echo "${param}|${value}" >> "$tmp"
-            mv "$tmp" "$_TUNE_FILE"; chmod 600 "$_TUNE_FILE"
+            case "$param" in
+                client_mss|client_mss_bulk)
+                    _validate_client_mss "$value" >/dev/null || {
+                        log_error "Для $param укажите готовый профиль или число от 88 до 4096"; return 1; } ;;
+                client_mss_prefix) _tune_check_mss_prefix "$value" || return 1 ;;
+            esac
+            _tune_commit "$param" "$value" || return 1
             log_success "${param} = ${value}"
             if [ "${MTPROXYL_MODE:-manager}" = "manager" ]; then
                 if is_proxy_running; then
                     echo -en "  ${DIM}Перезапустить? [Y/n]:${NC} "; local r; read_line r 2>/dev/null || r="y"
-                    [[ ! "$r" =~ ^[nN] ]] && { load_secrets; restart_proxy_container || true; }
+                    if [[ ! "$r" =~ ^[nN] ]]; then restart_proxy_container || return 1; fi
                 fi
             else
                 apply_target_tuning "$param" "$value" "$sect"
@@ -147,13 +172,9 @@ handle_tune_command() {
             local param="$1"
             [ -z "$param" ] && { log_error "Использование: tune clear <параметр|all>"; return 1; }
             [ ! -f "$_TUNE_FILE" ] && { log_info "Нет параметров"; return 0; }
-            if [ "$param" = "all" ]; then rm -f "$_TUNE_FILE"; log_success "Все параметры очищены"
-            else
-                local tmp; tmp=$(_mktemp "$INSTALL_DIR") || return 1
-                grep -v "^${param}|" "$_TUNE_FILE" > "$tmp" 2>/dev/null || true
-                mv "$tmp" "$_TUNE_FILE"; chmod 600 "$_TUNE_FILE"
-                log_success "${param} очищен"
-            fi ;;
+            _tune_commit "$param" || return 1
+            if [ "$param" = all ]; then log_success "Все параметры очищены"
+            else log_success "${param} очищен"; fi ;;
     esac
 }
 
@@ -475,7 +496,7 @@ generate_telemt_config() {
         return 0
     fi
 
-    if web_is_enabled; then
+    if [ "${1:-}" != --check ] && web_is_enabled; then
         selfmask_prepare_web_decoy || log_warn "WEB: не удалось подготовить файлы заглушки"
     fi
 
@@ -778,6 +799,7 @@ TOML_EOF
         fi
     fi
     _apply_expert_overrides "$tmp" || { rm -f "$tmp"; return 1; }
+    if [ "${1:-}" = --check ]; then rm -f "$tmp"; return; fi
 
     chmod 644 "$tmp"
     cp "$tmp" "$(engine_config_path)" && rm -f "$tmp"

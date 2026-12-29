@@ -316,12 +316,16 @@ shutil.copy2(old / 'mtproxyl-tgbot/requirements.txt', bot / 'requirements.txt')
 (bot / 'venv/bin/python').write_text('#!/bin/sh\nexit 0\n')
 (bot / 'venv/bin/python').chmod(0o755)
 (bot / 'config.json').write_text('{"token":"synthetic-test-token","admin_ids":[12345]}')
+(bot / 'state.json').write_text('{"offset":100}')
 reset(old)
 run(['bash', str(new / 'install.sh'), '--', '--help'])
 assert (bot / 'bot/notify.py').read_bytes() == (new / 'mtproxyl-tgbot/bot/notify.py').read_bytes()
-assert json.loads((bot / 'config.json').read_text())['token'] == 'synthetic-test-token'
+assert json.loads((bot / 'data/config.json').read_text())['token'] == 'synthetic-test-token'
+assert json.loads((bot / 'data/state.json').read_text())['offset'] == 100
 run([cli, 'update', '--rollback', '--no-restart'])
 assert (bot / 'bot/notify.py').read_bytes() == (old / 'mtproxyl-tgbot/bot/notify.py').read_bytes()
+assert json.loads((bot / 'config.json').read_text())['token'] == 'synthetic-test-token'
+assert json.loads((bot / 'state.json').read_text())['offset'] == 100
 print('PASS installed bot code upgrades/rolls back, token preserved', flush=True)
 for tag in ['v1.6.22', 'v1.7.0']:
     tree = base / tag

@@ -387,6 +387,15 @@ if [ -n "$_INSTALL_ARCHIVE" ]; then
     mv -f "$_INSTALL_ARCHIVE" "${INSTALL_DIR}/releases/mtproxyl-${_new_ver}.tar.gz"
 fi
 if [ -x /opt/mtproxyl-tgbot/venv/bin/python ] && [ -d "${_INSTALL_ROOT}/mtproxyl-tgbot/bot" ]; then
+    # Понижение до версии младше 1.9.1: возвращаем данные бота в корень каталога.
+    if [ -r "${INSTALL_DIR}/lib/tgbot.sh" ] && ! grep -q '^TGBOT_DATA_DIR=' "${INSTALL_DIR}/lib/tgbot.sh"; then
+        for _bf in config.json state.json; do
+            if [ -f "/opt/mtproxyl-tgbot/data/${_bf}" ] && [ ! -f "/opt/mtproxyl-tgbot/${_bf}" ]; then
+                systemctl is-active --quiet mtproxyl-tgbot.service 2>/dev/null && systemctl stop mtproxyl-tgbot.service 2>/dev/null || true
+                mv -f "/opt/mtproxyl-tgbot/data/${_bf}" "/opt/mtproxyl-tgbot/${_bf}" 2>/dev/null || true
+            fi
+        done
+    fi
     MTPROXYL_TGBOT_SRC="${_INSTALL_ROOT}/mtproxyl-tgbot" "${INSTALL_DIR}/mtproxyl.sh" tgbot update \
         || echo '  Бот: повторите mtproxyl tgbot update' >&2
 fi
